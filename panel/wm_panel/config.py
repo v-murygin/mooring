@@ -1,0 +1,24 @@
+"""Environment for the panel, resolved once and refused if incomplete."""
+import os
+
+CORE_URL = os.environ.get("WM_CORE_URL", "").rstrip("/")
+PANEL_TOKEN = os.environ.get("WM_PANEL_TOKEN", "")
+TELEGRAM_TOKEN = os.environ.get("WM_TELEGRAM_TOKEN", "")
+ACCESS_TEAM_DOMAIN = os.environ.get("WM_ACCESS_TEAM_DOMAIN", "")
+ACCESS_AUD = os.environ.get("WM_ACCESS_AUD", "")
+AGENT_INSTALL = os.environ.get("WM_AGENT_INSTALL", "")
+PUBLIC_URL = os.environ.get("WM_PANEL_PUBLIC_URL", "https://agents.murygin.app").rstrip("/")
+PANEL_PORT = int(os.environ.get("WM_PANEL_PORT", "8080"))
+INTERNAL_PORT = int(os.environ.get("WM_PANEL_INTERNAL_PORT", "8001"))
+
+_missing = [
+    name
+    for name, value in (
+        ("WM_CORE_URL", CORE_URL),
+        ("WM_PANEL_TOKEN", PANEL_TOKEN),
+        ("WM_TELEGRAM_TOKEN", TELEGRAM_TOKEN),
+    )
+    if not value
+]
+if _missing:
+    raise RuntimeError(f"unset: {', '.join(_missing)}")

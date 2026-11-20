@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>workflow-murygin</title>
+    <meta name="theme-color" content="#0a0a0b" />
+    <script>
+      // Before first paint, so there is no flash. `class="dark"` came OFF <html>
+      // in the same change - it was hardcoded, which is what made the light
+      // palette in index.css unreachable for the whole life of this panel.
+      //
+      // This duplicates the resolve step in src/lib/theme.ts on purpose: the
+      // bundle has not been fetched yet at this point, so the only way to avoid
+      // a white flash on a dark-theme phone is to inline it. theme.ts owns the
+      // same key, the same query and the same two theme-color values, and
+      // main.tsx re-asserts them once React is up.
+      try {
+        var c = localStorage.getItem('wm-theme') || 'system'
+        var dark = c === 'dark' || (c === 'system' &&
+          window.matchMedia('(prefers-color-scheme: dark)').matches)
+        if (dark) document.documentElement.classList.add('dark')
+        document.querySelector('meta[name=theme-color]')
+          .setAttribute('content', dark ? '#0a0a0b' : '#ffffff')
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

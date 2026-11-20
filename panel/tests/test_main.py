@@ -1,0 +1,60 @@
+import re
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from wm_panel import access, internal, main
+
+ROOT = Path(__file__).resolve().parents[1]
+_PARAM = re.compile(r"(:\w+|\{[^}]+\})")
+
+
+def _normalise(path):
+    return _PARAM.sub("<p>", path)
+
+
+def test_spa_routes_serve_index(monkeypatch, web_dir):
+    monkeypatch.setattr(access, "install", lambda app: None)
+    client = TestClient(main.create_app(web_dir))
+    for path in ("/", "/sessions/7", "/new", "/machines", "/health", "/settings"):
+        r = client.get(path)
+        assert r.status_code == 200 and "<html" in r.text
+    assert client.get("/.env").status_code == 404
+
+
+def test_browser_paths_are_refused_until_access_is_configured(web_dir):
+    client = TestClient(main.create_app(web_dir))
+    for path in ("/", "/sessions/7", "/_api/sessions", "/assets/a.js"):
+        r = client.get(path)
+        assert r.status_code == 403
+        assert r.json() == {"detail": "Access not configured"}
+
+
+def test_healthz_answers(web_dir):
+    assert TestClient(main.create_app(web_dir)).get("/healthz").json() == {"ok": True}
+
+
+def _spa_paths_from_main():
+    text = (ROOT / "wm_panel" / "main.py").read_text()
+    return {
+        _normalise(m)
+        for m in re.findall(r'@app\.get\("([^"]+)"\)', text)
+        if m != "/healthz"
+    }
+
+
+def _routes_from_app_tsx():
+    text = (ROOT / "web" / "src" / "App.tsx").read_text()
+    return {_normalise(m) for m in re.findall(r'<Route\s+path="([^"]+)"', text)}
+
+
+def test_spa_routes_match_app_tsx():
+    served, rendered = _spa_paths_from_main(), _routes_from_app_tsx()
+    assert len(rendered) >= 6 and len(served) >= 6  # the parse found the routes
+    assert served == rendered, (
+        f"served only: {sorted(served - rendered)}; rendered only: {sorted(rendered - served)}"
+    )
+
+
+def test_the_internal_app_is_its_own_app():
+    assert internal.internal_app is not main.app and internal.internal_app.routes == []

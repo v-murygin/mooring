@@ -1,0 +1,62 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+
+import { CopyLine } from './CopyLine'
+
+afterEach(cleanup)
+
+// jsdom ships no clipboard at all, so without this every copy takes the refusal
+// path and the success path would never be tested. Installed with
+// defineProperty because `navigator.clipboard` is declared readonly.
+function withClipboard(writeText: (t: string) => Promise<void>) {
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  })
+}
+
+beforeEach(() => { withClipboard(() => Promise.resolve()) })
+
+describe('CopyLine', () => {
+  it('names what it copies, because Evidence renders a dozen of these', () => {
+    render(<CopyLine value="agent/7" label="branch" />)
+    expect(screen.getByRole('button', { name: 'copy branch' })).toBeInTheDocument()
+  })
+
+  it('says so when the write lands', async () => {
+    const writeText = vi.fn(() => Promise.resolve())
+    withClipboard(writeText)
+    render(<CopyLine value="  agent/7  " />)
+    fireEvent.click(screen.getByRole('button', { name: 'copy' }))
+    // Trimmed: the reason to copy this is to paste it into a shell.
+    expect(writeText).toHaveBeenCalledWith('agent/7')
+    await waitFor(() => screen.getByRole('button', { name: 'copied' }))
+  })
+
+  it('says so when the browser refuses, instead of looking like a success', async () => {
+    withClipboard(() => Promise.reject(new Error('denied')))
+    render(<CopyLine value="agent/7" />)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'copy' }))
+    })
+    // The line names the escape hatch as well as the failure: the value is on
+    // screen and selectable, so a refusal is not a dead end.
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Could not copy - the browser refused. Select the text and copy it by hand.',
+    )
+  })
+
+  it('withholds the button from a value that would submit a shell line', () => {
+    render(<CopyLine value={'agent/7\nrm -rf .'} />)
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(
+      screen.getByText('Not copyable - it contains a line break. Select the part you need.')
+        .className,
+    ).toContain('st-warn')
+  })
+
+  it('draws a missing value as the placeholder it is', () => {
+    render(<CopyLine value={null} />)
+    expect(screen.getByText('-').className).toContain('text-subtle')
+  })
+})
