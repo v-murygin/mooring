@@ -1,0 +1,29 @@
+{
+  "session_id": "2ad22fca-6ac3-444d-ab84-6f18c3953908",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/2ad22fca-6ac3-444d-ab84-6f18c3953908.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/2ad22fca-6ac3-444d-ab84-6f18c3953908/scratchpad",
+  "prompt_id": "e4511374-cb7b-4a1b-93d7-6f48d2247227",
+  "hook_event_name": "Elicitation",
+  "mcp_server_name": "probe1",
+  "message": "Pick a color",
+  "mode": "form",
+  "requested_schema": {
+    "type": "object",
+    "properties": {
+      "color": {
+        "type": "string",
+        "title": "Color",
+        "enum": [
+          "red",
+          "green",
+          "blue"
+        ]
+      }
+    },
+    "required": [
+      "color"
+    ],
+    "title": "Color"
+  }
+}

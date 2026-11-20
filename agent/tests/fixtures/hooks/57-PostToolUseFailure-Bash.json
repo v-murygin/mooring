@@ -1,0 +1,21 @@
+{
+  "session_id": "4e3e9357-3ef8-4d51-8a75-6f4e2093a1f0",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/4e3e9357-3ef8-4d51-8a75-6f4e2093a1f0.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/4e3e9357-3ef8-4d51-8a75-6f4e2093a1f0/scratchpad",
+  "prompt_id": "dd84c1b7-df22-4ec6-ab5e-c3da502719a3",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUseFailure",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "exit 3",
+    "description": "Exit with status 3"
+  },
+  "tool_use_id": "toolu_01V4bfbPS6HfjTSpymf1ewL8",
+  "error": "Exit code 3",
+  "is_interrupt": false,
+  "duration_ms": 60
+}

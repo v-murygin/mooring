@@ -1,0 +1,18 @@
+{
+  "session_id": "c600e5d1-f825-4a3d-998f-82502586d1ed",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/c600e5d1-f825-4a3d-998f-82502586d1ed.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/c600e5d1-f825-4a3d-998f-82502586d1ed/scratchpad",
+  "prompt_id": "a4c317e5-e132-4679-9fb0-2636f51948ba",
+  "permission_mode": "plan",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "ToolSearch",
+  "tool_input": {
+    "query": "select:ExitPlanMode",
+    "max_results": 1
+  },
+  "tool_use_id": "toolu_01LQccEzHFN5ms4J3k8vcSmc"
+}

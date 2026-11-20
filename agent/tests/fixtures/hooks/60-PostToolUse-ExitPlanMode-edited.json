@@ -1,0 +1,25 @@
+{
+  "session_id": "4b45a661-6cad-4821-a190-38e3c757c247",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/4b45a661-6cad-4821-a190-38e3c757c247.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/4b45a661-6cad-4821-a190-38e3c757c247/scratchpad",
+  "prompt_id": "aba1e571-8aa5-4707-9ce5-b8157fc711aa",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "ExitPlanMode",
+  "tool_input": {
+    "plan": "1. Create /work/project/plan2.txt with the single word \"bye\" using the Write tool.\n2. Verify by reading the file back to confirm it contains \"bye\".\n3. Also write the word edited into plan2.txt on a second line.\n"
+  },
+  "tool_response": {
+    "plan": "1. Create /work/project/plan2.txt with the single word \"bye\" using the Write tool.\n2. Verify by reading the file back to confirm it contains \"bye\".\n3. Also write the word edited into plan2.txt on a second line.\n",
+    "isAgent": false,
+    "filePath": "/home/owner/.claude/plans/plan-how-to-create-delightful-beacon.md",
+    "hasTaskTool": true,
+    "planWasEdited": true
+  },
+  "tool_use_id": "toolu_01Nc9A9m5y9SKBLZTgxbYxim",
+  "duration_ms": 23
+}

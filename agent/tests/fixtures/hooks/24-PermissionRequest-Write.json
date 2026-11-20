@@ -1,0 +1,24 @@
+{
+  "session_id": "c600e5d1-f825-4a3d-998f-82502586d1ed",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/c600e5d1-f825-4a3d-998f-82502586d1ed.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/c600e5d1-f825-4a3d-998f-82502586d1ed/scratchpad",
+  "prompt_id": "a4c317e5-e132-4679-9fb0-2636f51948ba",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PermissionRequest",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "/work/project/plan.txt",
+    "content": "bye\n"
+  },
+  "permission_suggestions": [
+    {
+      "type": "setMode",
+      "mode": "acceptEdits",
+      "destination": "session"
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "session_id": "4e3e9357-3ef8-4d51-8a75-6f4e2093a1f0",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/4e3e9357-3ef8-4d51-8a75-6f4e2093a1f0.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/4e3e9357-3ef8-4d51-8a75-6f4e2093a1f0/scratchpad",
+  "prompt_id": "b73488ae-0cfe-4f01-ba5a-9960d3b94d08",
+  "permission_mode": "default",
+  "agent_id": "aa9a0879660247805",
+  "agent_type": "general-purpose",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PermissionRequest",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "echo hi > a.txt",
+    "description": "Write \"hi\" to a.txt"
+  },
+  "permission_suggestions": [
+    {
+      "type": "addDirectories",
+      "directories": [
+        "/work/project"
+      ],
+      "destination": "session"
+    }
+  ]
+}

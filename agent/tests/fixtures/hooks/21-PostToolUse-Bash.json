@@ -1,0 +1,26 @@
+{
+  "session_id": "4e3e9357-3ef8-4d51-8a75-6f4e2093a1f0",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/4e3e9357-3ef8-4d51-8a75-6f4e2093a1f0.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/4e3e9357-3ef8-4d51-8a75-6f4e2093a1f0/scratchpad",
+  "prompt_id": "f20a7bf4-e1b5-4ada-a861-197d6917e096",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "echo hi > a.txt",
+    "description": "Write \"hi\" to a.txt"
+  },
+  "tool_response": {
+    "stdout": "",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false
+  },
+  "tool_use_id": "toolu_016kSEFeotTPcb34ZTunuq1Y",
+  "duration_ms": 165
+}

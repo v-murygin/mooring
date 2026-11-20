@@ -1,0 +1,17 @@
+{
+  "session_id": "c600e5d1-f825-4a3d-998f-82502586d1ed",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/c600e5d1-f825-4a3d-998f-82502586d1ed.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/c600e5d1-f825-4a3d-998f-82502586d1ed/scratchpad",
+  "prompt_id": "a4c317e5-e132-4679-9fb0-2636f51948ba",
+  "permission_mode": "plan",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PermissionRequest",
+  "tool_name": "ExitPlanMode",
+  "tool_input": {
+    "plan": "1. Create `/work/project/plan.txt` with the Write tool, containing the single word `bye`.\n2. Verify by reading the file back and confirming its contents are `bye`.\n",
+    "planFilePath": "/home/owner/.claude/plans/plan-how-to-create-zesty-riddle.md"
+  }
+}

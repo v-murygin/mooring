@@ -1,0 +1,10 @@
+{
+  "session_id": "4da73e90-0442-4d9b-a49e-dc020b00daf1",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/4da73e90-0442-4d9b-a49e-dc020b00daf1.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/4da73e90-0442-4d9b-a49e-dc020b00daf1/scratchpad",
+  "prompt_id": "85c0b819-9d64-40bb-9d96-4729c7e26086",
+  "hook_event_name": "Notification",
+  "message": "A sandboxed command needs network access",
+  "notification_type": "permission_prompt"
+}

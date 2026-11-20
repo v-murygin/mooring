@@ -1,0 +1,19 @@
+{
+  "session_id": "5bca2105-e267-4410-9fb1-9e74995e67cb",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/5bca2105-e267-4410-9fb1-9e74995e67cb.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/5bca2105-e267-4410-9fb1-9e74995e67cb/scratchpad",
+  "prompt_id": "66b1299a-aab5-4cd0-adc4-9b6f001ddbb1",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Agent",
+  "tool_input": {
+    "description": "Slowly list folder",
+    "prompt": "List the contents of /work/project slowly: run `ls -la` on the folder, then for each entry run `sleep 2` before reporting it (one Bash call per entry). Then stop and report the entries briefly.",
+    "subagent_type": "general-purpose"
+  },
+  "tool_use_id": "toolu_01ENAftar6yvfWdNivufaYbu"
+}

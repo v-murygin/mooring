@@ -1,0 +1,10 @@
+{
+  "session_id": "c600e5d1-f825-4a3d-998f-82502586d1ed",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/c600e5d1-f825-4a3d-998f-82502586d1ed.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/c600e5d1-f825-4a3d-998f-82502586d1ed/scratchpad",
+  "prompt_id": "a4c317e5-e132-4679-9fb0-2636f51948ba",
+  "hook_event_name": "Notification",
+  "message": "Claude Code needs your approval for the plan",
+  "notification_type": "permission_prompt"
+}

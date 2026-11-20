@@ -1,0 +1,20 @@
+{
+  "session_id": "5bca2105-e267-4410-9fb1-9e74995e67cb",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/5bca2105-e267-4410-9fb1-9e74995e67cb.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/5bca2105-e267-4410-9fb1-9e74995e67cb/scratchpad",
+  "prompt_id": "66b1299a-aab5-4cd0-adc4-9b6f001ddbb1",
+  "permission_mode": "default",
+  "agent_id": "acb7279d340d4d5a7",
+  "agent_type": "general-purpose",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "ls -la /work/project",
+    "description": "List folder contents"
+  },
+  "tool_use_id": "toolu_01VP2Gtc7Hvr59KSVjiMnA7r"
+}

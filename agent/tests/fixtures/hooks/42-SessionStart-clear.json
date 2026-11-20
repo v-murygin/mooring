@@ -1,0 +1,8 @@
+{
+  "session_id": "5bca2105-e267-4410-9fb1-9e74995e67cb",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/5bca2105-e267-4410-9fb1-9e74995e67cb.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/5bca2105-e267-4410-9fb1-9e74995e67cb/scratchpad",
+  "hook_event_name": "SessionStart",
+  "source": "clear"
+}

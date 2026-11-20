@@ -1,0 +1,21 @@
+{
+  "session_id": "2ad22fca-6ac3-444d-ab84-6f18c3953908",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/2ad22fca-6ac3-444d-ab84-6f18c3953908.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/2ad22fca-6ac3-444d-ab84-6f18c3953908/scratchpad",
+  "prompt_id": "e4511374-cb7b-4a1b-93d7-6f48d2247227",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "mcp__probe1__ask_choice",
+  "tool_input": {},
+  "tool_response": "{\"result\":\"accept: color='green'\"}",
+  "tool_use_id": "toolu_01Dz3DU9wP59YHnEwi7q63bU",
+  "duration_ms": 27486,
+  "mcp_server": {
+    "name": "probe1",
+    "source": "project"
+  }
+}

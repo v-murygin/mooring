@@ -1,0 +1,69 @@
+{
+  "session_id": "6adb4ad3-83c2-476c-b64b-be0d2d4cb700",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/6adb4ad3-83c2-476c-b64b-be0d2d4cb700.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/6adb4ad3-83c2-476c-b64b-be0d2d4cb700/scratchpad",
+  "prompt_id": "c3a204d9-312e-4e76-96f3-1fca6fc6ebc1",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "AskUserQuestion",
+  "tool_input": {
+    "questions": [
+      {
+        "question": "Which color do you prefer?",
+        "header": "Color",
+        "options": [
+          {
+            "label": "Red",
+            "description": "Red"
+          },
+          {
+            "label": "Green",
+            "description": "Green"
+          },
+          {
+            "label": "Blue",
+            "description": "Blue"
+          }
+        ],
+        "multiSelect": false
+      }
+    ],
+    "answers": {
+      "Which color do you prefer?": "Green"
+    },
+    "annotations": {}
+  },
+  "tool_response": {
+    "questions": [
+      {
+        "question": "Which color do you prefer?",
+        "header": "Color",
+        "options": [
+          {
+            "label": "Red",
+            "description": "Red"
+          },
+          {
+            "label": "Green",
+            "description": "Green"
+          },
+          {
+            "label": "Blue",
+            "description": "Blue"
+          }
+        ],
+        "multiSelect": false
+      }
+    ],
+    "answers": {
+      "Which color do you prefer?": "Green"
+    },
+    "annotations": {}
+  },
+  "tool_use_id": "toolu_01ARkjkqQNeAkWa8YNMtmmoW",
+  "duration_ms": 0
+}

@@ -1,0 +1,21 @@
+{
+  "session_id": "4da73e90-0442-4d9b-a49e-dc020b00daf1",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/4da73e90-0442-4d9b-a49e-dc020b00daf1.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/4da73e90-0442-4d9b-a49e-dc020b00daf1/scratchpad",
+  "prompt_id": "85c0b819-9d64-40bb-9d96-4729c7e26086",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "curl -sI https://example.com",
+    "description": "Fetch HTTP headers from example.com",
+    "allowed_domains": [
+      "example.com"
+    ]
+  },
+  "tool_use_id": "toolu_018rv7grsQWxPG3giWiSB95d"
+}

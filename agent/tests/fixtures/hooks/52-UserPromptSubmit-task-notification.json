@@ -1,0 +1,10 @@
+{
+  "session_id": "5bca2105-e267-4410-9fb1-9e74995e67cb",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/5bca2105-e267-4410-9fb1-9e74995e67cb.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/5bca2105-e267-4410-9fb1-9e74995e67cb/scratchpad",
+  "prompt_id": "d8833955-d6e7-4128-a3b8-bcbc63650028",
+  "permission_mode": "default",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "<task-notification>\n<task-id>acb7279d340d4d5a7</task-id>\n<tool-use-id>toolu_01ENAftar6yvfWdNivufaYbu</tool-use-id>\n<output-file>/private/tmp/claude-501/-work-project/06c4ab08-885b-4b05-b7c3-217d19a5ea81/tasks/acb7279d340d4d5a7.output</output-file>\n<status>completed</status>\n<summary>Agent \"Slowly list folder\" finished</summary>\n<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>\n<result>`/work/project` has five entries. I ran `ls -la` once, then `sleep 2` and a report call for each entry, one Bash call apiece. I skipped `.` and `..`.\n\n- `.claude` (directory)\n- `.mcp.json` (307 bytes)\n- `CLAUDE.md` (49 bytes)\n- `a.txt` (6 bytes)\n- `plan.txt` (4 bytes)</result>\n<usage><subagent_tokens>66697</subagent_tokens><tool_uses>6</tool_uses><duration_ms>18550</duration_ms></usage>\n</task-notification>"
+}

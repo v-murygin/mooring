@@ -1,0 +1,22 @@
+{
+  "session_id": "2ef84d1e-5a91-4f45-b2e0-76cbfbab0c6f",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/2ef84d1e-5a91-4f45-b2e0-76cbfbab0c6f.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/2ef84d1e-5a91-4f45-b2e0-76cbfbab0c6f/scratchpad",
+  "prompt_id": "575fd471-e4d7-4d77-95a5-cfe7ffa32e44",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUseFailure",
+  "tool_name": "mcp__probe__ask_choice",
+  "tool_input": {},
+  "tool_use_id": "toolu_01Ptxw9SsTp8G2iNKrhUFrtD",
+  "error": "Error executing tool ask_choice: Elicitation schema field 'color' must be a primitive type (<class 'str'>, <class 'int'>, <class 'float'>, <class 'bool'>), a sequence of strings (list[str], etc.), or Optional of these types. Nested models and complex types are not allowed.",
+  "is_interrupt": false,
+  "duration_ms": 23,
+  "mcp_server": {
+    "name": "probe",
+    "source": "project"
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "session_id": "4e3e9357-3ef8-4d51-8a75-6f4e2093a1f0",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/4e3e9357-3ef8-4d51-8a75-6f4e2093a1f0.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/4e3e9357-3ef8-4d51-8a75-6f4e2093a1f0/scratchpad",
+  "prompt_id": "634cd117-9ad4-47b3-aa96-6adce1ee9669",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "/work/project/a.txt",
+    "old_string": "hi",
+    "new_string": "hello",
+    "replace_all": false
+  },
+  "tool_response": {
+    "filePath": "/work/project/a.txt",
+    "oldString": "hi",
+    "newString": "hello",
+    "originalFile": "hi\n",
+    "structuredPatch": [
+      {
+        "oldStart": 1,
+        "oldLines": 1,
+        "newStart": 1,
+        "newLines": 1,
+        "lines": [
+          "-hi",
+          "+hello"
+        ]
+      }
+    ],
+    "userModified": false,
+    "replaceAll": false
+  },
+  "tool_use_id": "toolu_018Jy4gRva4aF2VFaVZ6an7R",
+  "duration_ms": 30
+}

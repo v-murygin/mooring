@@ -1,0 +1,30 @@
+{
+  "session_id": "2ef84d1e-5a91-4f45-b2e0-76cbfbab0c6f",
+  "transcript_path": "/home/owner/.claude/projects/-work-project/2ef84d1e-5a91-4f45-b2e0-76cbfbab0c6f.jsonl",
+  "cwd": "/work/project",
+  "scratchpad_dir": "/private/tmp/claude-501/-work-project/2ef84d1e-5a91-4f45-b2e0-76cbfbab0c6f/scratchpad",
+  "prompt_id": "575fd471-e4d7-4d77-95a5-cfe7ffa32e44",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PermissionRequest",
+  "tool_name": "mcp__probe__ask_choice",
+  "tool_input": {},
+  "permission_suggestions": [
+    {
+      "type": "addRules",
+      "rules": [
+        {
+          "toolName": "mcp__probe__ask_choice"
+        }
+      ],
+      "behavior": "allow",
+      "destination": "localSettings"
+    }
+  ],
+  "mcp_server": {
+    "name": "probe",
+    "source": "project"
+  }
+}
