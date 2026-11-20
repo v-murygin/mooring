@@ -207,9 +207,29 @@ def test_a_200_without_a_result_is_released_uncounted_then_delivered(fake_core, 
     assert not any(p.endswith("/refused") for _, p in paths(fake_core))
 
 
-@pytest.mark.parametrize("err", [http_error(400), http_error(413), KeyError("url")])
+CHAT_NOT_FOUND = b'{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}'
+
+
+@pytest.mark.parametrize("err", [
+    http_error(400), http_error(413), KeyError("url"),
+    http_error(400, b'{"ok":false,"description":"Bad Request: message is too long"}'),
+    http_error(400, b"not json"), http_error(413, CHAT_NOT_FOUND)])
 def test_a_4xx_and_an_error_on_the_row_are_refusals(err):
     assert delivery._is_refusal(err)
+
+
+def test_a_400_chat_not_found_is_chat_wide_and_never_marks_the_row(fake_core, tg):
+    assert not delivery._is_refusal(http_error(400, CHAT_NOT_FOUND))
+    n = delivery.SEND_ATTEMPTS * 3
+    serve(fake_core, *[row(7)] * (n + 1))
+    tg._failures = [http_error(400, CHAT_NOT_FOUND) for _ in range(n)]
+    log = []
+    run(fake_core, tg, passes=n + 1, log=log)
+    releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
+    assert releases == ["/api/outbox/7/release"] * n
+    assert ("POST", "/api/outbox/7/delivered", {"telegram_message_id": 100}) in fake_core.calls
+    assert not any(p.endswith("/refused") for _, p in paths(fake_core))
+    assert not any("refused" in line for line in log)
 
 
 @pytest.mark.parametrize("err", _transient_failures())

@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from wm_core import db
@@ -45,7 +45,8 @@ def key_generation(session_id: int, generation: int, kind: str) -> str:
 
 
 def key_boot(machine_id: int, boot_time: datetime) -> str:
-    return f"machine:{machine_id}:boot:{boot_time.isoformat()}"
+    """In UTC: one boot read with the agent's offset or Postgres's session zone is one key."""
+    return f"machine:{machine_id}:boot:{boot_time.astimezone(UTC).isoformat()}"
 
 
 def open_button(session_id: int) -> dict:
@@ -61,14 +62,19 @@ def _facts(machine_name: str) -> tuple[str, ...]:
     return (f"Machine={machine_name}",) if machine_name else ()
 
 
-def needs_input(view: SessionView, kind: str, detail: str, event_id: str) -> Notice:
-    """`view` is the session after the event; the notice points at its newest marker of `kind`."""
-    ids = [m.id for m in view.markers if m.kind == kind]
+def needs_input(
+    view: SessionView, kind: str, detail: str, event_id: str, marker_id: int | None = None
+) -> Notice:
+    """`view` is the session after the event; the notice points at `marker_id`, or else at its
+    newest marker of `kind`."""
+    if marker_id is None:
+        ids = [m.id for m in view.markers if m.kind == kind]
+        marker_id = max(ids) if ids else None
     key = (key_generation(view.id, view.generation, "startup") if kind == "startup"
            else key_event(view.id, event_id))
     return Notice(
         kind="needs_input", title=f"{_label(view)} needs input", text=detail, dedupe_key=key,
-        silent=False, facts=_facts(view.machine_name), marker_id=max(ids) if ids else None,
+        silent=False, facts=_facts(view.machine_name), marker_id=marker_id,
     )
 
 

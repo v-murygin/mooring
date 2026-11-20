@@ -34,6 +34,8 @@ END_REASONS = ("stopped", "exited", "crashed", "vanished", "rebooted", "start_fa
 _TOOL_KINDS = ("permission", "question")
 _QUOTA_OPEN = ("quota_auto_resume_stale", "quota_auto_resume_disabled")
 _DIALOG_PROMPTS = ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog")
+# Kinds a dialog answered in the terminal leaves open, since no hook reports it (spike row 6).
+_UNREPORTED = ("permission", "question", "notify")
 _UNCHANGED = None
 
 
@@ -173,8 +175,10 @@ class _Step:
     def remove(self, pred) -> None:
         self.markers = [m for m in self.markers if not pred(m)]
 
-    def notify_needs_input(self, kind: str, detail: str) -> None:
-        self.notices.append(notify.needs_input(self.current(), kind, detail, self.event.event_id))
+    def notify_needs_input(self, kind: str, detail: str, marker_id: int | None = None) -> None:
+        self.notices.append(
+            notify.needs_input(self.current(), kind, detail, self.event.event_id, marker_id)
+        )
 
 
 def _recorded(view: SessionView) -> Effect:
@@ -201,12 +205,25 @@ def _permission_detail(marker: Marker) -> str:
 
 # Rules 3-15, one function per event type, each working on the `_Step`.
 
+def _clear_conversation(s: _Step) -> None:
+    """`/clear` in a platform or local session: a new conversation has no dialog open, so the
+    kinds a terminal answer leaves behind go (spike row 6)."""
+    if s.view.origin != "external":
+        s.remove(lambda m: m.kind in _UNREPORTED)
+
+
 def _session_start(s: _Step) -> None:
     source = s.fields.get("source")
     if source in ("startup", "resume", "fork"):
         s.target = "running" if s.view.prompted else "idle"
     elif source == "clear":
+        _clear_conversation(s)
         s.target = "idle"
+
+
+def _session_end(s: _Step) -> None:
+    if s.fields.get("reason") == "clear":
+        _clear_conversation(s)
 
 
 def _user_prompt_submit(s: _Step) -> None:
@@ -290,11 +307,14 @@ def _notification(s: _Step) -> None:
             s.add("notify", notified=True)
             s.notify_needs_input("notify", message)
             return
-        newest = max(dialogs, key=lambda m: m.id)
-        if newest.notified:
+        # The oldest one not yet messaged: with two dialogs open (parallel subagents) each
+        # prompt then messages its own, in the order they were asked.
+        waiting = [m for m in dialogs if not m.notified]
+        if not waiting:
             return
-        s.markers = [replace(m, notified=True) if m is newest else m for m in s.markers]
-        s.notify_needs_input(newest.kind, _permission_detail(newest))
+        oldest = min(waiting, key=lambda m: m.id)
+        s.markers = [replace(m, notified=True) if m is oldest else m for m in s.markers]
+        s.notify_needs_input(oldest.kind, _permission_detail(oldest), oldest.id)
     elif kind in _QUOTA_OPEN:
         s.remove(lambda m: m.kind == "quota")
         s.add("quota", notified=True)
@@ -351,6 +371,7 @@ def _report(s: _Step) -> None:
 
 _RULES = {
     "SessionStart": _session_start,
+    "SessionEnd": _session_end,
     "UserPromptSubmit": _user_prompt_submit,
     "PermissionRequest": _permission_request,
     "PreToolUse": _pre_tool_use,

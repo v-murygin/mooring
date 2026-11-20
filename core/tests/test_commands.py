@@ -159,6 +159,25 @@ def test_two_claims_never_get_the_same_command(conn):
     assert status_of(conn, first) == status_of(conn, second) == "claimed"
 
 
+def test_commands_inserted_in_one_transaction_are_claimed_in_insert_order(conn, monkeypatch):
+    mid, _ = make_machine(conn, "A")
+    stamp = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+    monkeypatch.setattr(http, "utcnow", lambda: stamp)
+    first = commands.insert(conn, mid, "list_dir", {"path": "~"}, session_id=None,
+                            requested_by="panel")
+    assert fetch(conn, first)["created_at"] == stamp  # core's clock, not the database's
+    monkeypatch.undo()
+    ids = [commands.insert(conn, mid, "list_dir", {"path": str(i)}, session_id=None,
+                           requested_by="panel") for i in range(8)]
+    conn.commit()
+    conn.execute("DELETE FROM machine_commands WHERE id = %s", (first,))
+    conn.commit()
+    now = datetime.now(UTC)
+    claimed = [commands.claim_one(conn, mid, now)["id"] for _ in ids]
+    conn.commit()
+    assert claimed == ids
+
+
 def test_a_command_older_than_60s_is_never_claimed(conn):
     mid, token = make_machine(conn, "A")
     cid = commands.insert(conn, mid, "start", {"session_id": 1}, session_id=None,
@@ -191,6 +210,28 @@ def test_unclaimed_after_60s_expires(conn, monkeypatch):
     assert row["finished_at"] == created + timedelta(seconds=61)
     assert len(hook.calls) == 1 and hook.calls[0]["id"] == cid
     assert hook.calls[0]["status"] == "expired"
+
+
+def test_an_expiry_hook_that_raises_holds_back_only_its_own_row(conn, monkeypatch):
+    mid, _ = make_machine(conn, "A")
+    seen = []
+
+    def hook(c, command, now):
+        seen.append(command["id"])
+        if len(seen) == 1:
+            raise RuntimeError("session row in an unexpected state")
+
+    monkeypatch.setattr(sessions, "on_command_expired", hook)
+    t = datetime.now(UTC).replace(microsecond=0)
+    bad, good = (commands.insert(conn, mid, "start", {"session_id": n}, session_id=None,
+                                 requested_by="panel") for n in (1, 2))
+    conn.commit()
+    set_times(conn, bad, created_at=t)
+    set_times(conn, good, created_at=t + timedelta(seconds=1))
+    commands.expire_stale(conn, t + timedelta(seconds=120))
+    conn.commit()
+    assert seen == [bad, good]
+    assert (status_of(conn, bad), status_of(conn, good)) == ("pending", "expired")
 
 
 def test_claimed_timeouts_are_90_and_15_seconds(conn, monkeypatch):
@@ -251,7 +292,8 @@ def test_a_result_applies_once_and_calls_the_session_hook(conn, monkeypatch):
     assert r["status"] == "done" and r["late_result"]["status"] == "failed"
     assert len(hook.calls) == 1
 
-    for bad in ({"status": "ok"}, {"status": "done", "data": [1]}, {"status": "done", "data": "x"}):
+    for bad in ({"status": "ok"}, {"status": "done", "data": [1]}, {"status": "done", "data": "x"},
+                {"status": "done", "detail": "a\x00b"}, {"status": "done", "data": {"e": "\x00"}}):
         assert call(conn, "POST", f"/api/machine/commands/{cid}/result", token, bad)[0] == 400
     unknown = "00000000-0000-4000-8000-000000000000"
     assert call(conn, "POST", f"/api/machine/commands/{unknown}/result", token,

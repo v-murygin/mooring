@@ -20,8 +20,8 @@ NAME_MAX = 100
 ACCOUNT_KEYS = ("number", "email", "alias", "active", "usage", "login_expires_at")
 _SERIALIZED = (
     "id", "name", "state", "hostname", "has_watchdog", "agent_version", "cswap_version",
-    "boot_time", "roots", "recent_folders", "accounts", "cswap_auto", "created_at",
-    "pair_expires_at", "last_seen_at",
+    "boot_time", "roots", "recent_folders", "accounts", "created_at", "pair_expires_at",
+    "last_seen_at",
 )
 _PAIR_REFUSED = "Pair code not valid"
 
@@ -48,7 +48,9 @@ def normalize_code(raw: str) -> str:
 
 def create_machine(conn, name: str, now: datetime) -> dict:
     """A `pairing` row with a fresh code. A `pairing` or `removed` row of the same name is
-    re-armed (same id, so its sessions stay attached); an `active` one is 409."""
+    re-armed (same id, so its sessions stay attached) with everything its last agent reported
+    cleared, so it reads as never heard from until its first heartbeat; an `active` one is
+    409."""
     code = mint_pair_code()
     expires_at = now + timedelta(seconds=PAIR_TTL_SECONDS)
     # INSERT first: two racing creates of a new name must not both pass a SELECT.
@@ -65,7 +67,9 @@ def create_machine(conn, name: str, now: datetime) -> dict:
             raise http.HttpError(409, "A paired machine already has this name")
         created = conn.execute(
             "UPDATE machines SET state = 'pairing', pair_code_sha256 = %s, pair_expires_at = %s, "
-            "token_sha256 = NULL, has_watchdog = false WHERE id = %s RETURNING id",
+            "token_sha256 = NULL, has_watchdog = false, last_seen_at = NULL, boot_time = NULL, "
+            "hostname = NULL, agent_version = NULL, cswap_version = NULL, roots = DEFAULT, "
+            "accounts = DEFAULT, recent_folders = DEFAULT WHERE id = %s RETURNING id",
             (_sha256(code), expires_at, existing["id"]),
         ).fetchone()
     return {"machine_id": created["id"], "code": code, "expires_at": expires_at}
@@ -130,19 +134,29 @@ def _string_list(value, key: str) -> list[str]:
     return value
 
 
-def _accounts(value) -> tuple[list[dict], bool | None]:
+def _accounts(value) -> dict:
+    """The heartbeat's `{active, accounts, auto_running}` as stored and served; each account
+    keeps only ACCOUNT_KEYS."""
     if not isinstance(value, dict):
         raise http.HttpError(400, "accounts must be an object")
+    active = value.get("active")
+    if active is not None and (isinstance(active, bool) or not isinstance(active, int)):
+        raise http.HttpError(400, "accounts.active must be an integer or null")
     listed = value.get("accounts")
     if not isinstance(listed, list) or not all(isinstance(a, dict) for a in listed):
         raise http.HttpError(400, "accounts.accounts must be a list of objects")
     auto = value.get("auto_running")
     if auto is not None and not isinstance(auto, bool):
         raise http.HttpError(400, "accounts.auto_running must be a boolean")
-    return [{k: a.get(k) for k in ACCOUNT_KEYS} for a in listed], auto
+    return {
+        "active": active,
+        "accounts": [{k: a.get(k) for k in ACCOUNT_KEYS} for a in listed],
+        "auto_running": auto,
+    }
 
 
 def record_heartbeat(conn, machine_id: int, body: dict, now: datetime) -> None:
+    http.refuse_nul(body)
     agent_version = _require(body, "agent_version", str, "a string")
     cswap_version = _require(body, "cswap_version", str, "a string or null", nullable=True)
     _require(body, "pid", int, "an integer")
@@ -164,9 +178,8 @@ def record_heartbeat(conn, machine_id: int, body: dict, now: datetime) -> None:
     params = {"agent": agent_version, "cswap": cswap_version, "boot": boot_time,
               "roots": Jsonb(roots), "now": now, "id": machine_id}
     if "accounts" in body:
-        accounts, auto = _accounts(body["accounts"])
-        sets += ["accounts = %(accounts)s", "cswap_auto = %(auto)s"]
-        params |= {"accounts": Jsonb(accounts), "auto": auto}
+        sets.append("accounts = %(accounts)s")
+        params["accounts"] = Jsonb(_accounts(body["accounts"]))
     if "recent_folders" in body:
         folders = _string_list(body["recent_folders"], "recent_folders")
         sets.append("recent_folders = %(folders)s")
@@ -182,6 +195,8 @@ def is_online(last_seen_at: datetime | None, now: datetime) -> bool:
 def serialize_machine(row: dict, now: datetime) -> dict:
     """The public view of a row; never a hash column."""
     out = {k: row[k] for k in _SERIALIZED}
+    # One source: the accounts object the agent sent (NULL until its first report).
+    out["cswap_auto"] = row["accounts"]["auto_running"] if row["accounts"] else None
     seen = row["last_seen_at"]
     out["online"] = is_online(seen, now)
     out["last_seen_age_seconds"] = (
@@ -195,6 +210,7 @@ def set_watchdog(conn, machine_id: int, installed: bool) -> None:
 
 
 def _name(body: dict) -> str:
+    http.refuse_nul(body)
     name = body.get("name")
     if not isinstance(name, str) or not name.strip():
         raise http.HttpError(400, "name must be a non-empty string")
@@ -221,7 +237,7 @@ def _list_route(ctx):
 
 
 def _rename_route(ctx):
-    machine_id = int(ctx.params["id"])
+    machine_id = http.path_id(ctx.params["id"])
     if not rename(ctx.conn, machine_id, _name(ctx.body)):
         raise http.HttpError(404, "not found")
     row = ctx.conn.execute("SELECT * FROM machines WHERE id = %s", (machine_id,)).fetchone()
@@ -229,12 +245,13 @@ def _rename_route(ctx):
 
 
 def _remove_route(ctx):
-    if not remove(ctx.conn, int(ctx.params["id"])):
+    if not remove(ctx.conn, http.path_id(ctx.params["id"])):
         raise http.HttpError(404, "not found")
     return 200, {"ok": True}
 
 
 def _pair_route(ctx):
+    http.refuse_nul(ctx.body)
     fields = [ctx.body.get(k) for k in ("code", "hostname", "agent_version")]
     if not all(isinstance(v, str) for v in fields):
         raise http.HttpError(400, "code, hostname and agent_version must be strings")
@@ -263,27 +280,16 @@ def _watchdog_installed_route(ctx):
     return 200, {"has_watchdog": installed}
 
 
-def _routes() -> list:
-    return [
-        http.Route("POST", re.compile(r"/api/machines/pair"), "public", _pair_route),
-        http.Route("POST", re.compile(r"/api/machines"), "owner", _create_route),
-        http.Route("GET", re.compile(r"/api/machines"), "read", _list_route),
-        http.Route("PATCH", re.compile(r"/api/machines/(?P<id>\d+)"), "owner", _rename_route),
-        http.Route("DELETE", re.compile(r"/api/machines/(?P<id>\d+)"), "owner", _remove_route),
-        http.Route("POST", re.compile(r"/api/machine/heartbeat"), "machine", _heartbeat_route),
-        http.Route("GET", re.compile(r"/api/machine/whoami"), "machine", _whoami_route),
-        http.Route(
-            "POST", re.compile(r"/api/machine/watchdog-installed"), "machine",
-            _watchdog_installed_route,
-        ),
-    ]
-
-
-def __getattr__(name: str):
-    # auth imports this module while http is still loading (http -> auth -> machines), so
-    # http.Route does not exist at import time; the table is built on first access.
-    if name == "ROUTES":
-        routes = _routes()
-        globals()["ROUTES"] = routes
-        return routes
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+ROUTES = [
+    http.Route("POST", re.compile(r"/api/machines/pair"), "public", _pair_route),
+    http.Route("POST", re.compile(r"/api/machines"), "owner", _create_route),
+    http.Route("GET", re.compile(r"/api/machines"), "read", _list_route),
+    http.Route("PATCH", re.compile(r"/api/machines/(?P<id>\d+)"), "owner", _rename_route),
+    http.Route("DELETE", re.compile(r"/api/machines/(?P<id>\d+)"), "owner", _remove_route),
+    http.Route("POST", re.compile(r"/api/machine/heartbeat"), "machine", _heartbeat_route),
+    http.Route("GET", re.compile(r"/api/machine/whoami"), "machine", _whoami_route),
+    http.Route(
+        "POST", re.compile(r"/api/machine/watchdog-installed"), "machine",
+        _watchdog_installed_route,
+    ),
+]

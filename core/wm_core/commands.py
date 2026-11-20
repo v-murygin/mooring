@@ -3,6 +3,7 @@ routes that wait on one command (folders) or only queue it (switch account).
 
 No re-offer, no attempts: a command is claimed once, answered once, or expires."""
 
+import logging
 import re
 import time
 import uuid
@@ -20,6 +21,8 @@ FOLDERS_WAIT_SECONDS = 15
 
 _RESULT_POLL_SECONDS = 0.5
 
+log = logging.getLogger("wm-core")
+
 # The waiting code reads the clock and sleeps through these, so tests can replace them.
 _monotonic = time.monotonic
 _sleep = time.sleep
@@ -36,14 +39,18 @@ def _with_str_id(row: dict | None) -> dict | None:
 def insert(
     conn, machine_id: int, type_: str, args: dict, *, session_id: int | None, requested_by: str
 ) -> str:
-    """Queue one command; return its id. The caller commits."""
+    """Queue one command; return its id. The caller commits.
+
+    `created_at` comes from core's clock, the one the TTL is compared against, and each row
+    gets its own: commands inserted in one transaction are claimed in insert order."""
     if type_ not in COMMAND_TYPES:
         raise ValueError(f"unknown command type {type_!r}")
     command_id = str(uuid.uuid4())
     conn.execute(
-        "INSERT INTO machine_commands (id, machine_id, session_id, type, args, requested_by) "
-        "VALUES (%s, %s, %s, %s, %s, %s)",
-        (command_id, machine_id, session_id, type_, Jsonb(args), requested_by),
+        "INSERT INTO machine_commands "
+        "(id, machine_id, session_id, type, args, requested_by, created_at) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (command_id, machine_id, session_id, type_, Jsonb(args), requested_by, http.utcnow()),
     )
     return command_id
 
@@ -93,32 +100,52 @@ def record_result(
     return "late" if row is not None else "unknown"
 
 
+def _settle_each(conn, now, select, params, update, hook_name) -> None:
+    """Run `update` and its session hook once per row `select` finds, each in its own
+    savepoint: a hook that raises on one row leaves that row as it was and the rest settle."""
+    ids = [r["id"] for r in conn.execute(select, params).fetchall()]
+    for command_id in ids:
+        try:
+            with conn.transaction():
+                row = conn.execute(update, {**params, "now": now, "id": command_id}).fetchone()
+                if row is not None:
+                    getattr(sessions, hook_name)(conn, _with_str_id(row), now)
+        except Exception as err:  # noqa: BLE001 - one row must not hold back the others
+            log.error("command expiry failed for %s: %s", command_id, type(err).__name__)
+
+
 def expire_stale(conn, now: datetime) -> None:
-    """Pending past its TTL -> expired; claimed past its type's timeout -> failed."""
-    expired = conn.execute(
-        "UPDATE machine_commands SET status = 'expired', finished_at = %(now)s, "
-        "       detail = %(detail)s "
-        " WHERE status = 'pending' AND created_at < %(now)s - %(ttl)s RETURNING *",
+    """Pending past its TTL -> expired; claimed past its type's timeout -> failed. Never
+    commits; the first SELECT opens the caller's transaction, so each row's block is a
+    savepoint inside it."""
+    _settle_each(
+        conn, now,
+        "SELECT id FROM machine_commands WHERE status = 'pending' AND created_at < %(cutoff)s "
+        "ORDER BY created_at, id",
         {
-            "now": now, "ttl": timedelta(seconds=PENDING_TTL_SECONDS),
+            "cutoff": now - timedelta(seconds=PENDING_TTL_SECONDS),
             "detail": f"not claimed within {PENDING_TTL_SECONDS} s",
         },
-    ).fetchall()
-    for row in expired:
-        sessions.on_command_expired(conn, _with_str_id(row), now)
+        "UPDATE machine_commands SET status = 'expired', finished_at = %(now)s, "
+        "       detail = %(detail)s "
+        " WHERE id = %(id)s AND status = 'pending' RETURNING *",
+        "on_command_expired",
+    )
     for type_, seconds in CLAIMED_TIMEOUTS.items():
-        timed_out = conn.execute(
-            "UPDATE machine_commands SET status = 'failed', finished_at = %(now)s, "
-            "       detail = %(detail)s "
-            " WHERE status = 'claimed' AND type = %(type)s AND claimed_at < %(now)s - %(limit)s "
-            "RETURNING *",
+        _settle_each(
+            conn, now,
+            "SELECT id FROM machine_commands "
+            " WHERE status = 'claimed' AND type = %(type)s AND claimed_at < %(cutoff)s "
+            "ORDER BY claimed_at, id",
             {
-                "now": now, "type": type_, "limit": timedelta(seconds=seconds),
+                "type": type_, "cutoff": now - timedelta(seconds=seconds),
                 "detail": f"no result within {seconds} s",
             },
-        ).fetchall()
-        for row in timed_out:
-            sessions.on_command_timeout(conn, _with_str_id(row), now)
+            "UPDATE machine_commands SET status = 'failed', finished_at = %(now)s, "
+            "       detail = %(detail)s "
+            " WHERE id = %(id)s AND status = 'claimed' RETURNING *",
+            "on_command_timeout",
+        )
 
 
 def wait_for_result(command_id: str, timeout: float) -> dict | None:
@@ -151,10 +178,8 @@ def get_command(conn, command_id: str) -> dict | None:
 
 
 def _active_machine(conn, machine_id: str) -> int:
-    if int(machine_id) > 2**31 - 1:
-        raise http.HttpError(404, "not found")
     row = conn.execute(
-        "SELECT id FROM machines WHERE id = %s AND state = 'active'", (int(machine_id),)
+        "SELECT id FROM machines WHERE id = %s AND state = 'active'", (http.path_id(machine_id),)
     ).fetchone()
     if row is None:
         raise http.HttpError(404, "not found")
@@ -189,6 +214,7 @@ def _claim_route(ctx):
 
 
 def _result_route(ctx):
+    http.refuse_nul(ctx.body)
     status = ctx.body.get("status")
     detail = ctx.body.get("detail")
     data = ctx.body.get("data")

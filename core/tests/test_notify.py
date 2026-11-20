@@ -1,5 +1,5 @@
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 from wm_core import commands, notify
 from wm_core.states import SessionView
@@ -57,6 +57,13 @@ def test_keys_have_the_exact_shapes():
         "studio restarted", "2 sessions ended - Resume from the panel",
         "machine:4:boot:2026-11-20T08:30:00+00:00", ("Machine=studio",))
     assert notify.restarted("studio", 1, 4, BOOT).text == "1 session ended - Resume from the panel"
+
+
+def test_one_boot_is_one_key_whatever_its_offset():
+    from zoneinfo import ZoneInfo
+
+    for tz in (timezone(timedelta(hours=-5)), ZoneInfo("Europe/Berlin")):
+        assert notify.key_boot(4, BOOT.astimezone(tz)) == notify.key_boot(4, BOOT)
 
 
 def test_open_button_uses_the_public_url(monkeypatch):

@@ -8,7 +8,6 @@ import signal
 import sys
 import threading
 import time
-import urllib.parse
 
 from . import api, db, http, scheduler
 
@@ -21,32 +20,6 @@ def missing_env(environ) -> list[str]:
     return [key for key in REQUIRED_ENV if not environ.get(key)]
 
 
-def _dsn_secrets(dsn: str) -> list[str]:
-    """Strings that must never reach a log: the DSN and its password, raw and decoded."""
-    if not dsn:
-        return []
-    found = [dsn]
-    try:
-        pw = urllib.parse.urlsplit(dsn).password
-    except ValueError:
-        pw = None
-    if pw:
-        found.append(pw)
-        decoded = urllib.parse.unquote(pw)
-        if decoded != pw:
-            found.append(decoded)
-    return found
-
-
-def _safe_exc(err: BaseException) -> str:
-    """Render an exception with the DSN and its password scrubbed: a malformed conninfo can
-    make the driver embed the whole connection string in its message."""
-    msg = str(err)
-    for secret in _dsn_secrets(os.environ.get("WM_DATABASE_URL", "")):
-        msg = msg.replace(secret, "***")
-    return f"{type(err).__name__}: {msg[:200]}"
-
-
 def apply_schema_with_retry(attempts: int = 10, delay: float = 3, sleep_fn=time.sleep) -> bool:
     last_err = None
     for i in range(attempts):
@@ -56,10 +29,10 @@ def apply_schema_with_retry(attempts: int = 10, delay: float = 3, sleep_fn=time.
             return True
         except Exception as err:  # noqa: BLE001 - any failure is retried, then logged scrubbed
             last_err = err
-            log.info("schema apply attempt %d/%d failed: %s", i + 1, attempts, _safe_exc(err))
+            log.info("schema apply attempt %d/%d failed: %s", i + 1, attempts, db.safe_exc(err))
             if i < attempts - 1:
                 sleep_fn(delay)
-    log.error("schema apply failed after %d attempts: %s", attempts, _safe_exc(last_err))
+    log.error("schema apply failed after %d attempts: %s", attempts, db.safe_exc(last_err))
     return False
 
 

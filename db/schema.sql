@@ -162,3 +162,10 @@ CREATE TABLE IF NOT EXISTS watchdog_events (
 
 -- A row Telegram refuses for good. Claim never offers it again; it stays undelivered.
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS refused_at timestamptz;
+
+-- `machines.accounts` is the heartbeat's accounts object as the agent sent it,
+-- `{active, accounts, auto_running}`, and NULL until its first report. The served
+-- `cswap_auto` is read from its `auto_running`, so no column holds a second copy.
+ALTER TABLE machines ALTER COLUMN accounts DROP NOT NULL;
+ALTER TABLE machines ALTER COLUMN accounts DROP DEFAULT;
+ALTER TABLE machines DROP COLUMN IF EXISTS cswap_auto;

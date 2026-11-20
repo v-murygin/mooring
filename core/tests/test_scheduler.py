@@ -349,6 +349,21 @@ def test_the_tick_calls_both_expiries(conn, monkeypatch):
     assert calls == [("commands", conn, NOW), ("watchdog", conn)]
 
 
+def test_the_tick_expires_a_stale_pending_machine_command(conn):
+    from wm_core import commands, http
+
+    machine_id, _ = make_machine(conn, "Studio")
+    command_id = commands.insert(conn, machine_id, "start", {"session_id": 1}, session_id=None,
+                                 requested_by="panel")
+    conn.commit()
+    logs = []
+    _tick(conn, http.utcnow() + timedelta(seconds=61), {}, logs.append)
+    row = conn.execute("SELECT status, detail FROM machine_commands WHERE id = %s",
+                       (command_id,)).fetchone()
+    conn.rollback()
+    assert (row["status"], row["detail"], logs) == ("expired", "not claimed within 60 s", [])
+
+
 def test_the_duration_reads_in_minutes_hours_and_days():
     assert scheduler._duration(59) == "0 min"
     assert scheduler._duration(17 * 60 + 5) == "17 min"

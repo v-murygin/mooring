@@ -24,8 +24,9 @@ RESULT_STATUSES = ("done", "failed")
 # must not fire at midnight when a dead watchdog comes back.
 PENDING_TTL_MINUTES = 15
 
-TAG_RE = re.compile(r"^v\d+\.\d+\.\d+$")
-EVENT_TYPE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+# Matched with `fullmatch`: `$` would accept a trailing newline, `\d` non-ASCII digits.
+TAG_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+EVENT_TYPE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 # The watchdog carries a machine token with no actor of its own; one fixed name is honest.
 WATCHDOG_ACTOR = "watchdog"
@@ -141,7 +142,7 @@ def request(conn, machine_id: int, command: str, actor: str, args: dict | None =
         raise ValueError(f"command must be one of {', '.join(COMMANDS)}")
     if command == "update":
         tag = (args or {}).get("tag")
-        if not isinstance(tag, str) or not TAG_RE.match(tag):
+        if not isinstance(tag, str) or not TAG_RE.fullmatch(tag):
             raise ValueError("update needs args.tag like v0.2.0")
         stored = {"tag": tag}
     else:
@@ -326,27 +327,11 @@ def report_event(
 # --- routes -----------------------------------------------------------------------------
 
 
-def _has_nul(value) -> bool:
-    if isinstance(value, str):
-        return "\x00" in value
-    if isinstance(value, dict):
-        return any(_has_nul(k) or _has_nul(v) for k, v in value.items())
-    if isinstance(value, list):
-        return any(_has_nul(v) for v in value)
-    return False
-
-
-def _refuse_nul(body: dict) -> None:
-    for name in sorted(body):
-        if _has_nul(name) or _has_nul(body[name]):
-            raise http.HttpError(400, f"{name} must not contain a NUL byte")
-
-
 def _live_machine(ctx):
     """The machine row a panel route addresses; 404 for an unknown or removed one."""
     row = ctx.conn.execute(
         "SELECT id, has_watchdog FROM machines WHERE id = %s AND state <> 'removed'",
-        (int(ctx.params["id"]),),
+        (http.path_id(ctx.params["id"]),),
     ).fetchone()
     if row is None:
         raise http.HttpError(404, "not found")
@@ -360,14 +345,14 @@ def _status_route(ctx):
 
 def _request_route(ctx):
     machine = _live_machine(ctx)
-    _refuse_nul(ctx.body)
+    http.refuse_nul(ctx.body)
     command = ctx.body.get("command")
     if command not in COMMANDS:
         raise http.HttpError(400, "command must be one of " + ", ".join(COMMANDS))
     if not machine["has_watchdog"]:
         raise http.HttpError(409, "this machine has no watchdog")
     tag = ctx.body.get("tag")
-    if command == "update" and (not isinstance(tag, str) or not TAG_RE.match(tag)):
+    if command == "update" and (not isinstance(tag, str) or not TAG_RE.fullmatch(tag)):
         raise http.HttpError(400, "update needs a tag like v0.2.0")
     result = request(
         ctx.conn,
@@ -384,7 +369,7 @@ def _claim_route(ctx):
 
 
 def _result_route(ctx):
-    _refuse_nul(ctx.body)
+    http.refuse_nul(ctx.body)
     status_ = ctx.body.get("status")
     detail = ctx.body.get("detail")
     if status_ not in RESULT_STATUSES:
@@ -393,7 +378,8 @@ def _result_route(ctx):
         raise http.HttpError(400, "detail must be a string")
     try:
         row = finish(
-            ctx.conn, ctx.principal.machine_id, int(ctx.params["id"]), status_, detail or None
+            ctx.conn, ctx.principal.machine_id, http.path_id(ctx.params["id"]), status_,
+            detail or None,
         )
     except CommandStateError as exc:
         raise http.HttpError(409, str(exc)) from exc
@@ -405,7 +391,7 @@ def _result_route(ctx):
 def _heartbeat_route(ctx):
     """A beat missing a field still says the watchdog was alive this second; a field of the
     wrong type is a 400."""
-    _refuse_nul(ctx.body)
+    http.refuse_nul(ctx.body)
     version = ctx.body.get("version")
     if version is not None and not isinstance(version, str):
         raise http.HttpError(400, "version must be a string")
@@ -417,18 +403,19 @@ def _heartbeat_route(ctx):
         raise http.HttpError(400, "state must be an object")
     machine_id = ctx.principal.machine_id
     record_heartbeat(ctx.conn, machine_id, version or "", pid or 0, state or {})
+    # last_seen_at is written from core's clock, so its age is read against core's clock too.
     row = ctx.conn.execute(
-        "SELECT extract(epoch from (now() - last_seen_at)) AS age FROM machines WHERE id = %s",
-        (machine_id,),
+        "SELECT last_seen_at FROM machines WHERE id = %s", (machine_id,)
     ).fetchone()
-    age = None if row is None or row["age"] is None else float(row["age"])
+    seen = None if row is None else row["last_seen_at"]
+    age = None if seen is None else (ctx.now - seen).total_seconds()
     return 200, {"agent_age_seconds": age}
 
 
 def _event_route(ctx):
-    _refuse_nul(ctx.body)
+    http.refuse_nul(ctx.body)
     type_ = ctx.body.get("type")
-    if not isinstance(type_, str) or not EVENT_TYPE_RE.match(type_):
+    if not isinstance(type_, str) or not EVENT_TYPE_RE.fullmatch(type_):
         raise http.HttpError(400, "type must match [a-z][a-z0-9_]{0,63}")
     payload = ctx.body.get("payload")
     if payload is not None and not isinstance(payload, dict):

@@ -4,8 +4,6 @@ import hmac
 import os
 from dataclasses import dataclass
 
-from . import machines
-
 SCOPES = frozenset({"public", "read", "owner", "machine", "watchdog"})
 
 
@@ -46,6 +44,11 @@ def resolve(conn, authorization: str | None) -> Principal | None:
     prefix = "Bearer "
     if not authorization.startswith(prefix) or len(authorization) == len(prefix):
         return None
+    # Imported here: http imports this module, and machines (and everything it imports)
+    # builds http.Route objects at import time, so a top-level import would run them while
+    # http is half-loaded.
+    from . import machines
+
     machine_id = machines.machine_for_token(conn, authorization[len(prefix):])
     if machine_id is None:
         return None

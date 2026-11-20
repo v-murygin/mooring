@@ -10,7 +10,8 @@ Best-effort, deliberately, on every failure and in both directions:
   the row is claimable again instead of lost. Nothing was sent, so giving the
   row back cannot duplicate a message. The one permanent failure a row's own
   buttons can cause is caught first (`deliver`). A transport error, a 5xx, a
-  429, a 401/403/404 (the bot or the chat, not the row) or a garbled answer
+  429, a 401/403/404 or a 400 "chat not found" (the bot or the chat, not the
+  row) or a garbled answer
   says nothing about the row and is never counted against it: an outage of
   any length ends with every row delivered. A row REFUSED (`_is_refusal`)
   SEND_ATTEMPTS times in a row is marked refused in core instead of released,
@@ -191,8 +192,22 @@ def _retry_after(err) -> float | None:
 
 
 # 4xx answers about the bot or the chat, never about one row: a revoked token
-# (401), a bot the owner blocked (403), a chat that does not exist (404).
+# (401), a bot the owner blocked (403), a chat that does not exist (404, or a 400
+# whose description says so, `_chat_not_found`).
 CHAT_WIDE_CODES = frozenset({401, 403, 404})
+
+
+def _chat_not_found(err) -> bool:
+    """Whether a 400 is Telegram's "Bad Request: chat not found": a wrong
+    WM_TELEGRAM_CHAT_ID, which every row would hit in turn."""
+    if err.code != 400:
+        return False
+    try:
+        body = json.loads(err.read().decode("utf-8", "replace"))
+    except (OSError, ValueError, AttributeError):
+        return False
+    description = body.get("description") if isinstance(body, dict) else None
+    return isinstance(description, str) and "chat not found" in description.lower()
 
 
 def _is_refusal(err) -> bool:
@@ -209,7 +224,8 @@ def _is_refusal(err) -> bool:
     ends would hold every row behind this one.
     """
     if isinstance(err, urllib.error.HTTPError):
-        return 400 <= err.code < 500 and err.code != 429 and err.code not in CHAT_WIDE_CODES
+        return (400 <= err.code < 500 and err.code != 429 and err.code not in CHAT_WIDE_CODES
+                and not _chat_not_found(err))
     return not isinstance(err, (OSError, http.client.HTTPException, ValueError))
 
 

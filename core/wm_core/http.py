@@ -43,6 +43,38 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+# Postgres ids are int4; a path id past it would make the driver raise instead of matching
+# nothing.
+_ID_MAX = 2**31 - 1
+
+
+def path_id(value: str) -> int:
+    """A digits-only path id as an int; 404 for one no row can have."""
+    number = int(value)
+    if number > _ID_MAX:
+        raise HttpError(404, "not found")
+    return number
+
+
+def _has_nul(value) -> bool:
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any(_has_nul(k) or _has_nul(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_has_nul(v) for v in value)
+    return False
+
+
+def refuse_nul(body: dict) -> None:
+    """400 for a NUL byte anywhere in a body: Postgres refuses one in text and jsonb, which
+    would otherwise surface as a 500. A route that must reject one item of a batch and keep
+    the rest checks per item instead."""
+    for name in sorted(body):
+        if _has_nul(name) or _has_nul(body[name]):
+            raise HttpError(400, f"{name} must not contain a NUL byte")
+
+
 def to_json(value):
     if isinstance(value, datetime):
         return value.isoformat()

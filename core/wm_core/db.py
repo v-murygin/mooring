@@ -1,6 +1,8 @@
-"""Postgres access: one connection factory, the schema apply, the outbox insert."""
+"""Postgres access: one connection factory, the schema apply, the outbox insert, and the
+scrub that keeps the DSN out of a logged exception."""
 
 import os
+import urllib.parse
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -10,6 +12,32 @@ from psycopg.types.json import Jsonb
 
 _DSN_ENV = "WM_DATABASE_URL"
 _SCHEMA_ENV = "WM_SCHEMA_PATH"
+
+
+def _dsn_secrets(dsn: str) -> list[str]:
+    """Strings that must never reach a log: the DSN and its password, raw and decoded."""
+    if not dsn:
+        return []
+    found = [dsn]
+    try:
+        pw = urllib.parse.urlsplit(dsn).password
+    except ValueError:
+        pw = None
+    if pw:
+        found.append(pw)
+        decoded = urllib.parse.unquote(pw)
+        if decoded != pw:
+            found.append(decoded)
+    return found
+
+
+def safe_exc(err: BaseException) -> str:
+    """Render an exception with the DSN and its password scrubbed: a malformed conninfo can
+    make the driver embed the whole connection string in its message."""
+    msg = str(err)
+    for secret in _dsn_secrets(os.environ.get(_DSN_ENV, "")):
+        msg = msg.replace(secret, "***")
+    return f"{type(err).__name__}: {msg[:200]}"
 
 
 def _schema_path() -> Path:

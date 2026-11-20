@@ -188,20 +188,25 @@ def test_heartbeat_stores_accounts_only_when_sent(conn):
                "unclaimedCredentials": "x", "extra": 1}
     first = {**BEAT, "accounts": {"active": 2, "accounts": [account], "auto_running": True},
              "recent_folders": ["/Users/x/work space"]}
+    never = call(conn, "GET", "/api/machines", PANEL_TOKEN)[1]["machines"][0]
+    assert (never["accounts"], never["cswap_auto"]) == (None, None)
     assert call(conn, "POST", "/api/machine/heartbeat", token, first) == (200, {"ok": True})
     stored = row(conn, machine_id)
-    assert stored["accounts"] == [{k: account[k] for k in (
-        "number", "email", "alias", "active", "usage", "login_expires_at")}]
+    sent = {"active": 2, "accounts": [{k: account[k] for k in (
+        "number", "email", "alias", "active", "usage", "login_expires_at")}],
+        "auto_running": True}
+    assert stored["accounts"] == sent and "cswap_auto" not in stored
     assert "unclaimedCredentials" not in json.dumps(stored, default=str)
-    assert stored["cswap_auto"] is True
     assert stored["recent_folders"] == ["/Users/x/work space"]
+    served = call(conn, "GET", "/api/machines", PANEL_TOKEN)[1]["machines"][0]
+    assert (served["accounts"], served["cswap_auto"]) == (sent, True)
     first_seen = stored["last_seen_at"]
 
     second = {**BEAT, "agent_version": "0.1.1", "cswap_version": "0.30.0",
               "boot_time": "2026-11-20T09:00:00+00:00", "roots": ["/Users/x", "/srv"]}
     assert call(conn, "POST", "/api/machine/heartbeat", token, second)[0] == 200
     stored = row(conn, machine_id)
-    assert stored["accounts"][0]["number"] == 2 and stored["cswap_auto"] is True
+    assert stored["accounts"] == sent
     assert stored["recent_folders"] == ["/Users/x/work space"]
     assert stored["agent_version"] == "0.1.1" and stored["cswap_version"] == "0.30.0"
     assert stored["boot_time"] == datetime(2026, 11, 20, 9, tzinfo=UTC)
@@ -213,6 +218,7 @@ def test_heartbeat_stores_accounts_only_when_sent(conn):
                 {**BEAT, "sessions": [1]}, {**BEAT, "sessions": {}},
                 {**BEAT, "agent_version": 1}, {**BEAT, "accounts": []},
                 {**BEAT, "accounts": {"accounts": ["x"], "auto_running": True}},
+                {**BEAT, "accounts": {"active": "2", "accounts": []}},
                 {**BEAT, "recent_folders": [1]},
                 {k: v for k, v in BEAT.items() if k != "sessions"}):
         assert call(conn, "POST", "/api/machine/heartbeat", token, bad)[0] == 400
@@ -274,3 +280,50 @@ def test_machine_routes_refuse_another_machine(conn):
     status = assert_other_machine_refused(
         conn, "POST", lambda a: "/api/machine/heartbeat", lambda a: {**BEAT, "machine_id": a})
     assert status == 200
+
+
+def test_rearming_a_removed_machine_forgets_what_its_last_agent_reported(conn):
+    from wm_core import scheduler
+
+    machine_id, token = _paired(conn, "Studio")
+    beat = {**BEAT, "accounts": {"active": 1, "accounts": [], "auto_running": False},
+            "recent_folders": ["/Users/x/w"]}
+    assert call(conn, "POST", "/api/machine/heartbeat", token, beat)[0] == 200
+    conn.execute("UPDATE machines SET last_seen_at = %s WHERE id = %s",
+                 (NOW - timedelta(days=3), machine_id))
+    conn.commit()
+    assert call(conn, "DELETE", f"/api/machines/{machine_id}", PANEL_TOKEN)[0] == 200
+    status, rearmed = call(conn, "POST", "/api/machines", PANEL_TOKEN, {"name": "Studio"})
+    assert status == 201 and rearmed["machine_id"] == machine_id
+    stored = row(conn, machine_id)
+    for key in ("last_seen_at", "boot_time", "hostname", "agent_version", "cswap_version",
+                "accounts"):
+        assert stored[key] is None, key
+    assert (stored["roots"], stored["recent_folders"]) == ([], [])
+    assert call(conn, "POST", "/api/machines/pair", None, _pair_body(rearmed["code"]))[0] == 200
+    # Paired but not yet heard from: no "not responding" before its first heartbeat.
+    state = {"watch_since": NOW - timedelta(hours=1), "watch_last": NOW - timedelta(seconds=15)}
+    scheduler.run_tick(conn, NOW, state, lambda _m: None)
+    conn.commit()
+    assert conn.execute("SELECT count(*) AS n FROM notifications").fetchone()["n"] == 0
+
+
+def test_a_nul_byte_is_a_400_on_every_machine_route(conn):
+    machine_id, token = _paired(conn, "Nul")
+    for body in ({**BEAT, "agent_version": "0.1\x00"}, {**BEAT, "roots": ["/a\x00"]},
+                 {**BEAT, "recent_folders": ["/a\x00"]},
+                 {**BEAT, "accounts": {"accounts": [{"email": "a\x00"}]}},
+                 {**BEAT, "sessions": [{"x\x00": 1}]}):
+        assert call(conn, "POST", "/api/machine/heartbeat", token, body)[0] == 400
+    assert call(conn, "POST", "/api/machines", PANEL_TOKEN, {"name": "a\x00"})[0] == 400
+    assert call(conn, "PATCH", f"/api/machines/{machine_id}", PANEL_TOKEN,
+                {"name": "a\x00"})[0] == 400
+    assert call(conn, "POST", "/api/machines/pair", None,
+                {"code": "AAAAAAAA", "hostname": "h\x00", "agent_version": "0.1.0"})[0] == 400
+    assert row(conn, machine_id)["agent_version"] == "0.1.0"
+
+
+def test_an_id_past_int4_is_404_not_500(conn):
+    huge = "/api/machines/99999999999"
+    assert call(conn, "PATCH", huge, PANEL_TOKEN, {"name": "Zed"}) == (404, {"detail": "not found"})
+    assert call(conn, "DELETE", huge, PANEL_TOKEN) == (404, {"detail": "not found"})

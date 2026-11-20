@@ -4,6 +4,7 @@ Re-keyed from AW/bot/tests/test_watchdog.py (names kept where the behaviour is t
 """
 
 import json
+from datetime import timedelta
 
 import psycopg
 import pytest
@@ -11,7 +12,7 @@ from conftest import TEST_DSN
 from helpers import PANEL_TOKEN, assert_other_machine_refused, call, make_machine
 from psycopg.rows import dict_row
 
-from wm_core import watchdog
+from wm_core import http, scheduler, watchdog
 
 CLAIM = "/api/machine/watchdog/commands/claim"
 BEAT = "/api/machine/watchdog/heartbeat"
@@ -228,15 +229,15 @@ def test_an_expired_command_does_not_block_a_fresh_request(conn):
 
 
 def test_the_scheduler_tick_expires_a_command_a_dead_watchdog_never_claims(conn):
-    """C5's tick is not merged in this lane, so this calls `expire_stale` directly - the one
-    function C5's tick calls; the tick-level proof belongs to C5's wiring."""
     mid, _ = wd(conn)
     row = ask(conn, mid)["command"]
     conn.commit()
     age(conn, row["id"], 30)
 
-    watchdog.expire_stale(conn)
+    logs = []
+    scheduler.run_tick(conn, http.utcnow(), {}, logs.append)
     conn.commit()
+    assert logs == []
 
     assert (
         conn.execute("SELECT status FROM watchdog_commands WHERE id = %s", (row["id"],)).fetchone()[
@@ -463,6 +464,10 @@ def test_update_needs_a_tag(conn):
     assert call(conn, "POST", path, PANEL_TOKEN, {"command": "update"})[0] == 400
     assert call(conn, "POST", path, PANEL_TOKEN, {"command": "update", "tag": "main"})[0] == 400
     assert call(conn, "POST", path, PANEL_TOKEN, {"command": "update", "tag": 5})[0] == 400
+    for tag in ("v0.2.0\n", "v\u0661.2.0", "v0.2.0-rc1", " v0.2.0"):
+        assert call(conn, "POST", path, PANEL_TOKEN, {"command": "update", "tag": tag})[0] == 400
+        with pytest.raises(ValueError):
+            watchdog.request(conn, mid, "update", "panel", {"tag": tag})
     assert call(conn, "POST", path, PANEL_TOKEN, {"command": "update", "tag": "v0.2.0"})[0] == 201
     status, claimed = call(conn, "POST", CLAIM, token)
     assert status == 200
@@ -494,6 +499,10 @@ def test_an_unknown_or_removed_machine_is_404(conn):
             == 404
         )
         assert call(conn, "GET", f"/api/machines/{m}/watchdog", PANEL_TOKEN)[0] == 404
+    assert call(conn, "GET", "/api/machines/99999999999/watchdog", PANEL_TOKEN) == (
+        404, {"detail": "not found"})
+    assert call(conn, "POST", "/api/machines/99999999999/watchdog/commands", PANEL_TOKEN,
+                {"command": "restart"}) == (404, {"detail": "not found"})
 
 
 def test_the_whole_round_trip_over_the_wire(conn):
@@ -540,6 +549,8 @@ def test_a_result_is_validated_and_bound_to_a_claimed_command(conn):
         ]
         == 404
     )
+    assert call(conn, "POST", "/api/machine/watchdog/commands/99999999999/result", token,
+                {"status": "done"}) == (404, {"detail": "not found"})
 
 
 def test_machine_b_cannot_claim_machine_as_watchdog_command(conn):
@@ -610,6 +621,17 @@ def test_watchdog_heartbeat_answers_the_agent_age(conn):
     assert 89 < body["agent_age_seconds"] < 100
 
 
+def test_the_agent_age_is_read_on_cores_clock(conn, monkeypatch):
+    """`last_seen_at` is written from core's clock; its age must not mix in the database's."""
+    mid, token = wd(conn)
+    stamp = http.utcnow() - timedelta(days=30)
+    conn.execute("UPDATE machines SET last_seen_at = %s WHERE id = %s",
+                 (stamp - timedelta(seconds=42), mid))
+    conn.commit()
+    monkeypatch.setattr(http, "utcnow", lambda: stamp)
+    assert call(conn, "POST", BEAT, token, {}) == (200, {"agent_age_seconds": 42.0})
+
+
 def test_the_heartbeat_route_stores_the_beat_for_this_machine_only(conn):
     a, a_tok = wd(conn, "A")
     b, _ = wd(conn, "B")
@@ -666,6 +688,7 @@ def test_the_watchdog_reports_an_event(conn):
     [
         {},
         {"type": "Has Spaces"},
+        {"type": "restarted\n"},
         {"type": "ok", "payload": [1]},
         {"type": "ok", "detail": 3},
         {"type": "ok", "command_id": "x"},

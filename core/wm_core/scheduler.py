@@ -150,9 +150,7 @@ def machine_alerts(conn, now: datetime, state: dict) -> None:
 
 
 def _log_error(log, what, err):
-    from .main import _safe_exc  # main imports this module; the DSN scrub lives there
-
-    log(f"scheduler {what} error: {_safe_exc(err)}")
+    log(f"scheduler {what} error: {db.safe_exc(err)}")
 
 
 def run_tick(conn, now: datetime, state: dict, log=print) -> None:

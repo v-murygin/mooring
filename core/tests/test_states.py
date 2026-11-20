@@ -314,6 +314,44 @@ def test_two_permission_prompts_in_one_generation_both_notify():
         f"platform:7:e:{events[1].event_id}", f"platform:7:e:{events[4].event_id}"]
 
 
+def test_two_open_dialogs_each_get_their_own_message_oldest_first():
+    events = [perm("k1", agent="a1"), perm("k2", agent="a2"), note("permission_prompt"),
+              note("permission_prompt"), note("permission_prompt")]
+    v, notices = run(view(), events)
+    assert [(n.marker_id, n.dedupe_key) for n in notices] == [
+        (1, notify.key_event(7, events[2].event_id)), (2, notify.key_event(7, events[3].event_id))]
+    assert [m.notified for m in v.markers] == [True, True]
+
+
+def test_clear_closes_the_dialogs_a_terminal_answer_leaves_open():
+    """Spike row 6: a dialog answered "No" in the terminal fires no hook; `/clear` then starts a
+    conversation with no dialog on screen."""
+    elicit = ev("Elicitation", server_name="s", message="m")
+    for origin in ("platform", "local"):
+        opened, _ = run(view(origin=origin), [
+            ASK, perm("k1"), question("q1", "Which?"), elicit,
+            note("permission_prompt", "A sandboxed command needs network access")])
+        assert kinds(opened) == ["ask", "permission", "question", "elicitation"]
+        for e in (ev("SessionEnd", reason="clear"), ev("SessionStart", source="clear")):
+            v = step(opened, e)
+            assert (v.state, v.needs_input_kind, kinds(v)) == (
+                "needs_input", "elicitation", ["ask", "elicitation"]), (origin, e.type)
+        v, _ = run(view(origin=origin), [perm("k1"), ev("SessionEnd", reason="clear"),
+                                         ev("SessionStart", source="clear")])
+        assert (v.state, kinds(v)) == ("idle", [])
+        v = step(view(origin=origin), note("permission_prompt", "A sandboxed command"))
+        assert kinds(v) == ["notify"]
+        assert (step(v, ev("SessionStart", source="clear")).state, kinds(step(
+            v, ev("SessionEnd", reason="clear")))) == ("idle", [])
+        for e in (ev("SessionEnd", reason="other"), ev("SessionStart", source="compact")):
+            assert kinds(step(opened, e)) == kinds(opened)
+    ext = view(origin="external", generation=0)
+    opened = step(ext, ev("PermissionRequest", generation=0, call_key="k1", tool_name="Bash"))
+    for e in (ev("SessionEnd", generation=0, reason="clear"),
+              ev("SessionStart", generation=0, source="clear")):
+        assert kinds(step(opened, e)) == ["permission"]
+
+
 def test_one_end_notifies_once_per_generation():
     assert notify.ended(view(id=7, generation=2), "crashed").dedupe_key == "platform:7:g2:end"
     assert notify.ended(view(origin="external"), "exited") is None
