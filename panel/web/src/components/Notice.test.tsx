@@ -7,13 +7,13 @@ afterEach(cleanup)
 
 describe('Notice', () => {
   it('interrupts for a refusal', () => {
-    render(<Notice>kind not in the registry</Notice>)
-    expect(screen.getByRole('alert')).toHaveTextContent('kind not in the registry')
+    render(<Notice>machine is offline</Notice>)
+    expect(screen.getByRole('alert')).toHaveTextContent('machine is offline')
   })
 
   it('is polite for a confirmation', () => {
-    // "hold asked for" is not a refusal and nothing is waiting on the reader.
-    render(<Notice tone="idle">hold asked for</Notice>)
+    // "stop asked for" is not a refusal and nothing is waiting on the reader.
+    render(<Notice tone="idle">stop asked for</Notice>)
     expect(screen.getByRole('status')).toHaveAttribute('aria-live', 'polite')
   })
 

@@ -9,14 +9,17 @@ Best-effort, deliberately, on every failure and in both directions:
 - a send that fails -> logged, and the claim is RELEASED rather than acked, so
   the row is claimable again instead of lost. Nothing was sent, so giving the
   row back cannot duplicate a message. The one permanent failure a row's own
-  buttons can cause is caught first (`deliver`). A transport error, a 5xx or a
-  429 says nothing about the row and is never counted against it: an outage of
+  buttons can cause is caught first (`deliver`). A transport error, a 5xx, a
+  429, a 401/403/404 (the bot or the chat, not the row) or a garbled answer
+  says nothing about the row and is never counted against it: an outage of
   any length ends with every row delivered. A row REFUSED (`_is_refusal`)
-  SEND_ATTEMPTS times in a row is left claimed instead of released, so one row
-  Telegram refuses for good cannot block every row behind it.
+  SEND_ATTEMPTS times in a row is marked refused in core instead of released,
+  so one row Telegram refuses for good cannot block every row behind it.
 - the send succeeds but the ack that follows it fails to reach core -> logged,
   and the row is left claimed - NEVER released here. The owner already has the
-  message; releasing would only buy them a second copy of it.
+  message; releasing would buy them a second copy of it at once. Core takes
+  back a lease older than its LEASE_SECONDS, so an ack that never lands costs
+  at most one second copy, that much later.
 - a core that cannot answer the claim -> back off and try again. Nothing here
   may raise into the thread: a dead delivery thread is a queue that keeps
   working while the owner silently stops hearing about it.
@@ -179,18 +182,26 @@ def _retry_after(err) -> float | None:
     return seconds if isinstance(seconds, (int, float)) and seconds > 0 else None
 
 
+# 4xx answers about the bot or the chat, never about one row: a revoked token
+# (401), a bot the owner blocked (403), a chat that does not exist (404).
+CHAT_WIDE_CODES = frozenset({401, 403, 404})
+
+
 def _is_refusal(err) -> bool:
     """Whether a failed send says the row itself is unsendable.
 
-    A 4xx other than 429 is Telegram refusing this message. A transport failure
-    (URLError, a timeout, any OSError, a cut response), a 5xx and a 429 are
-    about the moment, not the row. Anything else (a KeyError on a malformed
-    button, say) is counted too: it is no outage, and a retry that never ends
-    would hold every row behind this one.
+    A 4xx other than 429 and CHAT_WIDE_CODES is Telegram refusing this message
+    (a 400 after the button fallback, a 413). Not counted: a transport failure
+    (URLError, a timeout, any OSError, a cut response), a 5xx, a 429, a
+    chat-wide 4xx and a garbled 200 (ValueError) are about the moment or the
+    whole chat, not the row, so an incident never marks every row refused in
+    turn; the backlog shows in /api/health. Anything else (a KeyError on a
+    malformed button, say) is counted: it is no outage, and a retry that never
+    ends would hold every row behind this one.
     """
     if isinstance(err, urllib.error.HTTPError):
-        return 400 <= err.code < 500 and err.code != 429
-    return not isinstance(err, (OSError, http.client.HTTPException))
+        return 400 <= err.code < 500 and err.code != 429 and err.code not in CHAT_WIDE_CODES
+    return not isinstance(err, (OSError, http.client.HTTPException, ValueError))
 
 
 def delivery_loop(core, tg, chat_id: int, should_stop, sleep_fn=time.sleep,
@@ -228,11 +239,16 @@ def delivery_loop(core, tg, chat_id: int, should_stop, sleep_fn=time.sleep,
             else:
                 log(f"outbox send failed for #{nid}, will retry: {type(err).__name__}")
             if failures.get(nid, 0) >= SEND_ATTEMPTS:
-                # Telegram refuses this row for good. Left claimed, core's claim
+                # Telegram refuses this row for good. Marked refused, core's claim
                 # skips it, so it cannot block the rows behind it; it stays
-                # counted in /api/health outbox_undelivered.
+                # counted in /api/health outbox_undelivered. A mark that does not
+                # land leaves the row claimed until core's lease runs out.
                 failures.pop(nid)
-                log(f"outbox row #{nid} left claimed after {SEND_ATTEMPTS} refusals")
+                try:
+                    core.refused(nid)
+                    log(f"outbox row #{nid} refused after {SEND_ATTEMPTS} refusals")
+                except (CoreDown, CoreRefused) as err2:
+                    log(f"outbox refused mark failed for #{nid}: {type(err2).__name__}")
             else:
                 # Nothing reached Telegram, so giving the row back cannot
                 # duplicate a message - it can only turn a loss into a retry.

@@ -69,10 +69,10 @@ def test_empty_stderr_is_not_a_missing_server():
 # -- the private socket --------------------------------------------------------
 
 def test_every_tmux_call_uses_the_private_socket(agent_env):
-    tmux.send_keys("s-1", "x")
-    tmux.resize_window("s-1", 80, 24)
-    tmux.has_session("s-1")
-    tmux.kill_session("s-1")
+    tmux.send_keys("cs-1", "x")
+    tmux.resize_window("cs-1", 80, 24)
+    tmux.has_session("cs-1")
+    tmux.kill_session("cs-1")
     recorded = fakes.calls(agent_env.fake_log, "tmux")
     assert len(recorded) == 4
     assert all(argv[:2] == ["-L", "wm"] for argv in recorded)
@@ -80,30 +80,30 @@ def test_every_tmux_call_uses_the_private_socket(agent_env):
 
 def test_the_socket_follows_the_environment_at_call_time(agent_env, monkeypatch):
     monkeypatch.setenv("WM_TMUX_SOCKET", "wm-other")
-    tmux.has_session("s-1")
+    tmux.has_session("cs-1")
     assert fakes.calls(agent_env.fake_log, "tmux")[0][:2] == ["-L", "wm-other"]
 
 
 # -- exact targets ---------------------------------------------------------------
 
 def test_has_session_asks_for_an_exact_name(run):
-    """A bare `-t s-1` prefix-matches `s-12-foo` and answers yes (measured on
+    """A bare `-t cs-1` prefix-matches `cs-12` and answers yes (measured on
     tmux 3.7b). The `=` forces the exact lookup."""
     recorder = run()
-    assert tmux.has_session("s-1") is True
-    assert recorder.calls[0][0] == ["tmux", "-L", "wm", "has-session", "-t", "=s-1"]
+    assert tmux.has_session("cs-1") is True
+    assert recorder.calls[0][0] == ["tmux", "-L", "wm", "has-session", "-t", "=cs-1"]
 
 
 def test_has_session_is_false_on_a_non_zero_exit(run):
     run(returncode=1)
-    assert tmux.has_session("s-1-a") is False
+    assert tmux.has_session("cs-1") is False
 
 
 def test_kill_session_also_targets_an_exact_name(run):
-    """Prefix matching here would kill a different task's session."""
+    """Prefix matching here would kill a different session."""
     recorder = run()
-    tmux.kill_session("s-1")
-    assert recorder.calls[0][0] == ["tmux", "-L", "wm", "kill-session", "-t", "=s-1"]
+    tmux.kill_session("cs-1")
+    assert recorder.calls[0][0] == ["tmux", "-L", "wm", "kill-session", "-t", "=cs-1"]
 
 
 # -- the keyboard: what a panel `keys` frame becomes ------------------------
@@ -114,22 +114,22 @@ def test_keys_are_sent_literally_and_never_as_tmux_key_names(run):
     one 0x03 and interrupt the agent (measured on 3.7b). `--` is the other half
     - a viewer may type text that starts with a hyphen."""
     recorder = run()
-    assert tmux.send_keys("s-1-a", "hello") is True
+    assert tmux.send_keys("cs-1", "hello") is True
     assert recorder.calls[0][0] == [
-        "tmux", "-L", "wm", "send-keys", "-t", "=s-1-a:", "-l", "--", "hello"]
+        "tmux", "-L", "wm", "send-keys", "-t", "=cs-1:", "-l", "--", "hello"]
 
 
 def test_the_keys_target_is_an_exact_session_and_a_pane(run):
-    """A bare name PREFIX-matches, so `s-1` would type into `s-12-foo`; the
+    """A bare name PREFIX-matches, so `cs-1` would type into `cs-12`; the
     trailing `:` is what makes it a pane target at all."""
     recorder = run()
-    tmux.send_keys("s-1", "x")
-    assert recorder.calls[0][0][5] == "=s-1:"
+    tmux.send_keys("cs-1", "x")
+    assert recorder.calls[0][0][5] == "=cs-1:"
 
 
 def test_text_that_begins_with_a_hyphen_is_not_read_as_a_flag(run):
     recorder = run()
-    tmux.send_keys("s-1-a", "-x")
+    tmux.send_keys("cs-1", "-x")
     assert recorder.calls[0][0][-2:] == ["--", "-x"]
 
 
@@ -137,7 +137,7 @@ def test_an_interior_semicolon_rides_the_literal_call(run):
     """Only a TRAILING one is eaten by tmux's lexer (measured: `a;b` and `a;;b`
     arrived whole), so nothing is split here."""
     recorder = run()
-    tmux.send_keys("s-1-a", "a;b")
+    tmux.send_keys("cs-1", "a;b")
     assert len(recorder.calls) == 1
     assert recorder.calls[0][0][-1] == "a;b"
 
@@ -147,26 +147,26 @@ def test_a_trailing_semicolon_is_sent_as_a_byte_instead_of_vanishing(run):
     semicolon - it is tmux's command separator, stripped before `-l` ever sees
     the argument. `-H 3b` writes the byte instead."""
     recorder = run()
-    assert tmux.send_keys("s-1-a", "ab;") is True
+    assert tmux.send_keys("cs-1", "ab;") is True
     assert [call[0] for call in recorder.calls] == [
-        ["tmux", "-L", "wm", "send-keys", "-t", "=s-1-a:", "-l", "--", "ab"],
-        ["tmux", "-L", "wm", "send-keys", "-t", "=s-1-a:", "-H", "3b"]]
+        ["tmux", "-L", "wm", "send-keys", "-t", "=cs-1:", "-l", "--", "ab"],
+        ["tmux", "-L", "wm", "send-keys", "-t", "=cs-1:", "-H", "3b"]]
 
 
 def test_a_bare_semicolon_is_the_keystroke_that_used_to_reach_nothing(run):
     """`-l -- ';'` sent NOTHING AT ALL, so the one character that ends every
     other shell command was a key that did not exist."""
     recorder = run()
-    assert tmux.send_keys("s-1-a", ";") is True
+    assert tmux.send_keys("cs-1", ";") is True
     assert [call[0] for call in recorder.calls] == [
-        ["tmux", "-L", "wm", "send-keys", "-t", "=s-1-a:", "-H", "3b"]]
+        ["tmux", "-L", "wm", "send-keys", "-t", "=cs-1:", "-H", "3b"]]
 
 
 def test_a_run_of_trailing_semicolons_is_counted_not_guessed(run):
     """tmux eats exactly one, but the whole run is stripped and re-sent as bytes
     so this does not depend on how many a future tmux would take."""
     recorder = run()
-    tmux.send_keys("s-1-a", "a;;;")
+    tmux.send_keys("cs-1", "a;;;")
     assert recorder.calls[0][0][-1] == "a"
     assert recorder.calls[1][0][-4:] == ["-H", "3b", "3b", "3b"]
 
@@ -176,7 +176,7 @@ def test_a_trailing_backslash_keeps_its_semicolon_as_a_separate_byte(run):
     backslash too, so `a\\;` and `a;` would become the same keystroke. Stripping
     and re-sending does not."""
     recorder = run()
-    tmux.send_keys("s-1-a", "a\\;")
+    tmux.send_keys("cs-1", "a\\;")
     assert recorder.calls[0][0][-1] == "a\\"
     assert recorder.calls[1][0][-1] == "3b"
 
@@ -185,15 +185,15 @@ def test_the_semicolons_are_not_sent_when_the_literal_call_failed(run):
     """Half a keystroke sequence is worse input than none, and whatever refused
     the first call - a session that ended - refuses the second."""
     recorder = run(returncode=1)
-    assert tmux.send_keys("s-1-a", "ab;") is False
+    assert tmux.send_keys("cs-1", "ab;") is False
     assert len(recorder.calls) == 1
 
 
 def test_typing_into_a_session_that_is_gone_is_answered_not_raised(run):
     """A keystroke is a window and never a control path: the daemon drops this
-    answer, and nothing about a run may fail because of it."""
+    answer, and nothing about a session may fail because of it."""
     run(returncode=1)
-    assert tmux.send_keys("s-1-a", "hello") is False
+    assert tmux.send_keys("cs-1", "hello") is False
 
 
 # -- the geometry ------------------------------------------------------------
@@ -202,14 +202,14 @@ def test_the_resize_targets_the_sessions_current_window(run):
     """`-t` here takes a target-WINDOW. `=<name>:` is the exact session and then
     its current window - the only window in every session this system opens."""
     recorder = run()
-    assert tmux.resize_window("s-1-a", 120, 40) is True
+    assert tmux.resize_window("cs-1", 120, 40) is True
     assert recorder.calls[0][0] == [
-        "tmux", "-L", "wm", "resize-window", "-t", "=s-1-a:", "-x", "120", "-y", "40"]
+        "tmux", "-L", "wm", "resize-window", "-t", "=cs-1:", "-x", "120", "-y", "40"]
 
 
 def test_a_resize_tmux_refuses_is_answered_not_raised(run):
     run(returncode=1)
-    assert tmux.resize_window("s-1-a", 80, 24) is False
+    assert tmux.resize_window("cs-1", 80, 24) is False
 
 
 # -- against a real tmux -----------------------------------------------------

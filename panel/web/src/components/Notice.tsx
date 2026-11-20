@@ -11,7 +11,7 @@ import { Well } from '@/components/Surface'
  *
  *  `whitespace-pre-wrap` because core writes multi-line refusals and they are
  *  rendered verbatim - never paraphrased, never re-derived here - and
- *  `break-words` because a refusal names a worktree path often enough. */
+ *  `break-words` because a refusal names a folder path often enough. */
 export function Notice({ tone = 'bad', children }: {
   tone?: 'bad' | 'warn' | 'idle'
   children: React.ReactNode

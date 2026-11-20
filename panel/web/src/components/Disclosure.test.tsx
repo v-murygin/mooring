@@ -39,47 +39,47 @@ describe('Disclosure', () => {
   })
 
   it('opens on mount where the caller has a reason to', () => {
-    // RISK opens for a task carrying risk flags and stays shut for one that does
-    // not. A SECURITY flag must never hide why.
-    render(<Disclosure title="Risk" defaultOpen><p>touches auth</p></Disclosure>)
-    expect(screen.getByRole('button', { name: 'Risk' })).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByText('touches auth')).toBeVisible()
+    // "Needs input" opens for a session waiting on the owner and stays shut for
+    // one that is not. A question must never be folded away.
+    render(<Disclosure title="Needs input" defaultOpen><p>waiting on a permission prompt</p></Disclosure>)
+    expect(screen.getByRole('button', { name: 'Needs input' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('waiting on a permission prompt')).toBeVisible()
   })
 
   it('opens when the caller\'s reason arrives on a later poll', () => {
-    // THE PIN FOR THE LATCH. `flags` is derived server-side from the `risk`
-    // text, the task row repolls, and an agent can rewrite that text in place -
-    // so a Risk fold can mount unflagged and become one that must be open. Read
-    // once on mount, it would stay shut for the life of the page.
+    // THE PIN FOR THE LATCH. The session row repolls, and a session that was
+    // running can be waiting on the owner at the next poll - so a "Needs input"
+    // fold can mount shut and become one that must be open. Read once on mount,
+    // it would stay shut for the life of the page.
     const { rerender } = render(
-      <Disclosure title="Risk" defaultOpen={false}><p>touches auth</p></Disclosure>,
+      <Disclosure title="Needs input" defaultOpen={false}><p>waiting on a permission prompt</p></Disclosure>,
     )
-    expect(screen.getByText('touches auth')).not.toBeVisible()
-    rerender(<Disclosure title="Risk" defaultOpen><p>touches auth</p></Disclosure>)
-    expect(screen.getByRole('button', { name: 'Risk' })).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByText('touches auth')).toBeVisible()
+    expect(screen.getByText('waiting on a permission prompt')).not.toBeVisible()
+    rerender(<Disclosure title="Needs input" defaultOpen><p>waiting on a permission prompt</p></Disclosure>)
+    expect(screen.getByRole('button', { name: 'Needs input' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('waiting on a permission prompt')).toBeVisible()
   })
 
   it('leaves the fold alone in the other direction', () => {
     // The latch is one-way on purpose: a reader who opened this is not overruled
     // by the next poll.
     const { rerender } = render(
-      <Disclosure title="Risk" defaultOpen><p>touches auth</p></Disclosure>,
+      <Disclosure title="Needs input" defaultOpen><p>waiting on a permission prompt</p></Disclosure>,
     )
-    rerender(<Disclosure title="Risk" defaultOpen={false}><p>touches auth</p></Disclosure>)
-    expect(screen.getByText('touches auth')).toBeVisible()
+    rerender(<Disclosure title="Needs input" defaultOpen={false}><p>waiting on a permission prompt</p></Disclosure>)
+    expect(screen.getByText('waiting on a permission prompt')).toBeVisible()
   })
 
   it('does not re-open a fold the reader pressed shut', () => {
     // The prop's own rising edge moves the fold, not its steady value - or every
     // poll would undo the press.
     const { rerender } = render(
-      <Disclosure title="Risk" defaultOpen><p>touches auth</p></Disclosure>,
+      <Disclosure title="Needs input" defaultOpen><p>waiting on a permission prompt</p></Disclosure>,
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Risk' }))
-    expect(screen.getByText('touches auth')).not.toBeVisible()
-    rerender(<Disclosure title="Risk" defaultOpen><p>touches auth</p></Disclosure>)
-    expect(screen.getByText('touches auth')).not.toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Needs input' }))
+    expect(screen.getByText('waiting on a permission prompt')).not.toBeVisible()
+    rerender(<Disclosure title="Needs input" defaultOpen><p>waiting on a permission prompt</p></Disclosure>)
+    expect(screen.getByText('waiting on a permission prompt')).not.toBeVisible()
   })
 
   it('says how much is inside it while it is shut', () => {
@@ -105,13 +105,13 @@ describe('Disclosure', () => {
   })
 
   it('drops to h3 where it is composed inside another screen', () => {
-    render(<Disclosure title="Locks" as="h3">none</Disclosure>)
-    expect(screen.getByRole('heading', { level: 3, name: 'Locks' })).toBeInTheDocument()
+    render(<Disclosure title="Accounts" as="h3">none</Disclosure>)
+    expect(screen.getByRole('heading', { level: 3, name: 'Accounts' })).toBeInTheDocument()
   })
 
   it('owns no surface when it is unboxed', () => {
     const { container } = render(
-      <Disclosure title="Needs you" boxed={false}><ul><li>a task</li></ul></Disclosure>,
+      <Disclosure title="Needs you" boxed={false}><ul><li>a session</li></ul></Disclosure>,
     )
     expect(container.querySelector('.bg-surface')).toBeNull()
   })

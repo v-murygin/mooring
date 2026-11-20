@@ -14,7 +14,7 @@ describe('Loading', () => {
   })
 
   it('names what is loading when the screen knows', () => {
-    render(<Loading level="block" what="Waiting for the registry" />)
-    expect(screen.getByRole('status').textContent).toBe('Waiting for the registry…')
+    render(<Loading level="block" what="Waiting for the machines" />)
+    expect(screen.getByRole('status').textContent).toBe('Waiting for the machines…')
   })
 })

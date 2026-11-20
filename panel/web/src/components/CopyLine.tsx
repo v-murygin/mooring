@@ -26,8 +26,8 @@ export function CopyLine({ value, label }: {
   if (!value) return <span className="text-subtle">-</span>
 
   // The only reason to make these copyable is to paste into a shell, and a
-  // newline in a pasted line submits it. `branch` is caller-chosen text; the
-  // bot already logs it with %r for the same reason.
+  // newline in a pasted line submits it, and a folder name or a session title
+  // is text someone else chose.
   const oneLine = value.trim()
   const safe = !oneLine.includes('\n') && !oneLine.includes('\r')
 
@@ -67,8 +67,8 @@ export function CopyLine({ value, label }: {
       {state === 'refused' && (
         // An inline span and not a Notice: a Notice draws a Well, which is a
         // div, and this component renders inside table cells and <dd>.
-        // "the text" and not "the path": the callers pass a branch, a worktree
-        // path and an artifact ref, so only the neutral noun is true everywhere.
+        // "the text" and not "the path": the callers pass a folder path, an id
+        // and an install command, so only the neutral noun is true everywhere.
         <span role="alert" className={cn('text-meta', toneText.warn)}>
           Could not copy - the browser refused. Select the text and copy it by hand.
         </span>

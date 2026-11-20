@@ -85,11 +85,11 @@ def test_a_full_ring_stays_at_its_limit():
 # -- the capture command --------------------------------------------------
 
 def test_the_capture_command_appends_and_does_not_truncate(tmp_path):
-    argv = pane.capture_argv("s-1-x", tmp_path / "pane.log")
+    argv = pane.capture_argv("cs-1", tmp_path / "pane.log")
     joined = " ".join(argv)
     assert "pipe-pane" in joined
     # `>` instead of `>>` would erase the log on every reattach, and the log is
-    # the run record now, not a scratch buffer
+    # the session's record, not a scratch buffer
     assert ">>" in joined
 
 
@@ -99,31 +99,31 @@ def test_the_capture_command_does_not_pass_dash_o():
     On a pane that is already piped, `tmux pipe-pane -o` closes the pipe and
     opens nothing - `#{pane_pipe}` goes 1 -> 0 and the log stops growing. Used
     to make a reattach idempotent it does the exact opposite: the second call
-    would freeze the run's record mid-run. Plain `pipe-pane` is what does not
+    would freeze the session's record mid-session. Plain `pipe-pane` is what does not
     stack writers - tmux closes any existing pipe before running the new
     command (measured: one `cat` process, and `uniq -d` over the log empty).
     """
-    assert "-o" not in pane.capture_argv("s-1-x", Path("/tmp/pane.log"))
+    assert "-o" not in pane.capture_argv("cs-1", Path("/tmp/pane.log"))
 
 
 def test_the_capture_targets_this_session_exactly_and_no_other():
     """MEASURED: a bare `-t <name>` prefix-matches.
 
-    With only `s-12-foo` open, `tmux pipe-pane -t s-1` pipes s-12-foo's
-    pane - one task's run written into another task's log. `=` forces the exact
+    With only `cs-12` open, `tmux pipe-pane -t cs-1` pipes cs-12's
+    pane - one session's output written into another session's log. `=` forces the exact
     session (the trap `tmux._target` exists for), and the trailing `:` is what
-    makes it a target-PANE at all: `-t =s-12-foo` is refused with "can't find
-    pane", `-t =s-12-foo:` resolves to the session's active pane.
+    makes it a target-PANE at all: `-t =cs-12` is refused with "can't find
+    pane", `-t =cs-12:` resolves to the session's active pane.
     """
-    argv = pane.capture_argv("s-1-x", Path("/tmp/pane.log"))
-    assert "=s-1-x:" in argv
+    argv = pane.capture_argv("cs-1", Path("/tmp/pane.log"))
+    assert "=cs-1:" in argv
 
 
 def test_the_path_is_quoted_for_the_shell_that_runs_the_redirect(tmp_path):
     """tmux runs the piped command through a shell - that is how `>>` works at
     all - so a path with a space would arrive as two arguments to `cat`."""
     path = tmp_path / "a dir" / "pane.log"
-    command = pane.capture_argv("s-1-x", path)[-1]
+    command = pane.capture_argv("cs-1", path)[-1]
     assert command == f"cat >> '{path}'"
 
 
@@ -137,7 +137,7 @@ def test_a_hash_in_the_path_is_doubled_for_tmuxs_own_expansion(tmp_path):
     as a literal one, and the log landed where it was addressed.
     """
     path = tmp_path / "a#{weird} dir" / "pane.log"
-    command = pane.capture_argv("s-1-x", path)[-1]
+    command = pane.capture_argv("cs-1", path)[-1]
     assert command == "cat >> '{}'".format(str(path).replace("#", "##"))
 
 
@@ -149,29 +149,29 @@ def test_start_capture_makes_the_directory_the_shell_cannot(run, tmp_path):
     opens, and the exit code below is evidence about the TARGET only.
     """
     recorder = run(returncode=0)
-    path = tmp_path / "state" / "tasks" / "7" / "pane.log"
-    assert pane.start_capture("s-7-x", path) is True
+    path = tmp_path / "state" / "sessions" / "7" / "pane.log"
+    assert pane.start_capture("cs-7", path) is True
     assert path.parent.is_dir()
-    assert recorder.calls[0][0] == pane.capture_argv("s-7-x", path)
+    assert recorder.calls[0][0] == pane.capture_argv("cs-7", path)
 
 
 def test_start_capture_answers_false_for_a_session_tmux_does_not_have(run, tmp_path):
     """An ordinary race - the session ended between the projection and this
-    call - and capture is observation: nothing about a run may fail because its
+    call - and capture is observation: nothing about a session may fail because its
     log did not start."""
-    run(returncode=1, stderr="can't find session: s-9-x")
-    assert pane.start_capture("s-9-x", tmp_path / "pane.log") is False
+    run(returncode=1, stderr="can't find session: cs-9")
+    assert pane.start_capture("cs-9", tmp_path / "pane.log") is False
 
 
 def test_a_directory_it_cannot_make_is_false_and_never_a_raise(run, tmp_path):
     """Its callers are the two places a session is OPENED, which start the
     record with the session. They are past the point of no return by the time they reach here - tmux has
-    the session, core has the row - so a raise would abort a dispatch that
-    already happened, trading a missing log for a lost run."""
+    the session, core has the row - so a raise would abort a start that
+    already happened, trading a missing log for a lost session."""
     run(returncode=0)
     blocked = tmp_path / "not-a-directory"
     blocked.write_text("a file where the log's parent would go")
-    assert pane.start_capture("s-7-x", blocked / "7" / "pane.log") is False
+    assert pane.start_capture("cs-7", blocked / "7" / "pane.log") is False
 
 
 # -- where the log lives --------------------------------------------------
@@ -185,7 +185,7 @@ def test_two_sessions_never_share_a_log():
 
 
 def test_the_capture_names_the_private_socket():
-    argv = pane.capture_argv("s-1", Path("/tmp/pane.log"))
+    argv = pane.capture_argv("cs-1", Path("/tmp/pane.log"))
     assert argv[:4] == ["tmux", "-L", "wm", "pipe-pane"]
 
 
@@ -198,21 +198,21 @@ def test_pipe_state_asks_the_private_socket(run):
 # -- what is already capturing --------------------------------------------
 
 def test_pipe_state_reports_a_session_with_any_piped_pane(run):
-    run(stdout="s-1-a 1\ns-2-b 0\n")
-    assert pane.pipe_state() == {"s-1-a": True, "s-2-b": False}
+    run(stdout="cs-1 1\ncs-2 0\n")
+    assert pane.pipe_state() == {"cs-1": True, "cs-2": False}
 
 
 def test_a_pane_piped_in_a_background_window_still_counts(run):
     """MEASURED: `pipe-pane` attaches to the pane that is active AT THAT MOMENT,
     and the active pane moves.
 
-    Open a second window in a captured session and tmux reports the run's pane
+    Open a second window in a captured session and tmux reports the session's pane
     as `act=01 pipe=1` and the new one as `act=11 pipe=0`. Asking only about
     the active pane would read that as "not capturing" and re-pipe onto the
-    owner's new window - moving the record off the run it is a record of.
+    owner's new window - moving the record off the pane it is a record of.
     """
-    run(stdout="s-1-a 1\ns-1-a 0\ns-1-a 0\n")
-    assert pane.pipe_state() == {"s-1-a": True}
+    run(stdout="cs-1 1\ncs-1 0\ncs-1 0\n")
+    assert pane.pipe_state() == {"cs-1": True}
 
 
 def test_a_tmux_that_does_not_answer_is_not_read_as_an_empty_server(run):

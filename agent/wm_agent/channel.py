@@ -42,7 +42,7 @@ terminal socket and this daemon does not, and the replay of a session's tail
 (`pane.Ring`) is the one thing that has to happen at exactly that moment. The
 `viewer` id it carries is opaque here and echoed back on the reply.
 
-Frame contents are never logged. Terminal output is whatever the run printed,
+Frame contents are never logged. Terminal output is whatever the session printed,
 which includes anything a build, a test or a credential-shaped environment
 variable happened to echo.
 """
@@ -131,7 +131,7 @@ def encode_out(session, data, viewer=None):
     it is only ever the id the panel itself sent in an `attach` frame - echoed
     back, never invented here. It exists for the replay: a tail resent to the
     whole session would repaint the terminal of somebody who was already
-    watching, at the moment a second device opened the same run.
+    watching, at the moment a second device opened the same session.
     """
     frame = {"t": "out", "session": session,
              "b64": base64.b64encode(data).decode()}

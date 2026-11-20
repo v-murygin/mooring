@@ -6,9 +6,9 @@ import { StatusChip } from './StatusChip'
 afterEach(cleanup)
 
 describe('StatusChip', () => {
-  it('keeps the telegram.py glyph and adds the colour the glyph was carrying alone', () => {
-    // done and failed used to be typographically identical: one grey, and the
-    // whole state signal offloaded onto an emoji.
+  it('draws the colour beside the glyph, so the glyph never carries the state alone', () => {
+    // Without the colour, done and failed are typographically identical: one
+    // grey, and the whole state signal offloaded onto an emoji.
     render(<StatusChip status="failed" />)
     expect(screen.getByText('❌')).toHaveAttribute('aria-hidden', 'true')
     expect(screen.getByText('failed').parentElement?.className).toContain('st-bad')

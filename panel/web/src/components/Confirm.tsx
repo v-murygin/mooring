@@ -57,7 +57,7 @@ export function Confirm({
           <DialogTitle>{title}</DialogTitle>
           {/* The payload, not "are you sure": what this actually does is the
               only thing that makes a confirmation worth a click. `break-words`
-              because a detail line names a worktree path often enough. */}
+              because a detail line names a folder path often enough. */}
           <DialogDescription className="whitespace-pre-wrap break-words">
             {detail}
           </DialogDescription>

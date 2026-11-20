@@ -7,26 +7,26 @@ afterEach(cleanup)
 
 describe('Section', () => {
   it('boxes its contents under an eyebrow', () => {
-    render(<Section title="Daemon">dispatching</Section>)
-    expect(screen.getByRole('heading', { level: 2, name: 'Daemon' })).toBeInTheDocument()
-    expect(screen.getByText('dispatching')).toBeInTheDocument()
+    render(<Section title="Agent">online</Section>)
+    expect(screen.getByRole('heading', { level: 2, name: 'Agent' })).toBeInTheDocument()
+    expect(screen.getByText('online')).toBeInTheDocument()
   })
 
   it('drops to h3 where it is composed inside another screen', () => {
-    // Health, Schedules and Scouts keep their own h2 and their sections move
-    // down a level, or /settings reads as ten sibling sections.
-    render(<Section title="Locks" as="h3">none</Section>)
-    expect(screen.getByRole('heading', { level: 3, name: 'Locks' })).toBeInTheDocument()
+    // A screen composed inside another keeps its own h2 and its sections move
+    // down a level, or the page reads as ten sibling sections.
+    render(<Section title="Accounts" as="h3">none</Section>)
+    expect(screen.getByRole('heading', { level: 3, name: 'Accounts' })).toBeInTheDocument()
   })
 
   it('draws the rail on the surface it introduces', () => {
-    const { container } = render(<Section title="The gate" tone="blocked">x</Section>)
+    const { container } = render(<Section title="Needs input" tone="blocked">x</Section>)
     expect(container.querySelector('.border-l-st-blocked')).not.toBeNull()
   })
 
   it('owns no surface when it is unboxed', () => {
     const { container } = render(
-      <Section title="Needs you" boxed={false}><ul><li>a task</li></ul></Section>,
+      <Section title="Needs you" boxed={false}><ul><li>a session</li></ul></Section>,
     )
     expect(container.querySelector('.bg-surface')).toBeNull()
   })

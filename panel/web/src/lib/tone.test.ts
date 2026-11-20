@@ -3,9 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { stateTone, statusTone, toneRail, toneTint } from './tone'
 
 describe('the status scale', () => {
-  it('gives the same tone to an obligation and a dispatch in the same state', () => {
-    // Run.tsx and Evidence.tsx read these two vocabularies and used to disagree
-    // about `overridden` - amber on one screen, sky on the other, for one row.
+  it('maps each state word to one tone', () => {
+    // One function, so two screens that show one word never paint it differently.
     expect(stateTone('open')).toBe('running')
     expect(stateTone('overridden')).toBe('blocked')
     expect(stateTone('superseded')).toBe('idle')
@@ -21,7 +20,7 @@ describe('the status scale', () => {
     expect(stateTone(undefined)).toBe('idle')
   })
 
-  it('maps the eight task statuses', () => {
+  it('maps the eight StatusChip words', () => {
     expect(statusTone('in_progress')).toBe('running')
     expect(statusTone('paused_quota')).toBe('warn')
     expect(statusTone('done')).toBe('good')

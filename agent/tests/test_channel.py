@@ -1,7 +1,7 @@
 """The outbound channel, and the one rule it exists to obey.
 
 THE CHANNEL IS A WINDOW, NEVER A CONTROL PATH. Half of this file is about that
-sentence rather than about websockets: a dead channel that stops a dispatch, a
+sentence rather than about websockets: a dead channel that stops the daemon, a
 full queue that blocks its producer, or a pass that asks whether the socket is
 up would each be the defect, and each has a test here that fails if it appears.
 
@@ -93,16 +93,16 @@ def _payload(frame):
 def test_a_frame_is_json_with_base64_so_control_bytes_survive():
     """The reason the wire is not text: none of these bytes can travel in a
     JSON string, and the escape codes are exactly what the browser renders."""
-    frame = channel.encode_out("s-1", b"\x1b[2J\x00binary\xff\xfe")
+    frame = channel.encode_out("cs-1", b"\x1b[2J\x00binary\xff\xfe")
     assert json.loads(frame)["t"] == "out"
-    assert json.loads(frame)["session"] == "s-1"
+    assert json.loads(frame)["session"] == "cs-1"
     assert _payload(frame) == b"\x1b[2J\x00binary\xff\xfe"
 
 
 def test_a_frame_the_panel_can_read_is_what_the_relay_parses():
     """The keys panel's relay and terminal actually look at. Three
     names on two sides of a wire, and a rename on one side is silent."""
-    assert set(json.loads(channel.encode_out("s-1", b"hi"))) == {"t", "session", "b64"}
+    assert set(json.loads(channel.encode_out("cs-1", b"hi"))) == {"t", "session", "b64"}
 
 
 def test_output_over_the_cap_is_cut_to_its_tail_and_says_so():
@@ -115,7 +115,7 @@ def test_output_over_the_cap_is_cut_to_its_tail_and_says_so():
 
 
 def test_output_under_the_cap_is_passed_through_untouched():
-    assert channel.elide(b"quiet run", limit=200) == b"quiet run"
+    assert channel.elide(b"quiet pane", limit=200) == b"quiet pane"
 
 
 def test_a_marker_stands_on_its_own_line():
@@ -162,15 +162,15 @@ def test_every_step_of_the_ladder_is_longer_than_the_one_before_it():
 # --- the queue: bounded, oldest-first, and never in the way -------------------
 
 def test_sending_on_a_dead_channel_is_a_no_op_not_an_exception():
-    """The signature the dispatch path is allowed to call. It never connected,
+    """The signature the daemon's loop is allowed to call. It never connected,
     it never will, and this must be as uneventful as a print."""
     ch = channel.Channel("wss://example.invalid/ws/agent", "t")
-    ch.send_frame("s-1", b"hello")
+    ch.send_frame("cs-1", b"hello")
 
 
 def test_sending_with_no_panel_configured_is_a_no_op():
     ch = channel.Channel("", "")
-    ch.send_frame("s-1", b"hello")
+    ch.send_frame("cs-1", b"hello")
     assert ch._batch() == []
 
 
@@ -179,7 +179,7 @@ def test_the_queue_drops_the_oldest_when_it_is_full():
     newest would show them the beginning of a build forever."""
     ch = channel.Channel("wss://x/ws", "t", queue_limit=3)
     for n in range(6):
-        ch.send_frame("s-1", b"%d" % n)
+        ch.send_frame("cs-1", b"%d" % n)
     (_, data), = ch._batch()
     assert data.endswith(b"345")
     assert b"012" not in data
@@ -190,7 +190,7 @@ def test_a_drop_is_announced_in_the_stream_not_swallowed():
     happened."""
     ch = channel.Channel("wss://x/ws", "t", queue_limit=2)
     for n in range(5):
-        ch.send_frame("s-1", b"chunk%d" % n)
+        ch.send_frame("cs-1", b"chunk%d" % n)
     (_, data), = ch._batch()
     assert b"18 bytes dropped" in data, data
 
@@ -200,11 +200,11 @@ def test_a_session_whose_only_news_is_a_loss_still_reports_it():
     only ever reported alongside new bytes, a session that went quiet right
     after the drop would never mention it."""
     ch = channel.Channel("wss://x/ws", "t", queue_limit=1)
-    ch.send_frame("s-1", b"lost-to-the-bound")
-    ch.send_frame("s-2", b"kept")
+    ch.send_frame("cs-1", b"lost-to-the-bound")
+    ch.send_frame("cs-2", b"kept")
     batch = dict(ch._batch())
-    assert b"17 bytes dropped" in batch["s-1"]
-    assert batch["s-2"] == b"kept"
+    assert b"17 bytes dropped" in batch["cs-1"]
+    assert batch["cs-2"] == b"kept"
 
 
 def test_a_flood_neither_blocks_nor_grows_without_bound():
@@ -213,7 +213,7 @@ def test_a_flood_neither_blocks_nor_grows_without_bound():
     ch = channel.Channel("wss://x/ws", "t", queue_limit=64)
     started = time.monotonic()
     for _ in range(20000):
-        ch.send_frame("s-1", b"x" * 64)
+        ch.send_frame("cs-1", b"x" * 64)
     assert len(ch._pending) == 64
     assert time.monotonic() - started < 2.0
 
@@ -223,22 +223,22 @@ def test_one_session_gets_one_frame_per_tick():
     browser writes back to back are one write with extra framing."""
     ch = channel.Channel("wss://x/ws", "t")
     for part in (b"one ", b"two ", b"three"):
-        ch.send_frame("s-1", part)
-    assert ch._batch() == [("s-1", b"one two three")]
+        ch.send_frame("cs-1", part)
+    assert ch._batch() == [("cs-1", b"one two three")]
 
 
 def test_two_sessions_are_two_frames_because_they_are_two_terminals():
     ch = channel.Channel("wss://x/ws", "t")
-    ch.send_frame("s-1", b"a")
-    ch.send_frame("s-2", b"b")
-    ch.send_frame("s-1", b"c")
-    assert sorted(ch._batch()) == [("s-1", b"ac"), ("s-2", b"b")]
+    ch.send_frame("cs-1", b"a")
+    ch.send_frame("cs-2", b"b")
+    ch.send_frame("cs-1", b"c")
+    assert sorted(ch._batch()) == [("cs-1", b"ac"), ("cs-2", b"b")]
 
 
 def test_a_single_frame_is_capped_even_when_the_batch_is_huge():
     ch = channel.Channel("wss://x/ws", "t", frame_max=128)
     for _ in range(50):
-        ch.send_frame("s-1", b"y" * 64)
+        ch.send_frame("cs-1", b"y" * 64)
     (_, data), = ch._batch()
     assert len(data) <= 128
     assert b"bytes elided" in data
@@ -249,9 +249,9 @@ def test_a_single_frame_is_capped_even_when_the_batch_is_huge():
 def test_a_replay_carries_the_viewer_it_is_addressed_to():
     """The whole difference from `send_frame`. Broadcast, a session's tail
     repaints the terminal of whoever was already watching at the moment a second
-    device opens the same run."""
+    device opens the same session."""
     ch = channel.Channel("wss://x/ws", "t")
-    ch.send_replay("s-1", "7", b"the last screen")
+    ch.send_replay("cs-1", "7", b"the last screen")
     frame, = ch._direct_batch()
     assert json.loads(frame)["viewer"] == "7"
     assert _payload(frame) == b"the last screen"
@@ -260,7 +260,7 @@ def test_a_replay_carries_the_viewer_it_is_addressed_to():
 def test_ordinary_output_carries_no_viewer_and_reaches_everyone():
     """The relay branches on the field's presence, so live output must not have
     one."""
-    assert "viewer" not in json.loads(channel.encode_out("s-1", b"live"))
+    assert "viewer" not in json.loads(channel.encode_out("cs-1", b"live"))
 
 
 def test_a_replay_is_not_coalesced_into_the_live_stream():
@@ -268,17 +268,17 @@ def test_a_replay_is_not_coalesced_into_the_live_stream():
     tick - which is right for a stream and would send the addressed tail to
     every viewer of the session."""
     ch = channel.Channel("wss://x/ws", "t")
-    ch.send_frame("s-1", b"live")
-    ch.send_replay("s-1", "7", b"tail")
-    assert ch._batch() == [("s-1", b"live")]
+    ch.send_frame("cs-1", b"live")
+    ch.send_replay("cs-1", "7", b"tail")
+    assert ch._batch() == [("cs-1", b"live")]
     assert len(ch._direct_batch()) == 1
 
 
 def test_a_replay_is_capped_like_any_other_frame():
     """A browser handed six megabytes in one message stalls the tab that was
-    supposed to be showing the run."""
+    supposed to be showing the session."""
     ch = channel.Channel("wss://x/ws", "t", frame_max=128)
-    ch.send_replay("s-1", "7", b"z" * 4096)
+    ch.send_replay("cs-1", "7", b"z" * 4096)
     frame, = ch._direct_batch()
     assert len(_payload(frame)) <= 128
     assert b"bytes elided" in _payload(frame)
@@ -288,13 +288,13 @@ def test_the_replay_queue_is_bounded_like_the_other_one():
     """Nothing in this module may grow without bound, whatever the panel does."""
     ch = channel.Channel("wss://x/ws", "t", queue_limit=4)
     for n in range(50):
-        ch.send_replay("s-1", str(n), b"tail")
+        ch.send_replay("cs-1", str(n), b"tail")
     assert len(ch._direct_batch()) == 4
 
 
 def test_a_replay_on_an_unconfigured_channel_is_a_no_op():
     ch = channel.Channel("", "")
-    ch.send_replay("s-1", "7", b"tail")
+    ch.send_replay("cs-1", "7", b"tail")
     assert ch._direct_batch() == []
 
 
@@ -307,8 +307,8 @@ def test_the_replay_is_written_before_the_output_that_follows_it(no_backoff):
     try:
         ch.start()
         assert _until(lambda: ch.is_open())
-        ch.send_frame("s-1", b"live")
-        ch.send_replay("s-1", "7", b"tail")
+        ch.send_frame("cs-1", b"live")
+        ch.send_replay("cs-1", "7", b"tail")
         assert _until(lambda: len(sock.sent) >= 2)
     finally:
         ch.stop()
@@ -324,17 +324,17 @@ def test_the_channel_writes_what_was_queued(no_backoff):
     try:
         ch.start()
         assert _until(lambda: ch.is_open())
-        ch.send_frame("s-1", b"\x1b[32mgreen\x1b[0m")
+        ch.send_frame("cs-1", b"\x1b[32mgreen\x1b[0m")
         assert _until(lambda: sock.sent)
     finally:
         ch.stop()
-    assert _sessions(sock.sent) == ["s-1"]
+    assert _sessions(sock.sent) == ["cs-1"]
     assert _payload(sock.sent[0]) == b"\x1b[32mgreen\x1b[0m"
 
 
 def test_a_command_reaches_the_handler(no_backoff):
     seen = []
-    sock = _FakeSocket(inbox=[json.dumps({"t": "keys", "session": "s-1",
+    sock = _FakeSocket(inbox=[json.dumps({"t": "keys", "session": "cs-1",
                                           "text": "ls\r"})])
     ch = channel.Channel("wss://x/ws", "tok", connect=lambda url, token: sock,
                          interval=0.01)
@@ -344,18 +344,18 @@ def test_a_command_reaches_the_handler(no_backoff):
         assert _until(lambda: seen)
     finally:
         ch.stop()
-    assert seen[0]["t"] == "keys" and seen[0]["session"] == "s-1"
+    assert seen[0]["t"] == "keys" and seen[0]["session"] == "cs-1"
 
 
 @pytest.mark.parametrize("raw", ["not json at all", "[]", '"a string"', "null",
-                                 json.dumps({"session": "s-1"}),
+                                 json.dumps({"session": "cs-1"}),
                                  json.dumps({"t": 7})])
 def test_garbage_from_the_panel_is_ignored(no_backoff, raw):
     """Dropped in silence: the panel rebuilds every frame it forwards, so
     anything that does not parse here is noise, and this socket has no error
     channel to answer it on anyway."""
     seen = []
-    sock = _FakeSocket(inbox=[raw, json.dumps({"t": "keys", "session": "s-1"})])
+    sock = _FakeSocket(inbox=[raw, json.dumps({"t": "keys", "session": "cs-1"})])
     ch = channel.Channel("wss://x/ws", "tok", connect=lambda url, token: sock,
                          interval=0.01)
     ch.on_command(seen.append)
@@ -376,15 +376,15 @@ def test_a_handler_that_raises_does_not_take_the_window_down(no_backoff):
         seen.append(frame)
         raise RuntimeError("the handler is broken")
 
-    sock = _FakeSocket(inbox=[json.dumps({"t": "keys", "session": "s-1"}),
-                              json.dumps({"t": "keys", "session": "s-1"})])
+    sock = _FakeSocket(inbox=[json.dumps({"t": "keys", "session": "cs-1"}),
+                              json.dumps({"t": "keys", "session": "cs-1"})])
     ch = channel.Channel("wss://x/ws", "tok", connect=lambda url, token: sock,
                          interval=0.01)
     ch.on_command(handler)
     try:
         ch.start()
         assert _until(lambda: len(seen) == 2)
-        ch.send_frame("s-1", b"still here")
+        ch.send_frame("cs-1", b"still here")
         assert _until(lambda: sock.sent)
     finally:
         ch.stop()
@@ -415,10 +415,10 @@ def test_the_channel_reconnects_after_the_socket_drops(no_backoff):
         assert _until(lambda: not ch.is_open() and not taken)
         waiting.append(first)
         assert _until(lambda: taken == [first] and ch.is_open())
-        first.close()                       # the panel went away mid-run
+        first.close()                       # the panel went away mid-session
         waiting.append(second)
         assert _until(lambda: taken == [first, second] and ch.is_open())
-        ch.send_frame("s-1", b"after the reconnect")
+        ch.send_frame("cs-1", b"after the reconnect")
         assert _until(lambda: second.sent)
     finally:
         ch.stop()
@@ -471,7 +471,7 @@ def test_the_real_socket_carries_the_token_and_the_frames():
     def handler(ws):
         seen["token"] = ws.request.headers.get(channel.TOKEN_HEADER)
         ready.set()
-        ws.send(json.dumps({"t": "keys", "session": "s-1", "text": "hi"}))
+        ws.send(json.dumps({"t": "keys", "session": "cs-1", "text": "hi"}))
         seen["frames"].append(ws.recv())
 
     server = serve(handler, "127.0.0.1", 0)
@@ -484,7 +484,7 @@ def test_the_real_socket_carries_the_token_and_the_frames():
         ch.start()
         assert ready.wait(5)
         assert _until(lambda: commands)
-        ch.send_frame("s-1", b"\x1b[2J\x00bytes")
+        ch.send_frame("cs-1", b"\x1b[2J\x00bytes")
         assert _until(lambda: seen["frames"])
     finally:
         ch.stop()

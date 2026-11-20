@@ -1,18 +1,26 @@
-"""The notification outbox: Telegram leases a row, sends it, then acknowledges or releases."""
+"""The notification outbox: Telegram leases a row, sends it, then acknowledges, releases
+or refuses it."""
 
 import re
+from datetime import timedelta
 
 from . import http
 
+# A lease older than this is taken back by the next claim: the consumer that held it
+# died between claim and ack, release or refusal.
+LEASE_SECONDS = 300
+
 
 def claim(conn, now) -> dict | None:
-    """Lease the oldest undelivered, unleased row. `delivered_at` is the caller's to set
-    after a send succeeds; `release` gives the lease back after one fails."""
+    """Lease the oldest row that is neither delivered nor refused and is unleased or
+    leased more than LEASE_SECONDS ago. `delivered_at` is the caller's to set after a
+    send succeeds; `release` gives the lease back after one fails."""
     return conn.execute(
         "UPDATE notifications SET claimed_at = %(now)s WHERE id = ("
-        "SELECT id FROM notifications WHERE delivered_at IS NULL AND claimed_at IS NULL "
+        "SELECT id FROM notifications WHERE delivered_at IS NULL AND refused_at IS NULL "
+        "AND (claimed_at IS NULL OR claimed_at < %(stale)s) "
         "ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *",
-        {"now": now},
+        {"now": now, "stale": now - timedelta(seconds=LEASE_SECONDS)},
     ).fetchone()
 
 
@@ -31,6 +39,17 @@ def release(conn, notification_id: int) -> bool:
     conn.execute(
         "UPDATE notifications SET claimed_at = NULL WHERE id = %s AND delivered_at IS NULL",
         (notification_id,),
+    )
+    return _exists(conn, notification_id)
+
+
+def refuse(conn, notification_id: int, now) -> bool:
+    """Mark a row Telegram refuses for good, so no claim offers it again. Idempotent,
+    and a delivered row is never changed. False only when the row does not exist."""
+    conn.execute(
+        "UPDATE notifications SET refused_at = %s "
+        "WHERE id = %s AND delivered_at IS NULL AND refused_at IS NULL",
+        (now, notification_id),
     )
     return _exists(conn, notification_id)
 
@@ -66,8 +85,16 @@ def _release_route(ctx):
     return 200, {"notification": _row(ctx.conn, nid)}
 
 
+def _refused_route(ctx):
+    nid = int(ctx.params["id"])
+    if not refuse(ctx.conn, nid, ctx.now):
+        raise http.HttpError(404, "not found")
+    return 200, {"notification": _row(ctx.conn, nid)}
+
+
 ROUTES = [
     http.Route("POST", re.compile(r"/api/outbox/claim"), "read", _claim_route),
     http.Route("POST", re.compile(r"/api/outbox/(?P<id>\d+)/delivered"), "read", _delivered_route),
     http.Route("POST", re.compile(r"/api/outbox/(?P<id>\d+)/release"), "read", _release_route),
+    http.Route("POST", re.compile(r"/api/outbox/(?P<id>\d+)/refused"), "read", _refused_route),
 ]

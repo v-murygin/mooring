@@ -18,24 +18,24 @@ function withClipboard(writeText: (t: string) => Promise<void>) {
 beforeEach(() => { withClipboard(() => Promise.resolve()) })
 
 describe('CopyLine', () => {
-  it('names what it copies, because Evidence renders a dozen of these', () => {
-    render(<CopyLine value="agent/7" label="branch" />)
-    expect(screen.getByRole('button', { name: 'copy branch' })).toBeInTheDocument()
+  it('names what it copies, because a machine screen renders a dozen of these', () => {
+    render(<CopyLine value="~/src/app" label="folder" />)
+    expect(screen.getByRole('button', { name: 'copy folder' })).toBeInTheDocument()
   })
 
   it('says so when the write lands', async () => {
     const writeText = vi.fn(() => Promise.resolve())
     withClipboard(writeText)
-    render(<CopyLine value="  agent/7  " />)
+    render(<CopyLine value="  ~/src/app  " />)
     fireEvent.click(screen.getByRole('button', { name: 'copy' }))
     // Trimmed: the reason to copy this is to paste it into a shell.
-    expect(writeText).toHaveBeenCalledWith('agent/7')
+    expect(writeText).toHaveBeenCalledWith('~/src/app')
     await waitFor(() => screen.getByRole('button', { name: 'copied' }))
   })
 
   it('says so when the browser refuses, instead of looking like a success', async () => {
     withClipboard(() => Promise.reject(new Error('denied')))
-    render(<CopyLine value="agent/7" />)
+    render(<CopyLine value="~/src/app" />)
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'copy' }))
     })
@@ -47,7 +47,7 @@ describe('CopyLine', () => {
   })
 
   it('withholds the button from a value that would submit a shell line', () => {
-    render(<CopyLine value={'agent/7\nrm -rf .'} />)
+    render(<CopyLine value={'~/src/app\nrm -rf .'} />)
     expect(screen.queryByRole('button')).toBeNull()
     expect(
       screen.getByText('Not copyable - it contains a line break. Select the part you need.')

@@ -111,15 +111,28 @@ def test_a_permanently_refused_row_does_not_block_the_next_one(fake_core, tg):
     releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
     assert releases == ["/api/outbox/7/release"] * (delivery.SEND_ATTEMPTS - 1)
     assert ("POST", "/api/outbox/8/delivered", {"telegram_message_id": 100}) in fake_core.calls
-    assert any("#7 left claimed" in line for line in log)
+    assert [c for c in fake_core.calls if c[1].endswith("/refused")] == [
+        ("POST", "/api/outbox/7/refused", None)
+    ]
+    assert any("#7 refused after" in line for line in log)
+
+
+def test_a_refused_mark_that_fails_is_logged_and_the_loop_goes_on(fake_core, tg):
+    serve(fake_core, *[row(7)] * delivery.SEND_ATTEMPTS, row(8))
+    fake_core.reply("POST", "/api/outbox/7/refused", 503, {"ok": False, "db": "down"})
+    tg.fail_next(http_error(400), delivery.SEND_ATTEMPTS)
+    log = []
+    run(fake_core, tg, passes=delivery.SEND_ATTEMPTS + 1, log=log)
+    assert any(line.startswith("outbox refused mark failed for #7") for line in log)
+    assert ("POST", "/api/outbox/8/delivered", {"telegram_message_id": 100}) in fake_core.calls
 
 
 def test_a_success_resets_the_failure_count(fake_core, tg):
     n = delivery.SEND_ATTEMPTS - 1
     serve(fake_core, *[row(7)] * n, row(7), *[row(7)] * n)
-    tg.fail_next(http_error(403), n)
+    tg.fail_next(http_error(400), n)
     run(fake_core, tg, passes=n + 1)
-    tg.fail_next(http_error(403), n)
+    tg.fail_next(http_error(400), n)
     run(fake_core, tg, passes=n)
     releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
     assert len(releases) == 2 * n
@@ -128,7 +141,9 @@ def test_a_success_resets_the_failure_count(fake_core, tg):
 def _transient_failures():
     return [urllib.error.URLError("down"), TimeoutError("timed out"),
             ConnectionResetError("reset"), http.client.IncompleteRead(b""),
-            http_error(502), http_error(503), http_error(429, b"not json")]
+            http_error(502), http_error(503), http_error(429, b"not json"),
+            http_error(401), http_error(403), http_error(404),
+            json.JSONDecodeError("garbled", "<html>", 0)]
 
 
 def test_an_outage_of_many_failed_sends_then_recovery_delivers_the_row(fake_core, tg):
@@ -140,7 +155,8 @@ def test_an_outage_of_many_failed_sends_then_recovery_delivers_the_row(fake_core
     releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
     assert releases == ["/api/outbox/7/release"] * len(failures)
     assert ("POST", "/api/outbox/7/delivered", {"telegram_message_id": 100}) in fake_core.calls
-    assert not any("left claimed" in line for line in log)
+    assert not any("refused after" in line for line in log)
+    assert not any(p.endswith("/refused") for _, p in paths(fake_core))
 
 
 def test_a_transient_failure_between_refusals_is_not_counted(fake_core, tg):
@@ -151,16 +167,30 @@ def test_a_transient_failure_between_refusals_is_not_counted(fake_core, tg):
     run(fake_core, tg, passes=n + 1, log=log)
     releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
     assert releases == ["/api/outbox/7/release"] * n
-    assert "#7 left claimed" in log[-1]
+    assert "#7 refused after" in log[-1]
 
 
-@pytest.mark.parametrize("err", [http_error(400), http_error(403), KeyError("url")])
+@pytest.mark.parametrize("code", [401, 403])
+def test_a_chat_wide_refusal_then_recovery_delivers_the_row_and_never_marks_it(
+        fake_core, tg, code):
+    n = delivery.SEND_ATTEMPTS * 3
+    serve(fake_core, *[row(7)] * (n + 1))
+    tg.fail_next(http_error(code), n)
+    log = []
+    run(fake_core, tg, passes=n + 1, log=log)
+    releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
+    assert releases == ["/api/outbox/7/release"] * n
+    assert ("POST", "/api/outbox/7/delivered", {"telegram_message_id": 100}) in fake_core.calls
+    assert not any(p.endswith("/refused") for _, p in paths(fake_core))
+
+
+@pytest.mark.parametrize("err", [http_error(400), http_error(413), KeyError("url")])
 def test_a_4xx_and_an_error_on_the_row_are_refusals(err):
     assert delivery._is_refusal(err)
 
 
 @pytest.mark.parametrize("err", _transient_failures())
-def test_transport_errors_5xx_and_429_are_not_refusals(err):
+def test_transport_chat_wide_and_garbled_failures_are_not_refusals(err):
     assert not delivery._is_refusal(err)
 
 

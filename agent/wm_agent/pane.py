@@ -3,8 +3,8 @@
 THE FILE IS THE RECORD: `tmux pipe-pane` writes the pane's bytes as they are
 produced, into the session's own log under the state dir, whether or not anybody
 is watching. THE RING IS THE REPLAY: a bounded tail in memory, handed to a
-viewer that attaches mid-run. Losing the ring costs a scrollback; losing the file
-costs the run's diagnosis.
+viewer that attaches mid-session. Losing the ring costs a scrollback; losing the
+file costs the session's diagnosis.
 
 A file and not a FIFO: a FIFO with no reader blocks its writer, and the writer is
 inside tmux's own output path, so observation could stop the work. A file has no
@@ -78,14 +78,14 @@ def capture_argv(session, path):
       the property `-o` was reached for. tmux closes any existing pipe before
       running the new command, so a second call leaves exactly one `cat` and
       no duplicated bytes (measured: one writer process, `uniq -d` empty).
-    - `>>`, not `>`: this file is the run's record, and `>` would erase it on
+    - `>>`, not `>`: this file is the session's record, and `>` would erase it on
       every reattach.
     - `=<session>:`, not `<session>`. `-t` here takes a target-PANE, and a bare
-      name PREFIX-matches: with only `s-12-foo` open, `pipe-pane -t s-1`
-      pipes s-12-foo's pane, writing one session's run into another session's log.
+      name PREFIX-matches: with only `cs-12` open, `pipe-pane -t cs-1`
+      pipes cs-12's pane, writing one session's output into another session's log.
       The `=` forces the exact session (the trap `tmux._target` exists for),
-      and the trailing `:` is what makes it a pane target at all - `=s-12-foo`
-      on its own is refused with "can't find pane", while `=s-12-foo:`
+      and the trailing `:` is what makes it a pane target at all - `=cs-12`
+      on its own is refused with "can't find pane", while `=cs-12:`
       resolves to the session's active pane.
     """
     return tmux_argv("pipe-pane", "-t", f"={session}:",
@@ -104,12 +104,12 @@ def start_capture(session, path):
 
     False rather than a raise for a session tmux does not have: that is an
     ordinary race - the session ended between the projection and this call -
-    and capture is observation. Nothing about a run may fail because its log
+    and capture is observation. Nothing about a session may fail because its log
     did not start.
 
     THIS FUNCTION DOES NOT RAISE, and that is structural rather than tidy. Its
     callers are the places a session is opened, which start the record with the
-    session so that a run whose claude dies in its first two seconds still has
+    session so that a session whose claude dies in its first two seconds still has
     one. They are past
     the point of no return when they reach here: tmux has the session and
     core has the row. A mkdir that failed (a full disk, a state/ the owner
@@ -137,10 +137,10 @@ def pipe_state():
     ANY pane counts, not the session's active one, and the difference is
     whether the record stays put. `pipe-pane` attaches to the pane that is
     active AT THAT MOMENT; open a second window in a captured session and tmux
-    reports the run's pane as `act=01 pipe=1` and the new one as `act=11
+    reports the session's pane as `act=01 pipe=1` and the new one as `act=11
     pipe=0` (measured). Asking about the active pane would read that as "not
     capturing" and re-pipe onto the owner's new window - moving the record off
-    the run it is a record of, and leaving the run's own pane writing nowhere.
+    the pane it is a record of, and leaving that pane writing nowhere.
 
     None means tmux did not answer, which is not "there are no sessions" - the
     distinction `tmux.TmuxUnreadable` exists for. An empty map would say

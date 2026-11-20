@@ -7,8 +7,8 @@ afterEach(cleanup)
 
 describe('Banner', () => {
   it('gives a stale reading real weight', () => {
-    // It used to render with none at all, which is the opposite of the point:
-    // an error must never be mistakable for an empty column.
+    // A stale reading drawn with no weight is the opposite of the point: an
+    // error must never be mistakable for an empty list.
     const { container } = render(<Banner kind="stale" />)
     expect(screen.getByText('Showing older data')).toBeInTheDocument()
     expect(container.firstElementChild?.className).toContain('st-warn')
@@ -22,8 +22,8 @@ describe('Banner', () => {
 
   it('owns no outer margin', () => {
     // The screen's `space-y-*` owns the gap under it. With `mb-4` here the same
-    // banner sat at four different heights across the panel, and Health had a
-    // wrapper `<div>` written only to stop the two spacings adding up.
+    // banner would sit at a different height on every screen, and a screen
+    // would need a wrapper `<div>` only to stop the two spacings adding up.
     const { container } = render(<Banner kind="stale" />)
     expect(container.firstElementChild?.className).not.toMatch(/\bm[btxy]?-/)
   })

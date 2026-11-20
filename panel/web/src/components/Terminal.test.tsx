@@ -7,8 +7,8 @@ import { Terminal } from './Terminal'
 // Terminal.tsx does with a socket: open/close/error callbacks, `send`, and
 // `readyState` compared against the class's own OPEN constant (the component
 // reads `WebSocket.OPEN`, not an instance property, so the mock must carry it
-// too). Real network behaviour - handshakes, binary frames - is Task 20's
-// relay.py test, not this one; here the only question is what Terminal does
+// too). Real network behaviour - handshakes, binary frames - is the relay's
+// own test (panel/tests/test_relay.py), not this one; here the only question is what Terminal does
 // with a socket that opens versus one that never does.
 class MockSocket {
   static instances: MockSocket[] = []
@@ -52,7 +52,7 @@ class MockSocket {
     this.onclose?.()
   }
 
-  // Test-only: hand the component a frame as if the daemon had sent it.
+  // Test-only: hand the component a frame as if the relay had sent it.
   serverSends(frame: unknown) {
     this.onmessage?.({ data: JSON.stringify(frame) })
   }
@@ -74,7 +74,7 @@ describe('Terminal', () => {
   })
 
   it('says so when the socket is down instead of looking idle', async () => {
-    // A blank black rectangle is indistinguishable from a quiet run - the
+    // A blank black rectangle is indistinguishable from a quiet session - the
     // whole point of this component is that a viewer never has to guess which
     // one they are looking at.
     MockSocket.nextFails = true
@@ -82,7 +82,7 @@ describe('Terminal', () => {
     expect(await screen.findByText(/disconnected/i)).toBeInTheDocument()
   })
 
-  it('claims the keyboard on request and reflects the daemon channel refusing it', async () => {
+  it('claims the keyboard on request and reflects the relay handing it back', async () => {
     render(<Terminal session="42" />)
     await screen.findByText(/read only/i)
     const socket = MockSocket.instances[0]

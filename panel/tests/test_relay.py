@@ -126,8 +126,8 @@ def test_the_panel_relays_the_daemons_bytes_verbatim(panel):
 #
 # Only this side knows a viewer has arrived. The daemon streams a session's new
 # bytes and cannot tell whether anybody is reading them, so a terminal opened
-# onto a run that is mid-build and printing nothing stays a black rectangle -
-# which is what a dead run looks like too. These four are the frame that closes
+# onto a session that is mid-build and printing nothing stays a black rectangle -
+# which is what a dead session looks like too. These four are the frame that closes
 # that, and the addressing that keeps its answer off everyone else's screen.
 
 def test_a_viewer_that_attaches_is_announced_to_the_daemon(panel):
@@ -300,7 +300,7 @@ def test_a_paste_sized_keys_frame_still_goes_through(panel):
 def test_an_unknown_frame_from_a_viewer_is_ignored_and_the_socket_lives(panel):
     with terminal(panel) as a:
         a.send_text("{not json")
-        a.send_text(json.dumps({"t": "exec", "task": 1}))   # not a frame a viewer may send
+        a.send_text(json.dumps({"t": "exec", "session": 1}))   # not a frame a viewer may send
         a.send_bytes(b"\x00")
         assert claim(a) is True
 

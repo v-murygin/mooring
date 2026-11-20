@@ -19,7 +19,7 @@ describe('Age', () => {
   })
 
   it('warns past the threshold and stays quiet before it', () => {
-    // Past the threshold a "running" task is not progress.
+    // Past the threshold a "running" session is not progress.
     const { unmount } = render(<Age iso={minutesAgo(30)} warnAfterMin={20} />)
     expect(screen.getByText('30m').className).toContain('st-warn')
     unmount()

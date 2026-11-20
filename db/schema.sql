@@ -159,3 +159,6 @@ CREATE TABLE IF NOT EXISTS watchdog_events (
   command_id int REFERENCES watchdog_commands(id),
   payload    jsonb
 );
+
+-- A row Telegram refuses for good. Claim never offers it again; it stays undelivered.
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS refused_at timestamptz;

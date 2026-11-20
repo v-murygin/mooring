@@ -3,7 +3,7 @@
 Exit 1 naming every missing key, an integer WM_TELEGRAM_CHAT_ID, a stop flag on
 SIGTERM/SIGINT, and a watchdog that exits nonzero the moment a worker thread
 dies so the container is restarted rather than left silently deaf. No database:
-core owns the queue, and this process reaches it only over HTTP.
+core owns the outbox, and this process reaches it only over HTTP.
 
 WM_TELEGRAM_BOT_TOKEN is required here because this process is the only place
 in the system that holds it.

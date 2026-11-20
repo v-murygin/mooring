@@ -191,7 +191,7 @@ export function Terminal({ session }: { session: string }) {
           politely, a dead socket is a refusal and interrupts. */}
       {phase === 'connecting' && <Loading level="block" what="connecting" />}
       {phase === 'disconnected' && (
-        <Notice tone="bad">disconnected - the run keeps going, this window does not</Notice>
+        <Notice tone="bad">disconnected - the session keeps going, this window does not</Notice>
       )}
       {claimed && <TerminalKeys onKey={sendKey} />}
       {/* Still black - a terminal is black - but a rung of the elevation ladder

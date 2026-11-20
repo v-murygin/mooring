@@ -1,4 +1,4 @@
-"""core.py - telegram's HTTP client of core, and its only way to the queue.
+"""core.py - telegram's HTTP client of core, and its only way to the outbox.
 
 Stdlib only (urllib.request): this container installs nothing, so it cannot
 reach Postgres even by accident. Every read and every write is one authenticated
@@ -113,3 +113,7 @@ class Core:
 
     def release(self, notification_id: int) -> None:
         self.call("POST", f"/api/outbox/{notification_id}/release")
+
+    def refused(self, notification_id: int) -> None:
+        """Tell core Telegram refuses this row for good, so no claim offers it again."""
+        self.call("POST", f"/api/outbox/{notification_id}/refused")

@@ -1,6 +1,6 @@
 from helpers import TELEGRAM_TOKEN, call, make_machine
 
-from wm_core import db
+from wm_core import db, outbox
 
 
 def _queue(conn):
@@ -56,3 +56,61 @@ def test_claim_needs_read_scope(conn):
     _, token = make_machine(conn, "m1")
     status, body = call(conn, "POST", "/api/outbox/claim", token)
     assert (status, body) == (403, {"detail": "read scope required"})
+
+
+def _age_claim(conn, nid, seconds):
+    conn.execute(
+        "UPDATE notifications SET claimed_at = now() - make_interval(secs => %s) WHERE id = %s",
+        (seconds, nid),
+    )
+    conn.commit()
+
+
+def test_a_claim_older_than_the_lease_is_claimed_again(conn):
+    nid = _queue(conn)
+    call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)
+    _age_claim(conn, nid, outbox.LEASE_SECONDS + 5)
+    status, body = call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)
+    assert status == 200 and body["notification"]["id"] == nid
+    assert call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)[1] == {"notification": None}
+
+
+def test_a_claim_inside_the_lease_is_not_claimed_again(conn):
+    nid = _queue(conn)
+    call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)
+    _age_claim(conn, nid, outbox.LEASE_SECONDS - 30)
+    assert call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)[1] == {"notification": None}
+
+
+def test_a_refused_row_is_never_claimed_again(conn):
+    nid = _queue(conn)
+    call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)
+    status, body = call(conn, "POST", f"/api/outbox/{nid}/refused", TELEGRAM_TOKEN)
+    assert status == 200 and body["notification"]["refused_at"] is not None
+    stamp = body["notification"]["refused_at"]
+    status, body = call(conn, "POST", f"/api/outbox/{nid}/refused", TELEGRAM_TOKEN)
+    assert status == 200 and body["notification"]["refused_at"] == stamp
+    _age_claim(conn, nid, outbox.LEASE_SECONDS + 5)
+    assert call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)[1] == {"notification": None}
+    call(conn, "POST", f"/api/outbox/{nid}/release", TELEGRAM_TOKEN)
+    assert call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)[1] == {"notification": None}
+    status, body = call(conn, "GET", "/api/health", None)
+    assert body["outbox_undelivered"] == 1
+    assert call(conn, "POST", "/api/outbox/999/refused", TELEGRAM_TOKEN)[0] == 404
+
+
+def test_refused_on_a_delivered_row_changes_nothing(conn):
+    nid = _queue(conn)
+    call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)
+    _, body = call(conn, "POST", f"/api/outbox/{nid}/delivered", TELEGRAM_TOKEN, {})
+    before = body["notification"]
+    status, body = call(conn, "POST", f"/api/outbox/{nid}/refused", TELEGRAM_TOKEN)
+    assert status == 200 and body["notification"] == before
+    assert before["refused_at"] is None
+
+
+def test_refused_needs_read_scope(conn):
+    nid = _queue(conn)
+    assert call(conn, "POST", f"/api/outbox/{nid}/refused", None)[0] == 401
+    _, token = make_machine(conn, "m1")
+    assert call(conn, "POST", f"/api/outbox/{nid}/refused", token)[0] == 403

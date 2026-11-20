@@ -7,8 +7,8 @@ afterEach(cleanup)
 
 describe('PanelCard', () => {
   it('carries state on its edge and never on its fill', () => {
-    // Every Board task card has a tone. A tint here would make a normal board a
-    // page of filled colour blocks, and the rail would stop meaning anything.
+    // Every session card in a list has a tone. A tint here would make a normal
+    // list a page of filled colour blocks, and the rail would stop meaning anything.
     const { container } = render(<PanelCard tone="bad">x</PanelCard>)
     const card = container.firstElementChild as HTMLElement
     expect(card.className).toContain('border-l-st-bad')
