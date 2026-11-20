@@ -1,0 +1,458 @@
+import uuid
+from dataclasses import replace
+from datetime import UTC, datetime
+
+import pytest
+
+from wm_core import notify, states
+from wm_core.states import Event, Marker, SessionView, apply_event
+
+AT = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+
+
+def view(**overrides) -> SessionView:
+    base = {
+        "id": 7, "machine_id": 1, "origin": "platform", "state": "running",
+        "needs_input_kind": None, "markers": (), "generation": 1, "prompted": True,
+        "title": None, "machine_name": "studio",
+    }
+    base.update(overrides)
+    return SessionView(**base)
+
+
+def ev(type_: str, *, generation: int = 1, claude_session_id: str | None = None, **fields):
+    return Event(
+        event_id=str(uuid.uuid4()), type=type_, at=AT, generation=generation,
+        fields=fields, claude_session_id=claude_session_id,
+    )
+
+
+def apply_to(v: SessionView, effect: states.Effect, e: Event) -> SessionView:
+    hook = not e.type.startswith("wm.") and v.state != "ended" and e.generation == v.generation
+    return replace(
+        v, state=effect.state, needs_input_kind=effect.needs_input_kind, markers=effect.markers,
+        last_error=effect.last_error, marker_seq=effect.marker_seq, saw_hook=v.saw_hook or hook,
+    )
+
+
+def step(v: SessionView, e: Event) -> SessionView:
+    return apply_to(v, apply_event(v, e), e)
+
+
+def run(v: SessionView, events: list[Event]) -> tuple[SessionView, list[notify.Notice]]:
+    notices = []
+    for e in events:
+        effect = apply_event(v, e)
+        notices.extend(effect.notices)
+        v = apply_to(v, effect, e)
+    return v, notices
+
+
+def kinds(v: SessionView) -> list[str]:
+    return [m.kind for m in v.markers]
+
+
+def keys_of(v: SessionView, events: list[Event], tokens: list) -> list[str]:
+    """An int names the event whose id keys the notice; a str is a per-generation kind."""
+    return [
+        notify.key_event(v.id, events[t].event_id) if isinstance(t, int)
+        else notify.key_generation(v.id, v.generation, t)
+        for t in tokens
+    ]
+
+
+def perm(key, tool="Bash", agent=None):
+    return ev("PermissionRequest", call_key=key, tool_name=tool, agent_id=agent)
+
+
+def post(key, tool="Bash", agent=None, type_="PostToolUse"):
+    return ev(type_, call_key=key, tool_name=tool, agent_id=agent)
+
+
+def note(kind, message="Claude needs your permission"):
+    return ev("Notification", notification_type=kind, message=message)
+
+
+def question(key, *qs, agent=None):
+    items = [{"question": q, "options": ["Yes", "No"], "multi_select": False} for q in qs]
+    return ev("PreToolUse", call_key=key, tool_name="AskUserQuestion", agent_id=agent,
+              questions=items)
+
+
+ASK = ev("wm.ask", text="Which branch?")
+
+# (name, start view, events, expected (state, kind, marker kinds, notice key tokens))
+CASES = [
+    ("prompt_clears_every_marker_and_last_error",
+     view(state="needs_input", last_error="boom"),
+     [perm("k1"), ASK, ev("UserPromptSubmit")],
+     ("running", None, [], [1])),
+    ("permission_request_waits_silently",
+     view(), [perm("k1")], ("needs_input", "permission", ["permission"], [])),
+    ("permission_prompt_sends_the_message",
+     view(), [perm("k1"), note("permission_prompt")],
+     ("needs_input", "permission", ["permission"], [1])),
+    ("post_tool_use_clears_the_permission",
+     view(), [perm("k1"), note("permission_prompt"), post("k1")], ("running", None, [], [1])),
+    ("permission_denied_needs_the_exact_key",
+     view(), [perm("k1"), ev("PermissionDenied", call_key="k2", tool_name="Bash")],
+     ("needs_input", "permission", ["permission"], [])),
+    ("permission_denied_with_the_key_clears",
+     view(), [perm("k1"), ev("PermissionDenied", call_key="k1", tool_name="Bash")],
+     ("running", None, [], [])),
+    ("question_marker_then_its_prompt",
+     view(), [question("q1", "Which?"), perm("q1", tool="AskUserQuestion"),
+              note("permission_prompt")],
+     ("needs_input", "question", ["question"], [2])),
+    ("other_pre_tool_use_is_recorded",
+     view(state="idle"), [ev("PreToolUse", call_key="k1", tool_name="Bash")],
+     ("idle", None, [], [])),
+    ("stop_goes_idle", view(), [ev("Stop", background_tasks=0)], ("idle", None, [], [])),
+    ("stop_clears_notify_and_question_keeps_permission",
+     view(), [perm("k1"), question("q1", "Which?"), note("permission_prompt"),
+              ev("Stop", background_tasks=0)],
+     ("needs_input", "permission", ["permission"], [2])),
+    ("stop_keeps_ask", view(), [ASK, ev("Stop", background_tasks=0)],
+     ("needs_input", "ask", ["ask"], [0])),
+    ("idle_prompt_repairs_running", view(), [note("idle_prompt", "waiting")],
+     ("idle", None, [], [])),
+    ("idle_prompt_clears_permission",
+     view(), [perm("k1"), note("permission_prompt"), note("permission_prompt"),
+              note("idle_prompt")],
+     ("idle", None, [], [1])),
+    ("idle_prompt_clears_notify",
+     view(), [note("permission_prompt", "A sandboxed command needs network access"),
+              note("idle_prompt")],
+     ("idle", None, [], [0])),
+    ("idle_prompt_after_a_quota_clear_goes_idle", view(state="idle"),
+     [note("quota_auto_resume_stale"), note("idle_prompt")], ("idle", None, [], [0])),
+    ("idle_prompt_in_idle_stays_idle", view(state="idle"), [note("idle_prompt")],
+     ("idle", None, [], [])),
+    ("quota_stale_opens_a_quota_marker", view(state="idle"),
+     [note("quota_auto_resume_stale", "Auto-resume is stale")],
+     ("needs_input", "quota", ["quota"], [0])),
+    ("quota_disabled_opens_a_quota_marker", view(state="idle"),
+     [note("quota_auto_resume_disabled", "Auto-resume is off")],
+     ("needs_input", "quota", ["quota"], [0])),
+    ("quota_fired_runs", view(state="idle"),
+     [note("quota_auto_resume_stale"), note("quota_auto_resume_fired")],
+     ("running", None, [], [0])),
+    ("any_hook_event_clears_quota", view(state="idle"),
+     [note("quota_auto_resume_stale"), ev("SubagentStop", agent_id="a1")],
+     ("running", None, [], [0])),
+    ("agent_events_keep_quota", view(state="idle"),
+     [note("quota_auto_resume_stale"), ev("wm.meta", meta={"label": "x"})],
+     ("needs_input", "quota", ["quota"], [0])),
+    ("ask_replaces_an_open_ask", view(), [ASK, ev("wm.ask", text="Again?")],
+     ("needs_input", "ask", ["ask"], [0, 1])),
+    ("report_sends_once_per_generation", view(),
+     [ev("wm.report", status="done", summary="All good", attachments=[])],
+     ("running", None, [], ["report"])),
+    ("meta_is_recorded", view(state="idle"), [ev("wm.meta", meta={"label": "x"})],
+     ("idle", None, [], [])),
+    ("unknown_events_are_recorded", view(state="idle"),
+     [ev("SubagentStart", agent_id="a1"), note("elicitation_response", "accept")],
+     ("idle", None, [], [])),
+    ("a_hook_event_leaves_starting", view(state="starting"),
+     [ev("PreToolUse", call_key="k1", tool_name="Bash")], ("running", None, [], [])),
+    ("a_permission_before_the_start_result_is_kept", view(state="starting"), [perm("k1")],
+     ("needs_input", "permission", ["permission"], [])),
+    ("startup_timeout_opens_the_startup_marker", view(state="starting"),
+     [ev("wm.startup_timeout")], ("needs_input", "startup", ["startup"], ["startup"])),
+    ("a_dialog_wins_over_ask_for_the_kind", view(), [ASK, perm("k1")],
+     ("needs_input", "permission", ["ask", "permission"], [0])),
+]
+
+
+@pytest.mark.parametrize(("name", "start", "events", "expected"), CASES, ids=[c[0] for c in CASES])
+def test_state_table(name, start, events, expected):
+    end, notices = run(start, events)
+    state, kind, marker_kinds, tokens = expected
+    assert (end.state, end.needs_input_kind, kinds(end)) == (state, kind, marker_kinds)
+    assert [n.dedupe_key for n in notices] == keys_of(start, events, tokens)
+
+
+def test_ask_survives_post_tool_use_stop_and_idle_prompt():
+    v = view(state="running")
+    v = step(v, ev("wm.ask", text="Which branch?"))
+    for e in (ev("PostToolUse", call_key="k1", tool_name="Bash"), ev("Stop", background_tasks=0),
+              ev("Notification", notification_type="idle_prompt")):
+        v = step(v, e)
+        assert (v.state, v.needs_input_kind, kinds(v)) == ("needs_input", "ask", ["ask"])
+    v = step(v, ev("UserPromptSubmit"))
+    assert (v.state, kinds(v)) == ("running", [])
+
+
+def test_parallel_subagents_keep_separate_call_key_markers():
+    v, _ = run(view(), [perm("k1", agent="a1"), perm("k2", agent="a2"), post("k1", agent="a1")])
+    assert v.state == "needs_input"
+    assert [(m.kind, m.call_key, m.agent_id) for m in v.markers] == [("permission", "k2", "a2")]
+
+
+def test_updated_input_falls_back_to_oldest_same_agent_and_tool():
+    v, _ = run(view(), [perm("k1", tool="ExitPlanMode"), perm("k2", tool="ExitPlanMode"),
+                        post("k9", tool="ExitPlanMode")])
+    assert [m.call_key for m in v.markers] == ["k2"]
+    v = step(v, ev("PermissionDenied", call_key="k9", tool_name="ExitPlanMode"))
+    assert [m.call_key for m in v.markers] == ["k2"]
+    v = step(v, post("k2", tool="ExitPlanMode"))
+    v = step(v, question("q1", "Which?"))
+    assert kinds(v) == ["question"]
+    v = step(v, post("q2", tool="AskUserQuestion"))
+    assert (v.state, kinds(v)) == ("running", [])
+    v, _ = run(view(), [perm("k1", agent="a1"), post("k1", agent="a2")])
+    assert kinds(v) == ["permission"]
+
+
+def test_a_task_notification_prompt_is_not_owner_input():
+    v = step(view(), ASK)
+    v = step(v, ev("UserPromptSubmit", internal=True))
+    assert (v.state, v.needs_input_kind, kinds(v)) == ("needs_input", "ask", ["ask"])
+    v = step(view(state="idle"), ev("UserPromptSubmit", internal=True))
+    assert (v.state, kinds(v)) == ("running", [])
+
+
+def test_waiting_notify_is_cleared_by_the_next_tool_event():
+    for type_ in ("PostToolUse", "PostToolUseFailure", "PermissionDenied"):
+        v = step(view(), note("permission_prompt", "A sandboxed command needs network access"))
+        assert (v.state, v.needs_input_kind) == ("needs_input", "notify")
+        v = step(v, post("k1", type_=type_))
+        assert (v.state, kinds(v)) == ("running", [])
+
+
+def test_a_failed_tool_after_allow_clears_like_success():
+    v, notices = run(view(), [perm("k1"), note("permission_prompt"),
+                              post("k1", type_="PostToolUseFailure")])
+    assert (v.state, kinds(v)) == ("running", [])
+    assert len(notices) == 1
+
+
+def test_elicitation_marker_and_its_result():
+    elicit = ev("Elicitation", server_name="probe", message="Pick a color",
+                elicitation_field={"name": "color", "kind": "enum",
+                                   "values": ["red", "green"]})
+    v, notices = run(view(), [elicit, note("elicitation_dialog", "Claude Code needs your input")])
+    assert (v.state, v.needs_input_kind, kinds(v)) == ("needs_input", "elicitation",
+                                                      ["elicitation"])
+    (m,) = v.markers
+    assert (m.call_key, m.tool_name, m.options, m.multi, m.notified) == (
+        "probe", "enum", ("red", "green"), False, True)
+    assert [(n.text, n.dedupe_key, n.marker_id) for n in notices] == [
+        ("Pick a color", notify.key_event(7, elicit.event_id), m.id)]
+    v = step(v, ev("ElicitationResult", server_name="probe"))
+    assert (v.state, kinds(v)) == ("running", [])
+    v2, notices = run(v, [note("elicitation_response", "accept")])
+    assert (v2.state, kinds(v2), notices) == ("running", [], [])
+
+    v, notices = run(view(), [
+        ev("PreToolUse", call_key="t1", tool_name="mcp__probe__ask_flag"),
+        perm("t1", tool="mcp__probe__ask_flag"), note("permission_prompt"),
+        ev("Elicitation", server_name="probe", message="Confirm?"),
+    ])
+    assert kinds(v) == ["elicitation"] and v.markers[0].multi is True
+    assert len(notices) == 2
+    v = step(v, ev("ElicitationResult", server_name="other"))
+    assert kinds(v) == ["elicitation"]
+
+
+def test_sandbox_permission_prompt_without_permission_request_enters_notify():
+    v, notices = run(view(), [ev("PreToolUse", call_key="k1", tool_name="Bash"),
+                              note("permission_prompt", "A sandboxed command needs network access")])
+    assert (v.state, v.needs_input_kind, kinds(v)) == ("needs_input", "notify", ["notify"])
+    assert v.markers[0].notified is True
+    assert [(n.title, n.text, n.marker_id) for n in notices] == [
+        ("cs-7 needs input", "A sandboxed command needs network access", v.markers[0].id)]
+    v, notices = run(v, [note("permission_prompt")])
+    assert notices == [] and kinds(v) == ["notify"]
+
+
+def test_permission_request_for_ask_user_question_adds_no_permission_marker():
+    events = [question("q1", "Deploy now?"), perm("q1", tool="AskUserQuestion"),
+              perm("q1", tool="Other"), note("permission_prompt")]
+    v, notices = run(view(), events)
+    (m,) = v.markers
+    assert (m.kind, m.call_key, m.options, m.multi) == ("question", "q1", ("Yes", "No"), False)
+    assert [(n.text, n.marker_id) for n in notices] == [("Deploy now?", m.id)]
+    v, notices = run(view(), [question("q2", "One?", "Two?"), note("permission_prompt")])
+    assert (v.markers[0].options, v.markers[0].multi) == ((), True)
+    assert [n.text for n in notices] == ["2 questions"]
+
+
+def test_stop_with_background_subagents_changes_nothing():
+    v = step(view(), ev("Stop", background_tasks=2))
+    assert (v.state, kinds(v)) == ("running", [])
+    v, _ = run(view(), [question("q1", "Which?"), note("permission_prompt", "x")])
+    v = step(v, note("permission_prompt"))
+    v = step(v, ev("Stop", background_tasks=1))
+    assert (v.state, kinds(v)) == ("needs_input", ["question"])
+
+
+def test_rate_limit_stop_failure_is_silent_paused():
+    e = ev("StopFailure", error="rate_limit")
+    effect = apply_event(step(view(), ASK), e)
+    assert (effect.state, effect.markers, effect.last_error) == ("idle", (), "usage_limit")
+    (n,) = effect.notices
+    assert (n.kind, n.title, n.silent, n.dedupe_key) == (
+        "paused", "cs-7 paused at usage limit", True, notify.key_event(7, e.event_id))
+
+
+def test_other_stop_failure_sends_failed():
+    e = ev("StopFailure", error="server_error")
+    effect = apply_event(step(view(), perm("k1")), e)
+    assert (effect.state, effect.markers, effect.last_error) == ("idle", (), "server_error")
+    (n,) = effect.notices
+    assert (n.kind, n.title, n.text, n.silent, n.dedupe_key) == (
+        "failed", "cs-7 failed", "Stopped with error server_error.", False,
+        notify.key_event(7, e.event_id))
+
+
+def test_two_permission_prompts_in_one_generation_both_notify():
+    events = [perm("k1"), note("permission_prompt"), post("k1"), perm("k3"),
+              note("permission_prompt")]
+    _, notices = run(view(id=7), events)
+    assert [n.dedupe_key for n in notices] == [
+        f"platform:7:e:{events[1].event_id}", f"platform:7:e:{events[4].event_id}"]
+
+
+def test_one_end_notifies_once_per_generation():
+    assert notify.ended(view(id=7, generation=2), "crashed").dedupe_key == "platform:7:g2:end"
+    assert notify.ended(view(origin="external"), "exited") is None
+    assert notify.ended(view(), "stopped") is None
+
+
+def test_permission_message_waits_for_permission_prompt():
+    effect = apply_event(view(), perm("k1", tool="Edit"))
+    assert effect.notices == () and effect.markers[0].notified is False
+    v, notices = run(view(), [perm("k1", tool="Edit"), note("permission_prompt"),
+                              note("permission_prompt")])
+    assert [(n.kind, n.title, n.text, n.marker_id, n.facts) for n in notices] == [
+        ("needs_input", "cs-7 needs input", "Permission: Edit", 1, ("Machine=studio",))]
+    assert v.markers[0].notified is True
+
+
+def test_marker_ids_are_never_reused_in_a_session():
+    v = step(view(), perm("k1"))
+    assert [m.id for m in v.markers] == [1]
+    v = step(v, post("k1"))
+    effect = apply_event(v, perm("k2"))
+    assert [m.id for m in effect.markers] == [2] and effect.marker_seq == 2
+    assert states.next_marker_id(view(marker_seq=5)) == 6
+
+
+def test_events_of_an_old_generation_and_of_an_ended_session_are_recorded_only():
+    start = step(view(generation=2), ev("wm.ask", generation=2, text="Q?"))
+    for v, e in ((start, ev("UserPromptSubmit", generation=1, claude_session_id="c1")),
+                 (replace(start, state="ended"), ev("UserPromptSubmit", generation=2))):
+        effect = apply_event(v, e)
+        assert (effect.state, effect.needs_input_kind, effect.markers, effect.marker_seq) == (
+            v.state, v.needs_input_kind, v.markers, v.marker_seq)
+        assert (effect.start_result, effect.notices, effect.claude_session_id) == (
+            False, (), None)
+        assert (effect.end_reason, effect.exit_status) == (None, None)
+
+
+def test_session_start_prompted_or_not_clear_and_compact():
+    for source in ("startup", "resume", "fork"):
+        assert step(view(state="starting", prompted=True),
+                    ev("SessionStart", source=source)).state == "running"
+        assert step(view(state="starting", prompted=False),
+                    ev("SessionStart", source=source)).state == "idle"
+    assert step(view(state="running"), ev("SessionStart", source="clear")).state == "idle"
+    assert step(view(state="starting"), ev("SessionStart", source="compact")).state == "running"
+    assert step(view(state="idle"), ev("SessionStart", source="compact")).state == "idle"
+    v = step(view(), ASK)
+    v = step(v, ev("SessionStart", source="clear"))
+    assert (v.state, kinds(v)) == ("needs_input", ["ask"])
+    effect = apply_event(view(state="starting"),
+                         ev("SessionStart", source="startup", claude_session_id="c-new"))
+    assert (effect.start_result, effect.claude_session_id) == (True, "c-new")
+
+
+def test_idle_prompt_never_clears_ask_or_elicitation():
+    v, _ = run(view(), [ASK, perm("k1"), note("idle_prompt")])
+    assert (v.state, v.needs_input_kind, kinds(v)) == ("needs_input", "ask", ["ask"])
+    v, _ = run(view(), [perm("k1"), ev("Elicitation", server_name="s", message="m"),
+                        note("idle_prompt")])
+    assert (v.needs_input_kind, kinds(v)) == ("elicitation", ["permission", "elicitation"])
+    effect = apply_event(step(view(), ASK), note("idle_prompt"))
+    assert effect.notices == ()
+
+
+def test_wm_ended_reason_uses_stop_requested_and_exit_status():
+    cases = [
+        (view(stop_requested=True), {"exit_status": 1, "pane_dead": True}, "stopped", 1),
+        (view(), {"exit_status": 0, "pane_dead": True}, "exited", 0),
+        (view(), {"exit_status": 137, "pane_dead": True}, "crashed", 137),
+        (view(origin="local"), {"exit_status": 2, "pane_dead": True}, "crashed", 2),
+        (view(origin="external", generation=0), {"pid_gone": True}, "exited", None),
+    ]
+    for v, fields, reason, status in cases:
+        v = step(v, ev("wm.ask", generation=v.generation, text="Q?"))
+        effect = apply_event(v, ev("wm.ended", generation=v.generation, **fields))
+        assert (effect.state, effect.end_reason, effect.exit_status) == ("ended", reason, status)
+        assert (effect.markers, effect.needs_input_kind) == ((), None)
+        assert (effect.start_result, effect.notices) == (False, ())
+    assert states.end_reason_for(None, False) == "crashed"
+    assert states.end_reason_for(0, True) == "stopped"
+
+
+def test_external_session_end_rekeys_on_clear_and_ends_otherwise():
+    ext = view(origin="external", generation=0, state="idle")
+    for reason in ("clear", "resume"):
+        effect = apply_event(ext, ev("SessionEnd", generation=0, reason=reason))
+        assert (effect.state, effect.end_reason, effect.notices) == ("idle", None, ())
+    effect = apply_event(ext, ev("SessionEnd", generation=0, reason="prompt_input_exit"))
+    assert (effect.state, effect.end_reason, effect.exit_status, effect.notices) == (
+        "ended", "exited", None, ())
+    for origin in ("platform", "local"):
+        effect = apply_event(view(origin=origin, state="idle"), ev("SessionEnd", reason="other"))
+        assert (effect.state, effect.end_reason) == ("idle", None)
+
+
+def test_startup_marker_is_cleared_by_any_hook_event():
+    for e in (ev("PreToolUse", call_key="k", tool_name="Bash"), note("elicitation_response"),
+              ev("SessionStart", source="startup"), ev("SubagentStop", agent_id="a")):
+        start = view(state="starting")
+        timeout = ev("wm.startup_timeout")
+        effect = apply_event(start, timeout)
+        assert effect.start_result is False
+        (n,) = effect.notices
+        assert (n.text, n.dedupe_key) == ("Claude is waiting at startup - open the terminal",
+                                          "platform:7:g1:startup")
+        v = apply_to(start, effect, timeout)
+        assert (v.state, v.needs_input_kind) == ("needs_input", "startup")
+        v = step(v, e)
+        assert (v.state, kinds(v)) == ("running", [])
+    v, _ = run(view(state="starting"), [ev("wm.startup_timeout"), ev("wm.meta", meta={})])
+    assert kinds(v) == ["startup"]
+    v, _ = run(view(state="starting"), [ev("wm.startup_timeout"),
+                                        ev("wm.ended", exit_status=1, pane_dead=True)])
+    assert (v.state, kinds(v)) == ("ended", [])
+
+
+def test_startup_timeout_after_a_hook_event_is_recorded_only():
+    v = view(state="running", saw_hook=True)
+    effect = apply_event(v, ev("wm.startup_timeout"))
+    assert (effect.state, effect.markers, effect.notices, effect.start_result) == (
+        "running", (), (), False)
+
+
+def test_markers_round_trip_through_rows():
+    markers = (
+        Marker(id=1, kind="permission", call_key="k1", agent_id="a1", tool_name="Bash",
+               options=(), multi=False, notified=False),
+        Marker(id=3, kind="question", call_key="q1", agent_id=None, tool_name="AskUserQuestion",
+               options=("Yes", "No"), multi=False, notified=True, text="Deploy now?"),
+    )
+    rows = states.markers_to_rows(markers)
+    assert rows[1]["options"] == ["Yes", "No"]
+    assert states.markers_from_rows(rows) == markers
+    assert states.markers_from_rows([]) == ()
+
+
+def test_kind_of_prefers_the_newest_dialog():
+    ask = Marker(5, "ask", None, None, None, (), False, True)
+    perm_m = Marker(2, "permission", "k", None, "Bash", (), False, False)
+    assert states.kind_of((ask, perm_m)) == "permission"
+    assert states.kind_of((ask,)) == "ask"
+    assert states.kind_of(()) is None
