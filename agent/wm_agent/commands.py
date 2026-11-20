@@ -1,0 +1,258 @@
+"""The five commands core sends this agent: `start`, `stop`, `resume`,
+`switch_account` and `list_dir`. Each handler takes the command's args and answers a
+`CommandResult`; the claim loop runs each one in its own thread.
+
+A start or resume never writes `~/.claude.json` and never accepts folder trust: a
+trust dialog is answered by the owner, after the startup notice.
+"""
+import logging
+import os
+import signal
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+import psutil
+
+from wm_agent import argv, folders, pane, procs, tmux
+from wm_agent.claude_paths import project_dir_for
+from wm_agent.config import AgentConfig
+from wm_agent.cswap import Cswap, CswapError
+from wm_agent.install import launchd_path_env
+from wm_agent.session_map import Entry, SessionMap
+from wm_agent.types import CommandResult
+
+log = logging.getLogger("wm.commands")
+
+STOP_INTERRUPT_GAP_SECONDS = 0.5
+STOP_POLL_SECONDS = 0.5
+STOP_TERM_AFTER_SECONDS = 5.0
+STOP_KILL_AFTER_SECONDS = 15.0
+STOP_GIVE_UP_AFTER_SECONDS = 17.0
+
+
+@dataclass(frozen=True)
+class CommandContext:
+    config: AgentConfig
+    session_map: SessionMap
+    cswap: Cswap
+    spool_dir: Path
+
+
+def _done(detail: str | None = None, data: dict | None = None) -> CommandResult:
+    return CommandResult("done", detail, data)
+
+
+def _failed(detail: str) -> CommandResult:
+    return CommandResult("failed", detail)
+
+
+def _find(panes, session_id: int):
+    return next((p for p in panes if p.session_id == session_id), None)
+
+
+def make_handlers(ctx: CommandContext, *, sleep: Callable[[float], None] = time.sleep,
+                  monotonic: Callable[[], float] = time.monotonic,
+                  kill: Callable[[int, int], None] = os.kill
+                  ) -> dict[str, Callable[[dict], CommandResult]]:
+
+    def switch_first(args: dict) -> str | None:
+        """`cswap switch <switch_to>` unless that account is already active; the
+        failure detail, or None."""
+        target = args.get("switch_to")
+        if target is None:
+            return None
+        try:
+            if target != ctx.cswap.list().active:
+                ctx.cswap.switch(target)
+        except CswapError as error:
+            return f"account switch failed: {error}"
+        return None
+
+    def env(session_id: int) -> dict[str, str]:
+        return {"WM_SESSION_ID": str(session_id), "WM_SPOOL": str(ctx.spool_dir),
+                "PATH": launchd_path_env()}
+
+    def conversation_running(claude_session_id: str) -> bool:
+        """A live `claude` has the id in its argv, or a live pane of this agent runs it
+        (after `/clear` the map knows an id the argv does not)."""
+        for proc in psutil.process_iter():
+            try:
+                if procs.is_claude(proc) and claude_session_id in proc.cmdline():
+                    return True
+            except (psutil.Error, OSError):
+                continue
+        panes = tmux.list_panes()
+        for entry in ctx.session_map.entries():
+            if entry.claude_session_id != claude_session_id:
+                continue
+            current = None if panes is None else _find(panes, entry.session_id)
+            if panes is None or (current is not None and not current.dead):
+                return True
+        return False
+
+    def opened(args: dict, pane_pid: int, origin: str, prompted: bool,
+               claude_session_id: str) -> CommandResult:
+        session_id = args["session_id"]
+        if not pane.start_capture(tmux.session_name(session_id), pane.log_path(session_id)):
+            log.warning("pane capture did not start for session %s", session_id)
+        ctx.session_map.put(Entry(session_id=session_id, generation=args["generation"],
+                                  pane_pid=pane_pid, origin=origin,
+                                  started_at=datetime.now(UTC), prompted=prompted,
+                                  saw_hook=False, claude_session_id=claude_session_id,
+                                  transcript_path=None))
+        return _done(data={"pane_pid": pane_pid})
+
+    def options(args: dict) -> dict:
+        return {"model": args["model"], "effort": args["effort"],
+                "permission_mode": args["permission_mode"]}
+
+    def start(args: dict) -> CommandResult:
+        try:
+            args = argv.validate(args, ctx.config)
+        except argv.Refused as refused:
+            return _failed(refused.reason)
+        session_id, resume_from = args["session_id"], args.get("resume_from")
+        origin = args.get("origin") or "platform"
+        with ctx.session_map.lock_for(session_id):
+            if tmux.has_session(tmux.session_name(session_id)):
+                return _failed("tmux session already exists")
+            if resume_from is not None:
+                if not (project_dir_for(str(args["cwd"])) / f"{resume_from}.jsonl").exists():
+                    return _failed("conversation not found in this folder")
+                if conversation_running(resume_from):
+                    return _failed("conversation is running")
+            failure = switch_first(args)
+            if failure is not None:
+                return _failed(failure)
+            if origin == "local":
+                command = argv.local_argv(args.get("extra_args") or [])
+            elif resume_from is not None:
+                command = argv.resume_argv(message=args.get("prompt"),
+                                           claude_session_id=resume_from,
+                                           title=args.get("title"), **options(args))
+            else:
+                command = argv.start_argv(prompt=args.get("prompt"), title=args.get("title"),
+                                          claude_session_id=args["claude_session_id"],
+                                          **options(args))
+            try:
+                pane_pid = tmux.new_session(session_id, args["cwd"], command, env(session_id),
+                                            args["generation"])
+            except tmux.TmuxRefused as refused:
+                return _failed(str(refused))
+            return opened(args, pane_pid, origin, bool(args.get("prompt")),
+                          resume_from or args["claude_session_id"])
+
+    def resume(args: dict) -> CommandResult:
+        try:
+            args = argv.validate(args, ctx.config)
+        except argv.Refused as refused:
+            return _failed(refused.reason)
+        session_id = args["session_id"]
+        with ctx.session_map.lock_for(session_id):
+            panes = tmux.list_panes()
+            if panes is None:
+                return _failed("tmux cannot be read")
+            current = _find(panes, session_id)
+            if current is not None and not current.dead:
+                return _failed("session is running")
+            failure = switch_first(args)
+            if failure is not None:
+                return _failed(failure)
+            command = argv.resume_argv(message=args.get("message"),
+                                       claude_session_id=args["claude_session_id"],
+                                       title=args.get("title"), **options(args))
+            try:
+                if current is not None:
+                    pane_pid = tmux.respawn(session_id, command, env(session_id),
+                                            args["generation"], args["cwd"])
+                else:
+                    pane_pid = tmux.new_session(session_id, args["cwd"], command,
+                                                env(session_id), args["generation"])
+            except tmux.TmuxRefused as refused:
+                if current is not None:
+                    kill_a_half_respawn(session_id)
+                return _failed(str(refused))
+            previous = ctx.session_map.get(session_id)
+            return opened(args, pane_pid, previous.origin if previous else "platform",
+                          bool(args.get("message")), args["claude_session_id"])
+
+    def kill_a_half_respawn(session_id: int) -> None:
+        """A chained command failed after `respawn-pane` ran: claude runs under the
+        old generation and no pid was printed. The session goes, so a refused
+        resume never leaves a claude running."""
+        after = _find(tmux.list_panes() or (), session_id)
+        if after is not None and not after.dead:
+            log.warning("refused respawn left session %s running; killing it", session_id)
+            tmux.kill_session(tmux.session_name(session_id))
+
+    def signal_pid(pid: int, sig: int) -> None:
+        try:
+            kill(pid, sig)
+        except ProcessLookupError:
+            pass
+        except OSError as error:
+            log.warning("signal %s to pane pid failed: %s", sig, type(error).__name__)
+
+    def stop(args: dict) -> CommandResult:
+        """Ctrl-C twice, SIGTERM to the pane pid at 5 s, SIGKILL at 15 s, give up at
+        17 s. The pane stays; the monitor reports the end."""
+        session_id = args.get("session_id")
+        if type(session_id) is not int or session_id < 0:
+            return _failed("session_id is not a valid int")
+        if not tmux.has_session(tmux.session_name(session_id)):
+            return _done("not running")
+        first = _find(tmux.list_panes() or (), session_id)
+        if first is None or first.dead:
+            return _done("not running")
+        pid, began = first.pane_pid, monotonic()
+        tmux.interrupt(session_id)
+        sleep(STOP_INTERRUPT_GAP_SECONDS)
+        tmux.interrupt(session_id)
+        step, termed, killed = "interrupt", False, False
+        while True:
+            panes = tmux.list_panes()
+            if panes is not None:
+                now = _find(panes, session_id)
+                if now is None or now.dead or now.pane_pid != pid:
+                    return _done(f"stopped after {step}")
+            elapsed = monotonic() - began
+            if elapsed >= STOP_GIVE_UP_AFTER_SECONDS:
+                return _failed("still running")
+            if elapsed >= STOP_KILL_AFTER_SECONDS and not killed:
+                signal_pid(pid, signal.SIGKILL)
+                step, killed = "SIGKILL", True
+            elif elapsed >= STOP_TERM_AFTER_SECONDS and not termed:
+                signal_pid(pid, signal.SIGTERM)
+                step, termed = "SIGTERM", True
+            sleep(STOP_POLL_SECONDS)
+
+    def switch_account(args: dict) -> CommandResult:
+        account = args.get("account")
+        if type(account) is not int:
+            return _failed("account is not a valid int")
+        try:
+            ctx.cswap.switch(account)
+        except CswapError as error:
+            return _failed(str(error))
+        return _done()
+
+    def list_dir(args: dict) -> CommandResult:
+        try:
+            entries = folders.list_dir(args.get("path"), ctx.config.roots)
+        except argv.Refused as refused:
+            return _failed(refused.reason)
+        return _done(data={"entries": entries})
+
+    def logged(name: str, handler: Callable[[dict], CommandResult]):
+        def run(args: dict) -> CommandResult:
+            result = handler(args)
+            log.info("%s session=%s -> %s", name, args.get("session_id"), result.status)
+            return result
+        return run
+
+    handlers = {"start": start, "stop": stop, "resume": resume,
+                "switch_account": switch_account, "list_dir": list_dir}
+    return {name: logged(name, handler) for name, handler in handlers.items()}

@@ -1,0 +1,82 @@
+"""The machine's past conversations, titled from the transcript."""
+import json
+import os
+from datetime import UTC, datetime
+
+from wm_agent.claude_paths import config_dir
+from wm_agent.history import scan
+
+ID_A = "11111111-1111-4111-8111-111111111111"
+ID_B = "22222222-2222-4222-8222-222222222222"
+ID_C = "33333333-3333-4333-8333-333333333333"
+ID_D = "44444444-4444-4444-8444-444444444444"
+
+
+def write(project: str, session_id: str, lines: list[dict], mtime: float):
+    directory = config_dir() / "projects" / project
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{session_id}.jsonl"
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    os.utime(path, (mtime, mtime))
+    return path
+
+
+def user(content, **extra):
+    return {"type": "user", "cwd": "/w/app", "message": {"role": "user", "content": content},
+            **extra}
+
+
+FIRST = {"type": "last-prompt", "leafUuid": "abc"}
+
+
+def test_history_titles_from_ai_title_or_first_prompt():
+    write("-w-app", ID_A, [
+        FIRST, user("first prompt"),
+        {"type": "ai-title", "aiTitle": "Old title", "sessionId": ID_A},
+        {"type": "custom-title", "customTitle": "Named by -n", "sessionId": ID_A},
+        {"type": "ai-title", "aiTitle": "Newest ai title", "sessionId": ID_A},
+    ], 1000)
+    write("-w-app", ID_B, [
+        FIRST, user("first prompt"),
+        {"type": "ai-title", "aiTitle": "One", "sessionId": ID_B},
+        {"type": "ai-title", "aiTitle": "Two", "sessionId": ID_B},
+    ], 2000)
+    long_prompt = "x" * 100
+    write("-w-app", ID_C, [
+        FIRST,
+        user("<system-reminder>meta</system-reminder>", isMeta=True),
+        user([{"type": "tool_result", "content": "result"}]),
+        user("<task-notification>a subagent finished</task-notification>"),
+        user(long_prompt),
+        user("second prompt"),
+    ], 3000)
+    write("-w-other", ID_D, [FIRST, {"type": "assistant", "cwd": "/w/other"}], 4000)
+
+    items = scan()
+    assert [i["claude_session_id"] for i in items] == [ID_D, ID_C, ID_B, ID_A]
+    by_id = {i["claude_session_id"]: i for i in items}
+    assert by_id[ID_A]["title"] == "Named by -n"
+    assert by_id[ID_B]["title"] == "Two"
+    assert by_id[ID_C]["title"] == "x" * 80
+    assert by_id[ID_D]["title"] is None
+    assert by_id[ID_A]["cwd"] == "/w/app" and by_id[ID_D]["cwd"] == "/w/other"
+    assert by_id[ID_A]["last_at"] == datetime.fromtimestamp(1000, UTC).isoformat()
+    assert set(by_id[ID_A]) == {"claude_session_id", "cwd", "title", "last_at"}
+
+    assert [i["claude_session_id"] for i in scan(limit=2)] == [ID_D, ID_C]
+
+
+def test_history_ignores_subagent_files_and_garbage_lines():
+    write("-w-app", ID_A, [FIRST, user("hello")], 1000)
+    sub = config_dir() / "projects" / "-w-app" / ID_A / "subagents"
+    sub.mkdir(parents=True)
+    (sub / "agent-1.jsonl").write_text(json.dumps(user("sub")) + "\n")
+    path = config_dir() / "projects" / "-w-app" / f"{ID_A}.jsonl"
+    path.write_text("not json\n" + path.read_text() + "[1, 2]\n")
+    os.utime(path, (1000, 1000))
+    items = scan()
+    assert [(i["claude_session_id"], i["title"]) for i in items] == [(ID_A, "hello")]
+
+
+def test_history_is_empty_without_a_projects_dir():
+    assert scan() == []

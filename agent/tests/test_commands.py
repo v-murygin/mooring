@@ -1,0 +1,378 @@
+"""The five command handlers. Session tests run a real tmux on this lane's socket
+with a fake `claude` (in `$HOME/.local/bin`, which the launch spec's PATH names
+first) and a fake `cswap` that append to ONE log, so their order is visible."""
+import json
+import os
+import signal
+import stat
+import sys
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from tests.realtmux import read_log, use_real_tmux, wait_for
+from wm_agent import tmux
+from wm_agent.claude_paths import project_dir_for
+from wm_agent.commands import CommandContext, make_handlers
+from wm_agent.config import DEFAULT_MODELS, AgentConfig
+from wm_agent.cswap import Cswap
+from wm_agent.install import launchd_path_env
+from wm_agent.session_map import Entry, SessionMap
+from wm_agent.tmux import PaneInfo, TmuxRefused
+
+_FAKE_CLAUDE = '''#!{python}
+import json, os, sys, time
+record = {{"name": "claude", "argv": [os.path.basename(sys.argv[0]), *sys.argv[1:]],
+          "pid": os.getpid(), "cwd": os.getcwd(),
+          "env": {{k: os.environ.get(k) for k in ("WM_SESSION_ID", "WM_SPOOL", "PATH",
+                                                  "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}}}}
+with open({log!r}, "a") as log:
+    log.write(json.dumps(record) + "\\n")
+time.sleep(60)
+'''
+
+_FAKE_CSWAP = '''#!{python}
+import json, os, sys
+with open({log!r}, "a") as log:
+    log.write(json.dumps({{"name": "cswap", "argv": sys.argv[1:], "pid": os.getpid()}}) + "\\n")
+if sys.argv[1:3] == ["list", "--json"]:
+    active = int(os.environ["WM_FAKE_CSWAP_ACTIVE"])
+    rows = [{{"number": n, "email": f"{{n}}@example.com", "active": n == active, "usage": None}}
+            for n in (1, 2, 3)]
+    print(json.dumps({{"schemaVersion": 1, "activeAccountNumber": active, "accounts": rows}}))
+elif sys.argv[1:2] == ["switch"]:
+    code = int(os.environ.get("WM_FAKE_CSWAP_SWITCH_EXIT", "0"))
+    if code:
+        print("Switching...", file=sys.stderr)
+        print("No account " + sys.argv[2], file=sys.stderr)
+    sys.exit(code)
+'''
+
+
+def _executable(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return path
+
+
+class Lab:
+    def __init__(self, tmp_path: Path, home: Path, monkeypatch):
+        self.monkeypatch = monkeypatch
+        self.log = tmp_path / "shared.log"
+        self.log.touch()
+        self.work = Path(os.path.realpath(tmp_path)) / "work"
+        self.work.mkdir()
+        _executable(home / ".local" / "bin" / "claude",
+                    _FAKE_CLAUDE.format(python=sys.executable, log=str(self.log)))
+        self.cswap_bin = _executable(tmp_path / "cswap-bin" / "cswap",
+                                     _FAKE_CSWAP.format(python=sys.executable, log=str(self.log)))
+        self.spool = tmp_path / "spool"
+        self.ctx = None
+
+    def ctx_with(self, cswap_active=1, cswap_switch_exit=0) -> CommandContext:
+        self.monkeypatch.setenv("WM_FAKE_CSWAP_ACTIVE", str(cswap_active))
+        self.monkeypatch.setenv("WM_FAKE_CSWAP_SWITCH_EXIT", str(cswap_switch_exit))
+        config = AgentConfig(roots=(self.work,), models=DEFAULT_MODELS, forbidden_modes=())
+        self.ctx = CommandContext(config=config, session_map=SessionMap(),
+                                  cswap=Cswap(binary=str(self.cswap_bin)), spool_dir=self.spool)
+        return self.ctx
+
+    def start_args(self, session_id=9, generation=0, origin="platform", cwd=None, prompt="hi",
+                   title=None, claude_session_id=None, **extra) -> dict:
+        args = {"session_id": session_id, "generation": generation, "origin": origin,
+                "cwd": str(cwd or self.work), "model": "opus", "effort": "high",
+                "permission_mode": "auto", "prompt": prompt, "title": title,
+                "claude_session_id": claude_session_id or str(uuid4())}
+        args.update(extra)
+        return args
+
+    def claude_records(self, count=1) -> list[dict]:
+        def ready():
+            records = [r for r in read_log(self.log) if r["name"] == "claude"]
+            return records if len(records) >= count else None
+        return wait_for(ready)
+
+
+@pytest.fixture
+def lab(tmp_path, agent_env, monkeypatch) -> Lab:
+    # The server inherits these from the first tmux client; the launcher must drop them.
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+    use_real_tmux(monkeypatch)
+    return Lab(tmp_path, agent_env.home, monkeypatch)
+
+
+def pane(session_id):
+    return next((p for p in tmux.list_panes() or () if p.session_id == session_id), None)
+
+
+def test_start_argv_runs_switch_first_and_reads_the_pane_pid(lab):
+    ctx = lab.ctx_with(cswap_active=2)
+    h = make_handlers(ctx)
+    claude_id = str(uuid4())
+    res = h["start"](lab.start_args(session_id=9, switch_to=3, prompt="hi",
+                                    claude_session_id=claude_id))
+    lab.claude_records()
+    log = read_log(lab.log)
+    switch = next(i for i, r in enumerate(log) if r["name"] == "cswap" and r["argv"][:1] == ["switch"])
+    claude = next(i for i, r in enumerate(log) if r["argv"][0] == "claude")
+    assert switch < claude and log[switch]["argv"] == ["switch", "3"]
+    assert res.status == "done" and res.data["pane_pid"] == log[claude]["pid"]
+    assert log[claude]["argv"][:2] == ["claude", "hi"]
+    assert log[claude]["argv"][log[claude]["argv"].index("--session-id") + 1] == claude_id
+    env = log[claude]["env"]
+    assert env["WM_SESSION_ID"] == "9" and env["WM_SPOOL"] == str(lab.spool)
+    assert env["PATH"] == launchd_path_env()
+    assert env["CLAUDECODE"] is None and env["CLAUDE_CODE_ENTRYPOINT"] is None
+    assert log[claude]["cwd"] == str(lab.work)
+    entry = ctx.session_map.get(9)
+    assert entry.pane_pid == log[claude]["pid"] and entry.claude_session_id == claude_id
+    assert entry.origin == "platform" and entry.prompted and not entry.saw_hook
+    assert entry.generation == 0 and entry.transcript_path is None
+
+
+def test_start_skips_the_switch_when_the_account_is_already_active(lab):
+    res = make_handlers(lab.ctx_with(cswap_active=3))["start"](lab.start_args(switch_to=3))
+    lab.claude_records()
+    assert res.status == "done"
+    assert [r["argv"] for r in read_log(lab.log) if r["name"] == "cswap"] == [["list", "--json"]]
+
+
+def test_a_failed_switch_fails_the_start(lab):
+    res = make_handlers(lab.ctx_with(cswap_switch_exit=1))["start"](lab.start_args(switch_to=3))
+    assert res.status == "failed" and "account switch failed" in res.detail
+    assert res.detail == "account switch failed: No account 3"
+    assert not tmux.has_session("cs-9") and all(r["argv"][0] != "claude" for r in read_log(lab.log))
+    assert lab.ctx.session_map.get(9) is None
+
+
+def test_start_refuses_an_existing_session_and_invalid_args(lab):
+    h = make_handlers(lab.ctx_with())
+    assert h["start"](lab.start_args()).status == "done"
+    again = h["start"](lab.start_args())
+    assert again.status == "failed" and again.detail == "tmux session already exists"
+    outside = h["start"](lab.start_args(session_id=10, cwd="/etc"))
+    assert outside.status == "failed" and outside.detail == "cwd is outside the roots"
+    bad_model = h["start"](lab.start_args(session_id=11, model="gpt"))
+    assert bad_model.status == "failed" and "model" in bad_model.detail
+
+
+def test_a_local_start_runs_the_owner_args(lab):
+    ctx = lab.ctx_with()
+    args = {"session_id": 12, "generation": 0, "origin": "local", "cwd": str(lab.work),
+            "claude_session_id": str(uuid4()), "prompt": None, "extra_args": ["--continue"]}
+    res = make_handlers(ctx)["start"](args)
+    assert res.status == "done"
+    assert lab.claude_records()[0]["argv"] == ["claude", "--continue"]
+    assert ctx.session_map.get(12).origin == "local" and not ctx.session_map.get(12).prompted
+
+
+def _transcript(cwd: Path, claude_session_id: str) -> Path:
+    path = project_dir_for(str(cwd)) / f"{claude_session_id}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"type": "user", "cwd": str(cwd)}) + "\n")
+    return path
+
+
+def test_resume_from_refuses_a_non_uuid_a_missing_file_and_a_running_conversation(lab):
+    ctx = lab.ctx_with()
+    h = make_handlers(ctx)
+    res = h["start"](lab.start_args(resume_from="not-a-uuid"))
+    assert res.status == "failed" and res.detail == "resume_from is not a UUID"
+
+    missing = str(uuid4())
+    res = h["start"](lab.start_args(resume_from=missing))
+    assert res.status == "failed" and res.detail == "conversation not found in this folder"
+
+    running = str(uuid4())
+    _transcript(lab.work, running)
+    tmux.new_session(50, lab.work, ["claude", "x", "--resume", running],
+                     {"PATH": launchd_path_env()}, 0)
+    lab.claude_records()
+    res = h["start"](lab.start_args(resume_from=running))
+    assert res.status == "failed" and res.detail == "conversation is running"
+
+    # A conversation a live platform pane runs under a new id (after `/clear`) is in the
+    # map only; an entry whose pane is gone does not count.
+    cleared, ended = str(uuid4()), str(uuid4())
+    _transcript(lab.work, cleared)
+    _transcript(lab.work, ended)
+    pid = pane(50).pane_pid
+    ctx.session_map.put(Entry(50, 0, pid, "platform", None, True, True, cleared, None))
+    ctx.session_map.put(Entry(77, 0, 1, "platform", None, True, True, ended, None))
+    res = h["start"](lab.start_args(resume_from=cleared))
+    assert res.status == "failed" and res.detail == "conversation is running"
+    assert all(r["argv"][0] != "claude" or r["argv"][1] == "x" for r in read_log(lab.log))
+    assert h["start"](lab.start_args(resume_from=ended)).status == "done"
+
+
+def test_start_with_resume_from_runs_the_resume_argv(lab):
+    ctx = lab.ctx_with()
+    previous = str(uuid4())
+    _transcript(lab.work, previous)
+    res = make_handlers(ctx)["start"](lab.start_args(resume_from=previous, prompt="go on",
+                                                     claude_session_id=previous))
+    assert res.status == "done"
+    argv = lab.claude_records()[0]["argv"]
+    assert argv[:4] == ["claude", "go on", "--resume", previous]
+    assert "--session-id" not in argv and "--fork-session" not in argv
+    assert ctx.session_map.get(9).claude_session_id == previous
+
+
+def resume_args(claude_session_id, session_id=9, generation=1, message="next", cwd=None):
+    return {"session_id": session_id, "generation": generation, "cwd": cwd,
+            "model": "opus", "effort": "high", "permission_mode": "auto", "message": message,
+            "claude_session_id": claude_session_id}
+
+
+def test_resume_refuses_a_live_pane_and_reopens_a_gone_session(lab):
+    ctx = lab.ctx_with()
+    h = make_handlers(ctx)
+    claude_id = str(uuid4())
+    first = h["start"](lab.start_args(claude_session_id=claude_id)).data["pane_pid"]
+    lab.claude_records()
+
+    live = h["resume"](resume_args(claude_id, cwd=str(lab.work)))
+    assert live.status == "failed" and live.detail == "session is running"
+
+    os.kill(first, signal.SIGTERM)
+    wait_for(lambda: pane(9) and pane(9).dead)
+    res = h["resume"](resume_args(claude_id, cwd=str(lab.work)))
+    assert res.status == "done" and res.data["pane_pid"] != first
+    second = lab.claude_records(2)[1]
+    assert second["pid"] == res.data["pane_pid"] and pane(9).generation == 1
+    assert second["argv"][:4] == ["claude", "next", "--resume", claude_id]
+    assert "--session-id" not in second["argv"]
+    assert second["env"]["WM_SESSION_ID"] == "9" and second["cwd"] == str(lab.work)
+    entry = ctx.session_map.get(9)
+    assert entry.generation == 1 and entry.pane_pid == res.data["pane_pid"]
+    assert entry.claude_session_id == claude_id and not entry.saw_hook
+
+    tmux.kill_session("cs-9")
+    res = h["resume"](resume_args(claude_id, generation=2, cwd=str(lab.work)))
+    assert res.status == "done" and tmux.has_session("cs-9")
+    third = lab.claude_records(3)[2]
+    assert third["pid"] == res.data["pane_pid"] and pane(9).generation == 2
+    assert third["argv"][:4] == ["claude", "next", "--resume", claude_id]
+    assert "--session-id" not in third["argv"]
+
+
+def test_resume_switches_first_and_fails_on_a_failed_switch(lab):
+    h = make_handlers(lab.ctx_with(cswap_switch_exit=1))
+    res = h["resume"]({**resume_args(str(uuid4()), cwd=str(lab.work)), "switch_to": 2})
+    assert res.status == "failed" and res.detail == "account switch failed: No account 2"
+    assert not tmux.has_session("cs-9")
+
+
+def test_a_refused_respawn_that_left_a_live_pane_kills_the_session(lab, monkeypatch):
+    killed = []
+    monkeypatch.setattr(tmux, "list_panes", lambda: [PaneInfo(9, True, 0, None, 10, 0)])
+
+    def respawn(*args, **kwargs):
+        monkeypatch.setattr(tmux, "list_panes", lambda: [PaneInfo(9, False, None, None, 11, 0)])
+        raise TmuxRefused("no such session: =cs-9:")
+
+    monkeypatch.setattr(tmux, "respawn", respawn)
+    monkeypatch.setattr(tmux, "kill_session", lambda name: killed.append(name) or True)
+    res = make_handlers(lab.ctx_with())["resume"](resume_args(str(uuid4()), cwd=str(lab.work)))
+    assert res.status == "failed" and "no such session" in res.detail
+    assert killed == ["cs-9"]
+
+
+class Clock:
+    def __init__(self):
+        self.now = 0.0
+        self.kills = []
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def monotonic(self):
+        return self.now
+
+    def kill(self, pid, sig):
+        self.kills.append((pid, sig, self.now))
+
+
+def _fake_stop_tmux(monkeypatch, clock, dies_at=None):
+    interrupts = []
+    monkeypatch.setattr(tmux, "has_session", lambda name: True)
+    monkeypatch.setattr(tmux, "interrupt", lambda sid: interrupts.append((sid, clock.now)) or True)
+
+    def list_panes():
+        dead = dies_at is not None and dies_at(clock)
+        return [PaneInfo(9, dead, 0 if dead else None, None, 4242, 0)]
+
+    monkeypatch.setattr(tmux, "list_panes", list_panes)
+    return interrupts
+
+
+def _stop(clock):
+    ctx = CommandContext(config=AgentConfig((Path("/"),), DEFAULT_MODELS, ()),
+                         session_map=SessionMap(), cswap=Cswap(), spool_dir=Path("/s"))
+    return make_handlers(ctx, sleep=clock.sleep, monotonic=clock.monotonic,
+                         kill=clock.kill)["stop"]({"session_id": 9})
+
+
+def test_stop_escalates_to_sigterm_then_sigkill(monkeypatch):
+    clock = Clock()
+    interrupts = _fake_stop_tmux(monkeypatch, clock)
+    res = _stop(clock)
+    assert res.status == "failed" and res.detail == "still running"
+    assert [(sid, t) for sid, t in interrupts] == [(9, 0.0), (9, 0.5)]
+    assert [(pid, sig) for pid, sig, _ in clock.kills] == [(4242, signal.SIGTERM),
+                                                          (4242, signal.SIGKILL)]
+    assert 5 <= clock.kills[0][2] < 6 and 15 <= clock.kills[1][2] < 16
+    assert 17 <= clock.now < 18
+
+    clock = Clock()
+    _fake_stop_tmux(monkeypatch, clock, dies_at=lambda c: c.now >= 1.0)
+    res = _stop(clock)
+    assert res.status == "done" and res.detail == "stopped after interrupt" and clock.kills == []
+
+    clock = Clock()
+    _fake_stop_tmux(monkeypatch, clock, dies_at=lambda c: bool(c.kills))
+    res = _stop(clock)
+    assert res.detail == "stopped after SIGTERM" and len(clock.kills) == 1
+
+    clock = Clock()
+    _fake_stop_tmux(monkeypatch, clock, dies_at=lambda c: len(c.kills) == 2)
+    assert _stop(clock).detail == "stopped after SIGKILL"
+
+
+def test_stop_without_a_session_is_not_running_and_a_live_one_stops(lab):
+    h = make_handlers(lab.ctx_with())
+    res = h["stop"]({"session_id": 9})
+    assert res.status == "done" and res.detail == "not running"
+    h["start"](lab.start_args())
+    lab.claude_records()
+    res = h["stop"]({"session_id": 9})
+    assert res.status == "done" and res.detail == "stopped after interrupt"
+    assert pane(9).dead  # the pane stays; the monitor reports the end
+
+
+def test_switch_account_and_list_dir_results(lab, monkeypatch):
+    h = make_handlers(lab.ctx_with())
+    assert h["switch_account"]({"account": 2}).status == "done"
+    assert [r["argv"] for r in read_log(lab.log) if r["name"] == "cswap"] == [["switch", "2"]]
+    monkeypatch.setenv("WM_FAKE_CSWAP_SWITCH_EXIT", "1")
+    res = h["switch_account"]({"account": 7})
+    assert res.status == "failed" and res.detail == "No account 7"
+    assert h["switch_account"]({"account": "7; rm"}).status == "failed"
+
+    (lab.work / "repo" / ".git").mkdir(parents=True)
+    (lab.work / "plain").mkdir()
+    res = h["list_dir"]({"path": str(lab.work)})
+    assert res.status == "done"
+    assert res.data == {"entries": [{"name": "plain", "git": False},
+                                    {"name": "repo", "git": True}]}
+    res = h["list_dir"]({"path": "/etc"})
+    assert res.status == "failed" and res.detail == "outside roots"
+
+
+def test_handler_keys():
+    ctx = CommandContext(config=AgentConfig((Path("/"),), DEFAULT_MODELS, ()),
+                         session_map=SessionMap(), cswap=Cswap(), spool_dir=Path("/s"))
+    assert set(make_handlers(ctx)) == {"start", "stop", "resume", "switch_account", "list_dir"}

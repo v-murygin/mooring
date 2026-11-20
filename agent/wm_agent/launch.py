@@ -24,6 +24,10 @@ def main(argv: list[str] | None = None) -> NoReturn:
         os.unlink(spec_path)
         command, cwd, env = spec["argv"], spec["cwd"], spec["env"]
         os.chdir(cwd)
+        # The tmux server keeps the environment of whatever started it; one started from
+        # inside a Claude Code shell would hand these to every pane's claude.
+        for name in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
+            os.environ.pop(name, None)
         os.environ.update(env)
         os.execvp(command[0], command)
     except Exception as exc:  # noqa: BLE001 - any failure is a dead pane with status 127
