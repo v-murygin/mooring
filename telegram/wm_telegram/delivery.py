@@ -49,6 +49,11 @@ SEND_ATTEMPTS = 5
 _MARKER = " ... (cut)"
 
 
+class GarbledAnswer(ValueError):
+    """A 200 from Telegram without a usable `result`. A ValueError, like a body
+    that is not JSON, so `_is_refusal` does not count it against the row."""
+
+
 def _fact_line(fact) -> str:
     """Render one fact as its own line.
 
@@ -156,7 +161,10 @@ def deliver(core, tg, chat_id: int, row: dict) -> int | None:
             # preview card under it would only repeat one of them, larger.
             link_preview=not buttons,
         )
-        return result["message_id"]
+        message_id = result.get("message_id") if isinstance(result, dict) else None
+        if not isinstance(message_id, int) or isinstance(message_id, bool):
+            raise GarbledAnswer("Telegram answered 200 without a message id")
+        return message_id
 
     try:
         return send(facts, build_keyboard(buttons, callbacks))
@@ -193,7 +201,8 @@ def _is_refusal(err) -> bool:
     A 4xx other than 429 and CHAT_WIDE_CODES is Telegram refusing this message
     (a 400 after the button fallback, a 413). Not counted: a transport failure
     (URLError, a timeout, any OSError, a cut response), a 5xx, a 429, a
-    chat-wide 4xx and a garbled 200 (ValueError) are about the moment or the
+    chat-wide 4xx and a garbled 200 (a ValueError: a body that is not JSON, or
+    `GarbledAnswer`, a 200 without a message id) are about the moment or the
     whole chat, not the row, so an incident never marks every row refused in
     turn; the backlog shows in /api/health. Anything else (a KeyError on a
     malformed button, say) is counted: it is no outage, and a retry that never

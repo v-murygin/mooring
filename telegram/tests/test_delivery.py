@@ -186,6 +186,27 @@ def test_a_chat_wide_or_garbled_failure_then_recovery_delivers_the_row_and_never
     assert not any(p.endswith("/refused") for _, p in paths(fake_core))
 
 
+@pytest.mark.parametrize("answer", [None, {}, {"message_id": None}, True])
+def test_a_200_without_a_result_is_released_uncounted_then_delivered(fake_core, tg, answer):
+    n = delivery.SEND_ATTEMPTS * 2
+    serve(fake_core, *[row(7)] * (n + 1))
+    real_send = tg.send_message
+    garbled = [answer] * n
+
+    def send_message(*args, **kwargs):
+        real = real_send(*args, **kwargs)
+        return garbled.pop(0) if garbled else real
+
+    tg.send_message = send_message
+    log = []
+    run(fake_core, tg, passes=n + 1, log=log)
+    releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
+    assert releases == ["/api/outbox/7/release"] * n
+    assert log[0] == "outbox send failed for #7, will retry: GarbledAnswer"
+    assert ("POST", "/api/outbox/7/delivered", {"telegram_message_id": 100 + n}) in fake_core.calls
+    assert not any(p.endswith("/refused") for _, p in paths(fake_core))
+
+
 @pytest.mark.parametrize("err", [http_error(400), http_error(413), KeyError("url")])
 def test_a_4xx_and_an_error_on_the_row_are_refusals(err):
     assert delivery._is_refusal(err)
