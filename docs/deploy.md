@@ -1,0 +1,114 @@
+# Deploy sheet
+
+Everything the owner does by hand in Coolify, GitHub and Cloudflare. Nothing here is automated; the values are decided. Order: see section 7.
+
+Coolify project: "Personal", environment `production`, server `localhost`. All three apps and the database sit on the shared `coolify` network.
+
+## 1. Database
+
+Name `workflow-murygin-pg`: Coolify project "Personal", environment `production`, New Resource > PostgreSQL 17 (standalone). Not public. Copy its internal URL into core's `WM_DATABASE_URL`. Backups are the owner's call.
+
+## 2. Deploy key
+
+Coolify > Keys & Tokens > a new deploy key for `v-murygin/workflow-murygin`, added in GitHub > Settings > Deploy keys as read-only. The three apps use the SSH URL `git@github.com:v-murygin/workflow-murygin.git`, branch `main`.
+
+## 3. Applications
+
+Common to all three: build pack Dockerfile, base directory `/`, dashboard Healthcheck OFF (a dashboard check replaces the Dockerfile `HEALTHCHECK`, and an HTTP check needs `curl` or `wget`, which `python:3.13-slim` lacks; each Dockerfile carries a Python `HEALTHCHECK`), Auto Deploy OFF until OG-11.
+
+| App | Dockerfile path | Ports Exposes | Domain | Network Alias | Watch paths |
+|---|---|---|---|---|---|
+| `workflow-murygin-core` | `/core/Dockerfile` | `8000` | `https://agents.murygin.app/api` | `wm-core` | `core/**, db/**` |
+| `workflow-murygin-telegram` | `/telegram/Dockerfile` | none | none | none | `telegram/**` |
+| `workflow-murygin-panel` | `/panel/Dockerfile` | `8080` | `https://agents.murygin.app` | `wm-panel` | `panel/**` |
+
+Routing without custom labels:
+
+- Core's domain has a path. Coolify strips a domain path by default, so set **Advanced > Proxy > Path prefixes > "Keep paths as-is"** on core: the request `/api/health` must reach core as `/api/health`.
+- The more specific path (`/api`) takes priority over the root route of the panel.
+- Panel Ports Exposes is `8080` only. Port 8001 (the internal input route for telegram) is in no domain, so Traefik never routes it; telegram reaches it as `http://wm-panel:8001` on the Docker network.
+- Core binds `0.0.0.0` inside the container (`WM_CORE_HOST` is set in the image, not a Coolify variable).
+
+Fallback if the owner prefers custom labels: the same two rules in the core app's custom labels, with no strip-prefix middleware on the core router:
+
+```
+traefik.http.routers.wm-core.rule=Host(`agents.murygin.app`) && PathPrefix(`/api`)
+traefik.http.routers.wm-core.service=wm-core
+traefik.http.services.wm-core.loadbalancer.server.port=8000
+```
+
+and the panel router `Host(`agents.murygin.app`)` to port 8080. Keep the router entrypoints and TLS settings Coolify generates for the app. A longer rule wins in Traefik by rule length, so `/api` outranks the bare host.
+
+## 4. Environment
+
+Secret = mark "secret"/hidden in Coolify. `WM_PANEL_TOKEN` and `WM_TELEGRAM_TOKEN` have the same value in every app that lists them.
+
+### core
+
+| Variable | Value | Secret |
+|---|---|---|
+| `WM_DATABASE_URL` | internal URL of `workflow-murygin-pg` | yes |
+| `WM_PANEL_TOKEN` | minted below | yes |
+| `WM_TELEGRAM_TOKEN` | minted below | yes |
+| `WM_PANEL_PUBLIC_URL` | `https://agents.murygin.app` | no |
+| `WM_CORE_PORT` | `8000` | no |
+
+### telegram
+
+| Variable | Value | Secret |
+|---|---|---|
+| `WM_TELEGRAM_BOT_TOKEN` | the bot token from BotFather | yes |
+| `WM_TELEGRAM_CHAT_ID` | the owner's chat id | no |
+| `WM_CORE_URL` | `http://wm-core:8000` | no |
+| `WM_TELEGRAM_TOKEN` | same as core's | yes |
+| `WM_PANEL_INTERNAL_URL` | `http://wm-panel:8001` | no |
+| `WM_PANEL_PUBLIC_URL` | `https://agents.murygin.app` | no |
+
+### panel
+
+| Variable | Value | Secret |
+|---|---|---|
+| `WM_CORE_URL` | `http://wm-core:8000` | no |
+| `WM_PANEL_TOKEN` | same as core's | yes |
+| `WM_TELEGRAM_TOKEN` | same as core's | yes |
+| `WM_ACCESS_TEAM_DOMAIN` | the Access team domain (section 5) | no |
+| `WM_ACCESS_AUD` | the Access application AUD (section 5) | no |
+| `WM_AGENT_INSTALL` | the install line chosen at OG-1 | no |
+| `WM_PANEL_PUBLIC_URL` | `https://agents.murygin.app` (the panel's origin check) | no |
+| `WM_PANEL_PORT` | `8080` | no |
+| `WM_PANEL_INTERNAL_PORT` | `8001` | no |
+
+### Minting the front tokens
+
+On the owner's Mac, without printing them:
+
+```bash
+python3 -c 'import secrets; print("WM_PANEL_TOKEN=" + secrets.token_urlsafe(32))' >> ~/.credentials/workflow-murygin.env
+python3 -c 'import secrets; print("WM_TELEGRAM_TOKEN=" + secrets.token_urlsafe(32))' >> ~/.credentials/workflow-murygin.env
+chmod 600 ~/.credentials/workflow-murygin.env
+```
+
+Paste the values into Coolify from that file.
+
+## 5. Cloudflare Access (OG-8)
+
+Access policies have no paths, so the split is by application; the more specific application wins.
+
+1. One self-hosted application on `agents.murygin.app` covering everything, with one Allow policy (the owner's email).
+2. Two self-hosted applications on the paths `agents.murygin.app/api/*` and `agents.murygin.app/ws/agent`, each with one Bypass (Everyone) policy. These are the machine routes; they authenticate with their own tokens.
+3. Session duration long (for example 1 month, the owner's choice).
+4. Copy the team domain and the application AUD into the panel env (`WM_ACCESS_TEAM_DOMAIN`, `WM_ACCESS_AUD`).
+
+Never put a browser path under `/api/*`: it is open to the internet. Core's internal input route is not routed publicly at all (section 3).
+
+The installable PWA meta in the panel depends on spike row 21; a long session is what keeps the installed app from asking for a login each launch.
+
+## 6. Checks after each deploy
+
+- `curl -sS https://agents.murygin.app/api/health` returns 200 with `"db": "ok"`.
+- Coolify status `running:healthy` for each app.
+- At M2: `curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' https://agents.murygin.app/` is a 302 to `<team>.cloudflareaccess.com`.
+
+## 7. Order
+
+Database, core, telegram (M1); panel and Access (M2).

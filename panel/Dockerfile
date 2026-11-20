@@ -18,4 +18,5 @@ COPY --from=web /w/dist web/dist
 RUN adduser --disabled-password --gecos "" appuser && chown -R appuser /app
 USER appuser
 EXPOSE 8080 8001
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('WM_PANEL_PORT', '8080') + '/healthz', timeout=4)"]
 CMD ["python", "-m", "wm_panel.main"]

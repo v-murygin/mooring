@@ -13,4 +13,5 @@ USER appuser
 
 # No EXPOSE: this container listens on nothing. It makes outbound calls only -
 # to api.telegram.org, to core and to the panel on the Coolify network.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen(os.environ['WM_CORE_URL'] + '/api/health', timeout=4)"]
 CMD ["python", "-m", "wm_telegram.main"]
