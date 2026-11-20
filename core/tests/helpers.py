@@ -1,0 +1,73 @@
+import hashlib
+import json
+import secrets
+from collections.abc import Callable
+
+from wm_core import api, http
+
+PANEL_TOKEN = "panel-test-token"
+TELEGRAM_TOKEN = "telegram-test-token"
+
+
+def make_machine(conn, name: str, *, has_watchdog: bool = False) -> tuple[int, str]:
+    token = secrets.token_urlsafe(32)
+    row = conn.execute(
+        "INSERT INTO machines (name, state, token_sha256, has_watchdog) "
+        "VALUES (%s, 'active', %s, %s) RETURNING id",
+        (name, hashlib.sha256(token.encode()).hexdigest(), has_watchdog),
+    ).fetchone()
+    conn.commit()
+    return row["id"], token
+
+
+def call(
+    conn, method: str, path: str, token: str | None, body: dict | None = None
+) -> tuple[int, dict]:
+    authorization = f"Bearer {token}" if token is not None else None
+    raw = json.dumps(body).encode() if body is not None else b""
+    return http.dispatch(conn, api.ROUTES, method, path, authorization, raw)
+
+
+def _digest(conn, machine_id: int) -> str:
+    rows = []
+    rows += [
+        r["j"]
+        for r in conn.execute(
+            "SELECT row_to_json(m)::text AS j FROM machines m WHERE id = %s", (machine_id,)
+        ).fetchall()
+    ]
+    tables = conn.execute(
+        "SELECT table_name, column_name FROM information_schema.columns "
+        "WHERE table_schema = 'public' AND column_name IN ('machine_id', 'session_id') "
+        "ORDER BY table_name, column_name"
+    ).fetchall()
+    for t in tables:
+        name = t["table_name"]
+        if t["column_name"] == "machine_id":
+            where, params = "machine_id = %s", (machine_id,)
+        else:
+            where = "session_id IN (SELECT id FROM sessions WHERE machine_id = %s)"
+            params = (machine_id,)
+        found = conn.execute(
+            f'SELECT row_to_json(t)::text AS j FROM "{name}" t WHERE {where}', params
+        ).fetchall()
+        rows += [f"{name}:{r['j']}" for r in found]
+    conn.rollback()
+    return hashlib.sha256("\n".join(sorted(rows)).encode()).hexdigest()
+
+
+def assert_other_machine_refused(
+    conn,
+    method: str,
+    path_for: Callable[[int], str],
+    body: dict | Callable[[int], dict] | None = None,
+) -> int:
+    """Machine B calls a route addressing machine A; A's rows must not change, no 5xx."""
+    a_id, _ = make_machine(conn, "machine-a")
+    _, b_token = make_machine(conn, "machine-b")
+    before = _digest(conn, a_id)
+    payload = body(a_id) if callable(body) else body
+    status, _ = call(conn, method, path_for(a_id), b_token, payload)
+    assert status < 500, f"machine B got {status} on machine A's route"
+    assert _digest(conn, a_id) == before, "machine A's rows changed"
+    return status

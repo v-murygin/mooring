@@ -1,0 +1,54 @@
+"""Credentials: two front bearer tokens from the environment, machine tokens from the table."""
+
+import hmac
+import os
+from dataclasses import dataclass
+
+from . import machines
+
+SCOPES = frozenset({"public", "read", "owner", "machine", "watchdog"})
+
+
+@dataclass(frozen=True)
+class Principal:
+    actor: str
+    scopes: frozenset[str]
+    machine_id: int | None
+
+
+PUBLIC = Principal("anonymous", frozenset({"public"}), None)
+
+_FRONTS = (
+    ("WM_PANEL_TOKEN", "panel"),
+    ("WM_TELEGRAM_TOKEN", "telegram"),
+)
+
+
+def resolve(conn, authorization: str | None) -> Principal | None:
+    """The principal this Authorization header proves, or None.
+
+    An unset or empty front token never matches: compare_digest("", "") is True, so a
+    deploy that lost a token must reject every request, not accept a header-less one.
+    """
+    if not authorization:
+        return None
+    for env, actor in _FRONTS:
+        token = os.environ.get(env, "")
+        if not token:
+            continue
+        try:
+            if hmac.compare_digest(authorization, f"Bearer {token}"):
+                return Principal(actor, frozenset({"owner", "read"}), None)
+        except TypeError:
+            # http.server decodes headers as latin-1; a non-ASCII header makes
+            # compare_digest raise. Unauthorized, not a 500.
+            return None
+    prefix = "Bearer "
+    if not authorization.startswith(prefix) or len(authorization) == len(prefix):
+        return None
+    machine_id = machines.machine_for_token(conn, authorization[len(prefix):])
+    if machine_id is None:
+        return None
+    row = conn.execute("SELECT has_watchdog FROM machines WHERE id = %s", (machine_id,)).fetchone()
+    scopes = {"machine"} | ({"watchdog"} if row and row["has_watchdog"] else set())
+    return Principal(f"machine:{machine_id}", frozenset(scopes), machine_id)
