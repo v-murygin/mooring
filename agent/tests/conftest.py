@@ -1,0 +1,54 @@
+"""Every agent test runs inside a scratch HOME with fake executables first on PATH,
+so nothing here reaches the real config, state, tmux or `claude`."""
+import os
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from tests import fakes
+
+
+@dataclass(frozen=True)
+class AgentEnv:
+    home: Path
+    config_dir: Path
+    state_dir: Path
+    bin_dir: Path
+    fake_log: Path
+
+
+@pytest.fixture(autouse=True)
+def agent_env(tmp_path, monkeypatch) -> AgentEnv:
+    home = tmp_path / "home"
+    home.mkdir()
+    env = AgentEnv(home=home, config_dir=tmp_path / "config", state_dir=tmp_path / "state",
+                   bin_dir=tmp_path / "bin", fake_log=tmp_path / "fake.log")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("WM_CONFIG_DIR", str(env.config_dir))
+    monkeypatch.setenv("WM_STATE_DIR", str(env.state_dir))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude"))
+    monkeypatch.delenv("WM_TMUX_SOCKET", raising=False)
+    fakes.install(env.bin_dir, env.fake_log)
+    monkeypatch.setenv("PATH", str(env.bin_dir) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("WM_FAKE_LOG", str(env.fake_log))
+    return env
+
+
+@pytest.fixture
+def real_tmux(agent_env, monkeypatch):
+    """The name of a real, private tmux socket. Each lane names its own through
+    `WM_TEST_TMUX_SOCKET`; the fixture fails without it and kills the server at
+    teardown."""
+    socket = os.environ.get("WM_TEST_TMUX_SOCKET")
+    if not socket:
+        pytest.fail("WM_TEST_TMUX_SOCKET is not set: name this lane's own tmux socket")
+    path = os.pathsep.join(p for p in os.environ["PATH"].split(os.pathsep)
+                           if p != str(agent_env.bin_dir))
+    monkeypatch.setenv("PATH", path)
+    monkeypatch.setenv("WM_TMUX_SOCKET", socket)
+    try:
+        yield socket
+    finally:
+        subprocess.run(["tmux", "-L", socket, "kill-server"], check=False, capture_output=True)
