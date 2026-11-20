@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>__LABEL__</string>
+  <key>ProgramArguments</key>
+  <array>
+__PROGRAM_ARGUMENTS__
+  </array>
+  <!-- KeepAlive as a dict, not a bare true: SuccessfulExit=false restarts the job only
+       on a non-zero exit, which lets the crash-loop fuse stop it by exiting 0. -->
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <!-- launchd hands a job only /usr/bin:/bin:/usr/sbin:/sbin; the agent runs claude,
+       tmux and cswap with no shell. -->
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>__PATH__</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__HOME__/Library/Logs/workflow-murygin-agent.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/Library/Logs/workflow-murygin-agent.err.log</string>
+</dict>
+</plist>

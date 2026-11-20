@@ -1,0 +1,66 @@
+import subprocess
+import sys
+from pathlib import Path
+
+from wm_agent import cli
+
+AGENT_DIR = Path(__file__).resolve().parent.parent
+
+
+def test_commands_name_every_subcommand():
+    assert cli.COMMANDS == {
+        "pair": "wm_agent.pairing:main", "install": "wm_agent.install:main",
+        "hook": "wm_agent.hook:main", "agent": "wm_agent.assemble:main",
+        "watchdog": "wm_agent.watchdog:main", "run": "wm_agent.run:main",
+        "ask": "wm_agent.session_cli:ask_main", "report": "wm_agent.session_cli:report_main",
+        "meta": "wm_agent.session_cli:meta_main",
+    }
+
+
+def test_cli_imports_a_subcommand_only_when_called(monkeypatch):
+    probe = ("import sys, wm_agent.cli; "
+             "print(sorted(m for m in sys.modules if m.startswith('wm_agent')))")
+    result = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True,
+                            cwd=AGENT_DIR, check=True)
+    assert result.stdout.strip() == "['wm_agent', 'wm_agent.cli']"
+    heavy = ("import sys, wm_agent.cli; "
+             "print(sorted(m for m in ('psutil', 'websockets', 'tomllib') if m in sys.modules))")
+    result = subprocess.run([sys.executable, "-c", heavy], capture_output=True, text=True,
+                            cwd=AGENT_DIR, check=True)
+    assert result.stdout.strip() == "[]"
+
+    monkeypatch.delitem(sys.modules, "wm_agent.install", raising=False)
+    from wm_agent import pairing
+    seen = []
+    monkeypatch.setattr(pairing, "main", lambda argv: seen.append(argv) or 7)
+    assert cli.main(["pair", "ABCD2345", "--server", "https://x.test"]) == 7
+    assert seen == [["ABCD2345", "--server", "https://x.test"]]
+    assert "wm_agent.pairing" in sys.modules and "wm_agent.install" not in sys.modules
+
+
+def test_cli_unknown_subcommand_exits_2(capsys):
+    assert cli.main(["nope"]) == 2
+    assert cli.main([]) == 2
+    err = capsys.readouterr().err
+    assert "pair" in err and "install" in err and "hook" in err
+
+
+def test_cli_reads_sys_argv_when_called_without_arguments(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["wm", "--version"])
+    assert cli.main() == 0
+    assert capsys.readouterr().out == f"wm {cli.agent_version()}\n"
+
+
+def test_agent_version_is_the_installed_distribution():
+    from importlib import metadata
+    assert cli.agent_version() == metadata.version("workflow-murygin")
+
+
+def test_agent_version_without_the_distribution(monkeypatch):
+    from importlib import metadata
+
+    def missing(name):
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(metadata, "version", missing)
+    assert cli.agent_version() == "0+unknown"

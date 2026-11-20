@@ -1,0 +1,354 @@
+import copy
+import json
+import os
+import plistlib
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+from tests import fakes
+from wm_agent import install, paths
+from wm_agent.config import Credentials, save_credentials
+from wm_agent.http import CoreClient
+
+OWNER = {
+    "cleanupPeriodDays": 30,
+    "hooks": {"Stop": [{"hooks": [{"type": "command",
+                                    "command": "~/.claude/scripts/telegram-notify.sh"}]}],
+              "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "guard.sh"}]}]},
+}
+
+WM = "/x/wm hook"
+FAST = "/s/bin/wm-hook-fast"
+
+# A launchctl that answers each subcommand from a JSON script: per subcommand, a
+# list of exit codes consumed one per call (the last one repeats) and an optional
+# stdout. It logs in the format of `tests/fakes.py`, so `fakes.calls` reads it.
+_SCRIPTED_LAUNCHCTL = '''#!{python}
+import json, os, sys
+with open(os.environ["WM_FAKE_LOG"], "a") as log:
+    log.write(json.dumps({{"name": "launchctl", "argv": sys.argv[1:], "cwd": os.getcwd()}}) + "\\n")
+script_path = os.environ["WM_LAUNCHCTL_SCRIPT"]
+with open(script_path) as handle:
+    script = json.load(handle)
+sub = sys.argv[1] if len(sys.argv) > 1 else ""
+entry = script.get(sub, {{}})
+codes = entry.get("exit", [0])
+code = codes[0]
+if len(codes) > 1:
+    entry["exit"] = codes[1:]
+    with open(script_path, "w") as handle:
+        json.dump(script, handle)
+sys.stdout.write(entry.get("stdout", ""))
+sys.exit(code)
+'''
+
+
+class Launchctl:
+    def __init__(self, path: Path, log: Path):
+        self.path = path
+        self.log = log
+        self.script = {"print": {"exit": [113]}, "print-disabled": {"stdout": "disabled services = {\n}\n"}}
+        self._write()
+
+    def set(self, sub: str, **entry) -> None:
+        self.script[sub] = entry
+        self._write()
+
+    def _write(self) -> None:
+        self.path.write_text(json.dumps(self.script))
+
+    def calls(self) -> list[list[str]]:
+        return fakes.calls(self.log, "launchctl")
+
+
+@pytest.fixture
+def launchctl(agent_env, monkeypatch, tmp_path) -> Launchctl:
+    fake = agent_env.bin_dir / "launchctl"
+    fake.write_text(_SCRIPTED_LAUNCHCTL.format(python=sys.executable))
+    fake.chmod(0o755)
+    script = tmp_path / "launchctl-script.json"
+    monkeypatch.setenv("WM_LAUNCHCTL_SCRIPT", str(script))
+    return Launchctl(script, agent_env.fake_log)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    state = {"now": 1000.0, "sleeps": []}
+
+    def sleep(seconds):
+        state["sleeps"].append(seconds)
+        state["now"] += 2.0
+
+    monkeypatch.setattr(install, "_sleep", sleep)
+    monkeypatch.setattr(install, "_monotonic", lambda: state["now"])
+    return state
+
+
+@pytest.fixture
+def core(monkeypatch):
+    sent = []
+    answers = {}
+
+    def request(self, method, path, body=None, *, retry=True, timeout=None):
+        sent.append({"method": method, "path": path, "body": body, "token": self._token,
+                     "server": self.server})
+        return answers.get(path, (200, {}))
+
+    monkeypatch.setattr(CoreClient, "request", request)
+    return {"sent": sent, "answers": answers}
+
+
+@pytest.fixture
+def ready(agent_env, launchctl, clock, core, monkeypatch, tmp_path):
+    """Paired credentials, a `wm` on PATH and A2's template replaced by a temp file."""
+    save_credentials(Credentials("https://core.test", 7, "machine-token-value"))
+    wm = agent_env.bin_dir / "wm"
+    wm.write_text("#!/bin/sh\nexit 0\n")
+    wm.chmod(0o755)
+    template = tmp_path / "hook_fast.sh"
+    template.write_text('#!/bin/sh\nexec "__WM__" hook "$@"\n# spool ${WM_SPOOL:-__SPOOL__}\n')
+    monkeypatch.setattr(install, "fast_hook_source", lambda: template)
+    return {"wm": str(wm), "settings": agent_env.home / ".claude" / "settings.json"}
+
+
+def _commands(merged: dict, event: str) -> list[str]:
+    return [h["command"] for entry in merged["hooks"][event] for h in entry["hooks"]]
+
+
+def test_merge_keeps_every_owner_hook_and_key():          # revert-proof
+    merged = install.merge_hooks(copy.deepcopy(OWNER), WM, FAST)
+    assert merged["cleanupPeriodDays"] == 30
+    assert merged["hooks"]["Stop"][0] == OWNER["hooks"]["Stop"][0]          # owner first, unchanged
+    assert merged["hooks"]["Stop"][1]["hooks"][0]["command"] == "/x/wm hook Stop"
+    assert merged["hooks"]["PreToolUse"][0] == OWNER["hooks"]["PreToolUse"][0]
+    assert merged["hooks"]["PreToolUse"][1]["matcher"] == "AskUserQuestion"
+    assert {e for e, _ in install.HOOK_EVENTS} <= set(merged["hooks"])
+
+
+def test_merge_is_idempotent():
+    once = install.merge_hooks(copy.deepcopy(OWNER), WM, FAST)
+    assert install.merge_hooks(copy.deepcopy(once), WM, FAST) == once
+
+
+def test_merge_does_not_mutate_its_input_and_keeps_key_order():
+    settings = {"model": "opus", "hooks": copy.deepcopy(OWNER["hooks"]), "theme": "dark"}
+    before = copy.deepcopy(settings)
+    merged = install.merge_hooks(settings, WM, FAST)
+    assert settings == before
+    assert list(merged) == ["model", "hooks", "theme"]
+    assert list(merged["hooks"])[:2] == ["Stop", "PreToolUse"]
+
+
+def test_merge_replaces_our_own_stale_entry_in_place():
+    owner_a = {"hooks": [{"type": "command", "command": "a.sh"}]}
+    owner_b = {"hooks": [{"type": "command", "command": "b.sh"}]}
+    stale = {"hooks": [{"type": "command", "command": "/old/wm hook Stop", "timeout": 10}]}
+    settings = {"hooks": {"Stop": [copy.deepcopy(owner_a), stale, copy.deepcopy(owner_b)]}}
+    merged = install.merge_hooks(settings, WM, FAST)
+    assert _commands(merged, "Stop") == ["a.sh", "/x/wm hook Stop", "b.sh"]
+    assert merged["hooks"]["Stop"][0] == owner_a and merged["hooks"]["Stop"][2] == owner_b
+
+
+def test_merge_recognises_a_quoted_path_and_the_fast_hook_as_ours():
+    settings = {"hooks": {
+        "Stop": [{"hooks": [{"type": "command", "command": "'/Users/a b/wm' hook Stop"}]}],
+        "PostToolUse": [{"hooks": [{"type": "command", "command": "/old/state/bin/wm-hook-fast PostToolUse"}]}],
+        "SessionEnd": [{"hooks": [{"type": "command", "command": "/x/wmx hook SessionEnd"}]}],
+    }}
+    merged = install.merge_hooks(settings, WM, FAST)
+    assert _commands(merged, "Stop") == ["/x/wm hook Stop"]
+    assert _commands(merged, "PostToolUse") == ["/s/bin/wm-hook-fast PostToolUse"]
+    assert _commands(merged, "SessionEnd") == ["/x/wmx hook SessionEnd", "/x/wm hook SessionEnd"]
+
+
+def test_merge_routes_post_tool_use_through_the_fast_path():
+    merged = install.merge_hooks({}, WM, FAST)
+    assert _commands(merged, "PostToolUse") == ["/s/bin/wm-hook-fast PostToolUse"]
+    assert _commands(merged, "PostToolUseFailure") == ["/s/bin/wm-hook-fast PostToolUseFailure"]
+    others = [c for e, _ in install.HOOK_EVENTS if e not in install.FAST_EVENTS
+              for c in _commands(merged, e)]
+    assert others and not any(FAST in c for c in others)
+    assert all(h["timeout"] == 10 for entries in merged["hooks"].values()
+               for entry in entries for h in entry["hooks"])
+
+
+def test_merge_refuses_hooks_that_are_not_an_object():
+    with pytest.raises(ValueError):
+        install.merge_hooks({"hooks": []}, WM, FAST)
+    with pytest.raises(ValueError):
+        install.merge_hooks({"hooks": {"Stop": {}}}, WM, FAST)
+
+
+def test_hook_events_are_the_twelve_and_the_ask_matcher():
+    names = [e for e, m in install.HOOK_EVENTS if m is None]
+    assert len(names) == 12 and "StopFailure" in names and "PreToolUse" not in names
+    assert ("PreToolUse", "AskUserQuestion") in install.HOOK_EVENTS
+
+
+def test_plist_keepalive_is_a_dict_and_throttle_30(agent_env):
+    argv = ["/a&b/wm", "agent", "<x>"]
+    path_env = install.launchd_path_env()
+    assert path_env.startswith(f"{agent_env.home}/.local/bin:/opt/homebrew/bin")
+    agent = plistlib.loads(install.render_plist(install.AGENT_LABEL, argv, path_env))
+    watchdog = plistlib.loads(install.render_plist(install.WATCHDOG_LABEL, argv, path_env))
+    assert agent["KeepAlive"] == {"SuccessfulExit": False}
+    assert watchdog["KeepAlive"] is True
+    for name, plist in (("agent", agent), ("watchdog", watchdog)):
+        assert plist["ThrottleInterval"] == 30 and plist["RunAtLoad"] is True
+        assert plist["EnvironmentVariables"]["PATH"] == path_env
+        assert plist["ProgramArguments"] == argv
+        logs = agent_env.home / "Library" / "Logs"
+        assert plist["StandardOutPath"] == str(logs / f"workflow-murygin-{name}.out.log")
+        assert plist["StandardErrorPath"] == str(logs / f"workflow-murygin-{name}.err.log")
+    assert agent["Label"] == install.AGENT_LABEL and watchdog["Label"] == install.WATCHDOG_LABEL
+    with pytest.raises(ValueError):
+        install.render_plist("com.example.other", argv, path_env)
+
+
+def test_install_needs_credentials(agent_env, launchctl, capsys):
+    assert install.main([]) == 1
+    assert "Run wm pair first" in capsys.readouterr().err
+    assert launchctl.calls() == []
+
+
+def test_install_writes_settings_when_there_were_none(ready, capsys):
+    assert install.main([]) == 0
+    merged = json.loads(ready["settings"].read_text())
+    assert _commands(merged, "Stop") == [f"{ready['wm']} hook Stop"]
+    assert not list(ready["settings"].parent.glob("settings.json.wm-backup-*"))
+
+
+def test_install_backs_up_settings_and_refuses_invalid_json(ready, capsys):
+    settings = ready["settings"]
+    settings.parent.mkdir(parents=True)
+    old = (json.dumps(OWNER, indent=4) + "\n").encode()
+    settings.write_bytes(old)
+    settings.chmod(0o640)
+    assert install.main([]) == 0
+    backups = list(settings.parent.glob("settings.json.wm-backup-*"))
+    assert len(backups) == 1 and backups[0].read_bytes() == old
+    text = settings.read_text()
+    assert text.endswith("}\n") and json.loads(text)["cleanupPeriodDays"] == 30
+    assert stat.S_IMODE(settings.stat().st_mode) == 0o640
+    assert install.main([]) == 0                    # a second run in the same second keeps both
+    assert len(list(settings.parent.glob("settings.json.wm-backup-*"))) == 2
+    assert backups[0].read_bytes() == old
+
+    for bad in (b"{not json", b"[1, 2]", b'{"hooks": []}'):
+        settings.write_bytes(bad)
+        fast = paths.state_dir() / "bin" / "wm-hook-fast"
+        fast.unlink(missing_ok=True)
+        assert install.main([]) == 1
+        assert settings.read_bytes() == bad
+        assert not fast.exists()
+    assert "settings.json" in capsys.readouterr().err
+
+
+def test_install_keeps_a_symlinked_settings_file_a_symlink(ready, tmp_path):
+    real = tmp_path / "dotfiles" / "settings.json"
+    real.parent.mkdir()
+    real.write_text(json.dumps(OWNER))
+    ready["settings"].parent.mkdir(parents=True)
+    ready["settings"].symlink_to(real)
+    assert install.main([]) == 0
+    assert ready["settings"].is_symlink()
+    assert _commands(json.loads(real.read_text()), "Stop")[0] == OWNER["hooks"]["Stop"][0]["hooks"][0]["command"]
+
+
+def test_install_copies_the_fast_hook_outside_the_venv(ready):
+    assert install.main([]) == 0
+    fast = paths.state_dir() / "bin" / "wm-hook-fast"
+    assert stat.S_IMODE(fast.stat().st_mode) == 0o755
+    text = fast.read_text()
+    assert ready["wm"] in text and str(paths.spool_dir()) in text
+    assert "__WM__" not in text and "__SPOOL__" not in text
+    merged = json.loads(ready["settings"].read_text())
+    assert _commands(merged, "PostToolUse") == [f"{fast} PostToolUse"]
+
+
+def test_install_bootstraps_in_the_gui_domain(ready, launchctl, agent_env):
+    launchctl.set("print", exit=[0, 0, 113])
+    assert install.main([]) == 0
+    uid = os.getuid()
+    label = install.AGENT_LABEL
+    plist = agent_env.home / "Library" / "LaunchAgents" / f"{label}.plist"
+    assert launchctl.calls() == [
+        ["bootout", f"gui/{uid}/{label}"],
+        ["print", f"gui/{uid}/{label}"],
+        ["print", f"gui/{uid}/{label}"],
+        ["print", f"gui/{uid}/{label}"],
+        ["print-disabled", f"gui/{uid}"],
+        ["enable", f"gui/{uid}/{label}"],
+        ["bootstrap", f"gui/{uid}", str(plist)],
+    ]
+    loaded = plistlib.loads(plist.read_bytes())
+    assert loaded["ProgramArguments"] == [ready["wm"], "agent"]
+
+
+@pytest.mark.parametrize("word", ["disabled", "true"])
+def test_install_leaves_a_disabled_job_stopped(ready, launchctl, agent_env, capsys, word):
+    label = install.AGENT_LABEL
+    launchctl.set("print-disabled",
+                  stdout=f'disabled services = {{\n\t"{label}" => {word}\n}}\n')
+    plist = agent_env.home / "Library" / "LaunchAgents" / f"{label}.plist"
+    plist.parent.mkdir(parents=True)
+    plist.write_text("old")
+    assert install.main([]) == 0
+    assert plistlib.loads(plist.read_bytes())["Label"] == label
+    subs = [argv[0] for argv in launchctl.calls()]
+    assert "enable" not in subs and "bootstrap" not in subs
+    assert f"{label}: stopped by the owner - left stopped; Start brings it back" in capsys.readouterr().out
+
+
+def test_install_warns_when_the_old_job_does_not_go(ready, launchctl, clock, capsys):
+    launchctl.set("print", exit=[0])
+    assert install.main([]) == 0
+    err = capsys.readouterr().err
+    assert err.count("launchctl kill SIGTERM") == 1
+    assert f"launchctl kill SIGTERM gui/{os.getuid()}/{install.AGENT_LABEL}" in err
+    assert clock["sleeps"] and set(clock["sleeps"]) == {0.2}
+    assert 1000.0 + 10 <= clock["now"] <= 1000.0 + 12
+    subs = [argv[0] for argv in launchctl.calls()]
+    assert subs[-2:] == ["enable", "bootstrap"]
+
+
+def test_install_reports_a_failed_bootstrap(ready, launchctl, capsys):
+    launchctl.set("bootstrap", exit=[5], stdout="Bootstrap failed: 5: Input/output error\n")
+    assert install.main([]) == 1
+    assert "Bootstrap failed: 5: Input/output error" in capsys.readouterr().err
+
+
+def test_install_watchdog_posts_has_watchdog(ready, launchctl, core, agent_env):
+    assert install.main(["--watchdog"]) == 0
+    assert core["sent"] == [{"method": "POST", "path": "/api/machine/watchdog-installed",
+                             "body": {"installed": True}, "token": "machine-token-value",
+                             "server": "https://core.test"}]
+    uid = os.getuid()
+    plist = agent_env.home / "Library" / "LaunchAgents" / f"{install.WATCHDOG_LABEL}.plist"
+    assert ["bootstrap", f"gui/{uid}", str(plist)] in launchctl.calls()
+    assert plistlib.loads(plist.read_bytes())["ProgramArguments"] == [ready["wm"], "watchdog"]
+
+
+def test_install_without_watchdog_neither_posts_nor_writes_its_plist(ready, core, agent_env):
+    assert install.main([]) == 0
+    assert core["sent"] == []
+    assert not (agent_env.home / "Library" / "LaunchAgents"
+                / f"{install.WATCHDOG_LABEL}.plist").exists()
+
+
+def test_install_watchdog_refusal_exits_1(ready, core, capsys):
+    core["answers"]["/api/machine/watchdog-installed"] = (403, {"detail": "machine removed"})
+    assert install.main(["--watchdog"]) == 1
+    assert "machine removed" in capsys.readouterr().err
+
+
+def test_alias_is_added_once(ready, agent_env):
+    zshrc = agent_env.home / ".zshrc"
+    zshrc.write_text("export A=1")
+    assert install.main(["--alias"]) == 0
+    assert install.main(["--alias"]) == 0
+    lines = zshrc.read_text().splitlines()
+    assert lines.count("alias claude='wm run'") == 1 and lines[0] == "export A=1"

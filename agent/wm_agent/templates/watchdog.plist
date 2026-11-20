@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>__LABEL__</string>
+  <key>ProgramArguments</key>
+  <array>
+__PROGRAM_ARGUMENTS__
+  </array>
+  <!-- A bare true, unlike the agent's dict: the watchdog has no crash-loop fuse and is
+       what brings the agent back, so it always comes back itself. -->
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>__PATH__</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__HOME__/Library/Logs/workflow-murygin-watchdog.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/Library/Logs/workflow-murygin-watchdog.err.log</string>
+</dict>
+</plist>
