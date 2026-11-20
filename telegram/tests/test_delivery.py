@@ -170,12 +170,14 @@ def test_a_transient_failure_between_refusals_is_not_counted(fake_core, tg):
     assert "#7 refused after" in log[-1]
 
 
-@pytest.mark.parametrize("code", [401, 403])
-def test_a_chat_wide_refusal_then_recovery_delivers_the_row_and_never_marks_it(
-        fake_core, tg, code):
+@pytest.mark.parametrize("err", [http_error(401), http_error(403),
+                                 json.JSONDecodeError("garbled", "<html>", 0)],
+                         ids=["401", "403", "garbled-200"])
+def test_a_chat_wide_or_garbled_failure_then_recovery_delivers_the_row_and_never_marks_it(
+        fake_core, tg, err):
     n = delivery.SEND_ATTEMPTS * 3
     serve(fake_core, *[row(7)] * (n + 1))
-    tg.fail_next(http_error(code), n)
+    tg.fail_next(err, n)
     log = []
     run(fake_core, tg, passes=n + 1, log=log)
     releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
