@@ -1,8 +1,7 @@
 /** The one status scale. Six roles, chosen by WHAT THE READER MUST DO and never
  *  by the mood of the word, and this file is the only place a status colour
- *  class is written down. Five app files each picked their own rose / amber /
- *  sky / violet before this, and two of them already disagreed about the same
- *  obligation state. */
+ *  class is written down - so two screens can never paint the same state in two
+ *  colours. */
 export type Tone = 'idle' | 'running' | 'blocked' | 'good' | 'bad' | 'warn'
 
 /** Text in a status colour. */
@@ -71,13 +70,9 @@ export const toneChip: Record<Tone, string> = {
   warn: 'border-st-warn/70 text-st-warn',
 }
 
-/** The one shared vocabulary map. Run.tsx and Evidence.tsx both read obligation
- *  states and they used to disagree about `overridden` - amber on one screen,
- *  sky on the other, for the same obligation. One function, both screens.
- *
- *  `open` is `running` in both vocabularies: an obligation that is open is a
- *  check the machine still owes, and a dispatch that is open is one it is still
- *  running. That is what makes one switch correct for two vocabularies.
+/** A shared vocabulary map: one function, so every screen that shows the same
+ *  word paints it the same. The words below came with this copied file and are
+ *  not this platform's session states; no screen calls it yet.
  *
  *  An unrecognised state falls to `idle` - the neutral tone - and every caller
  *  renders the state's own name beside it, so a state this map has never heard
@@ -94,9 +89,9 @@ export function stateTone(state: string | null | undefined): Tone {
   }
 }
 
-/** Task status -> tone. The eight of transitions.py plus the unknown.
- *  `queued`, `prepared` and `skipped` are `idle`: nothing is happening to them
- *  and nothing is wrong with them. */
+/** StatusChip's eight words -> tone, plus the unknown. Like `stateTone`, the
+ *  words came with the copied file; only StatusChip calls this. Anything not
+ *  listed is `idle`: nothing is happening to it and nothing is wrong with it. */
 export function statusTone(status: string): Tone {
   switch (status) {
     case 'approved': case 'in_progress': return 'running'

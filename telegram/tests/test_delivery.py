@@ -4,6 +4,7 @@ Core is a real loopback double (`fake_core`); Telegram is the `tg` recorder, so
 nothing here reaches api.telegram.org.
 """
 
+import http.client
 import io
 import json
 import urllib.error
@@ -104,7 +105,7 @@ def test_a_429_without_retry_after_sleeps_the_poll_interval(fake_core, tg):
 
 def test_a_permanently_refused_row_does_not_block_the_next_one(fake_core, tg):
     serve(fake_core, *[row(7)] * delivery.SEND_ATTEMPTS, row(8))
-    tg.fail_next(urllib.error.URLError("refused"), delivery.SEND_ATTEMPTS)
+    tg.fail_next(http_error(400), delivery.SEND_ATTEMPTS)
     log = []
     run(fake_core, tg, passes=delivery.SEND_ATTEMPTS + 1, log=log)
     releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
@@ -116,12 +117,51 @@ def test_a_permanently_refused_row_does_not_block_the_next_one(fake_core, tg):
 def test_a_success_resets_the_failure_count(fake_core, tg):
     n = delivery.SEND_ATTEMPTS - 1
     serve(fake_core, *[row(7)] * n, row(7), *[row(7)] * n)
-    tg.fail_next(urllib.error.URLError("x"), n)
+    tg.fail_next(http_error(403), n)
     run(fake_core, tg, passes=n + 1)
-    tg.fail_next(urllib.error.URLError("x"), n)
+    tg.fail_next(http_error(403), n)
     run(fake_core, tg, passes=n)
     releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
     assert len(releases) == 2 * n
+
+
+def _transient_failures():
+    return [urllib.error.URLError("down"), TimeoutError("timed out"),
+            ConnectionResetError("reset"), http.client.IncompleteRead(b""),
+            http_error(502), http_error(503), http_error(429, b"not json")]
+
+
+def test_an_outage_of_many_failed_sends_then_recovery_delivers_the_row(fake_core, tg):
+    failures = _transient_failures() * delivery.SEND_ATTEMPTS
+    serve(fake_core, *[row(7)] * len(failures), row(7))
+    tg._failures = list(failures)
+    log = []
+    run(fake_core, tg, passes=len(failures) + 1, log=log)
+    releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
+    assert releases == ["/api/outbox/7/release"] * len(failures)
+    assert ("POST", "/api/outbox/7/delivered", {"telegram_message_id": 100}) in fake_core.calls
+    assert not any("left claimed" in line for line in log)
+
+
+def test_a_transient_failure_between_refusals_is_not_counted(fake_core, tg):
+    n = delivery.SEND_ATTEMPTS
+    serve(fake_core, *[row(7)] * (n + 1))
+    tg._failures = [http_error(400)] * (n - 1) + [urllib.error.URLError("down"), http_error(400)]
+    log = []
+    run(fake_core, tg, passes=n + 1, log=log)
+    releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
+    assert releases == ["/api/outbox/7/release"] * n
+    assert "#7 left claimed" in log[-1]
+
+
+@pytest.mark.parametrize("err", [http_error(400), http_error(403), KeyError("url")])
+def test_a_4xx_and_an_error_on_the_row_are_refusals(err):
+    assert delivery._is_refusal(err)
+
+
+@pytest.mark.parametrize("err", _transient_failures())
+def test_transport_errors_5xx_and_429_are_not_refusals(err):
+    assert not delivery._is_refusal(err)
 
 
 # --- keyboard ---

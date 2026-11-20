@@ -1,7 +1,12 @@
+import json
+import socket
+import threading
+from http.client import HTTPConnection
+
 import pytest
 from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, call, make_machine
 
-from wm_core import api, auth
+from wm_core import api, auth, http
 
 
 def test_front_tokens_get_owner_and_read(conn):
@@ -49,9 +54,51 @@ def test_health_is_public_and_shows_only_counts(conn):
 
 @pytest.mark.parametrize("raw", [b"[1]", b"5", b"{bad"])
 def test_a_non_object_body_is_400_after_auth(conn, raw):
-    from wm_core import http
-
     status, body = http.dispatch(
         conn, api.ROUTES, "POST", "/api/outbox/1/delivered", f"Bearer {PANEL_TOKEN}", raw
     )
     assert (status, body) == (400, {"detail": "invalid JSON"})
+
+
+# --- the server: answers given before any database is opened ---
+
+@pytest.fixture
+def server_port():
+    server = http.make_server("127.0.0.1", 0, api.ROUTES)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _answer(client: HTTPConnection) -> tuple[int, dict, str | None]:
+    resp = client.getresponse()
+    return resp.status, json.loads(resp.read()), resp.getheader("Connection")
+
+
+def test_a_body_over_the_cap_is_413_and_closes_before_reading_it(server_port):
+    client = HTTPConnection("127.0.0.1", server_port, timeout=5)
+    client.putrequest("POST", "/api/outbox/claim")
+    client.putheader("Content-Length", str(http.MAX_BODY_BYTES + 1))
+    client.endheaders()
+    assert _answer(client) == (413, {"detail": "body too large"}, "close")
+
+
+def test_a_chunked_body_is_411_and_closes(server_port):
+    client = HTTPConnection("127.0.0.1", server_port, timeout=5)
+    client.request("POST", "/api/outbox/claim", body=iter([b"{}"]),
+                   headers={"Authorization": f"Bearer {PANEL_TOKEN}"})
+    assert _answer(client) == (411, {"detail": "length required"}, "close")
+
+
+def test_a_database_that_cannot_be_reached_is_503(server_port, monkeypatch):
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        closed = probe.getsockname()[1]
+    monkeypatch.setenv("WM_DATABASE_URL", f"postgresql://postgres:test@127.0.0.1:{closed}/postgres")
+    client = HTTPConnection("127.0.0.1", server_port, timeout=5)
+    client.request("GET", "/api/health")
+    assert _answer(client)[:2] == (503, {"ok": False, "db": "down"})

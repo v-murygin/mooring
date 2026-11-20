@@ -90,15 +90,15 @@ body { @apply bg-ground text-foreground antialiased; }
     --destructive: var(--st-bad);
     --destructive-foreground: 0 0% 100%;
     /* `--input` is NOT `--border-strong` any more, and the split is the whole
-       point. Input, Textarea, ui/select's trigger, Schedules' two hand-drawn
-       selects (SELECT_CLASS), the `outline` button and Toggle are all
-       `bg-transparent`, so this border is the only thing on screen that says a
-       control is there - which makes it the "visual boundary of a user
-       interface component" WCAG 1.4.11 wants at 3:1, and the Switch spends the
-       same token as its unchecked track FILL. Riding `--border-strong` it
-       measured 2.07:1 in light and 1.83:1 in dark: a boundary at roughly half
-       the required contrast, on every functional control in the panel, while
-       the decorative chip outlines beside them passed.
+       point. Input, Textarea, ui/select's trigger, the `outline` button and
+       Toggle are all `bg-transparent`, so this border is the only thing on
+       screen that says a control is there - which makes it the "visual
+       boundary of a user interface component" WCAG 1.4.11 wants at 3:1, and
+       the Switch spends the same token as its unchecked track FILL. Riding
+       `--border-strong` it measured 2.07:1 in light and 1.83:1 in dark: a
+       boundary at roughly half the required contrast, on every functional
+       control in the panel, while the decorative chip outlines beside them
+       passed.
 
        These two triplets clear 3:1 on the WORST of the three elevation planes,
        which is the measurement 2.1 requires and the one that was never run
@@ -109,7 +109,7 @@ body { @apply bg-ground text-foreground antialiased; }
        3.66:1 against its own thumb in light, 2.05:1 to 3.89:1 in dark.
 
        `--border-strong` keeps its old value on purpose. Its two remaining
-       readers - the Board card's hover edge and Toggle's pressed border - are
+       readers - a card's hover edge and Toggle's pressed border - are
        decoration sitting beside a fill and a word, and neither is the sole
        carrier of anything, so neither owes 3:1. */
     --input: 240 6% 50%;
@@ -144,7 +144,7 @@ body { @apply bg-ground text-foreground antialiased; }
 
     /* running and blocked are split by LIGHTNESS, not only by hue. At 62% and
        72% they were 1.3 dE2000 apart under deuteranopia - the same colour - and
-       the Board's rail is the only thing that says "this one is waiting on
+       a session's rail is the only thing that says "this one is waiting on
        YOU". At 56% and 84% they are 15.5 dE apart under deuteranopia and 9.6
        under protanopia. good moves 52% -> 58% for the same reason against bad. */
     --st-idle: 240 5% 65%;
@@ -185,9 +185,9 @@ body { @apply bg-ground text-foreground antialiased; }
 }
 
 @layer components {
-  /* THE TYPE SPLIT, as one class. Every machine value in this panel - task id,
-     cron, stage, sha, path, kind, count, byte figure, duration - gets this and
-     nothing else does. tabular-nums is half the point: a column of counts that
+  /* THE TYPE SPLIT, as one class. Every machine value in this panel - session
+     id, machine name, pid, sha, path, count, byte figure, duration - gets this
+     and nothing else does. tabular-nums is half the point: a column of counts that
      jitters row to row is a column nobody scans. */
   .machine { @apply font-mono tabular-nums; }
 }

@@ -39,11 +39,14 @@ def agent_env(tmp_path, monkeypatch) -> AgentEnv:
 @pytest.fixture
 def real_tmux(agent_env, monkeypatch):
     """The name of a real, private tmux socket. Each lane names its own through
-    `WM_TEST_TMUX_SOCKET`; the fixture fails without it and kills the server at
-    teardown."""
+    `WM_TEST_TMUX_SOCKET`; the fixture fails without it, or with a name outside
+    `wm-test-*` (teardown kills that server, so it must never be a live one), and
+    kills the server at teardown."""
     socket = os.environ.get("WM_TEST_TMUX_SOCKET")
     if not socket:
         pytest.fail("WM_TEST_TMUX_SOCKET is not set: name this lane's own tmux socket")
+    if not socket.startswith("wm-test-"):
+        pytest.fail(f"WM_TEST_TMUX_SOCKET must start with wm-test-, got {socket!r}")
     path = os.pathsep.join(p for p in os.environ["PATH"].split(os.pathsep)
                            if p != str(agent_env.bin_dir))
     monkeypatch.setenv("PATH", path)

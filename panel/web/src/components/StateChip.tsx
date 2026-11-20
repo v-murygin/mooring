@@ -12,14 +12,13 @@ import { toneChip, type Tone } from '@/lib/tone'
  *  without a word beside it is drawn wrong.
  *
  *  The label is a VALUE the machine reported and never a sentence the panel
- *  wrote: `passed`, `failed`, `open`, `superseded`, one of the eight task
- *  statuses, a severity, a scout source. A chip is the drawing for "this is the
+ *  wrote: a session state (`running`, `needs_input`, `ended`), a machine's
+ *  `online` / `offline`, a command's `failed`. A chip is the drawing for "this is the
  *  word core put in the row", so a seven-word clause in the same outlined
  *  pill makes the panel's commentary and the machine's value indistinguishable -
  *  and only one of the two is a string the reader can search a log for.
  *  A clause goes in a plain toned span beside the chip -
- *  `<span className={toneText.warn}>not dispatched</span>` - which is what
- *  Board.tsx already does for `parked`, `merge failed` and `gate refused`.
+ *  `<span className={toneText.warn}>no heartbeat for 3 min</span>`.
  *
  *  The chip shell is written here rather than taken from `ui/badge`: that file
  *  still carries the generated `variant` axis whose default is a SOLID pill, and

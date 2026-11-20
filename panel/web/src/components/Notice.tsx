@@ -6,7 +6,7 @@ import { Well } from '@/components/Surface'
  *  spellings, rose in three files and amber in two, for one class of message.
  *
  *  `bad` and `warn` are refusals and interrupt with `role="alert"`; `idle` is a
- *  confirmation ("hold asked for") and is announced politely instead, because
+ *  confirmation ("stop asked for") and is announced politely instead, because
  *  nothing went wrong and nothing is waiting on the reader.
  *
  *  `whitespace-pre-wrap` because core writes multi-line refusals and they are

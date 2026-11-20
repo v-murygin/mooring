@@ -1,4 +1,4 @@
-"""Cloudflare Access verification (stub until the Access task lands)."""
+"""Cloudflare Access verification (stub; task P1 replaces it)."""
 import json
 
 from fastapi import FastAPI, WebSocket

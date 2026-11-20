@@ -33,6 +33,16 @@ def test_saving_leaves_no_temp_file_behind(agent_env):
     assert [p.name for p in config_dir().iterdir()] == ["credentials.json"]
 
 
+def test_a_leftover_temp_file_never_widens_the_mode(agent_env):
+    config_dir().mkdir(parents=True)
+    leftover = credentials_path().with_name("credentials.json.tmp")
+    leftover.write_text("{}")
+    leftover.chmod(0o644)
+    save_credentials(Credentials("https://h", 3, "secret"))
+    assert stat.S_IMODE(credentials_path().stat().st_mode) == 0o600
+    assert [p.name for p in config_dir().iterdir()] == ["credentials.json"]
+
+
 def test_missing_credentials_read_as_none(agent_env):
     assert load_credentials() is None
 

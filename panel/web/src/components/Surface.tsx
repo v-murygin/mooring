@@ -6,12 +6,12 @@ import { toneRail, toneTint, type Tone } from '@/lib/tone'
 /** An object on the page: the middle rung of the three-step elevation ladder.
  *
  *  A card carries state on its EDGE and never on its fill. It gets the rail and
- *  it gets NO tint, ever - every Board task card carries a tone, so a tinted
- *  card would make a normal Board a page of filled colour blocks with a hairline
+ *  it gets NO tint, ever - a list where every card carries a tone (one per
+ *  session, say) would become a page of filled colour blocks with a hairline
  *  drawn beside each one, and a 3px edge next to a filled panel of the same hue
  *  is not a signature. It would also revive the thing the ladder exists to fix:
- *  today the only filled boxes in the app are error tints, so "this box has a
- *  background" reads as "something is wrong". */
+ *  when the only filled boxes are error tints, "this box has a background" reads
+ *  as "something is wrong". */
 export function PanelCard({
   tone, as: As = 'div', className, children, ...rest
 }: {

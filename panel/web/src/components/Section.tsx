@@ -19,16 +19,16 @@ export function SectionLabel({ children, as: As = 'h2' }: {
   )
 }
 
-/** An eyebrow over a surface. On exactly one screen (Health) a section already
- *  introduced a surface; this makes that the rule everywhere.
+/** An eyebrow over a surface, the rule on every screen.
  *
  *  It owns NO outer margin, and neither does PanelCard. Section-to-section
  *  spacing is `space-y-6` on the parent, always. A component carrying its own
  *  `mb-6` doubles up wherever a parent already spaces its children, and thirteen
  *  agents each choosing between the two is thirteen vertical rhythms - which is
- *  the first thing a reader flipping Board -> Task -> Run would notice.
+ *  the first thing a reader flipping Sessions -> Session -> Machines would
+ *  notice.
  *
- *  `boxed={false}` is an eyebrow over loose content: a Board column, where the
+ *  `boxed={false}` is an eyebrow over loose content: a list of cards, where the
  *  cards below are themselves the objects and a container around them would nest
  *  two identical drawings at the same rung of the ladder. A tone only draws when
  *  boxed, because the rail is an edge of the surface. */

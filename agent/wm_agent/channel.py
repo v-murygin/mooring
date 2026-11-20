@@ -1,11 +1,11 @@
 """The outbound channel: one websocket from this daemon to the panel.
 
-THE CHANNEL IS A WINDOW, NEVER A CONTROL PATH (spec B 2.5). Every shape in this
-module comes out of that one sentence, so it is worth writing down what the
-sentence forbids: a dispatch pass may not await this socket, may not slow down
-for it, and may not fail because of it. If the panel is unreachable for a week,
-work still dispatches, sessions still run, the pane logs still fill, and the
-queue is still the authority on all of it. The only thing lost is watching.
+THE CHANNEL IS A WINDOW, NEVER A CONTROL PATH. Every shape in this module comes
+out of that one sentence, so it is worth writing down what the sentence forbids:
+the daemon's loop may not await this socket, may not slow down for it, and may
+not fail because of it. If the panel is unreachable for a week, commands still
+run, sessions still run, the pane logs still fill, and core is still the
+authority on all of it. The only thing lost is watching.
 
 Three consequences, each of which is a design decision below rather than a
 "be careful" comment:
@@ -20,16 +20,16 @@ Three consequences, each of which is a design decision below rather than a
   dropped is SAID, in the stream, so a reader is never shown a splice as if it
   were continuous output.
 - **Reconnect is exponential with jitter and a cap.** A panel restart must not
-  be met with a hot retry loop, and the jitter is what keeps a future second
-  daemon (B9's second tenant is a row and a switcher) from resynchronising with
-  this one onto the same second forever.
+  be met with a hot retry loop, and the jitter is what keeps the daemons of
+  every other Mac, dropped by the same restart, from resynchronising with this
+  one onto the same second forever.
 
 FRAMES ARE JSON WITH BASE64, not text. Terminal output is arbitrary bytes -
 escape sequences, a partial UTF-8 codepoint at a chunk boundary, NUL - and a
 JSON string cannot carry most of that. The lossy decode a text frame would need
 corrupts exactly the escape codes the browser needs to draw the screen, so the
 bytes travel encoded and are decoded once, in the terminal that renders them.
-`panel/api/relay.py` never decodes them at all: it forwards the frame verbatim.
+`panel/wm_panel/relay.py` never decodes them at all: it forwards the frame verbatim.
 
   up   (this daemon -> panel -> viewers): {"t": "out", "session": ..., "b64": ...}
   up   (this daemon -> panel -> ONE viewer): the same, plus "viewer": <id>

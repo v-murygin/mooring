@@ -14,15 +14,15 @@ import { socketUrl } from '@/api/client'
 type Phase = 'connecting' | 'open' | 'disconnected'
 
 /** One tmux pane, live - `WS /ws/session/{session}`.
- *  Task.tsx mounts this only for a task that HAS a live session; a terminal
- *  box for a task with no session behind it is a black rectangle that means
- *  nothing, and this component has no way to tell that apart from a quiet run
- *  on its own, so it does not try.
+ *  A screen mounts this only for a session that has a live tmux pane; a
+ *  terminal box with no pane behind it is a black rectangle that means
+ *  nothing, and this component has no way to tell that apart from a quiet
+ *  session on its own, so it does not try.
  *
  *  Owns exactly one socket for its own mounted lifetime - opened here, closed
  *  on unmount, never retried. A silent reconnect loop is the failure this
  *  component exists to rule out: it would turn a dead channel back into
- *  something that LOOKS like a quiet run, which is the one reading the
+ *  something that LOOKS like a quiet session, which is the one reading the
  *  disconnected banner below must never allow.
  */
 export function Terminal({ session }: { session: string }) {
@@ -63,7 +63,7 @@ export function Terminal({ session }: { session: string }) {
 
     ws.onopen = () => setPhase('open')
     // Both mean the same thing to a viewer - the window went dark - and
-    // neither means the run did. Dispatch, the session and the queue live on
+    // neither means the session did. The session, its machine and core live on
     // the other side of a socket this tab does not control.
     ws.onclose = () => setPhase('disconnected')
     ws.onerror = () => setPhase('disconnected')
@@ -91,7 +91,7 @@ export function Terminal({ session }: { session: string }) {
     })
     const resizeSub = term.onResize(({ cols, rows }) => {
       // Claim-gated, exactly like a keystroke, and for a reason that is easy to
-      // get backwards: the pane is SHARED. One tmux window backs the run, every
+      // get backwards: the pane is SHARED. One tmux window backs the session, every
       // viewer of it, and whatever is building inside it - so a resize is not a
       // statement about this tab's window, it reflows the writer's screen and
       // the running command's output. The relay drops a non-writer's resize for
@@ -114,8 +114,8 @@ export function Terminal({ session }: { session: string }) {
       ws.close()
       term.dispose()
     }
-    // session is the only prop and Task.tsx never changes it under a mounted
-    // Terminal (a new session gets a new task route); everything else here is
+    // session is the only prop and a screen never changes it under a mounted
+    // Terminal (a new session gets a new route); everything else here is
     // refs and setters, stable across renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session])
@@ -145,9 +145,9 @@ export function Terminal({ session }: { session: string }) {
   }
 
   return (
-    // `Section`, not a hand-rolled eyebrow row: on Task.tsx this block sits
-    // between two real Sections (History above, the queue below), so a private
-    // copy of their header markup is the one of the three that can drift.
+    // `Section`, not a hand-rolled eyebrow row: on a screen this block sits
+    // between real Sections, so a private copy of their header markup is the
+    // one that can drift.
     //
     // `boxed={false}` because the children below are already drawn - the key
     // bar and the black pane are their own objects, and a PanelCard around them
@@ -184,7 +184,7 @@ export function Terminal({ session }: { session: string }) {
         </div>
       }
     >
-      {/* A blank black rectangle looks identical whether the run is quiet or
+      {/* A blank black rectangle looks identical whether the session is quiet or
           the socket is gone - this is the one place that difference is on
           screen at all, so it stays visible even while claimed. The two are
           drawn apart on purpose: connecting is a wait and is announced

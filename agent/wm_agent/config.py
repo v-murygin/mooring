@@ -48,6 +48,8 @@ def save_credentials(creds: Credentials) -> None:
                           "token": creds.token})
     fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
+        # A temp left over by a killed save keeps its own mode through O_CREAT.
+        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w") as handle:
             handle.write(payload)
         os.replace(temp, target)

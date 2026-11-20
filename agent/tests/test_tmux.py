@@ -250,3 +250,11 @@ def test_a_real_pane_receives_the_bytes_a_browser_typed(real_tmux, tmp_path):
         tmux.kill_session(name)
     assert size == "120x40"
     assert tmux.has_session(name) is False
+
+
+# Names no server runs on: with the guard reverted, teardown kills the named server.
+@pytest.mark.parametrize("name", ["wm-guard-probe", "wm-testx"])
+def test_real_tmux_refuses_a_socket_outside_the_test_names(name, request, monkeypatch):
+    monkeypatch.setenv("WM_TEST_TMUX_SOCKET", name)
+    with pytest.raises(pytest.fail.Exception, match="must start with wm-test-"):
+        request.getfixturevalue("real_tmux")

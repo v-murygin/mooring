@@ -7,6 +7,7 @@ This is the ONLY getUpdates consumer in the system: a second one would steal
 updates that this loop then never sees.
 """
 
+import http.client
 import time
 import urllib.error
 from dataclasses import dataclass
@@ -88,15 +89,16 @@ def handle_update(ctx: BotContext, update: dict) -> None:
 def poll_loop(ctx: BotContext, should_stop, log=print) -> None:
     """Long-poll getUpdates and route owner updates until should_stop().
 
-    Transport errors back off 5s and continue; a handler-erroring update is
-    logged (update id and exception type, never its text) and skipped - the
-    poll thread must never crash.
+    Transport errors (a long poll cut mid-body raises http.client's
+    IncompleteRead, not an OSError) back off 5s and continue; a
+    handler-erroring update is logged (update id and exception type, never its
+    text) and skipped - the poll thread must never crash.
     """
     offset = None
     while not should_stop():
         try:
             updates = ctx.tg.get_updates(offset)
-        except (urllib.error.URLError, OSError, ValueError) as err:
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as err:
             log(f"telegram poll error: {type(err).__name__}")
             time.sleep(5)
             continue

@@ -15,17 +15,16 @@ import { Input } from '@/components/ui/input'
  *  a reader stops reading either of them.
  *
  *  WHAT A TYPED CONFIRMATION IS FOR, and it is worth being honest about: it
- *  catches a misclick. It is not a security control - whoever holds the session
- *  cookie can type a task id as easily as they can click - which is why the
- *  thing it guards (Task 22's shell) is protected by a notification to the
- *  owner's phone instead. This only makes sure that the click was meant.
+ *  catches a misclick. It is not a security control - whoever is past Cloudflare
+ *  Access can type a session id as easily as they can click. This only makes
+ *  sure that the click was meant.
  *
  *  `destructive` is the OTHER question, and it is separate on purpose. A typed
  *  challenge asks "did you mean this click"; `destructive` says "this cannot be
- *  taken back". The two do not line up: Accept merges to develop and is drawn
- *  destructive on the card, yet asks for nothing to be typed, so inferring
- *  severity from `typed` made the one irreversible press in the panel the
- *  quietest button in its own dialog. Each call site states it. */
+ *  taken back". The two do not line up: an irreversible press (stopping a
+ *  session, say) need not ask for anything to be typed, and inferring severity
+ *  from `typed` would make it the quietest button in its own dialog. Each call
+ *  site states it. */
 export function Confirm({
   title, detail, confirmLabel = 'Accept', typed, destructive, onConfirm, onCancel,
 }: {
@@ -43,13 +42,12 @@ export function Confirm({
      keeps exactly the button it had before the prop existed, so adding it
      changes no dialog until its owner opts in. */
   const loud = destructive ?? typed !== undefined
-  /* The keyboard follows the value being asked for. Every `typed` in this panel
-     today is a task id, and on Health the owner copies it out of a field that is
-     already `inputMode="numeric"` - raising an alphabetic, autocapitalising
-     keyboard for the same digits is the second half of one action disagreeing
-     with the first. Derived rather than hardcoded because `typed` is a string:
-     a word challenge gets a word keyboard, and `pattern` never refuses the only
-     answer the button will accept. */
+  /* The keyboard follows the value being asked for. A typed id is digits (a
+     session id, say), and raising an alphabetic, autocapitalising keyboard for
+     digits the owner just read off the screen is the second half of one action
+     disagreeing with the first. Derived rather than hardcoded because `typed` is
+     a string: a word challenge gets a word keyboard, and `pattern` never refuses
+     the only answer the button will accept. */
   const digits = typed !== undefined && /^\d+$/.test(typed)
 
   return (

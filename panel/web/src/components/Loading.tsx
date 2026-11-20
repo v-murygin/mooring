@@ -5,8 +5,8 @@
  *  only continuous motion in the app - on screens that poll, decorating the
  *  least important moment.
  *
- *  `aria-live` is the whole finding: there is none anywhere in the panel today,
- *  so a screen-reader user gets silence between the request and the data.
+ *  `aria-live` is the point: without it a screen-reader user gets silence
+ *  between the request and the data.
  *
  *  `what` is rendered verbatim, so it is sentence case and the default is too:
  *  a lowercase word here reads as a typo next to the capitalised phrases the

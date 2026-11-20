@@ -26,7 +26,7 @@ class TmuxUnreadable(RuntimeError):
     """tmux answered something that is neither sessions nor "no server".
 
     Its own sentence, because the caller has to be able to tell it from an
-    empty list. The projection (spec B 3.4) is corrected FROM tmux, so a tmux
+    empty list. Core's session rows are corrected FROM tmux, so a tmux
     this process cannot read is not evidence about anything: a reconcile that
     meets this must change no row, and an empty list is a positive statement
     that there are none.
@@ -67,10 +67,10 @@ def _target(name):
 
     A bare `-t <name>` is NOT an exact match. tmux resolves a target session by
     trying the exact name, then a PREFIX match, then fnmatch - so with only
-    `s-12-foo` open, `tmux has-session -t s-1` exits 0 (measured, tmux 3.7b).
-    `s-<id>` is a prefix of `s-<id><digit>-...` for every task id, so the
-    wrong answer is not a corner case here: it is what happens as soon as the
-    queue reaches ten tasks. The leading `=` forces the exact-name lookup.
+    `cs-12` open, `tmux has-session -t cs-1` exits 0 (measured, tmux 3.7c).
+    `cs-<id>` is a prefix of `cs-<id><digit>` for every session id, so the
+    wrong answer is not a corner case here: it is what happens as soon as a
+    machine has had ten sessions. The leading `=` forces the exact-name lookup.
 
     Only lookups need this. `new-session -s` takes a literal name and creates
     it, so there is nothing there to match against.

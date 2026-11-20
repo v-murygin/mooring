@@ -61,13 +61,24 @@ def assert_other_machine_refused(
     method: str,
     path_for: Callable[[int], str],
     body: dict | Callable[[int], dict] | None = None,
+    *,
+    b_has_watchdog: bool = False,
 ) -> int:
-    """Machine B calls a route addressing machine A; A's rows must not change, no 5xx."""
+    """Machine B calls a route addressing machine A; A's rows must not change, no 5xx.
+
+    `path_for(a_id)` and `body(a_id)` run before A's rows are read, so they may create
+    the A-owned rows the request names (A's session, command or watchdog command);
+    what they write is committed and counted in the baseline. `b_has_watchdog` gives B
+    the `watchdog` scope, so a watchdog route reaches its handler instead of the
+    router's 403. Callers assert the returned status.
+    """
     a_id, _ = make_machine(conn, "machine-a")
-    _, b_token = make_machine(conn, "machine-b")
-    before = _digest(conn, a_id)
+    _, b_token = make_machine(conn, "machine-b", has_watchdog=b_has_watchdog)
+    path = path_for(a_id)
     payload = body(a_id) if callable(body) else body
-    status, _ = call(conn, method, path_for(a_id), b_token, payload)
+    conn.commit()
+    before = _digest(conn, a_id)
+    status, _ = call(conn, method, path, b_token, payload)
     assert status < 500, f"machine B got {status} on machine A's route"
     assert _digest(conn, a_id) == before, "machine A's rows changed"
     return status

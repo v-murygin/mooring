@@ -56,19 +56,18 @@ export function Disclosure({
   summary?: React.ReactNode
   tone?: Tone
   boxed?: boolean
-  /** Open the fold. A caller opens RISK for a task carrying risk flags and
-   *  leaves it shut for one that does not.
+  /** Open the fold. A caller opens a fold whose content needs the reader now
+   *  (a session's question while it needs input, say) and leaves it shut
+   *  otherwise.
    *
    *  IT LATCHES ON THE WAY OPEN AND NOT ON THE WAY SHUT - which is what keeps
    *  `default` honest in the name. Every screen using this returns `<Loading />`
    *  until its first payload lands, so the value is already known by the time
    *  this component exists; a first payload is not the last one, though. The
-   *  task row repolls, `flags` is derived server-side from the `risk` text
-   *  (`api._task_payload` calls `risk_flags(row["risk"])`), and an agent can
-   *  rewrite that text in place. Read once and only once, a Risk fold that
-   *  mounted unflagged would stay shut for the life of the page, and "a task
-   *  marked SECURITY must never hide why" would hold only until the second
-   *  payload. So a false -> true change forces it open.
+   *  screen repolls and the condition can turn true on a later payload. Read
+   *  once and only once, a fold that mounted shut would stay shut for the life
+   *  of the page, and "what needs you is never folded away" would hold only
+   *  until the second payload. So a false -> true change forces it open.
    *
    *  The other direction is deliberately inert: a reader who opened this is not
    *  overruled by the next poll, and one who shut it is not made to shut it
@@ -82,8 +81,8 @@ export function Disclosure({
   const [open, setOpen] = useState(defaultOpen)
   // The rising edge of `defaultOpen`, caught during render rather than in an
   // effect: React re-runs this component with the new state before it touches
-  // the DOM, so the fold never paints shut for a frame on the poll that flags a
-  // task. `wasDefaultOpen` tracks the PREVIOUS PROP and nothing else - comparing
+  // the DOM, so the fold never paints shut for a frame on the poll that opens
+  // it. `wasDefaultOpen` tracks the PREVIOUS PROP and nothing else - comparing
   // `defaultOpen` against `open` instead would re-open, on every render, a fold
   // the reader had just pressed shut.
   const [wasDefaultOpen, setWasDefaultOpen] = useState(defaultOpen)
@@ -107,10 +106,11 @@ export function Disclosure({
                  makes form controls inherit font-family, size, weight, line-height
                  and colour precisely so a button reads as its surroundings - and it
                  does not list text-transform, so the UA's `none` wins inside the
-                 `uppercase` heading. The eyebrow rendered PLAN beside "Risk", two
-                 heading treatments one line apart, which is the drift composing
-                 SectionLabel was meant to prevent. Inherit rather than re-spelling
-                 `uppercase` here, so this follows SectionLabel if it ever changes. */
+                 `uppercase` heading. A fold's title would render mixed case beside
+                 an uppercase eyebrow, two heading treatments one line apart, which
+                 is the drift composing SectionLabel was meant to prevent. Inherit
+                 rather than re-spelling `uppercase` here, so this follows
+                 SectionLabel if it ever changes. */
               className="flex w-full items-center gap-2 rounded-sm text-left [text-transform:inherit] outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
               {/* Decorative. `aria-expanded` on the button already says open or

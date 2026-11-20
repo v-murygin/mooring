@@ -2,9 +2,8 @@ import type * as React from 'react'
 
 import { Button } from '@/components/ui/button'
 
-/** A pressed/unpressed pill. Four of them existed in three class strings, and
- *  one carried its state in text colour alone with no border at all - which the
- *  comment in CreateTask.tsx argues against by name.
+/** A pressed/unpressed pill. Its state is carried by fill and border, never by
+ *  text colour alone.
  *
  *  `aria-pressed:` and NOT `data-[pressed]:`. Tailwind compiles the latter to a
  *  `[data-pressed]` attribute selector, which this component never sets, so
@@ -17,11 +16,10 @@ import { Button } from '@/components/ui/button'
  *  is ground -> well: 1.13:1 in light and 1.25:1 in dark, at or under the
  *  just-noticeable difference - the same measurement index.css already rejected
  *  once for ground -> well, and it fails here for the same reason. The states
- *  this was hiding are not decoration: Board's scouts-only filter, Evidence's
- *  run picker, CreateTask's component/repo pair - the one required choice on
- *  that form - and Settings' theme picker, where "which one am I on" is the
- *  whole control. `aria-pressed` kept all of it correct for a screen reader, so
- *  it was invisible to anyone testing with one.
+ *  a toggle carries are not decoration: on Settings' theme picker "which one am
+ *  I on" is the whole control, and a list filter such as "needs input only" is
+ *  a choice the reader must be able to see. `aria-pressed` keeps it correct for
+ *  a screen reader, so a weak fill is invisible to anyone testing with one.
  *
  *  The border moves with the fill. `aria-pressed:border-border-strong` was a
  *  no-op: `outline` already draws `border-input` and `--input` IS
@@ -41,8 +39,8 @@ import { Button } from '@/components/ui/button'
  *  pill drop back to unpressed under the cursor.
  *
  *  The accessible name comes from `children` and must keep its identifying words
- *  in BOTH states: the Board appends a tick rather than substituting one, so the
- *  name never stops saying "scouts only". Append, do not replace. */
+ *  in BOTH states: a caller appends a tick rather than substituting one, so the
+ *  name never stops saying "needs input only". Append, do not replace. */
 export function Toggle({ pressed, onToggle, children, size = 'default' }: {
   pressed: boolean
   onToggle: () => void

@@ -1,5 +1,6 @@
 """Update routing, the owner rule, the poll loop and the Bot API payloads."""
 
+import http.client
 import io
 import json
 import urllib.error
@@ -187,6 +188,20 @@ def test_a_transport_error_backs_off_and_continues(ctx, tg, monkeypatch):
     run_loop(ctx, log)
     assert sleeps == [5]
     assert log == ["telegram poll error: URLError"]
+
+
+def test_a_long_poll_cut_mid_body_backs_off_and_continues(ctx, tg, monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(bot.time, "sleep", sleeps.append)
+
+    def cut(offset, timeout=50):
+        raise http.client.IncompleteRead(b"{")
+
+    tg.get_updates = cut
+    log = []
+    run_loop(ctx, log)
+    assert sleeps == [5]
+    assert log == ["telegram poll error: IncompleteRead"]
 
 
 # --- Bot API payloads ---

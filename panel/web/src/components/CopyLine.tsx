@@ -6,9 +6,9 @@ import { toneText } from '@/lib/tone'
 
 /** A machine value with a copy button beside it.
  *
- *  The accessible name takes the `label`, because the Evidence screen renders a
- *  dozen of these in a column and "copy, button" twelve times over names none of
- *  them.
+ *  The accessible name takes the `label`, because a screen that renders a dozen
+ *  of these in a column (a machine's paths and ids, say) and says "copy, button"
+ *  twelve times over names none of them.
  *
  *  The clipboard promise is awaited. It used to be dropped on the floor, so a
  *  browser that refused the write looked exactly like a browser that made it -

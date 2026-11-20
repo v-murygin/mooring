@@ -145,7 +145,13 @@ def _make_handler(routes: list[Route]):
             self.wfile.write(payload)
 
         def _read_body(self) -> bytes | None:
-            """The body, or None after answering 400/413 (the connection is then closed)."""
+            """The body, or None after answering 400/411/413 (the connection is then closed)."""
+            if "Transfer-Encoding" in self.headers:
+                # Only Content-Length bodies are read. Chunk bytes left unread would be
+                # parsed as the next request on this keep-alive connection.
+                self.close_connection = True
+                self._send(411, {"detail": "length required"})
+                return None
             try:
                 length = int(self.headers.get("Content-Length", "0") or "0")
             except ValueError:

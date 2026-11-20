@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-const INTERVAL_MS = 15_000        // the tick runs every 600s; nothing changes sub-minute
+const INTERVAL_MS = 15_000        // fresh enough for a page checked between other work
 const STALE_AFTER_MS = 45_000
 
 export function usePoll<T>(fn: () => Promise<T>, deps: unknown[] = []) {
@@ -43,6 +43,6 @@ export function usePoll<T>(fn: () => Promise<T>, deps: unknown[] = []) {
 
   const ageMs = fetchedAt ? now - fetchedAt : 0
   // Keep the data on screen and mark it, rather than blanking on every tab
-  // switch - but never let an old board read as current.
+  // switch - but never let an old list read as current.
   return { data, error, stale: !!error || ageMs > STALE_AFTER_MS, ageMs, refresh }
 }

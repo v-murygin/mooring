@@ -29,7 +29,7 @@ from wm_agent.tmux import tmux_argv
 RING_BYTES = 262144
 
 # The log's ceiling and what survives a rotation. A single `swift build` floods,
-# and this agent runs unattended for weeks - unbounded, one flooding task would
+# and this agent runs unattended for weeks - unbounded, one flooding session would
 # fill the disk that every other session's worktree is on. Sized so the kept
 # tail is still a long read: the last 2 MiB of a pane is far more than the diagnosis
 # needs.
@@ -40,9 +40,9 @@ LOG_KEEP_BYTES = 2 * 1024 * 1024
 def log_path(session_id):
     """`<state dir>/panes/cs-<id>.log` - one log per claude session.
 
-    Per session id, not per task or per run: a session's pane is one stream that
-    outlives the runs inside it, and two sessions writing one file would show
-    both terminals the same interleaved bytes.
+    Per session id: a session's pane is one stream for its whole life, and two
+    sessions writing one file would show both terminals the same interleaved
+    bytes.
     """
     return state_dir() / "panes" / f"cs-{session_id}.log"
 
@@ -113,9 +113,9 @@ def start_capture(session, path):
     one. They are past
     the point of no return when they reach here: tmux has the session and
     core has the row. A mkdir that failed (a full disk, a state/ the owner
-    chmod'ed) raising out of here would abort a dispatch that had already
-    happened, which trades a missing log for a lost run - exactly the wrong way
-    round. False, and the next pass retries it.
+    chmod'ed) raising out of here would abort a start that had already
+    happened, which trades a missing log for a lost session - exactly the wrong
+    way round. False, and the next pass retries it.
     """
     path = Path(path)
     try:
@@ -143,7 +143,7 @@ def pipe_state():
     the run it is a record of, and leaving the run's own pane writing nowhere.
 
     None means tmux did not answer, which is not "there are no sessions" - the
-    same distinction `tmux.list_sessions` raises for. An empty map would say
+    distinction `tmux.TmuxUnreadable` exists for. An empty map would say
     every projected session is gone; "none are piped" would re-pipe them all on
     a tmux that is already unwell. A no-server exit lands here too and wants
     the same treatment: there is nothing to capture on a server that is not
@@ -157,8 +157,8 @@ def pipe_state():
     state = {}
     for line in proc.stdout.splitlines():
         # rpartition, not split: the flag is the last field, and a session name
-        # is not guaranteed to be one word - ours are (`tmux.session_name`
-        # whitelists), the owner's own sessions on this Mac are not.
+        # is not guaranteed to be one word - ours are (`cs-<session_id>`), the
+        # owner's own sessions on this Mac are not.
         name, _, piped = line.rpartition(" ")
         if name:
             state[name] = state.get(name, False) or piped == "1"

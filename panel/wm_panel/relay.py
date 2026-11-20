@@ -1,12 +1,15 @@
 """The terminal relay: one socket in from the daemon, many out to browsers.
 
-The daemon connects OUT to this panel (`/ws/agent`) and the browser connects to
-`/ws/terminal/{session}`. Nothing here talks to tmux, to Postgres or to
+A copy kept as the base that task P2 rewrites into the multi-machine relay; no
+route mounts it until then (P2 adds the routes in `ws.py` and `internal.py`).
+
+The daemon connects OUT to this panel (`/ws/agent`) and each browser connects
+to one session's socket. Nothing here talks to tmux, to Postgres or to
 core: this module moves frames between two sockets and remembers, for as
 long as they are open, who is attached and who holds the keyboard.
 
 **On the panel's "no state of its own" rule (platform spec).** That rule forbids the
-panel keeping DURABLE state - a second, staler answer to a question the queue or
+panel keeping DURABLE state - a second, staler answer to a question core or
 tmux already answers. What lives here is the opposite of durable: registrations
 are per-connection and vanish on restart, and nothing reads them as truth. The
 daemon reconnects, the viewers reconnect, tmux never noticed. Losing this table
@@ -14,7 +17,7 @@ costs a reconnect, not a fact.
 
 **The channel is a window, never a control path.** A frame that cannot be
 delivered is dropped, never queued and never retried. Nothing in the daemon's
-dispatch may block on this socket, so nothing here may push back on it.
+loop may block on this socket, so nothing here may push back on it.
 
 Frames are JSON text.
   up   (daemon -> viewers): {"t": "out", "session": ..., "b64": ...}
@@ -28,13 +31,13 @@ Frames are JSON text.
 `attach` is the second frame no browser can produce, and it exists because of
 the one thing only this side knows: a viewer has just opened a socket onto a
 session that may have been silent for ten minutes, and a terminal printing
-nothing is indistinguishable from a run that has died. The daemon keeps a
+nothing is indistinguishable from a session that has died. The daemon keeps a
 bounded tail of every session it is streaming and
 replays it when this frame arrives. The `viewer` id is this process's own handle
 for the connection, echoed back on the reply so the tail reaches the browser
 that just attached rather than the one that has been watching all along.
 
-Frame contents are never logged. Terminal output is whatever the run printed,
+Frame contents are never logged. Terminal output is whatever the session printed,
 which includes anything a build or a test happened to echo.
 """
 import asyncio
@@ -53,7 +56,7 @@ WRITER_IDLE_SECONDS = 60
 # A send that has not completed in this long is a peer that stopped draining.
 # Bounded because the agent socket fans out to every viewer of a session in its
 # own read loop: without a ceiling, one wedged tab would hold the pane hostage
-# for every other viewer of the same run.
+# for every other viewer of the same session.
 SEND_TIMEOUT_SECONDS = 5.0
 
 # What the agent's tmux session naming can produce, and nothing else. The
@@ -145,13 +148,13 @@ class Registry:
         """
         with self._lock:
             self._agent = ws
-        log.info("agentd channel attached")
+        log.info("agent channel attached")
 
     def detach_agent(self, ws) -> None:
         with self._lock:
             if self._agent is ws:
                 self._agent = None
-                log.info("agentd channel detached")
+                log.info("agent channel detached")
 
     def has_agent(self) -> bool:
         with self._lock:
@@ -205,7 +208,7 @@ class Registry:
             except Exception:  # noqa: BLE001 - any send failure drops the peer
                 # Drop it from the fan-out and release whatever it held; its own
                 # read loop owns the socket and will close it. Frames are not
-                # buffered for it: the ring buffer that replays a run lives in
+                # buffered for it: the ring buffer that replays a session lives in
                 # the daemon, and a viewer that comes back gets it from there.
                 self.detach_viewer(viewer)
 
@@ -215,7 +218,7 @@ class Registry:
         The other half of the replay: the daemon answers an `attach` with a
         frame carrying the same `vid`, and it must reach that browser alone -
         broadcasting a session's tail would repaint the terminal of whoever was
-        already watching it, at the moment a second device opened the same run.
+        already watching it, at the moment a second device opened the same session.
 
         A `vid` this process no longer knows reaches nobody and says nothing.
         That is the ordinary case rather than an error: a tab that closed while
@@ -348,20 +351,20 @@ async def serve_agent(ws) -> None:
 
 
 async def serve_viewer(session: str, ws) -> None:
-    """A browser's read loop. Origin and cookie were checked in the route.
+    """A browser's read loop. The route that calls it (P2) authenticates the socket first.
 
     THE ATTACH IS TOLD TO THE DAEMON, and it is the only thing this function
     does that is not plumbing. Only this side knows a viewer just arrived: the
     daemon streams a session's new bytes and has no idea whether anybody is
-    reading them, so a terminal opened onto a run that is mid-`swift build` and
-    printing nothing would stay an empty black rectangle - the state that is
-    indistinguishable from a dead run. The daemon answers with the tail it has
-    been keeping, addressed to this connection.
+    reading them, so a terminal opened onto a session that is mid-`swift build`
+    and printing nothing would stay an empty black rectangle - the state that is
+    indistinguishable from a dead session. The daemon answers with the tail it
+    has been keeping, addressed to this connection.
 
     Its answer is dropped, deliberately: `send_to_agent` is False when no daemon
     is connected, and a window that cannot be replayed is still a window. The
-    rule of spec B 2.5 runs in this direction too - nothing here may fail
-    because the Mac is offline.
+    window-not-control-path rule runs in this direction too - nothing here may
+    fail because the Mac is offline.
     """
     await ws.accept()
     viewer = registry.attach_viewer(session, ws)
@@ -411,10 +414,10 @@ async def _handle_viewer_frame(viewer: Viewer, raw: str) -> None:
         # enough to steal. A dropped frame tells it nothing.
         return
 
-    # Rebuilt, never forwarded. Same doctrine as upstream.ACTIONS: what the
-    # browser contributes is the payload, not the shape. In particular `session`
-    # comes from the URL this socket was opened on - a viewer must not be able
-    # to type into a session it did not open by naming it in a frame.
+    # Rebuilt, never forwarded: what the browser contributes is the payload,
+    # not the shape. In particular `session` comes from the URL this socket was
+    # opened on - a viewer must not be able to type into a session it did not
+    # open by naming it in a frame.
     if kind == "keys":
         text = frame.get("text")
         if not isinstance(text, str) or len(text) > MAX_KEYS_CHARS:

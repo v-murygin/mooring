@@ -2,17 +2,18 @@ import { durationLabel } from '@/lib/age'
 import { cn } from '@/lib/utils'
 import { toneText } from '@/lib/tone'
 
-/** Time since a task's last ledger event.
+/** Time since a value last changed: a session's last activity, a machine's
+ *  last heartbeat.
  *
- *  This is what makes an empty column mean something: state/tick.hold, a
- *  sleeping Mac and a genuinely free queue otherwise render as the same calm
- *  board. Past the warning threshold a "running" task is not progress.
+ *  This is what tells a quiet screen from a stuck one: a sleeping Mac and a
+ *  session that is merely idle otherwise render as the same calm page. Past the
+ *  warning threshold a "running" session is not progress.
  *
  *  A `<time>`, so the exact instant is in the DOM for anything that reads it -
  *  but NOT a `title`: a title is unreachable on touch, and the stated reader is
- *  usually on a phone. Where correlating with a log line actually matters -
- *  Health's beat line, the locks table - the screen renders the absolute time
- *  visibly beside this instead.
+ *  usually on a phone. Where correlating with a log line actually matters - a
+ *  machine's last heartbeat on Health, say - the screen renders the absolute
+ *  time visibly beside this instead.
  *
  *  `machine` so a column of durations lines up, and the "Xh Ym" shape stays:
  *  Intl.RelativeTimeFormat would say "2 hours ago" where the reader is counting

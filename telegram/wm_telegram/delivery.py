@@ -9,7 +9,9 @@ Best-effort, deliberately, on every failure and in both directions:
 - a send that fails -> logged, and the claim is RELEASED rather than acked, so
   the row is claimable again instead of lost. Nothing was sent, so giving the
   row back cannot duplicate a message. The one permanent failure a row's own
-  buttons can cause is caught first (`deliver`); a row that fails
+  buttons can cause is caught first (`deliver`). A transport error, a 5xx or a
+  429 says nothing about the row and is never counted against it: an outage of
+  any length ends with every row delivered. A row REFUSED (`_is_refusal`)
   SEND_ATTEMPTS times in a row is left claimed instead of released, so one row
   Telegram refuses for good cannot block every row behind it.
 - the send succeeds but the ack that follows it fails to reach core -> logged,
@@ -22,6 +24,7 @@ Best-effort, deliberately, on every failure and in both directions:
 Log lines carry ids and exception type names, never titles or text.
 """
 
+import http.client
 import json
 import time
 import urllib.error
@@ -37,7 +40,7 @@ POLL_SECONDS = 5
 # Wait after a delivered row. One row per claim, and Telegram rate limits a chat
 # at ~20 messages a minute.
 SEND_GAP_SECONDS = 1.0
-# Consecutive failed sends of one row before the loop stops giving it back.
+# Consecutive refusals of one row before the loop stops giving it back.
 SEND_ATTEMPTS = 5
 
 _MARKER = " ... (cut)"
@@ -176,6 +179,20 @@ def _retry_after(err) -> float | None:
     return seconds if isinstance(seconds, (int, float)) and seconds > 0 else None
 
 
+def _is_refusal(err) -> bool:
+    """Whether a failed send says the row itself is unsendable.
+
+    A 4xx other than 429 is Telegram refusing this message. A transport failure
+    (URLError, a timeout, any OSError, a cut response), a 5xx and a 429 are
+    about the moment, not the row. Anything else (a KeyError on a malformed
+    button, say) is counted too: it is no outage, and a retry that never ends
+    would hold every row behind this one.
+    """
+    if isinstance(err, urllib.error.HTTPError):
+        return 400 <= err.code < 500 and err.code != 429
+    return not isinstance(err, (OSError, http.client.HTTPException))
+
+
 def delivery_loop(core, tg, chat_id: int, should_stop, sleep_fn=time.sleep,
                   log=print) -> None:
     """Drain the notification outbox into the owner's chat until should_stop().
@@ -204,15 +221,18 @@ def delivery_loop(core, tg, chat_id: int, should_stop, sleep_fn=time.sleep,
         try:
             message_id = deliver(core, tg, chat_id, row)
         except Exception as err:  # noqa: BLE001 - never crash the delivery thread
-            failures[nid] = failures.get(nid, 0) + 1
-            log(f"outbox send failed for #{nid} ({failures[nid]}/{SEND_ATTEMPTS}): "
-                f"{type(err).__name__}")
-            if failures[nid] >= SEND_ATTEMPTS:
+            if _is_refusal(err):
+                failures[nid] = failures.get(nid, 0) + 1
+                log(f"outbox send refused for #{nid} ({failures[nid]}/{SEND_ATTEMPTS}): "
+                    f"{type(err).__name__}")
+            else:
+                log(f"outbox send failed for #{nid}, will retry: {type(err).__name__}")
+            if failures.get(nid, 0) >= SEND_ATTEMPTS:
                 # Telegram refuses this row for good. Left claimed, core's claim
                 # skips it, so it cannot block the rows behind it; it stays
                 # counted in /api/health outbox_undelivered.
                 failures.pop(nid)
-                log(f"outbox row #{nid} left claimed after {SEND_ATTEMPTS} failed sends")
+                log(f"outbox row #{nid} left claimed after {SEND_ATTEMPTS} refusals")
             else:
                 # Nothing reached Telegram, so giving the row back cannot
                 # duplicate a message - it can only turn a loss into a retry.
