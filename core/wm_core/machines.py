@@ -1,8 +1,33 @@
-"""Machines: token lookup. Pairing, heartbeat and the machine routes arrive with task C1."""
+"""Machines: pairing, the machine token, heartbeats and the machine routes."""
 
 import hashlib
+import re
+import secrets
+from datetime import datetime, timedelta
 
-ROUTES = []
+from psycopg.types.json import Jsonb
+
+from . import http, sessions
+
+PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+PAIR_CODE_LEN = 8
+PAIR_TTL_SECONDS = 600
+ONLINE_SECONDS = 60
+
+NAME_MAX = 100
+# The only account keys a heartbeat may store; anything else cswap prints
+# (unclaimedCredentials included) is dropped.
+ACCOUNT_KEYS = ("number", "email", "alias", "active", "usage", "login_expires_at")
+_SERIALIZED = (
+    "id", "name", "state", "hostname", "has_watchdog", "agent_version", "cswap_version",
+    "boot_time", "roots", "recent_folders", "accounts", "cswap_auto", "created_at",
+    "pair_expires_at", "last_seen_at",
+)
+_PAIR_REFUSED = "Pair code not valid"
+
+
+def _sha256(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
 
 
 def machine_for_token(conn, token: str) -> int | None:
@@ -11,3 +36,254 @@ def machine_for_token(conn, token: str) -> int | None:
         "SELECT id FROM machines WHERE token_sha256 = %s AND state = 'active'", (digest,)
     ).fetchone()
     return row["id"] if row else None
+
+
+def mint_pair_code() -> str:
+    return "".join(secrets.choice(PAIR_ALPHABET) for _ in range(PAIR_CODE_LEN))
+
+
+def normalize_code(raw: str) -> str:
+    return re.sub(r"[\s-]", "", raw.upper())
+
+
+def create_machine(conn, name: str, now: datetime) -> dict:
+    """A `pairing` row with a fresh code. A `pairing` or `removed` row of the same name is
+    re-armed (same id, so its sessions stay attached); an `active` one is 409."""
+    code = mint_pair_code()
+    expires_at = now + timedelta(seconds=PAIR_TTL_SECONDS)
+    # INSERT first: two racing creates of a new name must not both pass a SELECT.
+    created = conn.execute(
+        "INSERT INTO machines (name, state, pair_code_sha256, pair_expires_at) "
+        "VALUES (%s, 'pairing', %s, %s) ON CONFLICT (name) DO NOTHING RETURNING id",
+        (name, _sha256(code), expires_at),
+    ).fetchone()
+    if created is None:
+        existing = conn.execute(
+            "SELECT id, state FROM machines WHERE name = %s FOR UPDATE", (name,)
+        ).fetchone()
+        if existing["state"] == "active":
+            raise http.HttpError(409, "A paired machine already has this name")
+        created = conn.execute(
+            "UPDATE machines SET state = 'pairing', pair_code_sha256 = %s, pair_expires_at = %s, "
+            "token_sha256 = NULL, has_watchdog = false WHERE id = %s RETURNING id",
+            (_sha256(code), expires_at, existing["id"]),
+        ).fetchone()
+    return {"machine_id": created["id"], "code": code, "expires_at": expires_at}
+
+
+def pair(conn, code: str, hostname: str, agent_version: str, now: datetime) -> dict | None:
+    """`{machine_id, token}` once per code, else None. One UPDATE, so two racing calls
+    with the same code cannot both win."""
+    code = normalize_code(code)
+    if len(code) != PAIR_CODE_LEN or not set(code) <= set(PAIR_ALPHABET):
+        return None
+    token = secrets.token_urlsafe(32)
+    row = conn.execute(
+        "UPDATE machines SET state = 'active', token_sha256 = %(tok)s, pair_code_sha256 = NULL, "
+        "pair_expires_at = NULL, hostname = %(host)s, agent_version = %(ver)s "
+        "WHERE pair_code_sha256 = %(code)s AND state = 'pairing' AND pair_expires_at > %(now)s "
+        "RETURNING id",
+        {"tok": _sha256(token), "host": hostname, "ver": agent_version,
+         "code": _sha256(code), "now": now},
+    ).fetchone()
+    return {"machine_id": row["id"], "token": token} if row else None
+
+
+def rename(conn, machine_id: int, name: str) -> bool:
+    """False for an unknown or removed machine; 409 when another row has the name."""
+    taken = conn.execute(
+        "SELECT 1 FROM machines WHERE name = %s AND id <> %s", (name, machine_id)
+    ).fetchone()
+    if taken:
+        raise http.HttpError(409, "Another machine already has this name")
+    row = conn.execute(
+        "UPDATE machines SET name = %s WHERE id = %s AND state <> 'removed' RETURNING id",
+        (name, machine_id),
+    ).fetchone()
+    return row is not None
+
+
+def remove(conn, machine_id: int) -> bool:
+    """Revoke the token at once; the sessions stay as history."""
+    row = conn.execute(
+        "UPDATE machines SET state = 'removed', token_sha256 = NULL, pair_code_sha256 = NULL "
+        "WHERE id = %s AND state <> 'removed' RETURNING id",
+        (machine_id,),
+    ).fetchone()
+    return row is not None
+
+
+def _require(body: dict, key: str, kind, what: str, *, nullable: bool = False):
+    if key not in body:
+        raise http.HttpError(400, f"{key} is required")
+    value = body[key]
+    if value is None and nullable:
+        return None
+    if isinstance(value, bool) and kind is not bool or not isinstance(value, kind):
+        raise http.HttpError(400, f"{key} must be {what}")
+    return value
+
+
+def _string_list(value, key: str) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise http.HttpError(400, f"{key} must be a list of strings")
+    return value
+
+
+def _accounts(value) -> tuple[list[dict], bool | None]:
+    if not isinstance(value, dict):
+        raise http.HttpError(400, "accounts must be an object")
+    listed = value.get("accounts")
+    if not isinstance(listed, list) or not all(isinstance(a, dict) for a in listed):
+        raise http.HttpError(400, "accounts.accounts must be a list of objects")
+    auto = value.get("auto_running")
+    if auto is not None and not isinstance(auto, bool):
+        raise http.HttpError(400, "accounts.auto_running must be a boolean")
+    return [{k: a.get(k) for k in ACCOUNT_KEYS} for a in listed], auto
+
+
+def record_heartbeat(conn, machine_id: int, body: dict, now: datetime) -> None:
+    agent_version = _require(body, "agent_version", str, "a string")
+    cswap_version = _require(body, "cswap_version", str, "a string or null", nullable=True)
+    _require(body, "pid", int, "an integer")
+    raw_boot = _require(body, "boot_time", str, "an ISO time")
+    try:
+        boot_time = datetime.fromisoformat(raw_boot)
+    except ValueError:
+        raise http.HttpError(400, "boot_time must be an ISO time") from None
+    if boot_time.tzinfo is None:
+        raise http.HttpError(400, "boot_time must carry a time zone")
+    roots = _string_list(_require(body, "roots", list, "a list"), "roots")
+    snapshot = _require(body, "sessions", list, "a list or null", nullable=True)
+    if snapshot is not None and not all(isinstance(s, dict) for s in snapshot):
+        raise http.HttpError(400, "sessions must be a list of objects")
+    sets = [
+        "agent_version = %(agent)s", "cswap_version = %(cswap)s", "boot_time = %(boot)s",
+        "roots = %(roots)s", "last_seen_at = %(now)s",
+    ]
+    params = {"agent": agent_version, "cswap": cswap_version, "boot": boot_time,
+              "roots": Jsonb(roots), "now": now, "id": machine_id}
+    if "accounts" in body:
+        accounts, auto = _accounts(body["accounts"])
+        sets += ["accounts = %(accounts)s", "cswap_auto = %(auto)s"]
+        params |= {"accounts": Jsonb(accounts), "auto": auto}
+    if "recent_folders" in body:
+        folders = _string_list(body["recent_folders"], "recent_folders")
+        sets.append("recent_folders = %(folders)s")
+        params["folders"] = Jsonb(folders)
+    conn.execute(f"UPDATE machines SET {', '.join(sets)} WHERE id = %(id)s", params)
+    sessions.reconcile(conn, machine_id, snapshot, boot_time, now)
+
+
+def is_online(last_seen_at: datetime | None, now: datetime) -> bool:
+    return last_seen_at is not None and (now - last_seen_at).total_seconds() <= ONLINE_SECONDS
+
+
+def serialize_machine(row: dict, now: datetime) -> dict:
+    """The public view of a row; never a hash column."""
+    out = {k: row[k] for k in _SERIALIZED}
+    seen = row["last_seen_at"]
+    out["online"] = is_online(seen, now)
+    out["last_seen_age_seconds"] = (
+        None if seen is None else round((now - seen).total_seconds(), 1)
+    )
+    return out
+
+
+def set_watchdog(conn, machine_id: int, installed: bool) -> None:
+    conn.execute("UPDATE machines SET has_watchdog = %s WHERE id = %s", (installed, machine_id))
+
+
+def _name(body: dict) -> str:
+    name = body.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise http.HttpError(400, "name must be a non-empty string")
+    name = name.strip()
+    if len(name) > NAME_MAX:
+        raise http.HttpError(400, f"name must be at most {NAME_MAX} characters")
+    return name
+
+
+def _create_route(ctx):
+    return 201, create_machine(ctx.conn, _name(ctx.body), ctx.now)
+
+
+def _list_route(ctx):
+    rows = ctx.conn.execute(
+        "SELECT m.*, count(s.id) FILTER (WHERE s.state <> 'ended') AS non_ended_sessions "
+        "FROM machines m LEFT JOIN sessions s ON s.machine_id = m.id "
+        "WHERE m.state <> 'removed' GROUP BY m.id ORDER BY m.name"
+    ).fetchall()
+    return 200, {"machines": [
+        {**serialize_machine(r, ctx.now), "non_ended_sessions": r["non_ended_sessions"]}
+        for r in rows
+    ]}
+
+
+def _rename_route(ctx):
+    machine_id = int(ctx.params["id"])
+    if not rename(ctx.conn, machine_id, _name(ctx.body)):
+        raise http.HttpError(404, "not found")
+    row = ctx.conn.execute("SELECT * FROM machines WHERE id = %s", (machine_id,)).fetchone()
+    return 200, {"machine": serialize_machine(row, ctx.now)}
+
+
+def _remove_route(ctx):
+    if not remove(ctx.conn, int(ctx.params["id"])):
+        raise http.HttpError(404, "not found")
+    return 200, {"ok": True}
+
+
+def _pair_route(ctx):
+    fields = [ctx.body.get(k) for k in ("code", "hostname", "agent_version")]
+    if not all(isinstance(v, str) for v in fields):
+        raise http.HttpError(400, "code, hostname and agent_version must be strings")
+    paired = pair(ctx.conn, *fields, ctx.now)
+    if paired is None:
+        raise http.HttpError(403, _PAIR_REFUSED)
+    return 200, paired
+
+
+def _heartbeat_route(ctx):
+    record_heartbeat(ctx.conn, ctx.principal.machine_id, ctx.body, ctx.now)
+    return 200, {"ok": True}
+
+
+def _whoami_route(ctx):
+    machine_id = ctx.principal.machine_id
+    row = ctx.conn.execute("SELECT name FROM machines WHERE id = %s", (machine_id,)).fetchone()
+    return 200, {"machine_id": machine_id, "name": row["name"]}
+
+
+def _watchdog_installed_route(ctx):
+    installed = ctx.body.get("installed")
+    if not isinstance(installed, bool):
+        raise http.HttpError(400, "installed must be a boolean")
+    set_watchdog(ctx.conn, ctx.principal.machine_id, installed)
+    return 200, {"has_watchdog": installed}
+
+
+def _routes() -> list:
+    return [
+        http.Route("POST", re.compile(r"/api/machines/pair"), "public", _pair_route),
+        http.Route("POST", re.compile(r"/api/machines"), "owner", _create_route),
+        http.Route("GET", re.compile(r"/api/machines"), "read", _list_route),
+        http.Route("PATCH", re.compile(r"/api/machines/(?P<id>\d+)"), "owner", _rename_route),
+        http.Route("DELETE", re.compile(r"/api/machines/(?P<id>\d+)"), "owner", _remove_route),
+        http.Route("POST", re.compile(r"/api/machine/heartbeat"), "machine", _heartbeat_route),
+        http.Route("GET", re.compile(r"/api/machine/whoami"), "machine", _whoami_route),
+        http.Route(
+            "POST", re.compile(r"/api/machine/watchdog-installed"), "machine",
+            _watchdog_installed_route,
+        ),
+    ]
+
+
+def __getattr__(name: str):
+    # auth imports this module while http is still loading (http -> auth -> machines), so
+    # http.Route does not exist at import time; the table is built on first access.
+    if name == "ROUTES":
+        routes = _routes()
+        globals()["ROUTES"] = routes
+        return routes
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
