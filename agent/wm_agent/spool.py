@@ -1,0 +1,147 @@
+"""The spool: where every event waits until the forwarder sends it to core.
+
+Records are lines of `<spool>/<UTC date>.jsonl`, each written by ONE `write()` on
+an `O_APPEND` descriptor, so lines from concurrent hooks never interleave.
+
+Waiting markers `<spool>/<claude_pid>.waiting.<kind>.<key>` (content
+`{"agent_id", "tool_name", "at"}`) are the fast hook path's state: while a claude
+has none, its `PostToolUse` events are not worth a python start. Markers and blobs
+are written to a hidden temp file and renamed into place, so a reader never sees a
+half-written one and the fast path's `*.waiting.*` glob never matches a temp file.
+"""
+import json
+import os
+import uuid
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+
+from wm_agent import paths
+
+MARKER_KINDS = ("permission", "question", "notify")
+
+
+def default_dir() -> Path:
+    override = os.environ.get("WM_SPOOL")
+    return Path(override) if override else paths.spool_dir()
+
+
+def _ensure_dir(path: Path) -> None:
+    """Create `path` and any missing parents, each 0700."""
+    if path.is_dir():
+        return
+    _ensure_dir(path.parent)
+    try:
+        path.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+
+
+def _day(at: object) -> str:
+    try:
+        moment = datetime.fromisoformat(at)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        moment = datetime.now(UTC)
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(UTC)
+    return moment.strftime("%Y-%m-%d")
+
+
+def append(record: dict, spool: Path | None = None) -> None:
+    where = spool or default_dir()
+    _ensure_dir(where)
+    line = (json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+    fd = os.open(where / f"{_day(record.get('at'))}.jsonl",
+                 os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        os.write(fd, line)
+    finally:
+        os.close(fd)
+
+
+def _write_atomic(path: Path, body: dict) -> None:
+    _ensure_dir(path.parent)
+    temp = path.parent / f".tmp-{uuid.uuid4().hex}"
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(body, f, ensure_ascii=False, separators=(",", ":"))
+        os.replace(temp, path)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
+
+
+def _marker_name(claude_pid: int, kind: str, key: str) -> str:
+    return f"{claude_pid}.waiting.{kind}.{key}"
+
+
+def set_marker(claude_pid: int, kind: str, key: str, info: dict | None = None,
+               spool: Path | None = None) -> None:
+    if kind not in MARKER_KINDS:
+        raise ValueError(f"unknown marker kind {kind!r}")
+    info = info or {}
+    body = {"agent_id": info.get("agent_id"), "tool_name": info.get("tool_name"),
+            "at": info.get("at") or datetime.now(UTC).isoformat()}
+    _write_atomic((spool or default_dir()) / _marker_name(claude_pid, kind, key), body)
+
+
+def clear_marker(claude_pid: int, kind: str, key: str | None,
+                 spool: Path | None = None) -> None:
+    """Remove one marker, or with `key` None every marker of `kind` for that pid."""
+    where = spool or default_dir()
+    if key is not None:
+        (where / _marker_name(claude_pid, kind, key)).unlink(missing_ok=True)
+        return
+    for path in where.glob(f"{claude_pid}.waiting.{kind}.*"):
+        path.unlink(missing_ok=True)
+
+
+def _read_marker(path: Path) -> dict | None:
+    try:
+        body = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def _age_key(path: Path, body: dict) -> tuple[float, str]:
+    try:
+        at = datetime.fromisoformat(body["at"]).timestamp()
+    except (KeyError, TypeError, ValueError):
+        try:
+            at = path.stat().st_mtime
+        except OSError:
+            at = float("inf")
+    return at, path.name
+
+
+def clear_oldest_marker(claude_pid: int, kinds: Sequence[str], agent_id: str | None,
+                        tool_name: str, spool: Path | None = None) -> bool:
+    """Remove the oldest marker of `kinds` for that pid whose `(agent_id, tool_name)`
+    match; True when one was removed."""
+    where = spool or default_dir()
+    matches = []
+    for kind in kinds:
+        for path in where.glob(f"{claude_pid}.waiting.{kind}.*"):
+            body = _read_marker(path)
+            if body is not None and body.get("agent_id") == agent_id \
+                    and body.get("tool_name") == tool_name:
+                matches.append((_age_key(path, body), path))
+    if not matches:
+        return False
+    min(matches)[1].unlink(missing_ok=True)
+    return True
+
+
+def has_markers(claude_pid: int, spool: Path | None = None) -> bool:
+    where = spool or default_dir()
+    return next(iter(where.glob(f"{claude_pid}.waiting.*")), None) is not None
+
+
+def blob_path(name: str, spool: Path | None = None) -> Path:
+    return (spool or default_dir()) / "blobs" / name
+
+
+def write_blob(name: str, body: dict, spool: Path | None = None) -> None:
+    _write_atomic(blob_path(name, spool), body)

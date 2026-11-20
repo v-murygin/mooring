@@ -1,0 +1,27 @@
+#!/bin/sh
+# The hook command for every hooked event. PostToolUse and PostToolUseFailure fire
+# on every tool call, and only matter while a waiting marker is open, so for those
+# two the hook runs only when a marker may belong to this claude. Every other event
+# goes straight to `wm hook`. The hook always runs through `exec`: its parent must
+# stay the claude process. Exit 0 whenever `wm` is missing (mid-upgrade).
+wm="__WM__"
+[ -x "$wm" ] || exit 0
+case "$1" in
+    PostToolUse|PostToolUseFailure) ;;
+    *) exec "$wm" hook "$@" ;;
+esac
+spool="${WM_SPOOL:-__SPOOL__}"
+for marker in "$spool"/*.waiting.*; do
+    [ -e "$marker" ] || exit 0
+    break
+done
+for marker in "$spool"/"$PPID".waiting.*; do
+    [ -e "$marker" ] && exec "$wm" hook "$@"
+    break
+done
+# A marker exists, but not for the parent: if the parent is a wrapper, the claude
+# above it may own one.
+case "$(ps -o comm= -p "$PPID")" in
+    *claude) exit 0 ;;
+esac
+exec "$wm" hook "$@"
