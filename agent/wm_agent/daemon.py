@@ -1,0 +1,422 @@
+"""The agent daemon: the claim loop, the heartbeat with its tmux snapshot, the
+pane monitor and the alive rule.
+
+Every loop talks to core with `retry=False` and backs off on its own, waiting in
+steps of at most 5 s that each mark progress, so no loop sits inside a hidden
+retry ladder past its alive bound. The alive file is touched only while every
+long-lived thread made progress within its bound: a hung thread stops it, and
+the watchdog restarts the agent.
+"""
+import logging
+import os
+import threading
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Protocol
+
+from wm_agent import cli, hook, paths, procs, spool, tmux
+from wm_agent.channel import BACKOFF_CAP_SECONDS, backoff_delays
+from wm_agent.config import AgentConfig
+from wm_agent.http import CoreClient, CoreUnreachable
+from wm_agent.session_map import Entry, SessionMap
+from wm_agent.tmux import PaneInfo
+from wm_agent.types import CommandResult
+
+log = logging.getLogger("wm.daemon")
+
+# The longest a loop waits without marking progress.
+PROGRESS_STEP_SECONDS = 5.0
+REFUSED = "machine token refused - re-pair this Mac"
+# A command that may change the active account: the next heartbeat re-reads accounts.
+_SWITCHING = ("start", "resume")
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+@dataclass(frozen=True)
+class Timings:
+    heartbeat: float = 15.0
+    panes: float = 3.0
+    claim_wait: int = 25
+    claim_timeout: float = 35.0
+    accounts: float = 60.0
+    folders: float = 300.0
+    ack_linger: float = 600.0
+    alive: float = 5.0
+    result_retry: float = 120.0
+    flush: float = 10.0
+
+
+# The built-in long-lived threads and how long each may go without progress.
+THREAD_BOUNDS = {"claim": 90.0, "heartbeat": 90.0, "panes": 30.0, "forwarder": 90.0,
+                 "external": 30.0}
+
+
+@dataclass(frozen=True)
+class ExtraThread:
+    """A long-lived thread beyond the built-in ones. `run(stop, on_progress)` calls
+    `on_progress()` at least once per `bound / 3` seconds while healthy, idle included."""
+    name: str
+    bound: float
+    run: Callable[[threading.Event, Callable[[], None]], None]
+
+
+class SpoolForwarder(Protocol):
+    def flush(self, deadline: float) -> bool: ...
+    def run(self, stop: threading.Event, on_progress: Callable[[], None] | None = None) -> None: ...
+    def acked(self, event_id: str) -> bool: ...
+
+
+class ExternalSessions(Protocol):
+    def recheck_on_connect(self) -> None: ...
+    def run(self, stop: threading.Event, on_progress: Callable[[], None] | None = None) -> None: ...
+
+
+@dataclass
+class Components:
+    client: CoreClient
+    handlers: Mapping[str, Callable[[dict], CommandResult]]
+    panes: Callable[[], list[PaneInfo] | None]
+    session_map: SessionMap
+    forwarder: SpoolForwarder
+    external: ExternalSessions
+    startup_check: Callable[[datetime], None]
+    accounts: Callable[[], dict | None]
+    folders: Callable[[], list[str]]
+    cswap_version: Callable[[], str | None]
+    config: AgentConfig
+    extra_threads: Sequence[ExtraThread]
+
+
+@dataclass
+class _End:
+    """A `wm.ended` this process spooled for a dead pane, until the pane is gone."""
+    event_id: str
+    pane_pid: int
+    acked_at: float | None = None
+
+
+class Daemon:
+    def __init__(self, components: Components, now: Callable[[], datetime] = utcnow,
+                 timings: Timings = Timings(),
+                 monotonic: Callable[[], float] = time.monotonic) -> None:
+        self._c = components
+        self._now = now
+        self._t = timings
+        self._mono = monotonic
+        self._stop = threading.Event()
+        self._bounds = {**THREAD_BOUNDS, **{x.name: x.bound for x in components.extra_threads}}
+        # Every watched name is registered now: a thread that never reports is stuck
+        # once its bound has passed.
+        started = monotonic()
+        self._progress = dict.fromkeys(self._bounds, started)
+        self._progress_lock = threading.Lock()
+        self._stuck: list[str] = []
+        # claim loop
+        self._claim_ladder = backoff_delays()
+        self._claim_delay = 0.0
+        self._refused = False
+        # heartbeat
+        self._reconnect_pending = True
+        self._beat_failing = False
+        self._accounts_reread = False
+        self._accounts_read_at: float | None = None
+        self._accounts_sent: dict | None = None
+        self._accounts_unsent: dict | None = None
+        self._cswap_version: str | None = None
+        self._folders_read_at: float | None = None
+        self._folders_sent: list[str] | None = None
+        self._folders_unsent: list[str] | None = None
+        # pane monitor
+        self._ends: dict[tuple[int, int | None], _End] = {}
+
+    # --- progress and the alive rule ------------------------------------------------------
+
+    def progress(self, name: str) -> None:
+        with self._progress_lock:
+            self._progress[name] = self._mono()
+
+    def alive_once(self) -> bool:
+        now = self._mono()
+        with self._progress_lock:
+            stuck = sorted(name for name, bound in self._bounds.items()
+                           if now - self._progress[name] > bound)
+        if stuck != self._stuck:
+            if stuck:
+                log.warning("no progress within its bound: %s", ", ".join(stuck))
+            else:
+                log.info("every thread is making progress again")
+            self._stuck = stuck
+        if stuck:
+            return False
+        path = paths.alive_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        except OSError as error:
+            log.warning("could not touch the alive file (%s)", type(error).__name__)
+            return False
+        return True
+
+    # --- claim loop -----------------------------------------------------------------------
+
+    def claim_once(self) -> None:
+        """One long-poll. Leaves the wait before the next one in `_claim_delay`."""
+        self.progress("claim")
+        try:
+            status, body = self._c.client.request(
+                "POST", f"/api/machine/commands/claim?wait={self._t.claim_wait}", {},
+                retry=False, timeout=self._t.claim_timeout)
+        except CoreUnreachable as error:
+            log.debug("claim: core unreachable (%s)", error)
+            self._claim_delay = next(self._claim_ladder)
+            return
+        finally:
+            self.progress("claim")
+        if status in (401, 403):
+            if not self._refused:
+                log.error(REFUSED)
+                self._refused = True
+            self._claim_delay = BACKOFF_CAP_SECONDS
+            return
+        if status != 200:
+            log.debug("claim: HTTP %d", status)
+            self._claim_delay = next(self._claim_ladder)
+            return
+        self._refused = False
+        self._claim_ladder = backoff_delays()
+        self._claim_delay = 0.0
+        command = body.get("command")
+        if isinstance(command, dict):
+            threading.Thread(target=self._run_command, args=(command,),
+                             name=f"wm-command-{command.get('type')}", daemon=True).start()
+
+    def _run_command(self, command: dict) -> None:
+        command_id, kind = command["id"], command.get("type")
+        args = (command.get("args") or {}) | {"command_id": command_id,
+                                              "session_id": command.get("session_id")}
+        handler = self._c.handlers.get(kind)
+        if handler is None:
+            result = CommandResult("failed", f"unknown command type {kind}")
+        else:
+            try:
+                result = handler(args)
+            except Exception as error:  # noqa: BLE001 - a failing handler still posts a result
+                log.warning("command %s (%s) raised %s", command_id, kind, type(error).__name__)
+                result = CommandResult("failed", f"handler raised {type(error).__name__}")
+        if kind == "switch_account" or (kind in _SWITCHING and args.get("switch_to") is not None):
+            self._accounts_reread = True
+        self._post_result(command_id, kind, result)
+
+    def _post_result(self, command_id: str, kind: str | None, result: CommandResult) -> None:
+        body = {"status": result.status, "detail": result.detail, "data": result.data}
+        deadline = self._mono() + self._t.result_retry
+        ladder = backoff_delays()
+        while True:
+            try:
+                status, _ = self._c.client.request(
+                    "POST", f"/api/machine/commands/{command_id}/result", body, retry=False)
+            except CoreUnreachable:
+                status = None
+            if status is not None and status < 500:
+                if status >= 300:
+                    log.warning("result for command %s (%s) refused: HTTP %d",
+                                command_id, kind, status)
+                return
+            delay = next(ladder)
+            if self._mono() + delay > deadline or self._stop.wait(delay):
+                log.warning("result for command %s (%s) lost after %.0f s",
+                            command_id, kind, self._t.result_retry)
+                return
+
+    # --- heartbeat ------------------------------------------------------------------------
+
+    def heartbeat_once(self) -> bool:
+        """One beat. Every snapshot follows a flush of the spool, so after an outage
+        core sees the agent's own end events before a snapshot that omits the session."""
+        self.progress("heartbeat")
+        if self._reconnect_pending:
+            try:
+                self._c.external.recheck_on_connect()
+                self._reconnect_pending = False
+            except Exception as error:  # noqa: BLE001 - a failed re-check stays pending
+                log.warning("external re-check failed (%s)", type(error).__name__)
+        flushed = self._c.forwarder.flush(self._mono() + self._t.flush)
+        self.progress("heartbeat")
+        panes = self._c.panes() if flushed else None
+        sessions = None if panes is None else [
+            {"session_id": p.session_id, "generation": p.generation, "pane_dead": p.dead,
+             "exit_status": p.dead_status, "pane_pid": p.pane_pid} for p in panes]
+        self._read_accounts()
+        self._read_folders()
+        body = {
+            "agent_version": cli.agent_version(),
+            "cswap_version": self._cswap_version,
+            "pid": os.getpid(),
+            "boot_time": procs.boot_time().isoformat(),
+            "roots": [str(root.expanduser()) for root in self._c.config.roots],
+            "sessions": sessions,
+        }
+        if self._accounts_unsent is not None:
+            body["accounts"] = self._accounts_unsent
+        if self._folders_unsent is not None:
+            body["recent_folders"] = self._folders_unsent
+        try:
+            status, _ = self._c.client.request("POST", "/api/machine/heartbeat", body,
+                                               retry=False)
+            failure = None if 200 <= status < 300 else f"HTTP {status}"
+        except CoreUnreachable as error:
+            failure = f"unreachable ({error})"
+        self.progress("heartbeat")
+        if failure is not None:
+            if not self._beat_failing:
+                log.warning("heartbeat failed: %s", failure)
+            self._beat_failing = True
+            self._reconnect_pending = True
+            return False
+        if self._beat_failing:
+            log.info("heartbeat delivered again")
+        self._beat_failing = False
+        if "accounts" in body:
+            self._accounts_sent, self._accounts_unsent = body["accounts"], None
+        if "recent_folders" in body:
+            self._folders_sent, self._folders_unsent = body["recent_folders"], None
+        return True
+
+    def _due(self, read_at: float | None, period: float) -> bool:
+        return read_at is None or self._mono() - read_at >= period
+
+    def _read_accounts(self) -> None:
+        if not (self._accounts_reread or self._due(self._accounts_read_at, self._t.accounts)):
+            return
+        self._accounts_reread = False
+        self._accounts_read_at = self._mono()
+        value = self._c.accounts()
+        self._cswap_version = self._c.cswap_version()
+        if value is not None:
+            changed = self._accounts_sent is None or value != self._accounts_sent
+            self._accounts_unsent = value if changed else None
+
+    def _read_folders(self) -> None:
+        if not self._due(self._folders_read_at, self._t.folders):
+            return
+        self._folders_read_at = self._mono()
+        value = self._c.folders()
+        changed = self._folders_sent is None or value != self._folders_sent
+        self._folders_unsent = value if changed else None
+
+    # --- pane monitor ---------------------------------------------------------------------
+
+    def monitor_panes_once(self) -> None:
+        self.progress("panes")
+        panes = self._c.panes()
+        if panes is None:
+            return
+        now = self._now()
+        current = {(p.session_id, p.generation) for p in panes}
+        for key in [key for key in self._ends if key not in current]:
+            del self._ends[key]
+        for pane in panes:
+            key = (pane.session_id, pane.generation)
+            if pane.dead and key not in self._ends:
+                self._ends[key] = _End(self._spool_end(pane, now), pane.pane_pid)
+        reaping = set()
+        for (session_id, generation), end in self._ends.items():
+            if end.acked_at is None:
+                if self._c.forwarder.acked(end.event_id):
+                    end.acked_at = self._mono()
+            elif self._mono() - end.acked_at >= self._t.ack_linger:
+                reaping.add(session_id)
+                self._reap(session_id, generation, end)
+        self._c.startup_check(self._now())
+        self._repair_map(panes, reaping, now)
+
+    def _spool_end(self, pane: PaneInfo, now: datetime) -> str:
+        record = hook.base_record(
+            "wm.ended", claude_pid=pane.pane_pid, claude_pid_start=None, cwd=None,
+            claude_session_id=None, wm_session_id=pane.session_id,
+            fields={"exit_status": pane.dead_status, "pane_dead": True,
+                    "signal": pane.dead_signal},
+            now=now, session_id=pane.session_id, generation=pane.generation)
+        spool.append(record)
+        log.info("session %d generation %s ended (event %s)", pane.session_id,
+                 pane.generation, record["event_id"])
+        return record["event_id"]
+
+    def _reap(self, session_id: int, generation: int | None, end: _End) -> None:
+        """Kill the dead pane once core has its end; repeated each pass until the pane
+        is gone. The map entry goes only while it is still this generation: a resume
+        that landed first owns the entry now."""
+        smap = self._c.session_map
+        with smap.lock_for(session_id):
+            tmux.kill_dead(session_id, generation)
+            entry = smap.get(session_id)
+            if entry is not None and entry.generation == (generation or 0):
+                smap.remove(session_id)
+        for kind in spool.MARKER_KINDS:
+            spool.clear_marker(end.pane_pid, kind, None)
+
+    def _repair_map(self, panes: list[PaneInfo], reaping: set[int], now: datetime) -> None:
+        """Add every pane the map lacks, as `rebuild` does: an agent that started while
+        tmux was unreadable built an empty map."""
+        smap = self._c.session_map
+        for pane in panes:
+            if pane.session_id in reaping or smap.contains(pane.session_id):
+                continue
+            with smap.lock_for(pane.session_id):
+                if not smap.contains(pane.session_id):
+                    smap.put(Entry(session_id=pane.session_id, generation=pane.generation or 0,
+                                   pane_pid=pane.pane_pid, origin="unknown", started_at=now,
+                                   prompted=False, saw_hook=True, claude_session_id=None,
+                                   transcript_path=None))
+
+    # --- threads --------------------------------------------------------------------------
+
+    def _pause(self, name: str, seconds: float) -> None:
+        end = self._mono() + seconds
+        while not self._stop.is_set():
+            left = end - self._mono()
+            if left <= 0:
+                return
+            self._stop.wait(min(left, PROGRESS_STEP_SECONDS))
+            self.progress(name)
+
+    def _loop(self, name: str, once: Callable[[], object], interval: Callable[[], float]) -> None:
+        while not self._stop.is_set():
+            try:
+                once()
+            except Exception as error:  # noqa: BLE001 - one failed pass must not end the loop
+                log.error("%s pass raised %s", name, type(error).__name__)
+            self._pause(name, interval())
+
+    def _alive_loop(self) -> None:
+        while not self._stop.is_set():
+            self.alive_once()
+            self._stop.wait(self._t.alive)
+
+    def run(self, stop: threading.Event) -> None:
+        self._stop = stop
+        c = self._c
+        bodies: list[tuple[str, Callable[[], None]]] = [
+            ("claim", lambda: self._loop("claim", self.claim_once, lambda: self._claim_delay)),
+            ("heartbeat", lambda: self._loop("heartbeat", self.heartbeat_once,
+                                             lambda: self._t.heartbeat)),
+            ("panes", lambda: self._loop("panes", self.monitor_panes_once,
+                                         lambda: self._t.panes)),
+            ("alive", self._alive_loop),
+            ("forwarder", lambda: c.forwarder.run(stop, lambda: self.progress("forwarder"))),
+            ("external", lambda: c.external.run(stop, lambda: self.progress("external"))),
+        ]
+        for extra in c.extra_threads:
+            bodies.append((extra.name, lambda x=extra: x.run(stop, lambda: self.progress(x.name))))
+        threads = [threading.Thread(target=body, name=f"wm-{name}", daemon=True)
+                   for name, body in bodies]
+        for thread in threads:
+            thread.start()
+        stop.wait()
+        for thread in threads:
+            thread.join(5)

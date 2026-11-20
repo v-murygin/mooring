@@ -1,0 +1,548 @@
+"""The agent daemon: claim loop, heartbeat with its snapshot, pane monitor and the alive rule."""
+import json
+import logging
+import os
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from wm_agent import paths, spool, tmux
+from wm_agent.channel import BACKOFF_CAP_SECONDS
+from wm_agent.config import AgentConfig
+from wm_agent.daemon import THREAD_BOUNDS, Components, Daemon, ExtraThread, Timings
+from wm_agent.http import CoreUnreachable
+from wm_agent.session_map import Entry, SessionMap
+from wm_agent.tmux import PaneInfo
+from wm_agent.types import CommandResult
+
+NOW = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+HEARTBEAT = "/api/machine/heartbeat"
+CLAIM = "/api/machine/commands/claim"
+
+
+class Unreachable:
+    """A scripted answer: the call raises CoreUnreachable."""
+
+
+class FakeClient:
+    """Records `(method, path, body)` into `log`; answers from `script`, keyed
+    `"<METHOD> <path without query>"`, then with a default."""
+
+    def __init__(self, script=None, log=None):
+        self.script = {key: list(answers) for key, answers in (script or {}).items()}
+        self.log = log if log is not None else []
+        self.kwargs = []
+        self._lock = threading.Lock()
+
+    def request(self, method, path, body=None, *, retry=True, timeout=None):
+        key = f"{method} {path.split('?')[0]}"
+        with self._lock:
+            self.log.append((method, path, body))
+            self.kwargs.append({"path": path, "retry": retry, "timeout": timeout})
+            answers = self.script.get(key)
+            answer = answers.pop(0) if answers else None
+        if answer is None:
+            if key == f"POST {CLAIM}":
+                time.sleep(0.01)
+                return 200, {"command": None}
+            return 200, {}
+        if isinstance(answer, Unreachable):
+            raise CoreUnreachable("unreachable")
+        if isinstance(answer, int):
+            return answer, {}
+        return answer
+
+    def posted(self, path):
+        with self._lock:
+            return [body for method, p, body in self.log if method == "POST" and p == path]
+
+
+class FakeForwarder:
+    def __init__(self, flush_results=(), log=None):
+        self.flush_results = list(flush_results)
+        self.log = log if log is not None else []
+        self.acked_ids = set()
+
+    def flush(self, deadline):
+        ok = self.flush_results.pop(0) if self.flush_results else True
+        self.log.append(("flush", ok))
+        return ok
+
+    def acked(self, event_id):
+        return event_id in self.acked_ids
+
+    def run(self, stop, on_progress=None):
+        on_progress()
+        stop.wait()
+
+
+class FakeExternal:
+    def __init__(self, log=None, failures=0):
+        self.log = log if log is not None else []
+        self.failures = failures
+
+    def recheck_on_connect(self):
+        self.log.append(("recheck",))
+        if self.failures:
+            self.failures -= 1
+            raise CoreUnreachable("unreachable")
+
+    def run(self, stop, on_progress=None):
+        on_progress()
+        stop.wait()
+
+
+class Clock:
+    def __init__(self, t=1000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+def make_daemon(*, client=None, forwarder=None, external=None, panes=list,
+                handlers=None, session_map=None, startup_check=lambda now: None,
+                accounts=lambda: {"active": 1, "accounts": [], "auto_running": False},
+                folders=list, cswap_version=lambda: "claude-swap 0.29.0",
+                extra_threads=(), monotonic=None, now=lambda: NOW, timings=None):
+    components = Components(
+        client=client or FakeClient(), handlers=handlers or {}, panes=panes,
+        session_map=session_map if session_map is not None else SessionMap(),
+        forwarder=forwarder or FakeForwarder(), external=external or FakeExternal(),
+        startup_check=startup_check, accounts=accounts, folders=folders,
+        cswap_version=cswap_version,
+        config=AgentConfig(roots=(Path("~/work"),), models=("opus",), forbidden_modes=()),
+        extra_threads=extra_threads)
+    return Daemon(components, now=now, timings=timings or Timings(), monotonic=monotonic or time.monotonic)
+
+
+def _heartbeat_indexes(calls):
+    return [i for i, c in enumerate(calls) if c[:2] == ("POST", HEARTBEAT)]
+
+
+def index_of_last_heartbeat(calls):
+    return _heartbeat_indexes(calls)[-1]
+
+
+def last_heartbeat(calls):
+    return calls[index_of_last_heartbeat(calls)][2]
+
+
+def index_of(calls, item):
+    return calls.index(item)
+
+
+def index_of_next(calls, kind, after):
+    return next(i for i, c in enumerate(calls) if i > after and c[0] == kind)
+
+
+def wait_until(predicate, timeout=2.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return predicate()
+
+
+def spool_lines():
+    return [json.loads(line) for path in sorted(paths.spool_dir().glob("*.jsonl"))
+            for line in path.read_text().splitlines()]
+
+
+def fresh(daemon, *names):
+    for name in names or THREAD_BOUNDS:
+        daemon.progress(name)
+
+
+# --- heartbeat ---------------------------------------------------------------------------
+
+def test_the_first_heartbeat_after_an_outage_waits_for_the_spool_flush(agent_env):
+    calls = []
+    fwd = FakeForwarder(flush_results=[False, False, True], log=calls)
+    client = FakeClient(script={f"POST {HEARTBEAT}": [Unreachable(), 200, 200]}, log=calls)
+    d = make_daemon(client=client, forwarder=fwd, external=FakeExternal(log=calls),
+                    panes=lambda: [PaneInfo(5, False, None, None, 99, 0)])
+    assert d.heartbeat_once() is False                       # outage (beat 1 consumed the first False)
+    failed_at = index_of_last_heartbeat(calls)
+    d.heartbeat_once()                                       # flush misses its deadline
+    assert last_heartbeat(calls)["sessions"] is None
+    d.heartbeat_once()
+    beat = last_heartbeat(calls)
+    assert beat["sessions"] == [{"session_id": 5, "generation": 0, "pane_dead": False,
+                                 "exit_status": None, "pane_pid": 99}]
+    assert index_of(calls, ("flush", True)) < index_of_last_heartbeat(calls)
+    # the re-check AFTER the outage, not only the startup one: between the failed beat and the next flush
+    assert ("recheck",) in calls[failed_at + 1: index_of_next(calls, "flush", after=failed_at)]
+    assert calls.count(("recheck",)) == 2                    # not again once a beat landed
+    assert beat["pid"] == os.getpid() and isinstance(beat["agent_version"], str)
+    assert beat["roots"] == [str(agent_env.home / "work")]
+    assert datetime.fromisoformat(beat["boot_time"]).tzinfo is not None
+
+
+def test_a_failed_recheck_stays_pending_until_it_succeeds():
+    calls = []
+    d = make_daemon(external=FakeExternal(log=calls, failures=1))
+    assert d.heartbeat_once() is True
+    assert d.heartbeat_once() is True
+    d.heartbeat_once()
+    assert calls == [("recheck",), ("recheck",)]
+
+
+def test_snapshot_is_null_when_tmux_is_unreadable_and_empty_on_no_server():
+    client = FakeClient()
+    answers = [None, []]
+    d = make_daemon(client=client, panes=lambda: answers.pop(0))
+    d.heartbeat_once()
+    assert client.posted(HEARTBEAT)[-1]["sessions"] is None
+    d.heartbeat_once()
+    assert client.posted(HEARTBEAT)[-1]["sessions"] == []
+
+
+def test_accounts_and_folders_cadence():
+    clock = Clock()
+    client = FakeClient()
+    account = {"value": {"active": 1, "accounts": [], "auto_running": False}}
+    folder_list = {"value": ["/a"]}
+    versions = []
+
+    def cswap_version():
+        versions.append(clock.t)
+        return "claude-swap 0.29.0"
+
+    d = make_daemon(client=client, monotonic=clock, accounts=lambda: account["value"],
+                    folders=lambda: folder_list["value"], cswap_version=cswap_version,
+                    handlers={"switch_account": lambda args: CommandResult("done")})
+
+    def beat():
+        d.heartbeat_once()
+        return client.posted(HEARTBEAT)[-1]
+
+    first = beat()
+    assert first["accounts"] == account["value"] and first["recent_folders"] == ["/a"]
+    assert first["cswap_version"] == "claude-swap 0.29.0"
+    account["value"] = {"active": 2, "accounts": [], "auto_running": False}
+    folder_list["value"] = ["/b"]
+    clock.t += 30
+    assert "accounts" not in beat()                          # changed, but not re-read yet
+    clock.t += 30
+    sixty = beat()
+    assert sixty["accounts"]["active"] == 2                  # 60 s: re-read, changed, sent
+    assert "recent_folders" not in sixty                     # folders wait for 300 s
+    clock.t += 15
+    assert "accounts" not in beat()
+    clock.t += 60
+    assert "accounts" not in beat()                          # re-read, unchanged, not sent
+
+    account["value"] = {"active": 3, "accounts": [], "auto_running": False}
+    client.script[f"POST {CLAIM}"] = [(200, {"command": {
+        "id": "c1", "type": "switch_account", "session_id": None, "args": {"account": 3}}})]
+    d.claim_once()
+    assert wait_until(lambda: client.posted("/api/machine/commands/c1/result"))
+    clock.t += 1
+    assert beat()["accounts"]["active"] == 3                 # the next beat after the switch
+
+    clock.t = 1000 + 300
+    late = beat()
+    assert late["recent_folders"] == ["/b"]
+    clock.t += 300
+    assert "recent_folders" not in beat()                    # unchanged
+    assert versions == [1000, 1060, 1135, 1136, 1300, 1600]       # cswap re-read with accounts only
+
+
+def test_accounts_lost_with_a_failed_beat_go_out_on_the_next_one():
+    client = FakeClient(script={f"POST {HEARTBEAT}": [503]})
+    d = make_daemon(client=client)
+    assert d.heartbeat_once() is False
+    d.heartbeat_once()
+    beats = client.posted(HEARTBEAT)
+    assert "accounts" in beats[0] and "accounts" in beats[1]
+    d.heartbeat_once()
+    assert "accounts" not in client.posted(HEARTBEAT)[-1]
+
+
+def test_a_start_with_switch_to_rereads_accounts_on_the_next_beat():
+    clock = Clock()
+    client = FakeClient()
+    reads = []
+    d = make_daemon(client=client, monotonic=clock,
+                    accounts=lambda: reads.append(1) or {"active": len(reads)},
+                    handlers={"start": lambda args: CommandResult("done")})
+    d.heartbeat_once()
+    client.script[f"POST {CLAIM}"] = [(200, {"command": {
+        "id": "c9", "type": "start", "session_id": 3, "args": {"switch_to": 2}}})]
+    d.claim_once()
+    assert wait_until(lambda: client.posted("/api/machine/commands/c9/result"))
+    clock.t += 1
+    d.heartbeat_once()
+    assert len(reads) == 2 and client.posted(HEARTBEAT)[-1]["accounts"] == {"active": 2}
+
+
+# --- claim loop --------------------------------------------------------------------------
+
+def test_commands_run_in_parallel_threads():
+    client = FakeClient(script={f"POST {CLAIM}": [
+        (200, {"command": {"id": "c1", "type": "stop", "session_id": 4, "args": {}}}),
+        (200, {"command": {"id": "c2", "type": "list_dir", "session_id": None,
+                           "args": {"path": "/x"}}}),
+    ]})
+    release = threading.Event()
+    seen = []
+
+    def stop(args):
+        seen.append(args)
+        release.wait(5)
+        return CommandResult("done")
+
+    def list_dir(args):
+        seen.append(args)
+        return CommandResult("done", None, {"entries": []})
+
+    d = make_daemon(client=client, handlers={"stop": stop, "list_dir": list_dir})
+    d.claim_once()
+    d.claim_once()
+    assert wait_until(lambda: client.posted("/api/machine/commands/c2/result"))
+    assert client.posted("/api/machine/commands/c2/result") == [
+        {"status": "done", "detail": None, "data": {"entries": []}}]
+    assert client.posted("/api/machine/commands/c1/result") == []
+    release.set()
+    assert wait_until(lambda: client.posted("/api/machine/commands/c1/result"))
+    assert {"command_id": "c1", "session_id": 4} in seen
+    assert {"path": "/x", "command_id": "c2", "session_id": None} in seen
+    claim = client.kwargs[0]
+    assert claim == {"path": CLAIM + "?wait=25", "retry": False, "timeout": 35.0}
+    assert client.log[0][2] == {}
+
+
+def test_an_unknown_or_raising_handler_still_posts_a_failed_result():
+    def boom(args):
+        raise RuntimeError("secret text")
+
+    client = FakeClient(script={f"POST {CLAIM}": [
+        (200, {"command": {"id": "u1", "type": "x", "session_id": None, "args": {}}}),
+        (200, {"command": {"id": "u2", "type": "stop", "session_id": 1, "args": {}}}),
+    ]})
+    d = make_daemon(client=client, handlers={"stop": boom})
+    d.claim_once()
+    d.claim_once()
+    assert wait_until(lambda: client.posted("/api/machine/commands/u2/result"))
+    assert wait_until(lambda: client.posted("/api/machine/commands/u1/result"))
+    assert client.posted("/api/machine/commands/u1/result") == [
+        {"status": "failed", "detail": "unknown command type x", "data": None}]
+    raised = client.posted("/api/machine/commands/u2/result")[0]
+    assert raised["status"] == "failed" and "RuntimeError" in raised["detail"]
+    assert "secret" not in raised["detail"]
+
+
+def test_a_result_post_retries_until_core_answers():
+    client = FakeClient(script={"POST /api/machine/commands/r1/result": [Unreachable(), 503]})
+    client.script[f"POST {CLAIM}"] = [
+        (200, {"command": {"id": "r1", "type": "list_dir", "session_id": None, "args": {}}})]
+    d = make_daemon(client=client, handlers={"list_dir": lambda args: CommandResult("done")})
+    d.claim_once()
+    assert wait_until(lambda: len(client.posted("/api/machine/commands/r1/result")) == 3,
+                      timeout=8)
+
+
+def test_a_refused_token_backs_off_without_exiting(caplog):
+    clock = Clock()
+    client = FakeClient(script={f"POST {CLAIM}": [401, 401, 401]})
+    d = make_daemon(client=client, monotonic=clock)
+    with caplog.at_level(logging.INFO):
+        for _ in range(3):
+            clock.t += 100
+            fresh(d, "heartbeat", "panes", "forwarder", "external")
+            d.claim_once()                                   # no exception
+            assert d.alive_once() is True                    # the claim loop still marks progress
+            assert d._claim_delay == BACKOFF_CAP_SECONDS
+    refused = [r for r in caplog.records if "machine token refused - re-pair this Mac" in r.message]
+    assert len(refused) == 1
+
+
+def test_an_unreachable_core_walks_the_ladder_and_a_command_resets_it():
+    client = FakeClient(script={f"POST {CLAIM}": [Unreachable(), Unreachable(), Unreachable(),
+                                                  (200, {"command": None})]})
+    d = make_daemon(client=client)
+    delays = []
+    for _ in range(3):
+        d.claim_once()
+        delays.append(d._claim_delay)
+    assert 0 < delays[0] <= 1 < delays[2] <= 4
+    d.claim_once()
+    assert d._claim_delay == 0
+
+
+# --- pane monitor ------------------------------------------------------------------------
+
+def test_dead_pane_spools_one_end_event_and_is_killed_only_after_ack_plus_10_min(monkeypatch):
+    clock = Clock()
+    kills = []
+    monkeypatch.setattr(tmux, "kill_dead", lambda sid, gen: kills.append((sid, gen)) or True)
+    fwd = FakeForwarder()
+    smap = SessionMap()
+    smap.put(Entry(5, 0, 501, "platform", NOW, True, True, None, None))
+    checks = []
+    spool.set_marker(501, "permission", "k1")
+    panes = [PaneInfo(5, True, 137, "kill", 501, 0)]
+    d = make_daemon(forwarder=fwd, session_map=smap, monotonic=clock, panes=lambda: panes,
+                    startup_check=checks.append)
+    d.monitor_panes_once()
+    d.monitor_panes_once()
+    ended = [line for line in spool_lines() if line["type"] == "wm.ended"]
+    assert len(ended) == 1
+    end = ended[0]
+    assert (end["session_id"], end["generation"], end["claude_pid"]) == (5, 0, 501)
+    assert end["fields"] == {"exit_status": 137, "pane_dead": True, "signal": "kill"}
+    assert checks == [NOW, NOW]
+
+    clock.t += 700
+    d.monitor_panes_once()
+    assert kills == []                                       # not acked yet
+    fwd.acked_ids.add(end["event_id"])
+    d.monitor_panes_once()                                   # the ack time is noted here
+    clock.t += 599
+    d.monitor_panes_once()
+    assert kills == []
+    clock.t += 1
+    d.monitor_panes_once()
+    assert kills == [(5, 0)]
+    assert smap.get(5) is None
+    assert not list(paths.spool_dir().glob("501.waiting.*"))
+    panes.clear()                                            # the pane is gone
+    clock.t += 600
+    d.monitor_panes_once()
+    assert kills == [(5, 0)]
+    assert len([line for line in spool_lines() if line["type"] == "wm.ended"]) == 1
+
+
+def test_a_generation_change_before_the_linger_drops_the_end_with_no_kill(monkeypatch):
+    clock = Clock()
+    kills = []
+    monkeypatch.setattr(tmux, "kill_dead", lambda sid, gen: kills.append((sid, gen)) or True)
+    fwd = FakeForwarder()
+    panes = [PaneInfo(6, True, 0, None, 601, 0)]
+    d = make_daemon(forwarder=fwd, monotonic=clock, panes=lambda: list(panes))
+    d.monitor_panes_once()
+    fwd.acked_ids.update(line["event_id"] for line in spool_lines())
+    d.monitor_panes_once()
+    panes[0] = PaneInfo(6, False, None, None, 602, 1)        # resumed
+    clock.t += 300
+    d.monitor_panes_once()
+    clock.t += 600
+    d.monitor_panes_once()
+    assert kills == []
+
+
+def test_a_kill_pass_keeps_an_entry_a_resume_already_replaced(monkeypatch):
+    clock = Clock()
+    smap = SessionMap()
+    fwd = FakeForwarder()
+    d = make_daemon(forwarder=fwd, session_map=smap, monotonic=clock,
+                    panes=lambda: [PaneInfo(8, True, 0, None, 801, 0)])
+    d.monitor_panes_once()
+    fwd.acked_ids.update(line["event_id"] for line in spool_lines())
+    d.monitor_panes_once()
+    resumed = Entry(8, 1, 802, "platform", NOW, False, False, None, None)
+    smap.put(resumed)                                        # a resume landed under the lock first
+    monkeypatch.setattr(tmux, "kill_dead", lambda sid, gen: False)
+    clock.t += 600
+    d.monitor_panes_once()
+    assert smap.get(8) == resumed
+
+
+def test_the_pane_monitor_adds_a_live_pane_missing_from_the_map():
+    smap = SessionMap()
+    a6 = Entry(9, 2, 901, "platform", NOW, True, False, "abc", None)
+    smap.put(a6)
+    d = make_daemon(session_map=smap, panes=lambda: [PaneInfo(7, False, None, None, 701, 3),
+                                                     PaneInfo(9, False, None, None, 999, 2)])
+    d.monitor_panes_once()
+    assert smap.get(7) == Entry(7, 3, 701, "unknown", NOW, False, True, None, None)
+    assert smap.get(9) == a6                                 # an entry A6 already put stays
+
+
+def test_the_pane_monitor_does_nothing_when_tmux_is_unreadable():
+    checks = []
+    smap = SessionMap()
+    d = make_daemon(session_map=smap, panes=lambda: None, startup_check=checks.append)
+    d.monitor_panes_once()
+    assert checks == [] and smap.entries() == [] and spool_lines() == []
+
+
+# --- alive -------------------------------------------------------------------------------
+
+def _old_alive_file():
+    path = paths.alive_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch()
+    os.utime(path, (1_000_000, 1_000_000))
+    return path
+
+
+def test_alive_is_not_touched_when_a_thread_is_stuck(caplog):
+    clock = Clock()
+    d = make_daemon(monotonic=clock)
+    path = _old_alive_file()
+    fresh(d)
+    clock.t += 200
+    fresh(d, "claim", "heartbeat", "panes", "external")
+    with caplog.at_level(logging.INFO):
+        assert d.alive_once() is False
+        assert d.alive_once() is False
+    assert path.stat().st_mtime == 1_000_000
+    assert len([r for r in caplog.records if "forwarder" in r.message]) == 1
+    d.progress("forwarder")
+    assert d.alive_once() is True
+    assert path.stat().st_mtime > 1_000_000
+
+
+def test_a_stuck_extra_thread_stops_the_alive_file():
+    clock = Clock()
+    channel = ExtraThread("channel", 90.0, lambda stop, on_progress: None)
+    d = make_daemon(monotonic=clock, extra_threads=[channel])
+    path = _old_alive_file()
+    d.progress("channel")                                    # reported once, then blocks
+    clock.t += 100
+    fresh(d)
+    assert d.alive_once() is False
+    assert path.stat().st_mtime == 1_000_000
+    d.progress("channel")
+    assert d.alive_once() is True
+
+    silent = ExtraThread("tailer", 30.0, lambda stop, on_progress: None)
+    quiet = make_daemon(monotonic=clock, extra_threads=[silent])
+    fresh(quiet)
+    assert quiet.alive_once() is True                        # inside its bound
+    clock.t += 31
+    fresh(quiet)
+    assert quiet.alive_once() is False                       # never reported: stuck after 30 s
+
+
+def test_run_starts_every_thread_with_its_progress_and_stops():
+    clock = Clock()
+    started = threading.Event()
+
+    def channel(stop, on_progress):
+        on_progress()
+        started.set()
+        stop.wait()
+
+    d = make_daemon(monotonic=clock, extra_threads=[ExtraThread("channel", 90.0, channel)],
+                    timings=Timings(heartbeat=0.05, panes=0.05, alive=0.05))
+    clock.t += 1000                                          # every registration is now stale
+    stop = threading.Event()
+    runner = threading.Thread(target=d.run, args=(stop,))
+    runner.start()
+    assert started.wait(2)
+    assert wait_until(d.alive_once)                          # every thread reported under run
+    stop.set()
+    runner.join(10)
+    assert not runner.is_alive()
+
+
+def test_timings_defaults():
+    assert Timings() == Timings(15.0, 3.0, 25, 35.0, 60.0, 300.0, 600.0, 5.0, 120.0, 10.0)
+    assert THREAD_BOUNDS == {"claim": 90.0, "heartbeat": 90.0, "panes": 30.0,
+                             "forwarder": 90.0, "external": 30.0}
+    assert timedelta(seconds=Timings().ack_linger) == timedelta(minutes=10)
