@@ -1,0 +1,170 @@
+"""The `claude` argv a session starts or resumes with, and the validation of the
+command that asks for it.
+
+Owner text (prompt, resume message, title) becomes ONE argv item each and is
+never parsed by a shell or by tmux (see `wm_agent.launch`). What remains is
+`claude`'s own parser: a prompt that starts with `-` or IS a subcommand name
+would be read as an option or run that subcommand, so such text is refused.
+"""
+import os
+import uuid
+from collections.abc import Sequence
+from pathlib import Path
+
+from wm_agent.config import AgentConfig
+
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+# Exactly the names `claude --permission-mode` accepts (2.1.329); there is no
+# `default`. Hook payloads report the CLI's `manual` as `permission_mode`
+# `default`. Bypass also needs `--allow-dangerously-skip-permissions`.
+PERMISSION_MODES = ("acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")
+
+CLAUDE_SUBCOMMANDS = ("agents", "attach", "auth", "config", "daemon", "doctor", "install", "logs",
+                      "mcp", "migrate-installer", "plugin", "rm", "setup-token", "stop", "update",
+                      "upgrade")
+
+# Measured on 2.1.329: `claude -- "-x"` starts a session with the prompt `-x`,
+# but `claude -- "doctor"` runs the `doctor` subcommand. `--` protects a leading
+# dash, not a subcommand name, so it is not used and both are refused.
+DASH_DASH_ENDS_OPTIONS = False
+
+TITLE_MAX = 120
+
+
+class Refused(Exception):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def resolve_cwd(raw: str, roots: Sequence[Path]) -> Path:
+    """The realpath of `raw` (with `~` expanded) when it is an existing directory
+    equal to or under the realpath of a root. A symlink or `..` that leads out of
+    every root is judged by where it leads."""
+    if not isinstance(raw, str) or not raw:
+        raise Refused("cwd is not a path")
+    expanded = os.path.expanduser(raw)
+    if not os.path.isabs(expanded):
+        raise Refused("cwd is not absolute")
+    real = Path(os.path.realpath(expanded))
+    if not real.is_dir():
+        raise Refused("cwd is not a directory")
+    for root in roots:
+        if real.is_relative_to(os.path.realpath(os.path.expanduser(root))):
+            return real
+    raise Refused("cwd is outside the roots")
+
+
+def check_text(text: str | None) -> None:
+    if text is None:
+        return
+    if not DASH_DASH_ENDS_OPTIONS and text.startswith("-"):
+        raise Refused("starts with -")
+    if text.strip() in CLAUDE_SUBCOMMANDS:
+        raise Refused("is a claude subcommand")
+
+
+def _options(model: str, effort: str, permission_mode: str) -> list[str]:
+    options = ["--model", model, "--effort", effort, "--permission-mode", permission_mode]
+    if permission_mode == "bypassPermissions":
+        options.append("--allow-dangerously-skip-permissions")
+    return options
+
+
+def _positional(text: str | None, rest: list[str]) -> list[str]:
+    """`claude <text> <rest>` - the prompt first; after `--` at the end only if
+    `--` ends option parsing."""
+    if not text:
+        return ["claude", *rest]
+    if DASH_DASH_ENDS_OPTIONS:
+        return ["claude", *rest, "--", text]
+    return ["claude", text, *rest]
+
+
+def start_argv(*, prompt: str | None, title: str | None, claude_session_id: str, model: str,
+               effort: str, permission_mode: str) -> list[str]:
+    named = ["-n", title] if title else []
+    return _positional(prompt, [*named, "--session-id", claude_session_id,
+                                *_options(model, effort, permission_mode)])
+
+
+def resume_argv(*, message: str | None, claude_session_id: str, model: str, effort: str,
+                permission_mode: str, title: str | None = None) -> list[str]:
+    """`claude [message] --resume <id> ...`: keeps `<id>`. No `--session-id` (with
+    `--resume` it exits 1 unless `--fork-session` is also given, which would
+    start a new id) and no `--fork-session`."""
+    named = ["-n", title] if title else []
+    return _positional(message, ["--resume", claude_session_id, *named,
+                                 *_options(model, effort, permission_mode)])
+
+
+def local_argv(extra_args: Sequence[str]) -> list[str]:
+    """`wm run`'s argv: the owner typed these args at the Mac."""
+    return ["claude", *extra_args]
+
+
+def _int(args: dict, key: str, *, minimum: int | None = None) -> int:
+    value = args.get(key)
+    if type(value) is not int or (minimum is not None and value < minimum):
+        raise Refused(f"{key} is not a valid int")
+    return value
+
+
+def _uuid(args: dict, key: str) -> str:
+    value = args.get(key)
+    try:
+        return str(uuid.UUID(value))
+    except (TypeError, ValueError, AttributeError):
+        raise Refused(f"{key} is not a UUID") from None
+
+
+def _choice(args: dict, key: str, allowed: Sequence[str]) -> str:
+    value = args.get(key)
+    if not isinstance(value, str) or value not in allowed:
+        raise Refused(f"{key} {value!r} is not allowed")
+    return value
+
+
+def _text(args: dict, key: str) -> str | None:
+    value = args.get(key)
+    if value is not None and not isinstance(value, str):
+        raise Refused(f"{key} is not text")
+    try:
+        check_text(value)
+    except Refused as refused:
+        raise Refused(f"{key} {refused.reason}") from None
+    return value
+
+
+def validate(args: dict, config: AgentConfig) -> dict:
+    """A `start` or `resume` command's args, normalized, or `Refused`."""
+    out = dict(args)
+    out["session_id"] = _int(args, "session_id")
+    out["generation"] = _int(args, "generation", minimum=0)
+    out["cwd"] = resolve_cwd(args.get("cwd"), config.roots)
+    out["claude_session_id"] = _uuid(args, "claude_session_id")
+    if args.get("resume_from") is not None:
+        out["resume_from"] = _uuid(args, "resume_from")
+    if "switch_to" in args and args["switch_to"] is not None:
+        out["switch_to"] = _int(args, "switch_to")
+    for key in ("prompt", "message", "title"):
+        if key in args:
+            out[key] = _text(args, key)
+    if out.get("title") is not None and len(out["title"]) > TITLE_MAX:
+        raise Refused(f"title is longer than {TITLE_MAX} characters")
+    local = "extra_args" in args
+    if local:
+        extra = args["extra_args"]
+        if args.get("origin") != "local":
+            raise Refused("extra_args are only for a local session")
+        if not isinstance(extra, list) or not all(isinstance(item, str) for item in extra):
+            raise Refused("extra_args is not a list of strings")
+    if not local or "model" in args:
+        out["model"] = _choice(args, "model", config.models)
+    if not local or "effort" in args:
+        out["effort"] = _choice(args, "effort", EFFORTS)
+    if not local or "permission_mode" in args:
+        modes = [m for m in PERMISSION_MODES if m not in config.forbidden_modes]
+        out["permission_mode"] = _choice(args, "permission_mode", modes)
+    return out

@@ -6,8 +6,16 @@ tmux sessions on the default socket are never listed, targeted or killed from
 here. The socket name is read per call so a test or a second tenant can point
 the same code at another server through `WM_TMUX_SOCKET`.
 """
+import json
 import os
+import re
+import signal
 import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from wm_agent.paths import state_dir
 
 SOCKET = "wm"
 
@@ -208,3 +216,188 @@ def kill_session(name):
     """End a session. Did tmux have it? Callers that only want it gone ignore the
     answer: killing a session that is already gone is the outcome they wanted."""
     return _ok(tmux_argv("kill-session", "-t", _target(name)))
+
+
+# Platform sessions: `cs-<session_id>` on the private socket, one pane each.
+#
+# What tmux ever sees from here: the socket, `cs-<digits>`, format strings,
+# digits and the launch spec's path. Owner text (prompt, title), the cwd and env
+# values go through `write_launch_spec` instead, because tmux's argument lexer
+# eats a trailing `;` from any argv item and its `\\;` escape is lossy (see
+# SEMICOLON), for `new-session` and `respawn-pane` as much as for `send-keys`.
+
+SESSION_PREFIX = "cs-"
+_SESSION_NAME = re.compile(r"cs-(\d+)")
+
+
+def _number(value) -> str:
+    """A session id or generation as tmux sees it: digits, or nothing at all."""
+    if type(value) is not int or value < 0:
+        raise ValueError(f"not a non-negative int: {value!r}")
+    return str(value)
+
+
+def session_name(session_id: int) -> str:
+    return SESSION_PREFIX + _number(session_id)
+
+
+def target(session_id: int) -> str:
+    """`=cs-<id>:` - the exact session and its current window/pane.
+
+    The trailing `:` matters (measured, tmux 3.7c): `set-option -t =cs-1` fails
+    with "no such session: =cs-1" and aborts the rest of a chained command list,
+    while `-t =cs-1:` works, and with `cs-1` and `cs-12` both open it touches
+    only `cs-1`."""
+    return "=" + session_name(session_id) + ":"
+
+
+class TmuxRefused(RuntimeError):
+    """tmux exited non-zero for a start or respawn; the message is its stderr."""
+
+
+def write_launch_spec(session_id: int, generation: int, argv: list[str], cwd: Path,
+                      env: dict[str, str]) -> Path:
+    """`state_dir()/launch/cs-<id>-g<gen>.json`, file 0600, directory 0700, moved
+    into place whole. `wm_agent.launch` removes it before it execs."""
+    directory = state_dir() / "launch"
+    directory.mkdir(parents=True, exist_ok=True)
+    os.chmod(directory, 0o700)
+    path = directory / f"{session_name(session_id)}-g{_number(generation)}.json"
+    temp = path.with_name(path.name + ".tmp")
+    payload = json.dumps({"argv": list(argv), "cwd": str(cwd), "env": dict(env)})
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            handle.write(payload)
+        os.replace(temp, path)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
+    return path
+
+
+def launcher_argv(spec: Path) -> list[str]:
+    return [sys.executable, "-m", "wm_agent.launch", str(spec)]
+
+
+def _run_launch(session_id: int, generation: int, argv: list[str], cwd: Path,
+                env: dict[str, str], build) -> int:
+    """Write the spec, run the ONE tmux invocation `build(launcher)` returns, and
+    read the pane pid it prints. A refused invocation never runs the launcher,
+    so its spec is removed here."""
+    spec = write_launch_spec(session_id, generation, argv, cwd, env)
+    result = subprocess.run(tmux_argv(*build(launcher_argv(spec))), check=False,
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        spec.unlink(missing_ok=True)
+        raise TmuxRefused((result.stderr or "").strip() or f"tmux exited {result.returncode}")
+    return int(result.stdout.strip())
+
+
+def new_session(session_id: int, cwd: Path, argv: list[str], env: dict[str, str],
+                generation: int) -> int:
+    """Open `cs-<id>` running `argv` in `cwd`; the pane pid.
+
+    One invocation, so the session never exists without `remain-on-exit` (a
+    command that exits at once still leaves a dead pane with its status) or
+    without its generation."""
+    t = target(session_id)
+    return _run_launch(session_id, generation, argv, cwd, env, lambda launcher: [
+        "new-session", "-d", "-P", "-F", "#{pane_pid}", "-s", session_name(session_id),
+        "--", *launcher,
+        ";", "set-option", "-w", "-t", t, "remain-on-exit", "on",
+        ";", "set-option", "-t", t, "@wm_generation", _number(generation)])
+
+
+def respawn(session_id: int, argv: list[str], env: dict[str, str], generation: int,
+            cwd: Path) -> int:
+    """Run `argv` again in the DEAD pane of `cs-<id>` as `generation`; the new pid.
+
+    One invocation: the respawn, the generation and the pid read together, so no
+    reader sees the new process under the old generation. `respawn-pane` has no
+    `-P/-F`, so the pid comes from a chained `display-message -p`. No `-k`: tmux
+    itself refuses a live pane ("respawn pane failed: pane cs-5:0.0 still
+    active", rc 1), which is the refusal a resume of a running session needs."""
+    t = target(session_id)
+    return _run_launch(session_id, generation, argv, cwd, env, lambda launcher: [
+        "respawn-pane", "-t", t, "--", *launcher,
+        ";", "set-option", "-t", t, "@wm_generation", _number(generation),
+        ";", "display-message", "-p", "-t", t, "#{pane_pid}"])
+
+
+@dataclass(frozen=True)
+class PaneInfo:
+    session_id: int
+    dead: bool
+    dead_status: int | None
+    dead_signal: str | None
+    pane_pid: int
+    generation: int | None
+
+
+_PANE_FORMAT = ("#{session_name}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
+                "\t#{pane_pid}\t#{@wm_generation}")
+
+
+def _signal_number(name: str) -> int | None:
+    """tmux reports a signal by name (`kill`, measured), or by number where the
+    platform has no names."""
+    if name.isdigit():
+        return int(name)
+    try:
+        return signal.Signals["SIG" + name.upper()].value
+    except KeyError:
+        return None
+
+
+def _pane_info(session_id: int, fields: list[str]) -> PaneInfo:
+    dead_flag, status, sig, pid, generation = fields
+    dead = dead_flag == "1"
+    dead_status = int(status) if status else None
+    if dead and dead_status is None and sig:
+        # A signal death reports no status (measured: SIGKILL -> status empty,
+        # signal `kill`); the shell's 128 + signum gives every dead pane one.
+        number = _signal_number(sig)
+        dead_status = 128 + number if number is not None else None
+    return PaneInfo(session_id, dead, dead_status, sig or None, int(pid),
+                    int(generation) if generation else None)
+
+
+def list_panes() -> list[PaneInfo] | None:
+    """The first pane of every `cs-<digits>` session; `[]` when there is no
+    server, None when tmux cannot be read (see TmuxUnreadable)."""
+    result = subprocess.run(tmux_argv("list-panes", "-a", "-F", _PANE_FORMAT), check=False,
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        return [] if _says_there_is_no_server(result.stderr) else None
+    panes: dict[int, PaneInfo] = {}
+    try:
+        for line in result.stdout.splitlines():
+            name, *fields = line.split("\t")
+            match = _SESSION_NAME.fullmatch(name)
+            if match is None:
+                continue
+            session_id = int(match.group(1))
+            if session_id not in panes:
+                panes[session_id] = _pane_info(session_id, fields)
+    except ValueError:
+        return None
+    return list(panes.values())
+
+
+def kill_dead(session_id: int, generation: int) -> bool:
+    """Kill `cs-<id>` only if its pane is still dead AND still `generation`. Did
+    it kill? A resume in between makes the pane live or another generation, and
+    either leaves it alone. Callers hold `SessionMap.lock_for(session_id)`, so no
+    respawn lands between this read and the kill."""
+    pane = next((p for p in list_panes() or () if p.session_id == session_id), None)
+    if pane is None or not pane.dead or pane.generation != generation:
+        return False
+    return kill_session(session_name(session_id))
+
+
+def interrupt(session_id: int) -> bool:
+    """Ctrl-C into the pane: `C-c` as a key NAME, so no `-l` here (see
+    send_keys_argv for what `-l` would do to it)."""
+    return _ok(tmux_argv("send-keys", "-t", target(session_id), "C-c"))

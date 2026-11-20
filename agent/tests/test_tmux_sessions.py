@@ -1,0 +1,201 @@
+"""Platform sessions in tmux: one-invocation start and respawn, the launch spec,
+dead-pane status and the generation guard. Most tests run a real tmux on this
+lane's socket with a fake `claude` that records what it was started with."""
+import os
+import signal
+import stat
+import subprocess
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from tests.realtmux import fake_bin_on_path, read_log, use_real_tmux, wait_for, write_fake_claude
+from wm_agent import argv as argv_mod
+from wm_agent import tmux
+from wm_agent.paths import state_dir
+
+SOCKET = "wm-test-a4"
+
+
+def record_subprocess(monkeypatch, returncode=0, stdout="", stderr=""):
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, returncode, stdout=stdout, stderr=stderr)
+
+    monkeypatch.setattr(tmux.subprocess, "run", run)
+    return calls
+
+
+def fake_claude(monkeypatch, tmp_path):
+    use_real_tmux(monkeypatch, SOCKET)
+    log = tmp_path / "log"
+    write_fake_claude(fake_bin_on_path(monkeypatch, tmp_path), log)
+    return log
+
+
+def pane(session_id):
+    return next(p for p in tmux.list_panes() if p.session_id == session_id)
+
+
+def test_prompt_with_quotes_newlines_and_command_substitution_is_one_argv_item(
+        tmp_path, monkeypatch):
+    log = fake_claude(monkeypatch, tmp_path)
+    canary = tmp_path / "pwned"
+    prompt = f'say "hi" \'there\'\n$(touch {canary}) `touch {canary}` & done; 🙂 end;'
+    argv = argv_mod.start_argv(prompt=prompt, title="t;", claude_session_id=str(uuid4()),
+                               model="opus", effort="high", permission_mode="auto")
+    pid = tmux.new_session(42, tmp_path, argv, {"WM_SESSION_ID": "42", "WM_SPOOL": "/s"}, 0)
+    rec = wait_for(lambda: read_log(log))[0]
+    assert rec["argv"][1] == prompt and rec["argv"][rec["argv"].index("-n") + 1] == "t;"
+    assert rec["pid"] == pid and not canary.exists()
+    assert rec["env"] == {"WM_SESSION_ID": "42", "WM_SPOOL": "/s"}
+
+
+def test_cwd_with_spaces_dots_and_unicode_reaches_tmux_verbatim(tmp_path, monkeypatch):
+    log = fake_claude(monkeypatch, tmp_path)
+    cwd = tmp_path / "home" / "video production" / "v1.2 Проект ü;"
+    cwd.mkdir(parents=True)
+    resolved = argv_mod.resolve_cwd(str(cwd), [tmp_path / "home"])
+    pid = tmux.new_session(43, resolved, ["claude"], {}, 0)
+    assert wait_for(lambda: read_log(log))[0]["cwd"] == os.path.realpath(cwd)
+    assert wait_for(lambda: read_log(log))[0]["pid"] == pid
+
+
+def test_respawn_and_generation_are_one_invocation(monkeypatch):
+    calls = record_subprocess(monkeypatch, stdout="4242\n")
+    assert tmux.respawn(7, ["claude"], {}, 3, Path("/w")) == 4242
+    assert len(calls) == 1
+    argv = calls[0]
+    assert argv[argv.index("respawn-pane") + 1: argv.index("respawn-pane") + 3] == ["-t", "=cs-7:"]
+    assert "-k" not in argv
+    assert ["set-option", "-t", "=cs-7:", "@wm_generation", "3"] == \
+        argv[argv.index("set-option"):argv.index("set-option") + 5]
+    assert argv.count(";") == 2 and "display-message" in argv
+
+
+def test_new_session_is_one_invocation_naming_only_the_launcher(monkeypatch):
+    calls = record_subprocess(monkeypatch, stdout="77\n")
+    assert tmux.new_session(9, Path("/w; x"), ["claude", "hi;"], {"K": "v;"}, 2) == 77
+    assert len(calls) == 1
+    argv = calls[0]
+    assert argv[:3] == ["tmux", "-L", "wm"]
+    assert argv[argv.index("-s") + 1] == "cs-9"
+    assert ["set-option", "-w", "-t", "=cs-9:", "remain-on-exit", "on"] in \
+        [argv[i:i + 6] for i in range(len(argv))]
+    assert ["set-option", "-t", "=cs-9:", "@wm_generation", "2"] in \
+        [argv[i:i + 5] for i in range(len(argv))]
+    assert not any(item in ("hi;", "/w; x", "v;", "K=v;") for item in argv)
+
+
+def test_new_session_returns_the_pane_pid_and_sets_generation(tmp_path, monkeypatch):
+    log = fake_claude(monkeypatch, tmp_path)
+    pid = tmux.new_session(42, tmp_path, ["claude"], {}, 0)
+    assert wait_for(lambda: read_log(log))[0]["pid"] == pid
+    assert tmux.list_panes() == [tmux.PaneInfo(42, False, None, None, pid, 0)]
+
+
+def test_an_instant_exit_leaves_a_dead_pane_with_its_status(tmp_path, monkeypatch):
+    fake_claude(monkeypatch, tmp_path)
+    tmux.new_session(42, tmp_path, ["claude"], {"WM_FAKE_EXIT": "3"}, 0)
+    info = wait_for(lambda: pane(42) if pane(42).dead else None)
+    assert (info.dead, info.dead_status, info.dead_signal) == (True, 3, None)
+
+
+def test_a_killed_pane_reports_128_plus_its_signal(tmp_path, monkeypatch):
+    log = fake_claude(monkeypatch, tmp_path)
+    pid = tmux.new_session(42, tmp_path, ["claude"], {}, 0)
+    wait_for(lambda: read_log(log))
+    os.kill(pid, signal.SIGKILL)
+    info = wait_for(lambda: pane(42) if pane(42).dead else None)
+    assert (info.dead_status, info.dead_signal) == (137, "kill")
+
+
+def test_respawn_refuses_a_live_pane(tmp_path, monkeypatch):
+    log = fake_claude(monkeypatch, tmp_path)
+    pid = tmux.new_session(42, tmp_path, ["claude"], {}, 0)
+    wait_for(lambda: read_log(log))
+    try:
+        tmux.respawn(42, ["claude"], {}, 1, tmp_path)
+    except tmux.TmuxRefused as refused:
+        assert "still active" in str(refused)
+    else:
+        raise AssertionError("respawn of a live pane was not refused")
+    assert pane(42).pane_pid == pid and pane(42).generation == 0
+    assert list((state_dir() / "launch").iterdir()) == []
+
+
+def test_cleanup_never_kills_a_resumed_generation(tmp_path, monkeypatch):
+    log = fake_claude(monkeypatch, tmp_path)
+    tmux.new_session(42, tmp_path, ["claude"], {"WM_FAKE_EXIT": "0"}, 0)
+    wait_for(lambda: pane(42).dead)
+    pid = tmux.respawn(42, ["claude"], {}, 1, tmp_path)
+    assert wait_for(lambda: [r for r in read_log(log) if r["pid"] == pid])
+    assert tmux.kill_dead(42, 0) is False and tmux.has_session("cs-42") is True
+    assert tmux.kill_dead(42, 1) is False and tmux.has_session("cs-42") is True
+    # Generation 1 dies too: only the generation the caller read may be cleaned up.
+    os.kill(pid, signal.SIGTERM)
+    wait_for(lambda: pane(42).dead)
+    assert tmux.kill_dead(42, 0) is False and tmux.has_session("cs-42") is True
+    assert tmux.kill_dead(42, 1) is True and tmux.has_session("cs-42") is False
+
+
+def test_interrupt_sends_the_key_name_not_literal_text(monkeypatch):
+    calls = record_subprocess(monkeypatch)
+    assert tmux.interrupt(5) is True
+    assert calls == [["tmux", "-L", "wm", "send-keys", "-t", "=cs-5:", "C-c"]]
+
+
+def test_list_panes_tells_no_server_from_unreadable(monkeypatch):
+    record_subprocess(monkeypatch, 1, stderr="no server running on /x\n")
+    assert tmux.list_panes() == []
+    record_subprocess(monkeypatch, 1, stderr="error connecting to /x (No such file or directory)\n")
+    assert tmux.list_panes() == []
+    record_subprocess(monkeypatch, 1, stderr="error connecting to /x (Permission denied)\n")
+    assert tmux.list_panes() is None
+    lines = ("mine\t0\t\t\t11\t\n"
+             "cs-4\t1\t\tterm\t12\t2\n"
+             "cs-4\t0\t\t\t13\t2\n"
+             "cs-5x\t0\t\t\t14\t\n"
+             "cs-6\t1\t0\t\t15\t\n")
+    record_subprocess(monkeypatch, stdout=lines)
+    assert tmux.list_panes() == [tmux.PaneInfo(4, True, 143, "term", 12, 2),
+                                 tmux.PaneInfo(6, True, 0, None, 15, None)]
+
+
+def test_launch_spec_is_private_and_removed_after_exec(tmp_path, monkeypatch):
+    log = fake_claude(monkeypatch, tmp_path)
+    spec = tmux.write_launch_spec(44, 0, ["claude"], tmp_path, {})
+    assert stat.S_IMODE(spec.stat().st_mode) == 0o600
+    assert stat.S_IMODE(spec.parent.stat().st_mode) == 0o700
+    assert spec == state_dir() / "launch" / "cs-44-g0.json"
+    subprocess.run(tmux.tmux_argv("new-session", "-d", "-s", "cs-44", "--",
+                                  *tmux.launcher_argv(spec)), check=True)
+    wait_for(lambda: read_log(log))
+    assert not spec.exists()
+    tmux.new_session(45, tmp_path, ["claude"], {}, 0)
+    wait_for(lambda: len(read_log(log)) == 2)
+    assert list((state_dir() / "launch").iterdir()) == []
+
+
+def test_a_launch_that_cannot_start_exits_127_with_one_line(tmp_path):
+    spec = tmux.write_launch_spec(46, 0, ["claude"], tmp_path / "gone", {})
+    result = subprocess.run(tmux.launcher_argv(spec), check=False, capture_output=True,
+                            text=True)
+    assert result.returncode == 127
+    assert len(result.stderr.splitlines()) == 1 and "FileNotFoundError" in result.stderr
+    assert not spec.exists()
+
+
+@pytest.mark.parametrize("name", ["wm", "default", "mine"])
+def test_use_real_tmux_refuses_a_socket_that_is_not_a_test_socket(name, monkeypatch):
+    with pytest.raises(pytest.fail.Exception, match="refusing tmux socket"):
+        use_real_tmux(monkeypatch, name)
+
+
+def test_use_real_tmux_refuses_to_run_without_the_lane_socket_variable(monkeypatch):
+    monkeypatch.delenv("WM_TEST_TMUX_SOCKET", raising=False)
+    with pytest.raises(pytest.fail.Exception, match="WM_TEST_TMUX_SOCKET is not set"):
+        use_real_tmux(monkeypatch, SOCKET)
