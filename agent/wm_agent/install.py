@@ -86,37 +86,47 @@ def fast_hook_source() -> importlib.resources.abc.Traversable:
     return importlib.resources.files("wm_agent") / "templates" / "hook_fast.sh"
 
 
-def _is_ours(entry: object) -> bool:
-    if not isinstance(entry, dict) or not isinstance(entry.get("hooks"), list):
+def _is_our_hook(hook: object) -> bool:
+    """A `wm hook <event>` or fast-hook command object; never an owner's."""
+    command = hook.get("command") if isinstance(hook, dict) else None
+    if not isinstance(command, str):
         return False
-    for hook in entry["hooks"]:
-        command = hook.get("command") if isinstance(hook, dict) else None
-        if not isinstance(command, str):
-            continue
-        try:
-            words = shlex.split(command)
-        except ValueError:
-            continue
-        if not words:
-            continue
-        name = os.path.basename(words[0])
-        if (name == "wm" and words[1:2] == ["hook"]) or name == "wm-hook-fast":
-            return True
-    return False
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    if not words:
+        return False
+    name = os.path.basename(words[0])
+    return (name == "wm" and words[1:2] == ["hook"]) or name == "wm-hook-fast"
+
+
+def _our_positions(entry: object) -> list[int]:
+    """The indexes of our hook objects inside one matcher group."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("hooks"), list):
+        return []
+    return [index for index, hook in enumerate(entry["hooks"]) if _is_our_hook(hook)]
+
+
+def _our_hook(event: str, command: str) -> dict:
+    return {"type": "command", "command": f"{command} {event}", "timeout": HOOK_TIMEOUT_SECONDS}
 
 
 def _our_entry(event: str, matcher: str | None, command: str) -> dict:
     entry: dict = {"matcher": matcher} if matcher else {}
-    entry["hooks"] = [{"type": "command", "command": f"{command} {event}",
-                       "timeout": HOOK_TIMEOUT_SECONDS}]
+    entry["hooks"] = [_our_hook(event, command)]
     return entry
 
 
 def merge_hooks(settings: dict, hook_command: str, fast_command: str) -> dict:
-    """A new settings dict with our entry for every `HOOK_EVENTS` event. Our existing
-    entry is replaced at its own index when it differs (any further copy of ours in that
-    event is dropped); with none, ours goes last. Every other entry, event and key is
-    left as it was, in order. Raises SettingsError when `hooks` is not an object of lists."""
+    """A new settings dict with our hook for every `HOOK_EVENTS` event. It works per hook
+    object: only our own objects are replaced or removed, and every owner object stays
+    where it was, in order, even inside a matcher group that also holds ours. Our hook
+    lands in the first group holding one of ours that is either all ours (replaced whole,
+    at its index) or has our matcher (our object replaced in place); every other copy of
+    ours is removed, and a group left empty by that goes. With no such group, ours goes
+    last as its own group. Every other entry, event and key is left as it was, in order.
+    Raises SettingsError when `hooks` is not an object of lists."""
     merged = copy.deepcopy(settings)
     hooks = merged.setdefault("hooks", {})
     if not isinstance(hooks, dict):
@@ -126,15 +136,30 @@ def merge_hooks(settings: dict, hook_command: str, fast_command: str) -> dict:
             raise SettingsError(f"settings.json: \"hooks\".{event} is not a list")
     for event, matcher in HOOK_EVENTS:
         command = fast_command if event in FAST_EVENTS else hook_command
-        ours = _our_entry(event, matcher, command)
         entries = hooks.setdefault(event, [])
-        positions = [index for index, entry in enumerate(entries) if _is_ours(entry)]
-        if not positions:
-            entries.append(ours)
-            continue
-        entries[positions[0]] = ours
-        for index in reversed(positions[1:]):
-            del entries[index]
+        placed = False
+        kept = []
+        for entry in entries:
+            positions = _our_positions(entry)
+            if not positions:
+                kept.append(entry)
+                continue
+            all_ours = len(positions) == len(entry["hooks"])
+            if not placed and all_ours:
+                kept.append(_our_entry(event, matcher, command))
+                placed = True
+                continue
+            if not placed and (entry.get("matcher") or None) == matcher:
+                entry["hooks"][positions[0]] = _our_hook(event, command)
+                positions = positions[1:]
+                placed = True
+            for index in reversed(positions):
+                del entry["hooks"][index]
+            if entry["hooks"]:
+                kept.append(entry)
+        if not placed:
+            kept.append(_our_entry(event, matcher, command))
+        entries[:] = kept
     return merged
 
 
@@ -186,9 +211,13 @@ def _backup(path: Path, raw: bytes) -> Path:
     raise FileExistsError(f"too many backups of {path} this second")
 
 
+def render_fast_hook(template: str, wm: str, spool: str) -> str:
+    """The fast-hook template with both paths shell-quoted into its bare placeholders."""
+    return template.replace("__WM__", shlex.quote(wm)).replace("__SPOOL__", shlex.quote(spool))
+
+
 def _write_fast_hook(wm: str, target: Path) -> None:
-    text = fast_hook_source().read_text()
-    text = text.replace("__WM__", wm).replace("__SPOOL__", str(paths.spool_dir()))
+    text = render_fast_hook(fast_hook_source().read_text(), wm, str(paths.spool_dir()))
     target.parent.mkdir(parents=True, exist_ok=True)
     _write_atomic(target, text.encode(), 0o755)
 

@@ -37,4 +37,11 @@ def main(argv: list[str] | None = None) -> int:
     if not args or args[0] not in COMMANDS:
         return _usage()
     module_name, function_name = COMMANDS[args[0]].split(":")
-    return getattr(importlib.import_module(module_name), function_name)(args[1:])
+    try:
+        return getattr(importlib.import_module(module_name), function_name)(args[1:])
+    except BaseException:
+        # The hook runs inside every claude: even a broken install (a half-rebuilt venv,
+        # a bad wheel) must exit 0 and print nothing.
+        if args[0] == "hook":
+            return 0
+        raise

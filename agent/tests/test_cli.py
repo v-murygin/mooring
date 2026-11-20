@@ -2,6 +2,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from wm_agent import cli
 
 AGENT_DIR = Path(__file__).resolve().parent.parent
@@ -36,6 +38,17 @@ def test_cli_imports_a_subcommand_only_when_called(monkeypatch):
     assert cli.main(["pair", "ABCD2345", "--server", "https://x.test"]) == 7
     assert seen == [["ABCD2345", "--server", "https://x.test"]]
     assert "wm_agent.pairing" in sys.modules and "wm_agent.install" not in sys.modules
+
+
+def test_a_hook_whose_import_fails_exits_0_silently(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "psutil", None)
+    monkeypatch.delitem(sys.modules, "wm_agent.hook", raising=False)
+    monkeypatch.delitem(sys.modules, "wm_agent.procs", raising=False)
+    assert cli.main(["hook", "Stop"]) == 0
+    assert capsys.readouterr() == ("", "")
+    monkeypatch.setitem(sys.modules, "wm_agent.pairing", None)
+    with pytest.raises(ImportError):
+        cli.main(["pair", "ABCD2345"])
 
 
 def test_cli_unknown_subcommand_exits_2(capsys):

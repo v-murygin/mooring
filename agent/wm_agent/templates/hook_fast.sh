@@ -3,14 +3,16 @@
 # on every tool call, and only matter while a waiting marker is open, so for those
 # two the hook runs only when a marker may belong to this claude. Every other event
 # goes straight to `wm hook`. The hook always runs through `exec`: its parent must
-# stay the claude process. Exit 0 whenever `wm` is missing (mid-upgrade).
-wm="__WM__"
+# stay the claude process. Exit 0 whenever `wm` is missing (mid-upgrade). `wm install`
+# fills both placeholders already shell-quoted.
+wm=__WM__
 [ -x "$wm" ] || exit 0
 case "$1" in
     PostToolUse|PostToolUseFailure) ;;
     *) exec "$wm" hook "$@" ;;
 esac
-spool="${WM_SPOOL:-__SPOOL__}"
+spool=${WM_SPOOL:-}
+[ -n "$spool" ] || spool=__SPOOL__
 for marker in "$spool"/*.waiting.*; do
     [ -e "$marker" ] || exit 0
     break

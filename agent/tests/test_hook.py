@@ -56,8 +56,9 @@ def spool_lines(where: Path | None = None) -> list[dict]:
 
 
 def markers(where: Path | None = None) -> list[str]:
+    """Marker names without their per-request nonce."""
     where = where or spool_dir()
-    return sorted(p.name for p in where.glob("*.waiting.*"))
+    return sorted(p.name.rsplit(".", 1)[0] for p in where.glob("*.waiting.*"))
 
 
 INPUTS = [b"", b"not json", b"\xff\xfe\x00binary", b"[1,2]",
@@ -212,11 +213,13 @@ def test_wm_session_id_that_does_not_parse_is_null(monkeypatch):
 def test_ask_user_question_options_and_elicitation_enum_are_kept():
     ask = {"tool_name": "AskUserQuestion", "tool_input": {"questions": [
         {"question": "Which?", "header": "H",
-         "options": [{"label": "A", "description": "a"}, {"label": "B", "description": "b"}],
+         "options": [{"label": "A", "description": "a"}, {"label": 7}, {"description": "c"},
+                     {"label": "B", "description": "b"}],
          "multiSelect": False}]}}
     for event in ("PreToolUse", "PermissionRequest"):
         fields = hook.allowlisted_fields(event, ask)
-        assert fields["questions"] == [{"question": "Which?", "options": ["A", "B"],
+        # a label that is not text keeps its place, so option indexes still match the TUI
+        assert fields["questions"] == [{"question": "Which?", "options": ["A", "", "", "B"],
                                         "multi_select": False}]
     assert "questions" not in hook.allowlisted_fields("PostToolUse", ask)
 
@@ -308,6 +311,45 @@ def test_an_oversize_payload_is_recorded_without_its_body(monkeypatch, fake_clau
     (line,) = spool_lines()
     assert line["type"] == "PermissionRequest" and line["fields"] == {"oversize": True}
     assert line["cwd"] is None and line["claude_session_id"] is None
+
+
+def test_an_oversize_dialog_opens_and_clears_a_marker_as_core_does(monkeypatch,
+                                                                   fake_claude_parent):
+    p = f"{FAKE_PID}.waiting"
+    bash = fixture("07")
+    perm = f"{p}.permission.{_key(bash)}"
+    hook_main_in_process("PermissionRequest", bash)
+    monkeypatch.setattr(hook, "MAX_STDIN", 64)
+    big = {**bash, "tool_input": {"command": "x" * 200}}
+    # core opens a permission marker with no tool, agent or key; so does the spool
+    hook_main_in_process("PermissionRequest", big)
+    assert markers() == sorted([perm, f"{p}.permission.oversize"])
+    (oversize,) = spool_dir().glob(f"{p}.permission.oversize.*")
+    assert json.loads(oversize.read_text())["tool_name"] is None
+    # the oversize PostToolUse clears the field-less one, not the Bash one (core: (None, None))
+    hook_main_in_process("PostToolUse", {**big, "tool_response": "y" * 200})
+    assert markers() == [perm]
+    hook_main_in_process("PostToolUse", {**big, "tool_response": "y" * 200})
+    assert markers() == [perm]
+    # an oversize PermissionDenied clears the oldest field-less one only
+    hook_main_in_process("PermissionRequest", big)
+    hook_main_in_process("PermissionRequest", big)
+    hook_main_in_process("PermissionDenied", big)
+    assert markers() == sorted([perm, f"{p}.permission.oversize"])
+    # an oversize prompt is not known to be internal: it clears every kind, as in core
+    hook_main_in_process("UserPromptSubmit", {"prompt": "z" * 200})
+    assert markers() == []
+
+
+def test_two_identical_requests_need_two_post_tool_uses(fake_claude_parent):
+    bash = _bash("same")
+    hook_main_in_process("PermissionRequest", bash)
+    hook_main_in_process("PermissionRequest", bash)
+    key = f"{FAKE_PID}.waiting.permission.{_key(bash)}"
+    assert markers() == [key, key]
+    hook_main_in_process("PostToolUse", {**bash, "hook_event_name": "PostToolUse"})
+    assert markers() == [key]
+    hook_main_in_process("PostToolUse", {**bash, "hook_event_name": "PostToolUse"})
     assert markers() == []
 
 

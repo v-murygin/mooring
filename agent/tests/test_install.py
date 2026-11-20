@@ -152,6 +152,36 @@ def test_merge_replaces_our_own_stale_entry_in_place():
     assert merged["hooks"]["Stop"][0] == owner_a and merged["hooks"]["Stop"][2] == owner_b
 
 
+def test_merge_keeps_an_owner_command_that_shares_our_entry():          # revert-proof
+    notify = {"type": "command", "command": "~/bin/my-notify.sh"}
+    guard = {"type": "command", "command": "guard.sh", "timeout": 5}
+    settings = {"hooks": {
+        # the owner added a hook to our group: same matcher, ours is updated in place
+        "Stop": [{"hooks": [{"type": "command", "command": "'/old/wm' hook Stop"},
+                            copy.deepcopy(notify)]}],
+        # our command was added to an owner group with another matcher: ours moves out
+        "PreToolUse": [{"matcher": "Bash", "hooks": [copy.deepcopy(guard),
+                                                     {"type": "command",
+                                                      "command": "/old/wm hook PreToolUse"}]}],
+    }}
+    merged = install.merge_hooks(settings, WM, FAST)
+    assert merged["hooks"]["Stop"] == [{"hooks": [
+        {"type": "command", "command": "/x/wm hook Stop", "timeout": 10}, notify]}]
+    assert merged["hooks"]["PreToolUse"] == [
+        {"matcher": "Bash", "hooks": [guard]},
+        {"matcher": "AskUserQuestion", "hooks": [
+            {"type": "command", "command": "/x/wm hook PreToolUse", "timeout": 10}]}]
+    assert install.merge_hooks(copy.deepcopy(merged), WM, FAST) == merged
+
+    # after an install, the owner adds a hook to our group; a re-install keeps it
+    once = install.merge_hooks(copy.deepcopy(OWNER), WM, FAST)
+    once["hooks"]["Stop"][1]["hooks"].append(copy.deepcopy(notify))
+    again = install.merge_hooks(copy.deepcopy(once), WM, FAST)
+    assert again == once
+    assert _commands(again, "Stop") == [OWNER["hooks"]["Stop"][0]["hooks"][0]["command"],
+                                        "/x/wm hook Stop", "~/bin/my-notify.sh"]
+
+
 def test_merge_recognises_a_quoted_path_and_the_fast_hook_as_ours():
     settings = {"hooks": {
         "Stop": [{"hooks": [{"type": "command", "command": "'/Users/a b/wm' hook Stop"}]}],

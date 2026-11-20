@@ -252,7 +252,13 @@ def target(session_id: int) -> str:
 
 
 class TmuxRefused(RuntimeError):
-    """tmux exited non-zero for a start or respawn; the message is its stderr."""
+    """tmux exited non-zero for a start or respawn; the message is its stderr.
+    `printed_pid` is the pane pid tmux printed before a later chained command failed,
+    else None."""
+
+    def __init__(self, message: str, printed_pid: int | None = None):
+        super().__init__(message)
+        self.printed_pid = printed_pid
 
 
 def write_launch_spec(session_id: int, generation: int, argv: list[str], cwd: Path,
@@ -278,7 +284,9 @@ def write_launch_spec(session_id: int, generation: int, argv: list[str], cwd: Pa
 
 
 def launcher_argv(spec: Path) -> list[str]:
-    return [sys.executable, "-m", "wm_agent.launch", str(spec)]
+    """Isolated mode (`-I`): the pane's cwd, `PYTHONPATH` and the user site never reach
+    `sys.path`, so a `json.py` in the folder a session starts from is never imported."""
+    return [sys.executable, "-I", "-m", "wm_agent.launch", str(spec)]
 
 
 def _run_launch(session_id: int, generation: int, argv: list[str], cwd: Path,
@@ -289,10 +297,12 @@ def _run_launch(session_id: int, generation: int, argv: list[str], cwd: Path,
     spec = write_launch_spec(session_id, generation, argv, cwd, env)
     result = subprocess.run(tmux_argv(*build(launcher_argv(spec))), check=False,
                             capture_output=True, text=True)
+    printed = (result.stdout or "").strip()
     if result.returncode != 0:
         spec.unlink(missing_ok=True)
-        raise TmuxRefused((result.stderr or "").strip() or f"tmux exited {result.returncode}")
-    return int(result.stdout.strip())
+        raise TmuxRefused((result.stderr or "").strip() or f"tmux exited {result.returncode}",
+                          int(printed) if printed.isdigit() else None)
+    return int(printed)
 
 
 def new_session(session_id: int, cwd: Path, argv: list[str], env: dict[str, str],
@@ -301,13 +311,20 @@ def new_session(session_id: int, cwd: Path, argv: list[str], env: dict[str, str]
 
     One invocation, so the session never exists without `remain-on-exit` (a
     command that exits at once still leaves a dead pane with its status) or
-    without its generation."""
+    without its generation. When `new-session` printed a pid but a chained
+    `set-option` failed, the session this call opened is killed before the refusal
+    is raised, so a refused start never leaves a claude running."""
     t = target(session_id)
-    return _run_launch(session_id, generation, argv, cwd, env, lambda launcher: [
-        "new-session", "-d", "-P", "-F", "#{pane_pid}", "-s", session_name(session_id),
-        "--", *launcher,
-        ";", "set-option", "-w", "-t", t, "remain-on-exit", "on",
-        ";", "set-option", "-t", t, "@wm_generation", _number(generation)])
+    try:
+        return _run_launch(session_id, generation, argv, cwd, env, lambda launcher: [
+            "new-session", "-d", "-P", "-F", "#{pane_pid}", "-s", session_name(session_id),
+            "--", *launcher,
+            ";", "set-option", "-w", "-t", t, "remain-on-exit", "on",
+            ";", "set-option", "-t", t, "@wm_generation", _number(generation)])
+    except TmuxRefused as refused:
+        if refused.printed_pid is not None and has_session(session_name(session_id)):
+            kill_session(session_name(session_id))
+        raise
 
 
 def respawn(session_id: int, argv: list[str], env: dict[str, str], generation: int,

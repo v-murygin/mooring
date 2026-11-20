@@ -60,6 +60,14 @@ def test_prompt_starting_with_dash_or_subcommand_is_refused():
     argv_mod.check_text(None)
 
 
+def test_text_with_a_nul_byte_or_over_the_cap_is_refused():
+    assert refused(argv_mod.check_text, "fix\x00it") == "contains a NUL byte"
+    argv_mod.check_text("ü" * (argv_mod.TEXT_MAX_BYTES // 2))
+    assert refused(argv_mod.check_text, "ü" * (argv_mod.TEXT_MAX_BYTES // 2) + "x") == \
+        "is too long"
+    assert refused(argv_mod.check_text, "half \ud800 pair") == "is not valid text"
+
+
 def test_start_argv_puts_the_prompt_first():
     argv = argv_mod.start_argv(prompt="fix it", title="T", claude_session_id=SID,
                                model="opus", effort="high", permission_mode="auto")

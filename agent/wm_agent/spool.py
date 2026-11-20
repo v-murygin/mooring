@@ -3,12 +3,15 @@
 Records are lines of `<spool>/<UTC date>.jsonl`, each written by ONE `write()` on
 an `O_APPEND` descriptor, so lines from concurrent hooks never interleave.
 
-Waiting markers `<spool>/<claude_pid>.waiting.<kind>.<key>` (content
+Waiting markers `<spool>/<claude_pid>.waiting.<kind>.<key>.<nonce>` (content
 `{"agent_id", "tool_name", "at"}`) are the fast hook path's state: while a claude
-has none, its `PostToolUse` events are not worth a python start. Markers and blobs
+has none, its `PostToolUse` events are not worth a python start. Each request gets
+its own file, so two open dialogs with the same call key are two markers, as they
+are two in core. Markers and blobs
 are written to a hidden temp file and renamed into place, so a reader never sees a
 half-written one and the fast path's `*.waiting.*` glob never matches a temp file.
 """
+import glob
 import json
 import os
 import uuid
@@ -72,29 +75,35 @@ def _write_atomic(path: Path, body: dict) -> None:
         raise
 
 
-def _marker_name(claude_pid: int, kind: str, key: str) -> str:
+def _marker_prefix(claude_pid: int, kind: str, key: str) -> str:
     return f"{claude_pid}.waiting.{kind}.{key}"
 
 
 def set_marker(claude_pid: int, kind: str, key: str, info: dict | None = None,
                spool: Path | None = None) -> None:
+    """Add one marker; a second request with the same key adds a second file."""
     if kind not in MARKER_KINDS:
         raise ValueError(f"unknown marker kind {kind!r}")
     info = info or {}
     body = {"agent_id": info.get("agent_id"), "tool_name": info.get("tool_name"),
             "at": info.get("at") or datetime.now(UTC).isoformat()}
-    _write_atomic((spool or default_dir()) / _marker_name(claude_pid, kind, key), body)
+    name = f"{_marker_prefix(claude_pid, kind, key)}.{uuid.uuid4().hex[:8]}"
+    _write_atomic((spool or default_dir()) / name, body)
 
 
 def clear_marker(claude_pid: int, kind: str, key: str | None,
                  spool: Path | None = None) -> None:
-    """Remove one marker, or with `key` None every marker of `kind` for that pid."""
+    """Remove the oldest marker of `kind` with that key, or with `key` None every marker
+    of `kind` for that pid."""
     where = spool or default_dir()
-    if key is not None:
-        (where / _marker_name(claude_pid, kind, key)).unlink(missing_ok=True)
+    if key is None:
+        for path in where.glob(f"{claude_pid}.waiting.{kind}.*"):
+            path.unlink(missing_ok=True)
         return
-    for path in where.glob(f"{claude_pid}.waiting.{kind}.*"):
-        path.unlink(missing_ok=True)
+    pattern = f"{glob.escape(_marker_prefix(claude_pid, kind, key))}.*"
+    matches = [(_age_key(path, _read_marker(path) or {}), path) for path in where.glob(pattern)]
+    if matches:
+        min(matches)[1].unlink(missing_ok=True)
 
 
 def _read_marker(path: Path) -> dict | None:
@@ -117,7 +126,7 @@ def _age_key(path: Path, body: dict) -> tuple[float, str]:
 
 
 def clear_oldest_marker(claude_pid: int, kinds: Sequence[str], agent_id: str | None,
-                        tool_name: str, spool: Path | None = None) -> bool:
+                        tool_name: str | None, spool: Path | None = None) -> bool:
     """Remove the oldest marker of `kinds` for that pid whose `(agent_id, tool_name)`
     match; True when one was removed."""
     where = spool or default_dir()

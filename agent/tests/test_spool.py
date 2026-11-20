@@ -16,7 +16,8 @@ def _no_outer_spool(monkeypatch):
 
 
 def _names(where):
-    return sorted(p.name for p in where.glob("*.waiting.*"))
+    """Marker names without their per-request nonce."""
+    return sorted(p.name.rsplit(".", 1)[0] for p in where.glob("*.waiting.*"))
 
 
 def test_default_dir_follows_the_state_dir_unless_wm_spool_is_set(monkeypatch, tmp_path):
@@ -45,7 +46,8 @@ def test_markers_are_set_cleared_and_counted_per_pid(tmp_path):
     spool.set_marker(11, "notify", "notify", spool=where)
     assert _names(where) == ["10.waiting.permission.k1", "10.waiting.question.k2",
                              "11.waiting.notify.notify"]
-    body = json.loads((where / "10.waiting.permission.k1").read_text())
+    (path,) = where.glob("10.waiting.permission.k1.*")
+    body = json.loads(path.read_text())
     assert body["agent_id"] is None and body["tool_name"] == "Bash" and body["at"]
     assert spool.has_markers(10, spool=where) and not spool.has_markers(12, spool=where)
 
@@ -57,6 +59,22 @@ def test_markers_are_set_cleared_and_counted_per_pid(tmp_path):
     assert not list(where.glob(".*"))
     with pytest.raises(ValueError):
         spool.set_marker(10, "bogus", "k", spool=where)
+
+
+def test_two_requests_with_one_key_are_two_markers_cleared_oldest_first(tmp_path):
+    where = tmp_path / "sp"
+    spool.set_marker(3, "permission", "k", {"tool_name": "Bash", "at": "2026-11-20T10:00:02+00:00"},
+                     spool=where)
+    spool.set_marker(3, "permission", "k", {"tool_name": "Bash", "at": "2026-11-20T10:00:01+00:00"},
+                     spool=where)
+    spool.set_marker(3, "permission", "k2", {"tool_name": "Bash"}, spool=where)
+    assert _names(where) == ["3.waiting.permission.k", "3.waiting.permission.k",
+                             "3.waiting.permission.k2"]
+    spool.clear_marker(3, "permission", "k", spool=where)
+    (left,) = where.glob("3.waiting.permission.k.*")
+    assert json.loads(left.read_text())["at"] == "2026-11-20T10:00:02+00:00"
+    spool.clear_marker(3, "permission", "k", spool=where)
+    assert _names(where) == ["3.waiting.permission.k2"]
 
 
 def test_clear_oldest_marker_matches_agent_and_tool_not_key(tmp_path):

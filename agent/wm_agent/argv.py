@@ -31,6 +31,11 @@ DASH_DASH_ENDS_OPTIONS = False
 
 TITLE_MAX = 120
 
+# One argv item may not hold a NUL or a lone surrogate (`execvp` refuses both), and the
+# whole argv must fit `ARG_MAX` (1 MiB on macOS, environment included), so owner text is
+# capped well below it.
+TEXT_MAX_BYTES = 256 * 1024
+
 
 class Refused(Exception):
     def __init__(self, reason: str):
@@ -59,6 +64,14 @@ def resolve_cwd(raw: str, roots: Sequence[Path]) -> Path:
 def check_text(text: str | None) -> None:
     if text is None:
         return
+    if "\x00" in text:
+        raise Refused("contains a NUL byte")
+    try:
+        size = len(text.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise Refused("is not valid text") from None
+    if size > TEXT_MAX_BYTES:
+        raise Refused("is too long")
     if not DASH_DASH_ENDS_OPTIONS and text.startswith("-"):
         raise Refused("starts with -")
     if text.strip() in CLAUDE_SUBCOMMANDS:

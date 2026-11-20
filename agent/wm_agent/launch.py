@@ -1,4 +1,4 @@
-"""The first process in a session's pane: `python -m wm_agent.launch <spec>`.
+"""The first process in a session's pane: `python -I -m wm_agent.launch <spec>`.
 
 tmux's argument lexer eats a trailing `;` from any argv item and its `\\;` escape
 is lossy, so the owner's text (prompt, title), the cwd and env values never

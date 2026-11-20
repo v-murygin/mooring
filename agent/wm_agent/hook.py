@@ -27,6 +27,9 @@ POST_EVENTS = ("PostToolUse", "PostToolUseFailure")
 NOTIFY_SETTERS = ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog")
 BACKGROUND_TYPES = ("subagent", "workflow")
 TASK_NOTIFICATION = "<task-notification>"
+# The marker key of a tool event whose payload was too large to read: core holds such a
+# request with no call key, tool or agent, and so does the spool.
+OVERSIZE_KEY = "oversize"
 
 
 def base_record(event_type: str, *, claude_pid: int | None, claude_pid_start: datetime | None,
@@ -86,7 +89,7 @@ def _questions(tool_input: object) -> list[dict]:
         options = q.get("options") if isinstance(q.get("options"), list) else []
         kept.append({
             "question": _str(q.get("question")),
-            "options": [_str(o.get("label")) for o in options if isinstance(o, dict)],
+            "options": [_str(o.get("label")) or "" for o in options if isinstance(o, dict)],
             "multi_select": q.get("multiSelect") is True,
         })
     return kept
@@ -156,14 +159,16 @@ def allowlisted_fields(event: str, payload: dict) -> dict:
 
 def update_markers(event: str, record: dict, spool: Path | None = None) -> None:
     """Keep the fast path's waiting markers in step with core's clearing rules, so a
-    marker never goes while core still holds its counterpart open."""
+    marker never goes while core still holds its counterpart open. An oversize record
+    has no tool, agent or call key, and is handled as core handles it: a `PermissionRequest`
+    opens a marker with none, and a `PostToolUse` clears the oldest such one."""
     pid = record.get("claude_pid")
     fields = record.get("fields") or {}
-    if pid is None or fields.get("oversize"):
+    if pid is None:
         return
     tool_name = fields.get("tool_name")
     agent_id = fields.get("agent_id")
-    key = fields.get("call_key")
+    key = fields.get("call_key") or OVERSIZE_KEY
     info = {"agent_id": agent_id, "tool_name": tool_name, "at": record.get("at")}
 
     def clear_all() -> None:

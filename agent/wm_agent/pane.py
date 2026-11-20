@@ -30,7 +30,7 @@ RING_BYTES = 262144
 
 # The log's ceiling and what survives a rotation. A single `swift build` floods,
 # and this agent runs unattended for weeks - unbounded, one flooding session would
-# fill the disk that every other session's worktree is on. Sized so the kept
+# fill the disk that every other session's folder is on. Sized so the kept
 # tail is still a long read: the last 2 MiB of a pane is far more than the diagnosis
 # needs.
 LOG_MAX_BYTES = 8 * 1024 * 1024

@@ -1,7 +1,8 @@
 """A real tmux server on a lane's own socket, and a fake `claude` to run in it.
 
-`use_real_tmux` refuses to run unless `WM_TEST_TMUX_SOCKET` is set and the socket
-is a `wm-test-*` name, because its teardown runs `kill-server` on that socket.
+`use_real_tmux` runs on the socket `WM_TEST_TMUX_SOCKET` names, so every run (a lane,
+a reviewer, a fix agent) brings its own. It refuses to run unless the variable is set
+and names a `wm-test-*` socket, because its teardown runs `kill-server` on that socket.
 Each test gets a fresh server: tmux keeps the environment it started with, so a
 server left over from one test would run the next test's panes with the old PATH.
 """
@@ -34,8 +35,10 @@ class _OnUndo:
             self._fn()
 
 
-def use_real_tmux(monkeypatch, socket: str) -> None:
-    if not os.environ.get("WM_TEST_TMUX_SOCKET"):
+def use_real_tmux(monkeypatch) -> str:
+    """Point `tmux` at a fresh real server on `$WM_TEST_TMUX_SOCKET`; the socket name."""
+    socket = os.environ.get("WM_TEST_TMUX_SOCKET")
+    if not socket:
         pytest.fail("WM_TEST_TMUX_SOCKET is not set: name this lane's own tmux socket")
     if socket in ("wm", "default") or not socket.startswith("wm-test-"):
         pytest.fail(f"refusing tmux socket {socket!r}: only wm-test-* sockets are test sockets")
@@ -54,6 +57,7 @@ def use_real_tmux(monkeypatch, socket: str) -> None:
     monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ["PATH"])
     monkeypatch.setattr(tmux, "SOCKET", socket)
     monkeypatch.setenv("WM_TMUX_SOCKET", socket)
+    return socket
 
 
 def fake_bin_on_path(monkeypatch, tmp_path: Path) -> Path:

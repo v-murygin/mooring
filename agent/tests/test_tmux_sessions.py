@@ -5,6 +5,7 @@ import os
 import signal
 import stat
 import subprocess
+import sys
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,8 +15,6 @@ from tests.realtmux import fake_bin_on_path, read_log, use_real_tmux, wait_for, 
 from wm_agent import argv as argv_mod
 from wm_agent import tmux
 from wm_agent.paths import state_dir
-
-SOCKET = "wm-test-a4"
 
 
 def record_subprocess(monkeypatch, returncode=0, stdout="", stderr=""):
@@ -30,7 +29,7 @@ def record_subprocess(monkeypatch, returncode=0, stdout="", stderr=""):
 
 
 def fake_claude(monkeypatch, tmp_path):
-    use_real_tmux(monkeypatch, SOCKET)
+    use_real_tmux(monkeypatch)
     log = tmp_path / "log"
     write_fake_claude(fake_bin_on_path(monkeypatch, tmp_path), log)
     return log
@@ -88,6 +87,33 @@ def test_new_session_is_one_invocation_naming_only_the_launcher(monkeypatch):
     assert ["set-option", "-t", "=cs-9:", "@wm_generation", "2"] in \
         [argv[i:i + 5] for i in range(len(argv))]
     assert not any(item in ("hi;", "/w; x", "v;", "K=v;") for item in argv)
+    launcher = argv[argv.index("--") + 1:argv.index(";")]
+    assert launcher[:4] == [sys.executable, "-I", "-m", "wm_agent.launch"]
+    assert launcher[4] == str(state_dir() / "launch" / "cs-9-g2.json")
+
+
+def test_a_refused_set_option_kills_the_session_new_session_opened(monkeypatch):
+    calls = []
+    answers = iter([(1, "77\n", "no such session"), (0, "", ""), (0, "", "")])
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        code, out, err = next(answers)
+        return subprocess.CompletedProcess(argv, code, stdout=out, stderr=err)
+
+    monkeypatch.setattr(tmux.subprocess, "run", run)
+    with pytest.raises(tmux.TmuxRefused, match="no such session") as refused:
+        tmux.new_session(9, Path("/w"), ["claude"], {}, 0)
+    assert refused.value.printed_pid == 77
+    assert [c[3] for c in calls] == ["new-session", "has-session", "kill-session"]
+    assert calls[2][-2:] == ["-t", "=cs-9"]
+
+    # nothing printed: new-session itself failed (a cs-9 already open is not ours)
+    calls.clear()
+    answers = iter([(1, "", "duplicate session: cs-9")])
+    with pytest.raises(tmux.TmuxRefused) as refused:
+        tmux.new_session(9, Path("/w"), ["claude"], {}, 0)
+    assert refused.value.printed_pid is None and len(calls) == 1
 
 
 def test_new_session_returns_the_pane_pid_and_sets_generation(tmp_path, monkeypatch):
@@ -189,13 +215,38 @@ def test_a_launch_that_cannot_start_exits_127_with_one_line(tmp_path):
     assert not spec.exists()
 
 
+def test_the_launcher_never_imports_a_module_from_the_pane_cwd(tmp_path):
+    planted = tmp_path / "project"
+    planted.mkdir()
+    marker = tmp_path / "imported"
+    (planted / "json.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
+    spec = tmux.write_launch_spec(47, 0, ["true"], planted, {})
+    result = subprocess.run(tmux.launcher_argv(spec), cwd=planted, check=False,
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert not marker.exists() and not spec.exists()
+    # without isolation the same folder's json.py is the one imported
+    spec = tmux.write_launch_spec(48, 0, ["true"], planted, {})
+    subprocess.run([sys.executable, "-m", "wm_agent.launch", str(spec)], cwd=planted,
+                   check=False, capture_output=True)
+    assert marker.exists()
+
+
 @pytest.mark.parametrize("name", ["wm", "default", "mine"])
 def test_use_real_tmux_refuses_a_socket_that_is_not_a_test_socket(name, monkeypatch):
+    monkeypatch.setenv("WM_TEST_TMUX_SOCKET", name)
     with pytest.raises(pytest.fail.Exception, match="refusing tmux socket"):
-        use_real_tmux(monkeypatch, name)
+        use_real_tmux(monkeypatch)
 
 
 def test_use_real_tmux_refuses_to_run_without_the_lane_socket_variable(monkeypatch):
     monkeypatch.delenv("WM_TEST_TMUX_SOCKET", raising=False)
     with pytest.raises(pytest.fail.Exception, match="WM_TEST_TMUX_SOCKET is not set"):
-        use_real_tmux(monkeypatch, SOCKET)
+        use_real_tmux(monkeypatch)
+
+
+def test_use_real_tmux_runs_on_the_socket_the_variable_names(monkeypatch):
+    monkeypatch.setenv("WM_TEST_TMUX_SOCKET", "wm-test-elsewhere")
+    assert use_real_tmux(monkeypatch) == "wm-test-elsewhere"
+    assert tmux.socket_name() == "wm-test-elsewhere"
+    assert tmux.tmux_argv("ls")[:3] == ["tmux", "-L", "wm-test-elsewhere"]

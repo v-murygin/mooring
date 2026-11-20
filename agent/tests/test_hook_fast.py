@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 import wm_agent
+from wm_agent import install
 
 TEMPLATE = Path(wm_agent.__file__).parent / "templates" / "hook_fast.sh"
 
@@ -21,8 +22,7 @@ def fast(tmp_path, monkeypatch):
     recorder.chmod(0o755)
     spool = tmp_path / "spool"
     spool.mkdir()
-    text = TEMPLATE.read_text().replace("__WM__", str(recorder)).replace("__SPOOL__",
-                                                                        str(tmp_path / "unused"))
+    text = install.render_fast_hook(TEMPLATE.read_text(), str(recorder), str(tmp_path / "unused"))
     script = tmp_path / "hook_fast.sh"
     script.write_text(text)
     monkeypatch.setenv("WM_SPOOL", str(spool))
@@ -99,4 +99,24 @@ def test_spool_placeholder_is_the_default(fast, tmp_path, monkeypatch):
     monkeypatch.delenv("WM_SPOOL")
     (spool / f"{os.getpid()}.waiting.notify.notify").write_text("{}")
     assert _run(baked, "PostToolUse").returncode == 0
+    assert record.read_text().splitlines() == ["hook", "PostToolUse"]
+
+
+def test_paths_with_shell_characters_are_quoted(tmp_path, monkeypatch):
+    odd = tmp_path / 'a "b" $HOME `c` \\d} \'e\''
+    odd.mkdir()
+    record = tmp_path / "recorder.out"
+    recorder = odd / "wm"
+    recorder.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{record}"\n')
+    recorder.chmod(0o755)
+    spool = odd / "spool"
+    spool.mkdir()
+    script = tmp_path / "odd.sh"
+    script.write_text(install.render_fast_hook(TEMPLATE.read_text(), str(recorder), str(spool)))
+    monkeypatch.delenv("WM_SPOOL", raising=False)
+    done = _run(script, "PostToolUse")
+    assert done.returncode == 0 and done.stderr == b"" and not record.exists()
+    (spool / f"{os.getpid()}.waiting.permission.k").write_text("{}")
+    done = _run(script, "PostToolUse")
+    assert done.returncode == 0 and done.stderr == b""
     assert record.read_text().splitlines() == ["hook", "PostToolUse"]
