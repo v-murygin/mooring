@@ -169,3 +169,7 @@ ALTER TABLE notifications ADD COLUMN IF NOT EXISTS refused_at timestamptz;
 ALTER TABLE machines ALTER COLUMN accounts DROP NOT NULL;
 ALTER TABLE machines ALTER COLUMN accounts DROP DEFAULT;
 ALTER TABLE machines DROP COLUMN IF EXISTS cswap_auto;
+
+-- The highest marker id a session has handed out; ids are never reused, so a stale answer
+-- button can never match a newer dialog.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS marker_seq int NOT NULL DEFAULT 0;
