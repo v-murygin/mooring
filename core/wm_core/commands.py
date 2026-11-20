@@ -1,9 +1,259 @@
-"""Replaced by task C2."""
+"""The machine command queue: insert, the long-poll claim, results, expiry, and the owner
+routes that wait on one command (folders) or only queue it (switch account).
 
-from datetime import datetime
+No re-offer, no attempts: a command is claimed once, answered once, or expires."""
 
-ROUTES = []
+import re
+import time
+import uuid
+from datetime import datetime, timedelta
+
+from psycopg.types.json import Jsonb
+
+from . import db, http, sessions
+
+COMMAND_TYPES = ("start", "stop", "resume", "switch_account", "list_dir")
+PENDING_TTL_SECONDS = 60
+CLAIMED_TIMEOUTS = {"start": 90, "resume": 90, "stop": 90, "switch_account": 90, "list_dir": 15}
+CLAIM_WAIT_MAX_SECONDS = 25
+FOLDERS_WAIT_SECONDS = 15
+
+_RESULT_POLL_SECONDS = 0.5
+
+# The waiting code reads the clock and sleeps through these, so tests can replace them.
+_monotonic = time.monotonic
+_sleep = time.sleep
+
+_UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+
+
+def _with_str_id(row: dict | None) -> dict | None:
+    if row is not None:
+        row["id"] = str(row["id"])
+    return row
+
+
+def insert(
+    conn, machine_id: int, type_: str, args: dict, *, session_id: int | None, requested_by: str
+) -> str:
+    """Queue one command; return its id. The caller commits."""
+    if type_ not in COMMAND_TYPES:
+        raise ValueError(f"unknown command type {type_!r}")
+    command_id = str(uuid.uuid4())
+    conn.execute(
+        "INSERT INTO machine_commands (id, machine_id, session_id, type, args, requested_by) "
+        "VALUES (%s, %s, %s, %s, %s, %s)",
+        (command_id, machine_id, session_id, type_, Jsonb(args), requested_by),
+    )
+    return command_id
+
+
+def claim_one(conn, machine_id: int, now: datetime) -> dict | None:
+    """Claim this machine's oldest pending command still inside its TTL: a command queued while
+    the machine slept must not run when it wakes, after the owner was told it was unreachable."""
+    row = conn.execute(
+        "UPDATE machine_commands SET status = 'claimed', claimed_at = %(now)s "
+        " WHERE id = (SELECT id FROM machine_commands "
+        "              WHERE machine_id = %(mid)s AND status = 'pending' "
+        "                AND created_at >= %(now)s - %(ttl)s "
+        "              ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) "
+        "RETURNING id, type, session_id, args",
+        {"now": now, "mid": machine_id, "ttl": timedelta(seconds=PENDING_TTL_SECONDS)},
+    ).fetchone()
+    return _with_str_id(row)
+
+
+def record_result(
+    conn,
+    machine_id: int,
+    command_id: str,
+    status: str,
+    detail: str | None,
+    data: dict | None,
+    now: datetime,
+) -> str:
+    """Apply a result to a claimed command; any other row keeps it in `late_result` only."""
+    row = conn.execute(
+        "UPDATE machine_commands SET status = %s, result = %s, detail = %s, finished_at = %s "
+        " WHERE id = %s AND machine_id = %s AND status = 'claimed' RETURNING *",
+        (
+            status, Jsonb({"status": status, "detail": detail, "data": data}), detail, now,
+            command_id, machine_id,
+        ),
+    ).fetchone()
+    if row is not None:
+        sessions.on_command_result(conn, _with_str_id(row), now)
+        return "applied"
+    late = Jsonb({"status": status, "detail": detail, "data": data, "at": now.isoformat()})
+    row = conn.execute(
+        "UPDATE machine_commands SET late_result = %s WHERE id = %s AND machine_id = %s "
+        "RETURNING id",
+        (late, command_id, machine_id),
+    ).fetchone()
+    return "late" if row is not None else "unknown"
 
 
 def expire_stale(conn, now: datetime) -> None:
-    return None
+    """Pending past its TTL -> expired; claimed past its type's timeout -> failed."""
+    expired = conn.execute(
+        "UPDATE machine_commands SET status = 'expired', finished_at = %(now)s, "
+        "       detail = %(detail)s "
+        " WHERE status = 'pending' AND created_at < %(now)s - %(ttl)s RETURNING *",
+        {
+            "now": now, "ttl": timedelta(seconds=PENDING_TTL_SECONDS),
+            "detail": f"not claimed within {PENDING_TTL_SECONDS} s",
+        },
+    ).fetchall()
+    for row in expired:
+        sessions.on_command_expired(conn, _with_str_id(row), now)
+    for type_, seconds in CLAIMED_TIMEOUTS.items():
+        timed_out = conn.execute(
+            "UPDATE machine_commands SET status = 'failed', finished_at = %(now)s, "
+            "       detail = %(detail)s "
+            " WHERE status = 'claimed' AND type = %(type)s AND claimed_at < %(now)s - %(limit)s "
+            "RETURNING *",
+            {
+                "now": now, "type": type_, "limit": timedelta(seconds=seconds),
+                "detail": f"no result within {seconds} s",
+            },
+        ).fetchall()
+        for row in timed_out:
+            sessions.on_command_timeout(conn, _with_str_id(row), now)
+
+
+def wait_for_result(command_id: str, timeout: float) -> dict | None:
+    """The command's row once it is finished, or None after `timeout` seconds. Polls on its own
+    autocommit connection, so the waiting request holds no transaction."""
+    deadline = _monotonic() + timeout
+    with db.connect() as conn:
+        conn.autocommit = True
+        while True:
+            row = conn.execute(
+                "SELECT * FROM machine_commands "
+                " WHERE id = %s AND status IN ('done', 'failed', 'expired')",
+                (command_id,),
+            ).fetchone()
+            if row is not None:
+                return _with_str_id(row)
+            remaining = deadline - _monotonic()
+            if remaining <= 0:
+                return None
+            _sleep(min(_RESULT_POLL_SECONDS, remaining))
+
+
+def get_command(conn, command_id: str) -> dict | None:
+    row = conn.execute(
+        "SELECT id, type, session_id, machine_id, status, detail, created_at, finished_at "
+        "  FROM machine_commands WHERE id = %s",
+        (command_id,),
+    ).fetchone()
+    return _with_str_id(row)
+
+
+def _active_machine(conn, machine_id: str) -> int:
+    if int(machine_id) > 2**31 - 1:
+        raise http.HttpError(404, "not found")
+    row = conn.execute(
+        "SELECT id FROM machines WHERE id = %s AND state = 'active'", (int(machine_id),)
+    ).fetchone()
+    if row is None:
+        raise http.HttpError(404, "not found")
+    return row["id"]
+
+
+def _wait_param(query: dict[str, str]) -> int:
+    try:
+        wait = int(query.get("wait", "0"))
+    except ValueError:
+        return 0
+    return max(0, min(wait, CLAIM_WAIT_MAX_SECONDS))
+
+
+def _claim_route(ctx):
+    machine_id = ctx.principal.machine_id
+    deadline = _monotonic() + _wait_param(ctx.query)
+    while True:
+        # An agent restarted mid-poll closes its socket; a command claimed for that orphaned
+        # request would never run.
+        if ctx.client_gone():
+            return 200, {"command": None}
+        command = claim_one(ctx.conn, machine_id, http.utcnow())
+        # Commit every pass: the connection must sit idle, never idle in a transaction.
+        ctx.conn.commit()
+        if command is not None:
+            return 200, {"command": command}
+        remaining = deadline - _monotonic()
+        if remaining <= 0:
+            return 200, {"command": None}
+        _sleep(min(1, remaining))
+
+
+def _result_route(ctx):
+    status = ctx.body.get("status")
+    detail = ctx.body.get("detail")
+    data = ctx.body.get("data")
+    if status not in ("done", "failed"):
+        raise http.HttpError(400, "status must be done or failed")
+    if detail is not None and not isinstance(detail, str):
+        raise http.HttpError(400, "detail must be a string or null")
+    if data is not None and not isinstance(data, dict):
+        raise http.HttpError(400, "data must be an object or null")
+    outcome = record_result(
+        ctx.conn, ctx.principal.machine_id, ctx.params["id"], status, detail, data, ctx.now
+    )
+    if outcome == "unknown":
+        raise http.HttpError(404, "not found")
+    return 200, {"outcome": outcome}
+
+
+def _get_command_route(ctx):
+    command = get_command(ctx.conn, ctx.params["id"])
+    if command is None:
+        raise http.HttpError(404, "not found")
+    return 200, {"command": command}
+
+
+def _folders_route(ctx):
+    path = ctx.query.get("path")
+    if not isinstance(path, str) or not path or "\x00" in path:
+        raise http.HttpError(400, "path must be a non-empty string")
+    machine_id = _active_machine(ctx.conn, ctx.params["id"])
+    command_id = insert(
+        ctx.conn, machine_id, "list_dir", {"path": path}, session_id=None,
+        requested_by=ctx.principal.actor,
+    )
+    ctx.conn.commit()
+    row = wait_for_result(command_id, FOLDERS_WAIT_SECONDS)
+    if row is None:
+        return 504, {"detail": "machine unreachable"}
+    if row["status"] != "done":
+        return 502, {"detail": row["detail"] or "listing failed"}
+    data = row["result"]["data"] or {}
+    return 200, {"entries": data.get("entries", [])}
+
+
+def _switch_account_route(ctx):
+    account = ctx.body.get("account")
+    if not isinstance(account, int) or isinstance(account, bool) or account < 1:
+        raise http.HttpError(400, "account must be an integer >= 1")
+    machine_id = _active_machine(ctx.conn, ctx.params["id"])
+    command_id = insert(
+        ctx.conn, machine_id, "switch_account", {"account": account}, session_id=None,
+        requested_by=ctx.principal.actor,
+    )
+    return 201, {"command_id": command_id}
+
+
+ROUTES = [
+    http.Route("GET", re.compile(rf"/api/commands/(?P<id>{_UUID})"), "read", _get_command_route),
+    http.Route("POST", re.compile(r"/api/machine/commands/claim"), "machine", _claim_route),
+    http.Route(
+        "POST", re.compile(rf"/api/machine/commands/(?P<id>{_UUID})/result"), "machine",
+        _result_route,
+    ),
+    http.Route("GET", re.compile(r"/api/machines/(?P<id>\d+)/folders"), "owner", _folders_route),
+    http.Route(
+        "POST", re.compile(r"/api/machines/(?P<id>\d+)/switch-account"), "owner",
+        _switch_account_route,
+    ),
+]
