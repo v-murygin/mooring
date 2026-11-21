@@ -125,21 +125,34 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
   const disabled = busy || !online
 
   return (
-    <div className="space-y-3">
+    <div className="flex flex-col gap-3">
       {offer.buttons.length > 0 && (
-        <div className="flex flex-wrap gap-3">
-          {offer.buttons.map((button) => (
+        // Stacked full-width on a phone, where a thumb wants a whole row per
+        // answer; a wrapping row from md, where the pointer is a mouse.
+        <div className="flex flex-col gap-2 md:flex-row md:flex-wrap">
+          {offer.buttons.map((button, index) => (
             <Button
               key={button.choice}
               variant="outline"
               disabled={disabled}
               aria-expanded={button.choice === 'other' ? otherOpen : undefined}
+              className="h-auto min-h-12 justify-start gap-3 whitespace-normal bg-surface px-3 py-2 text-left md:min-h-10"
               onClick={() => {
                 if (button.choice === 'other') setOtherOpen(true)
                 else void deliver(button.choice, button.label)
               }}
             >
-              {button.label}
+              {/* The position a thumb counts by, as the dialog numbers it on
+                  screen. Decoration: the button's name is its label alone. */}
+              {button.choice !== 'other' && index < 9 && (
+                <span
+                  aria-hidden="true"
+                  className="num inline-flex size-6 shrink-0 items-center justify-center rounded-sm bg-well text-caption text-muted-foreground"
+                >
+                  {index + 1}
+                </span>
+              )}
+              <span className="min-w-0 break-words">{button.label}</span>
             </Button>
           ))}
         </div>
@@ -155,12 +168,13 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
             if (otherText.trim()) void deliver('other', 'Other', otherText)
           }}
         >
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 basis-48">
             <Field label="Your answer" htmlFor={otherId}>
               <Input
                 id={otherId}
                 value={otherText}
                 autoFocus
+                className="bg-surface"
                 onChange={(e) => setOtherText(e.target.value)}
               />
             </Field>

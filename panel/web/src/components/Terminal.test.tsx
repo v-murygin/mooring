@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
+import { FitAddon } from '@xterm/addon-fit'
+
 import { openSessionSocket, type SessionSocket } from '@/lib/sessionSocket'
 import { Terminal } from './Terminal'
 
@@ -170,6 +172,28 @@ describe('Terminal', () => {
     MockSocket.instances[0].serverSends({ t: 'claim', writer: true })
     await screen.findByText(/you have the keyboard/i)
     expect(screen.queryByRole('button', { name: /^ctrl-c$/i })).toBeNull()
+  })
+
+  it('fits after fonts are ready', async () => {
+    // xterm measures its cell when it opens, with whatever face is loaded by
+    // then; the fit that counts is the one after the webfont arrived. jsdom
+    // has no `document.fonts`, so one is stubbed with a `ready` the test
+    // resolves by hand.
+    let fontsReady!: () => void
+    const ready = new Promise<void>((resolve) => { fontsReady = resolve })
+    Object.defineProperty(document, 'fonts', { value: { ready }, configurable: true })
+    const fit = vi.spyOn(FitAddon.prototype, 'fit')
+    try {
+      renderTerminal()
+      await screen.findByText(/read only/i)
+      const before = fit.mock.calls.length
+      expect(before).toBeGreaterThan(0)
+      await act(async () => { fontsReady(); await ready })
+      await waitFor(() => expect(fit.mock.calls.length).toBe(before + 1))
+    } finally {
+      fit.mockRestore()
+      Reflect.deleteProperty(document, 'fonts')
+    }
   })
 
   it('sends nothing when the socket has closed under a held claim', async () => {

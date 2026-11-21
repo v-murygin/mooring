@@ -36,16 +36,20 @@ export function TerminalKeys({ onKey, disabled }: {
   disabled?: boolean
 }) {
   return (
-    // Wraps rather than scrolls: a horizontally scrolling row on a phone hides
-    // half its own buttons, and the page must never scroll sideways.
-    <div className="flex flex-wrap gap-1">
+    // One row that scrolls sideways INSIDE the dock (spec 6.3), so the keys
+    // cost one line of a phone screen rather than three. The row scrolls and
+    // the page never does: `overflow-x-auto` keeps the overflow in here, and
+    // the negative margin lets the row run to the dock's edges, so a key cut
+    // at the edge says there is more. The row's own padding puts the first
+    // and last key back on the dock's content line.
+    <div className="-mx-3 flex gap-1.5 overflow-x-auto overscroll-x-contain px-3 scrollbar-none">
       {KEYS.map((key) => (
         <Button
           key={key.name}
           size="sm"
-          variant="outline"
+          variant="soft"
           aria-label={key.name}
-          className="min-w-10 font-mono text-eyebrow"
+          className="h-9 min-w-11 shrink-0 rounded-sm px-2.5 font-mono text-meta"
           disabled={disabled}
           onClick={() => onKey(key.bytes)}
         >

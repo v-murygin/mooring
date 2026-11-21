@@ -1,14 +1,45 @@
-import { useEffect, useRef, useState } from 'react'
-import { Terminal as XTerm } from '@xterm/xterm'
+import { useEffect, useId, useRef, useState } from 'react'
+import { Terminal as XTerm, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 
+import { KeyboardClaim } from '@/components/ControlStrip'
 import { Loading } from '@/components/Loading'
 import { Notice } from '@/components/Notice'
-import { Section } from '@/components/Section'
-import { Button } from '@/components/ui/button'
-import { toneText } from '@/lib/tone'
 import type { Connection, SessionSocket } from '@/lib/sessionSocket'
+
+const FONT = '"JetBrains Mono Variable", ui-monospace, Menlo, monospace'
+
+/** The terminal's colours (spec 6.5), the same in both themes: a terminal is
+ *  dark, and a light one would re-colour every ANSI sequence. The background
+ *  is `--terminal` as the browser computes it (228 32% 5% is #090A11), so the
+ *  frame's padding and xterm's own canvas are one colour. Bright variants are
+ *  the base colour +10% lightness, except bright black: +10% of #1B1E2A is
+ *  #2F3449, 1.6:1 on this background, and bright black is what dim and
+ *  secondary text is drawn in - so it is the dark theme's subtle grey. */
+const THEME: ITheme = {
+  background: '#090A11',
+  foreground: '#E6E8EF',
+  cursor: '#39CBEF',
+  cursorAccent: '#090A11',
+  selectionBackground: '#39CBEF33',
+  black: '#1B1E2A',
+  red: '#F27263',
+  green: '#47D18C',
+  yellow: '#FAB938',
+  blue: '#6AA8FF',
+  magenta: '#C792EA',
+  cyan: '#39CBEF',
+  white: '#C9CCD6',
+  brightBlack: '#7E8395',
+  brightRed: '#F69D92',
+  brightGreen: '#70DBA6',
+  brightYellow: '#FBCB6A',
+  brightBlue: '#9DC6FF',
+  brightMagenta: '#DDBDF2',
+  brightCyan: '#68D7F3',
+  brightWhite: '#E6E7EC',
+}
 
 /** One tmux pane, live, over the screen's `SessionSocket`.
  *  A screen mounts this only for a session that has a live tmux pane; a
@@ -26,6 +57,7 @@ import type { Connection, SessionSocket } from '@/lib/sessionSocket'
  *  notice below must never allow.
  */
 export function Terminal({ socket }: { socket: SessionSocket }) {
+  const headingId = useId()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const termRef = useRef<XTerm | null>(null)
   const [phase, setPhase] = useState<Connection>('connecting')
@@ -39,15 +71,55 @@ export function Terminal({ socket }: { socket: SessionSocket }) {
   useEffect(() => {
     // Read-only from the first frame, not just from the first render: nothing
     // typed before a `claim` reply arrives may reach the socket.
-    const term = new XTerm({ convertEol: true, disableStdin: true, cursorBlink: true })
+    const phone = window.matchMedia('(max-width: 767px)').matches
+    const term = new XTerm({
+      convertEol: true,
+      disableStdin: true,
+      cursorBlink: true,
+      fontFamily: FONT,
+      fontSize: phone ? 12 : 13,
+      lineHeight: 1.2,
+      theme: THEME,
+    })
     const fit = new FitAddon()
     term.loadAddon(fit)
-    if (containerRef.current) term.open(containerRef.current)
+    const container = containerRef.current
+    if (container) term.open(container)
     fit.fit()
     termRef.current = term
+    let disposed = false
 
     const onWindowResize = () => fit.fit()
     window.addEventListener('resize', onWindowResize)
+
+    // The pane fills whatever the Session frame gives it, so its size changes
+    // without the window's: a tab switch shows it (it was `display: none`), the
+    // dock grows a line, the phone keyboard opens. One fit per frame at most.
+    let frame = 0
+    const observer = typeof ResizeObserver === 'undefined' || !container
+      ? null
+      : new ResizeObserver(() => {
+        cancelAnimationFrame(frame)
+        frame = requestAnimationFrame(() => fit.fit())
+      })
+    if (container) observer?.observe(container)
+
+    // xterm measures its cell once, when it opens - with the fallback face if
+    // the webfont has not arrived, which leaves every column a little off. So
+    // ask for the face (a canvas measurement does not trigger a font load),
+    // and once the document's fonts are in, measure again and fit. Setting the
+    // family to another value and back is what makes xterm re-measure: setting
+    // it to the value it already has is a no-op. jsdom has no `document.fonts`.
+    const fonts = (document as Document & { fonts?: FontFaceSet }).fonts
+    if (fonts?.ready) {
+      void fonts.load?.(`${term.options.fontSize}px "JetBrains Mono Variable"`).catch(() => {})
+      void fonts.ready.then(() => {
+        if (disposed) return
+        term.options.fontFamily = 'monospace'
+        term.options.fontFamily = FONT
+        fit.fit()
+      })
+    }
 
     // Both a drop and a refusal mean the same thing to a viewer - the window
     // went dark - and neither means the session did. The session, its machine
@@ -80,6 +152,9 @@ export function Terminal({ socket }: { socket: SessionSocket }) {
     })
 
     return () => {
+      disposed = true
+      observer?.disconnect()
+      cancelAnimationFrame(frame)
       window.removeEventListener('resize', onWindowResize)
       offConnection()
       offBytes()
@@ -101,53 +176,29 @@ export function Terminal({ socket }: { socket: SessionSocket }) {
   }, [claimed])
 
   return (
-    // `Section`, not a hand-rolled eyebrow row: on a screen this block sits
-    // between real Sections, so a private copy of their header markup is the
-    // one that can drift.
+    // The pane fills its tab (spec 6.5): a column whose last child, the
+    // frame, takes the height that is left. The heading is for a screen
+    // reader - the tab above already says "Terminal" on screen.
     //
-    // `boxed={false}` because the black pane below is already its own object,
-    // and a PanelCard around it would nest two containers at the same rung of
-    // the elevation ladder. The key bar is not here: it lives in the screen's
-    // `ControlStrip`, under every tab, so the page has exactly one.
+    // The key bar is not here: it lives in the screen's `ControlStrip`, under
+    // every tab, so the page has exactly one.
     //
-    // Section owns no outer margin, and neither does this: the screen that
-    // composes it owns the rhythm between its blocks, and a component carrying
-    // its own would double up wherever the parent already spaces its children.
-    <Section
-      title="Terminal"
-      boxed={false}
-      action={
-        <div className="flex items-center gap-2 text-meta">
-          {claimed ? (
-            <>
-              <span className={toneText.good}>you have the keyboard</span>
-              {/* "Release keyboard" and not "Release", so the two states of the
-                  one control read as a pair rather than as two controls. */}
-              <Button size="sm" variant="outline" onClick={() => socket.release()}>
-                Release keyboard
-              </Button>
-            </>
-          ) : (
-            <>
-              {/* Naming the reason, because the keystrokes this tab sent after
-                  losing the claim went nowhere: "read only" alone reads as a
-                  state it chose. */}
-              <span className={taken ? toneText.warn : 'text-muted-foreground'}>
-                {taken ? 'another viewer took the keyboard' : 'read only'}
-              </span>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={phase !== 'open'}
-                onClick={() => { void socket.claim() }}
-              >
-                Claim keyboard
-              </Button>
-            </>
-          )}
-        </div>
-      }
-    >
+    // No outer margin: the screen that composes this owns the rhythm between
+    // its blocks, and a component carrying its own would double up wherever
+    // the parent already spaces its children.
+    <section aria-labelledby={headingId} className="flex h-full min-h-0 flex-col gap-2">
+      <h2 id={headingId} className="sr-only">Terminal</h2>
+      {/* The claim status line, in the dock's words (KeyboardClaim). It names
+          the reason when the claim was taken, because the keystrokes this tab
+          sent after losing it went nowhere: "read only" alone reads as a state
+          it chose. */}
+      <KeyboardClaim
+        writer={claimed}
+        taken={taken}
+        canClaim={phase === 'open'}
+        onClaim={() => { void socket.claim() }}
+        onRelease={() => socket.release()}
+      />
       {/* A blank black rectangle looks identical whether the session is quiet or
           the socket is gone - this is the one place that difference is on
           screen at all, so it stays visible even while claimed. The two are
@@ -157,9 +208,15 @@ export function Terminal({ socket }: { socket: SessionSocket }) {
       {phase === 'closed' && (
         <Notice tone="bad">disconnected - the session keeps going; this window is reconnecting</Notice>
       )}
-      {/* Still black - a terminal is black - but a rung of the elevation ladder
-          rather than the only filled block on the screen. */}
-      <div ref={containerRef} className="h-64 rounded-md border border-border bg-black p-1" />
-    </Section>
+      {/* Dark in both themes. The frame takes the height that is left, with a
+          floor so the pane never fits itself to nothing where its parent has
+          no height to give; xterm's container is laid over the frame's
+          padding box, because a percentage height inside a box sized only by
+          `min-height` resolves to nothing. The container is never unmounted:
+          xterm attached to it on mount. */}
+      <div className="relative min-h-40 flex-1 rounded-lg border border-border bg-terminal md:min-h-64">
+        <div ref={containerRef} className="absolute inset-2" />
+      </div>
+    </section>
   )
 }
