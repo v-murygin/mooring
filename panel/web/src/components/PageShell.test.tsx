@@ -2,15 +2,18 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
-import { PageHeader, PageShell } from './PageShell'
+import { AppBar, PageHeader, PageShell } from './PageShell'
 
 afterEach(cleanup)
 
 describe('PageShell', () => {
-  it('is one width, with no prop to change it', () => {
-    // Moving between screens never rewraps or re-centres the page.
-    const { container } = render(<PageShell>body</PageShell>)
-    expect(container.firstElementChild?.className).toContain('max-w-3xl')
+  it('runs narrow by default and wide for a grid', () => {
+    // Two widths by shape, not by route: read narrow, scan across wide.
+    const { container, rerender } = render(<PageShell>body</PageShell>)
+    expect(container.firstElementChild?.className).toContain('max-w-2xl')
+    rerender(<PageShell width="wide">body</PageShell>)
+    expect(container.firstElementChild?.className).toContain('max-w-6xl')
+    expect(container.firstElementChild?.className).not.toContain('max-w-2xl')
   })
 })
 
@@ -41,5 +44,29 @@ describe('PageHeader', () => {
     expect(screen.getByRole('link', { name: 'All sessions' })).toHaveAttribute('href', '/')
     expect(screen.getByText('mac-studio').className).toContain('machine')
     expect(screen.getByRole('link', { name: /Chat/ })).toBeInTheDocument()
+  })
+
+  it('puts its actions beside the title', () => {
+    render(<MemoryRouter><PageHeader title="Machines" actions={<button type="button">Add machine</button>} /></MemoryRouter>)
+    expect(screen.getByRole('banner')).toContainElement(screen.getByRole('button', { name: 'Add machine' }))
+  })
+})
+
+describe('AppBar', () => {
+  it('is the screen h1, with a back link named for where it goes', () => {
+    render(
+      <MemoryRouter>
+        <AppBar
+          title="Panel redesign spec"
+          back={{ to: '/', label: 'Sessions' }}
+          subtitle={<span>mac-studio</span>}
+          actions={<button type="button">Stop</button>}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('heading', { level: 1, name: 'Panel redesign spec' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Sessions' })).toHaveAttribute('href', '/')
+    expect(screen.getByText('mac-studio')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
   })
 })

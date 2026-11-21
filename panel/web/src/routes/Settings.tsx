@@ -5,7 +5,7 @@ import { ThemeToggle } from '@/components/ThemeToggle'
 export function Settings() {
   return (
     <PageShell>
-      <div className="space-y-6">
+      <div className="flex flex-col gap-6">
         <PageHeader title="Settings" />
         <Section title="Theme">
           <ThemeToggle />

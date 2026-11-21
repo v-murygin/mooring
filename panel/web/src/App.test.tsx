@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
 import App from './App'
 
@@ -13,7 +13,9 @@ function open(path: string) {
 describe('the navigation', () => {
   it('has its five links', () => {
     open('/')
-    expect(screen.getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+    // Inside the nav: the skip link is a sixth link, outside it.
+    const nav = screen.getByRole('navigation', { name: 'Primary' })
+    expect(within(nav).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['Sessions', '/'],
       ['Machines', '/machines'],
       ['Health', '/health'],
@@ -35,6 +37,27 @@ describe('the navigation', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Machines' }))
     await screen.findByRole('heading', { name: 'Machines' })
     expect(document.activeElement).toBe(main)
+  })
+
+  it('the skip link targets main', () => {
+    open('/settings')
+    // First in the document, so Tab from a page load reaches it before the nav.
+    const skip = screen.getAllByRole('link')[0]
+    expect(skip).toHaveTextContent('Skip to content')
+    expect(skip).toHaveAttribute('href', '#main')
+    expect(document.getElementById('main')).toBe(screen.getByRole('main'))
+  })
+
+  it('the tab bar is marked hidden on a session route', () => {
+    // CSS does not run in jsdom, so this reads the attribute the CSS keys on.
+    open('/sessions/412')
+    expect(screen.getByRole('navigation', { name: 'Primary' })).toHaveAttribute('data-detail', 'true')
+    cleanup()
+    open('/new')
+    expect(screen.getByRole('navigation', { name: 'Primary' })).toHaveAttribute('data-detail', 'true')
+    cleanup()
+    open('/machines')
+    expect(screen.getByRole('navigation', { name: 'Primary' })).toHaveAttribute('data-detail', 'false')
   })
 })
 
