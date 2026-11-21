@@ -194,6 +194,63 @@ describe('openSessionSocket', () => {
     socket.close()
   })
 
+  it('sends chat-resume with since after every open and on chat-reattach', () => {
+    const socket = openSessionSocket('42', { terminal: false, chat: true })
+    let since: Record<string, number> = {}
+    socket.setChatSince(() => since)
+    const frames: unknown[] = []
+    socket.onChat((f) => frames.push(f))
+    const ws = last()
+    ws.open()
+    expect(ws.sent).toEqual([
+      { t: 'streams', terminal: false, chat: true },
+      { t: 'chat-resume', since: {} },
+    ])
+    ws.push({ t: 'chat', file: { main: 's1' }, entries: [{ start: 0, end: 10, line: '{}' }] })
+    expect(frames).toHaveLength(1)
+    since = { 'main:s1': 10 }
+    ws.push({ t: 'chat-reattach' })
+    expect(ws.sent.at(-1)).toEqual({ t: 'chat-resume', since: { 'main:s1': 10 } })
+    expect(ws.sent).toHaveLength(3)
+    socket.close()
+  })
+
+  it('chat-resume is {} before any since function and never sent without chat', () => {
+    const plain = openSessionSocket('42', { terminal: true, chat: false })
+    const ws = last()
+    ws.open()
+    ws.push({ t: 'chat-reattach' })
+    expect(ws.sent).toEqual([{ t: 'streams', terminal: true, chat: false }])
+    plain.close()
+
+    const chat = openSessionSocket('42', { terminal: true, chat: true })
+    last().open()
+    expect(last().sent).toEqual([
+      { t: 'streams', terminal: true, chat: true },
+      { t: 'chat-resume', since: {} },
+    ])
+    chat.close()
+  })
+
+  it('socket drop then reconnect resumes with since', () => {
+    const socket = openSessionSocket('42', { terminal: true, chat: true })
+    let since: Record<string, number> = {}
+    socket.setChatSince(() => since)
+    const first = last()
+    first.open()
+    since = { 'main:s1': 300, 'subagent:a1': 40 }
+    first.drop()
+    vi.advanceTimersByTime(1500)
+    const second = last()
+    expect(second).not.toBe(first)
+    second.open()
+    expect(second.sent).toEqual([
+      { t: 'streams', terminal: true, chat: true },
+      { t: 'chat-resume', since: { 'main:s1': 300, 'subagent:a1': 40 } },
+    ])
+    socket.close()
+  })
+
   it('reports the agent and carries terminal bytes', () => {
     const socket = openSessionSocket('42', { terminal: true, chat: false })
     const agent: boolean[] = []

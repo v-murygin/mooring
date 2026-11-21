@@ -114,16 +114,23 @@ describe('NewSession', () => {
     expect(screen.getByLabelText('Machine')).toHaveTextContent('studio')
   })
 
-  it('resume prefill fixes the machine and folder and sends resume_from', async () => {
+  it('resume_from pins machine and folder and is sent', async () => {
     const fetchMock = stub()
-    renderAt('/new?resume_from=abc-123&machine=4&cwd=%2Fwork%2Fa')
+    // What the machine's History tab links to.
+    renderAt('/new?machine=4&cwd=%2Fwork%2Fvideo%20production&resume_from=abc-123')
     await screen.findByLabelText('Prompt')
-    expect(screen.getByText('/work/a')).toBeInTheDocument()
+    expect(screen.getByText('/work/video production')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Browse' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '/work/a' })).toBeNull()
     expect(screen.getByLabelText('Machine')).toBeDisabled()
+    expect(screen.getByLabelText('Machine')).toHaveTextContent('studio')
+    // The prompt is optional: the resumed conversation carries on as it was.
+    expect(screen.getByLabelText('Prompt')).toHaveValue('')
     fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
     await screen.findByText('session page')
-    expect(created(fetchMock)).toMatchObject({ machine_id: 4, cwd: '/work/a', resume_from: 'abc-123' })
+    const body = created(fetchMock)
+    expect(body).toMatchObject({ machine_id: 4, cwd: '/work/video production', resume_from: 'abc-123' })
+    expect(body).not.toHaveProperty('prompt')
   })
 
   it('submit creates and navigates, a refusal shows core detail', async () => {

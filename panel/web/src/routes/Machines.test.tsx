@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 
 import { Machines } from './Machines'
 
@@ -29,12 +30,18 @@ function stub() {
   const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
     if (url === '/_api/machines') return reply({ machines })
     if (url.endsWith('/watchdog')) return reply(wdStatus)
+    if (url === '/_api/machines/4/history') {
+      return reply({ items: [{ claude_session_id: 'c1', cwd: '/work/a', title: 'Old talk', last_at: null }] })
+    }
     if (init?.method === 'DELETE') return reply({}, 200)
     return reply({})
   })
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
 }
+
+// The History tab's Continue navigates, so the screen renders inside a router.
+const renderMachines = () => render(<MemoryRouter><Machines /></MemoryRouter>)
 
 afterEach(() => {
   cleanup()
@@ -44,7 +51,7 @@ afterEach(() => {
 describe('Machines', () => {
   it('watchdog section only with has_watchdog', async () => {
     const fetchMock = stub()
-    render(<Machines />)
+    renderMachines()
     await screen.findByText('laptop')
     expect(screen.getAllByRole('heading', { name: 'Watchdog' })).toHaveLength(1)
     const urls = fetchMock.mock.calls.map(([u]) => u)
@@ -54,7 +61,7 @@ describe('Machines', () => {
 
   it('draws accounts, usage and the cswap auto state', async () => {
     stub()
-    render(<Machines />)
+    renderMachines()
     await screen.findByText('studio')
     expect(screen.getByText('a@x')).toBeInTheDocument()
     expect(screen.getByText('12%')).toBeInTheDocument()
@@ -65,7 +72,7 @@ describe('Machines', () => {
 
   it('remove confirms with the token sentence first', async () => {
     const fetchMock = stub()
-    render(<Machines />)
+    renderMachines()
     await screen.findByText('laptop')
     fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[1])
     expect(screen.getByText("Removes this machine's token. Its sessions stay in the list.")).toBeInTheDocument()
@@ -73,5 +80,25 @@ describe('Machines', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove machine' }))
     await waitFor(() =>
       expect(fetchMock.mock.calls.some(([u, i]) => u === '/_api/machines/5' && i?.method === 'DELETE')).toBe(true))
+  })
+
+  it('each machine has a History tab', async () => {
+    const fetchMock = stub()
+    renderMachines()
+    await screen.findByText('studio')
+    const cards = screen.getAllByRole('listitem').filter((li) => li.querySelector('h2'))
+    expect(cards).toHaveLength(2)
+    for (const card of cards) {
+      expect(within(card).getByRole('tab', { name: 'Details' })).toHaveAttribute('aria-selected', 'true')
+      expect(within(card).getByRole('tab', { name: 'History' })).toBeInTheDocument()
+    }
+    // History is asked for only when its tab opens: the Mac scans its transcripts.
+    const historyCalls = () => fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/history'))
+    expect(historyCalls()).toHaveLength(0)
+    fireEvent.mouseDown(within(cards[0]).getByRole('tab', { name: 'History' }), { button: 0 })
+    expect(await within(cards[0]).findByText('Old talk')).toBeInTheDocument()
+    expect(historyCalls().map(([u]) => u)).toEqual(['/_api/machines/4/history'])
+    expect(within(cards[0]).queryByText('Last heartbeat')).toBeNull()
+    expect(within(cards[1]).getByText('Last heartbeat')).toBeInTheDocument()
   })
 })

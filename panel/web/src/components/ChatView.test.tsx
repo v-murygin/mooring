@@ -1,0 +1,217 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+
+import type { ChatFrame, SessionSocket } from '@/lib/sessionSocket'
+
+// jsdom has no layout, so the real virtualizer would draw nothing. This one
+// hands back every item and records what it was asked for.
+const { virtualizerCalls } = vi.hoisted(() => ({
+  virtualizerCalls: [] as Array<{ count: number; measureElement?: unknown }>,
+}))
+vi.mock('@tanstack/react-virtual', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-virtual')>()),
+  useVirtualizer: (opts: { count: number; measureElement?: unknown; getItemKey?: (i: number) => unknown }) => {
+    virtualizerCalls.push(opts)
+    const items = Array.from({ length: opts.count }, (_, index) => ({
+      index, key: opts.getItemKey?.(index) ?? index, start: index * 40, end: index * 40 + 40, size: 40, lane: 0,
+    }))
+    return {
+      getVirtualItems: () => items,
+      getTotalSize: () => opts.count * 40,
+      measureElement: () => {},
+    }
+  },
+}))
+
+import { ChatView } from './ChatView'
+
+const MAIN = { main: 's1' }
+
+/** A SessionSocket with only the chat half live. */
+function fakeSocket() {
+  const chat = new Set<(f: ChatFrame) => void>()
+  const state = { since: (() => ({})) as () => Record<string, number> }
+  const resumes: Record<string, number>[] = []
+  const socket = {
+    onChat: (cb: (f: ChatFrame) => void) => { chat.add(cb); return () => { chat.delete(cb) } },
+    onChatReattach: () => () => {},
+    setChatSince: (fn: () => Record<string, number>) => { state.since = fn },
+    resumeChat: (since: Record<string, number>) => { resumes.push(since) },
+    onConnection: (cb: (c: 'open') => void) => { cb('open'); return () => {} },
+    onAgent: (cb: (online: boolean) => void) => { cb(true); return () => {} },
+  } as unknown as SessionSocket
+  let offset = 0
+  const push = (lines: unknown[], file: unknown = MAIN) => {
+    const entries = lines.map((l) => {
+      const line = JSON.stringify(l)
+      const entry = { start: offset, end: offset + line.length + 1, line }
+      offset = entry.end
+      return entry
+    })
+    deliver({ t: 'chat', file, entries })
+  }
+  function deliver(frame: ChatFrame) {
+    act(() => { for (const cb of [...chat]) cb(frame) })
+  }
+  return { socket, push, deliver, state, resumes }
+}
+
+const user = (uuid: string, content: string) => ({ type: 'user', uuid, message: { role: 'user', content } })
+const reply = (uuid: string, text: string) => ({
+  type: 'assistant', uuid, message: { id: `m-${uuid}`, role: 'assistant', content: [{ type: 'text', text }] },
+})
+
+beforeEach(() => {
+  virtualizerCalls.length = 0
+  // Node's own `localStorage` global shadows jsdom's and is unusable here.
+  const store = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v) },
+    removeItem: (k: string) => { store.delete(k) },
+  })
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe('ChatView', () => {
+  it('the list is virtualized', () => {
+    const { socket, push } = fakeSocket()
+    const { container } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    push([user('u1', 'first'), reply('a1', 'second'), user('u2', 'third')])
+    const rows = container.querySelectorAll('[data-index]')
+    expect(rows).toHaveLength(3)
+    const lastCall = virtualizerCalls.at(-1)!
+    expect(lastCall.count).toBe(3)
+    expect(typeof lastCall.measureElement).toBe('function')
+  })
+
+  it('follows the end only while the reader is at the end', () => {
+    const { socket, push } = fakeSocket()
+    render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    const box = screen.getByRole('region', { name: 'Conversation' })
+    // jsdom has no layout: the box's geometry is the test's.
+    let height = 1000
+    let top = 0
+    Object.defineProperty(box, 'scrollHeight', { get: () => height })
+    Object.defineProperty(box, 'clientHeight', { get: () => 300 })
+    Object.defineProperty(box, 'scrollTop', { get: () => top, set: (v: number) => { top = v } })
+
+    push([user('u1', 'one')])
+    expect(top).toBe(1000)
+    height = 1400
+    push([user('u2', 'two')])
+    expect(top).toBe(1400)
+
+    // The reader scrolls up: new lines no longer move the box.
+    top = 200
+    fireEvent.scroll(box)
+    height = 1800
+    push([user('u3', 'three')])
+    expect(top).toBe(200)
+
+    // Back at the end, it follows again.
+    top = 1800 - 300
+    fireEvent.scroll(box)
+    height = 2200
+    push([user('u4', 'four')])
+    expect(top).toBe(2200)
+  })
+
+  it('renders frames as conversation items', () => {
+    const { socket, push, state, resumes } = fakeSocket()
+    render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    // It asks for the stream on mount, from an empty since.
+    expect(resumes).toEqual([{}])
+    expect(screen.getByText('No conversation yet')).toBeInTheDocument()
+    push([user('u1', 'hello there'), reply('a1', 'general kenobi')])
+    expect(screen.getByText('hello there')).toBeInTheDocument()
+    expect(screen.getByText('general kenobi')).toBeInTheDocument()
+    expect(screen.queryByText('No conversation yet')).toBeNull()
+    // The socket reads the view's own since.
+    expect(Object.keys(state.since())).toEqual(['main:s1'])
+  })
+
+  it('a gap re-attaches from the view', () => {
+    const { socket, push, deliver, resumes } = fakeSocket()
+    render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    push([user('u1', 'one')])
+    const end = JSON.stringify(user('u1', 'one')).length + 1
+    expect(resumes).toEqual([{}])
+    // A frame that starts past the end of what was taken.
+    deliver({ t: 'chat', file: MAIN, entries: [{ start: end + 50, end: end + 90, line: JSON.stringify(user('u9', 'later')) }] })
+    expect(resumes).toEqual([{}, { 'main:s1': end }])
+    expect(screen.queryByText('later')).toBeNull()
+  })
+
+  it('the debug toggle shows hidden entries', () => {
+    const { socket, push } = fakeSocket()
+    const { unmount } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    push([
+      { type: 'api-request', id: 'r1', sessionId: 's1' },
+      user('u1', 'visible'),
+      { type: 'attachment', uuid: 'att1', attachment: { type: 'skill_listing' } },
+    ])
+    expect(screen.getByText('visible')).toBeInTheDocument()
+    expect(screen.queryByText('api-request')).toBeNull()
+    expect(screen.queryByText('skill_listing')).toBeNull()
+    const toggle = screen.getByRole('button', { name: 'Debug' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('api-request')).toBeInTheDocument()
+    expect(screen.getByText('skill_listing')).toBeInTheDocument()
+    unmount()
+
+    // Remembered for the next view.
+    const again = fakeSocket()
+    render(<ChatView socket={again.socket} origin="platform" onTitle={() => {}} />)
+    expect(screen.getByRole('button', { name: 'Debug' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('a slash command is one divider, not its raw tags', () => {
+    const { socket, push } = fakeSocket()
+    const { container } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    push([
+      user('u1', '<command-name>/compact</command-name>\n  <command-message>compact</command-message>\n  <command-args></command-args>'),
+      user('u2', '<local-command-stdout>\u001b[2mCompacted\u001b[22m</local-command-stdout>'),
+      user('u3', '<command-name>/clear</command-name>\n  <command-message>clear</command-message>\n  <command-args></command-args>'),
+      { type: 'system', subtype: 'local_command', uuid: 'd3', content: '<local-command-stdout></local-command-stdout>',
+        level: 'info', commandRun: { command: 'clear', args: '' } },
+    ])
+    expect(container.textContent).not.toMatch(/command-name|local-command/)
+    expect(container.textContent).not.toContain('\u001b')
+    expect(screen.getByText('/compact')).toBeInTheDocument()
+    expect(screen.getByText('Compacted')).toBeInTheDocument()
+    expect(screen.getAllByText('/clear')).toHaveLength(1)
+  })
+
+  it('ai-title reaches onTitle', () => {
+    const onTitle = vi.fn()
+    const { socket, push } = fakeSocket()
+    render(<ChatView socket={socket} origin="platform" onTitle={onTitle} />)
+    push([user('u1', 'hi'), { type: 'ai-title', aiTitle: 'Fix the build', sessionId: 's1' }])
+    expect(onTitle).toHaveBeenLastCalledWith('Fix the build')
+    push([reply('a1', 'on it')])
+    expect(onTitle).toHaveBeenCalledTimes(1)
+    push([{ type: 'ai-title', aiTitle: 'Fix the flaky build', sessionId: 's1' }])
+    expect(onTitle).toHaveBeenLastCalledWith('Fix the flaky build')
+    expect(onTitle).toHaveBeenCalledTimes(2)
+  })
+
+  it('external sessions show the read-only note', () => {
+    const { socket } = fakeSocket()
+    const { container, unmount } = render(<ChatView socket={socket} origin="external" onTitle={() => {}} />)
+    const note = [...container.querySelectorAll('p')].find((p) => p.textContent?.startsWith('Started outside'))
+    expect(note?.textContent).toBe(
+      'Started outside the platform - read-only. Use wm run or Resume in platform to type here.')
+    expect(note?.querySelector('code')?.textContent).toBe('wm run')
+    unmount()
+
+    const platform = fakeSocket()
+    render(<ChatView socket={platform.socket} origin="platform" onTitle={() => {}} />)
+    expect(screen.queryByText(/Started outside the platform/)).toBeNull()
+  })
+})

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 import type { SessionDetail } from '@/api/sessions'
@@ -83,6 +83,28 @@ beforeEach(() => {
   vi.stubGlobal('WebSocket', FakeWebSocket)
 })
 
+/** `matches` for the phone-width query the Session screen asks; xterm reads the
+ *  same function for its pixel ratio, so the whole shape is there. */
+function stubWidth(phone: boolean) {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: phone && query === '(max-width: 767px)',
+    media: query, onchange: null,
+    addListener: () => {}, removeListener: () => {},
+    addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
+  }))
+}
+
+// Node's own `localStorage` global shadows jsdom's and is unusable here.
+function stubStorage() {
+  const store = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v) },
+    removeItem: (k: string) => { store.delete(k) },
+  })
+  return store
+}
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
@@ -98,16 +120,18 @@ function renderSession() {
 }
 
 describe('Session', () => {
-  it('Terminal tab hidden for external sessions', async () => {
+  it('external sessions show the read-only note and no controls', async () => {
     current = detail({ origin: 'external' })
     renderSession()
     expect(await screen.findByRole('heading', { level: 1, name: 'Fix it' })).toBeInTheDocument()
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
     await waitFor(() => expect(FakeWebSocket.instances[0].sent[0])
-      .toEqual({ t: 'streams', terminal: false, chat: false }))
+      .toEqual({ t: 'streams', terminal: false, chat: true }))
+    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByRole('tab', { name: 'Terminal' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Controls' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Claim keyboard' })).toBeNull()
-    expect(screen.getByText(/Started outside the platform - read-only/)).toBeInTheDocument()
+    expect(screen.getAllByText(/Started outside the platform - read-only/)).toHaveLength(1)
   })
 
   it('opens one socket with the terminal for a platform session', async () => {
@@ -115,7 +139,11 @@ describe('Session', () => {
     renderSession()
     expect(await screen.findByRole('tab', { name: 'Terminal' })).toBeInTheDocument()
     await waitFor(() => expect(FakeWebSocket.instances[0].sent[0])
-      .toEqual({ t: 'streams', terminal: true, chat: false }))
+      .toEqual({ t: 'streams', terminal: true, chat: true }))
+    // The chat view asks for its stream on the same socket.
+    await waitFor(() => expect(FakeWebSocket.instances[0].sent)
+      .toContainEqual({ t: 'chat-resume', since: {} }))
+    expect(screen.getByRole('tab', { name: 'Chat' })).toBeInTheDocument()
     expect(FakeWebSocket.instances).toHaveLength(1)
   })
 
@@ -144,5 +172,82 @@ describe('Session', () => {
     expect(JSON.parse(posts('/resume')[0][1].body)).toEqual({
       model: 'opus', effort: 'high', permission_mode: 'auto', message: 'carry on', switch_to: 2,
     })
+  })
+
+  it('default tab by width and remembered choice', async () => {
+    current = detail()
+    const store = stubStorage()
+    const selected = async (name: string) =>
+      expect(await screen.findByRole('tab', { name })).toHaveAttribute('aria-selected', 'true')
+
+    stubWidth(true)
+    renderSession()
+    await selected('Chat')
+    cleanup()
+
+    stubWidth(false)
+    renderSession()
+    await selected('Terminal')
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Chat' }), { button: 0 })
+    await selected('Chat')
+    expect(store.get('wm.session.tab')).toBe('chat')
+    cleanup()
+
+    renderSession()
+    await selected('Chat')
+    cleanup()
+
+    // Storage that throws: the width still decides.
+    vi.stubGlobal('localStorage', {
+      getItem: () => { throw new Error('denied') },
+      setItem: () => { throw new Error('denied') },
+    })
+    renderSession()
+    await selected('Terminal')
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Chat' }), { button: 0 })
+    await selected('Chat')
+    cleanup()
+    stubWidth(true)
+    renderSession()
+    await selected('Chat')
+  })
+
+  it('the control strip sits below the chat tab for platform sessions', async () => {
+    current = detail()
+    stubWidth(true)
+    renderSession()
+    const chat = await screen.findByRole('tabpanel', { name: 'Chat' })
+    const controls = screen.getByRole('heading', { name: 'Controls' })
+    expect(chat.contains(controls)).toBe(false)
+    expect(screen.getByRole('tabpanel', { name: 'Terminal', hidden: true }).contains(controls)).toBe(false)
+    expect(chat.compareDocumentPosition(controls) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('an untitled session takes its title from the chat', async () => {
+    current = detail({ title: null })
+    renderSession()
+    expect(await screen.findByRole('heading', { level: 1, name: 'cs-42' })).toBeInTheDocument()
+    await waitFor(() => expect(FakeWebSocket.instances[0]?.onmessage).toBeTruthy())
+    const line = JSON.stringify({ type: 'ai-title', aiTitle: 'Fix the flaky build', sessionId: 's1' })
+    act(() => {
+      FakeWebSocket.instances[0].onmessage!({ data: JSON.stringify({
+        t: 'chat', file: { main: 's1' }, entries: [{ start: 0, end: line.length + 1, line }],
+      }) })
+    })
+    expect(await screen.findByRole('heading', { level: 1, name: 'Fix the flaky build' })).toBeInTheDocument()
+  })
+
+  it('a titled session keeps its own title', async () => {
+    current = detail()
+    renderSession()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Fix it' })).toBeInTheDocument()
+    await waitFor(() => expect(FakeWebSocket.instances[0]?.onmessage).toBeTruthy())
+    const line = JSON.stringify({ type: 'ai-title', aiTitle: 'Something else', sessionId: 's1' })
+    act(() => {
+      FakeWebSocket.instances[0].onmessage!({ data: JSON.stringify({
+        t: 'chat', file: { main: 's1' }, entries: [{ start: 0, end: line.length + 1, line }],
+      }) })
+    })
+    expect(screen.getByRole('heading', { level: 1, name: 'Fix it' })).toBeInTheDocument()
   })
 })

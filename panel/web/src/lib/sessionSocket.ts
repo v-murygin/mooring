@@ -34,6 +34,9 @@ export interface SessionSocket {
   onChat(cb: (frame: ChatFrame) => void): () => void
   onChatReattach(cb: () => void): () => void
   resumeChat(since: Record<string, number>): void
+  /** Where the chat view stands: read for the `chat-resume` this socket sends
+   *  after every open and on every `chat-reattach` (`{}` until it is set). */
+  setChatSince(fn: () => Record<string, number>): void
   close(): void
 }
 
@@ -61,6 +64,9 @@ function emit<T>(set: Listeners<T>, value: T) {
  *  the Terminal draws it. Each new socket asks for its streams again as its
  *  first frame, and the writer claim starts over as not held: the relay ties
  *  a claim to one connection, so a reconnect has none until it claims again.
+ *  With `chat`, the next frame is `chat-resume` from `setChatSince`'s offsets,
+ *  so the chat goes on where it stood rather than from the start; the relay's
+ *  `chat-reattach` (the agent lost its attachments) gets the same answer.
  *
  *  Two drops in a row with no open between them ask `/_api/config` once: an
  *  expired Cloudflare Access session refuses the socket with nothing a
@@ -93,6 +99,7 @@ export function openSessionSocket(
   let retries = 0
   let failedOpens = 0
   let retryTimer: number | undefined
+  let chatSince: () => Record<string, number> = () => ({})
 
   const setClaim = (next: ClaimState) => {
     claim = next
@@ -169,6 +176,7 @@ export function openSessionSocket(
         emit(chatL, frame as unknown as ChatFrame)
         break
       case 'chat-reattach':
+        if (streams.chat) send({ t: 'chat-resume', since: chatSince() })
         emit(reattachL, undefined)
         break
     }
@@ -185,6 +193,9 @@ export function openSessionSocket(
       retries = 0
       failedOpens = 0
       socket.send(JSON.stringify({ t: 'streams', terminal: streams.terminal, chat: streams.chat }))
+      // The browser's resume is the only thing that attaches a chat: a new
+      // socket has none until it says where it stands.
+      if (streams.chat) socket.send(JSON.stringify({ t: 'chat-resume', since: chatSince() }))
       setConnection('open')
     }
     socket.onmessage = (event) => onFrame(event.data)
@@ -246,6 +257,7 @@ export function openSessionSocket(
     onChat: (cb) => subscribe(chatL, cb),
     onChatReattach: (cb) => subscribe(reattachL, () => cb()),
     resumeChat(since) { if (isOpen()) send({ t: 'chat-resume', since }) },
+    setChatSince(fn) { chatSince = fn },
     close() {
       closed = true
       window.clearTimeout(retryTimer)

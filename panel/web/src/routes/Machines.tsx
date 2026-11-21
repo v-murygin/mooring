@@ -8,6 +8,7 @@ import { Age } from '@/components/Age'
 import { Banner } from '@/components/Banner'
 import { Confirm } from '@/components/Confirm'
 import { EmptyState } from '@/components/EmptyState'
+import { HistoryTab } from '@/components/HistoryTab'
 import { Loading } from '@/components/Loading'
 import { Notice } from '@/components/Notice'
 import { PageHeader, PageShell } from '@/components/PageShell'
@@ -17,6 +18,7 @@ import { PanelCard } from '@/components/Surface'
 import { WatchdogSection } from '@/components/WatchdogSection'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { usePoll } from '@/usePoll'
 
 /** `usage` is cswap's `{fiveHour: {pct}, sevenDay: {pct, ...}}`, or null. */
@@ -90,27 +92,40 @@ function MachineCard({ machine, refresh }: { machine: Machine; refresh: () => vo
           : <StateChip label="offline" tone="warn" glyph="!" />}
       </div>
 
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-body">
-        <dt className="text-muted-foreground">Agent</dt>
-        <dd className="machine">{machine.agent_version ?? '-'}</dd>
-        <dt className="text-muted-foreground">cswap</dt>
-        <dd className="machine">{machine.cswap_version ?? '-'}</dd>
-        <dt className="text-muted-foreground">cswap auto</dt>
-        <dd className="machine">{auto}</dd>
-        <dt className="text-muted-foreground">Last heartbeat</dt>
-        <dd><Age iso={machine.last_seen_at} /></dd>
-        <dt className="text-muted-foreground">Sessions</dt>
-        <dd className="machine">{machine.non_ended_sessions}</dd>
-        <dt className="text-muted-foreground">Roots</dt>
-        <dd>
-          {machine.roots && machine.roots.length > 0 ? (
-            <ul>{machine.roots.map((root) => <li key={root} className="machine break-words">{root}</li>)}</ul>
-          ) : <span className="text-subtle">-</span>}
-        </dd>
-      </dl>
+      {/* History is its own tab and mounts only when opened: each look makes
+          the Mac read its newest transcripts. */}
+      <Tabs defaultValue="details">
+        <TabsList>
+          <TabsTrigger value="details">Details</TabsTrigger>
+          <TabsTrigger value="history">History</TabsTrigger>
+        </TabsList>
+        <TabsContent value="details" className="space-y-3">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-body">
+            <dt className="text-muted-foreground">Agent</dt>
+            <dd className="machine">{machine.agent_version ?? '-'}</dd>
+            <dt className="text-muted-foreground">cswap</dt>
+            <dd className="machine">{machine.cswap_version ?? '-'}</dd>
+            <dt className="text-muted-foreground">cswap auto</dt>
+            <dd className="machine">{auto}</dd>
+            <dt className="text-muted-foreground">Last heartbeat</dt>
+            <dd><Age iso={machine.last_seen_at} /></dd>
+            <dt className="text-muted-foreground">Sessions</dt>
+            <dd className="machine">{machine.non_ended_sessions}</dd>
+            <dt className="text-muted-foreground">Roots</dt>
+            <dd>
+              {machine.roots && machine.roots.length > 0 ? (
+                <ul>{machine.roots.map((root) => <li key={root} className="machine break-words">{root}</li>)}</ul>
+              ) : <span className="text-subtle">-</span>}
+            </dd>
+          </dl>
 
-      <Accounts machine={machine} onSwitched={refresh} />
-      {machine.has_watchdog && <WatchdogSection machine={machine} />}
+          <Accounts machine={machine} onSwitched={refresh} />
+          {machine.has_watchdog && <WatchdogSection machine={machine} />}
+        </TabsContent>
+        <TabsContent value="history">
+          <HistoryTab machineId={machine.id} />
+        </TabsContent>
+      </Tabs>
 
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" onClick={() => { setName(machine.name); setRenaming(true) }}>
