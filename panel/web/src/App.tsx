@@ -3,7 +3,8 @@ import { PanelLeft } from 'lucide-react'
 import { BrowserRouter, Route, Routes, useLocation, useMatch } from 'react-router-dom'
 
 import { AppNav } from './components/AppNav'
-import { ShellProvider, useShell } from './components/ShellContext'
+import { ShellProvider } from './components/ShellContext'
+import { useShell } from './components/useShell'
 import { Sidebar } from './components/Sidebar'
 import { Button } from './components/ui/button'
 

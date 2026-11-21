@@ -9,7 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
  *
  *  `hint` is `text-muted-foreground`, NOT `text-subtle`: a hint is the
  *  short-form rule for the control it sits under, and a rule is a fact. The
- *  subtle token may only carry something already stated somewhere else.
+ *  subtle token carries no text at all - it is for decoration (DESIGN.md 2.3).
  *
  *  `help` is where a RULE goes - which roots a session's folder must sit under -
  *  as opposed to a consequence, which is what `hint` is for. It is a popover and

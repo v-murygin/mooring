@@ -26,7 +26,7 @@ export function CopyLine({ value, label, block = false }: {
   const revert = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(revert.current), [])
 
-  if (!value) return <span className="text-subtle">-</span>
+  if (!value) return <span className="text-muted-foreground">-</span>
 
   // The only reason to make these copyable is to paste into a shell, and a
   // newline in a pasted line submits it, and a folder name or a session title

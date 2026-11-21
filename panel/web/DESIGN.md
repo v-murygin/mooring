@@ -70,16 +70,16 @@ round-trips exactly to the hex in 2.1.
 |---|---|---|---|
 | `--ground` | #FFFFFF | #000000 | main panel, phone page |
 | `--sidebar` | #F7F7F8 | #0F0F10 | sidebar column, sheet ground on the phone |
-| `--card` | #F2F2F4 | #1C1C1E | grouped cards (`ItemGroup`, list groups, the composer card in light) |
-| `--surface` | #FFFFFF | #1C1C1E | inputs, popover content, the composer card in dark |
+| `--card` | #F2F2F4 | #1C1C1E | grouped cards (`ItemGroup`, list groups); chips and badges inside the dock's raised cards |
+| `--surface` | #FFFFFF | #1C1C1E | inputs, popover content |
 | `--well` | #EBEBED | #2C2C2E | inset: code, tool detail, chips, keys, the selected row |
-| `--raised` | #FFFFFF | #2C2C2E | floating: bottom bar, popover, sheet, dialog (with `shadow-float`) |
+| `--raised` | #FFFFFF | #2C2C2E | floating: bottom bar, popover, sheet, dialog (with `shadow-float`); the dock's answer card and composer |
 | `--border` | #E5E5EA | #38383A | hairlines (`border-hairline`, 4.4) |
 | `--border-strong` | #D1D1D6 | #48484A | hover and pressed edges |
 | `--foreground` | #111111 | #FFFFFF | text |
 | `--muted-foreground` | #636366 | #98989F | secondary text |
-| `--subtle-foreground` | #8E8E93 | #6C6C70 | redundant text only |
-| `--input` | #7C7C80 | #6C6C70 | boundary of every transparent control |
+| `--subtle-foreground` | #85858A | #6C6C70 | decoration only, never text (a row's chevron, the empty-panel mark) |
+| `--input` | #7C7C80 | #7C7C80 | boundary of every transparent control |
 | `--primary` / `-foreground` | #111111 / #FFFFFF | #FFFFFF / #000000 | the ink pill (New session, Start, Resume), the primary button |
 | `--bubble` / `-foreground` | #F0EEE6 / #111111 | #2C2C2E / #FFFFFF | owner's chat bubble (Happy's values) |
 | `--terminal` | #0B0B0C | #0B0B0C | xterm and Bash output, both themes |
@@ -96,6 +96,8 @@ round-trips exactly to the hex in 2.1.
 | `--syn-number` | #0B7285 | #B5CEA8 | code: numbers, constants |
 | `--syn-function` | #9333EA | #DCDCAA | code: function names |
 | `--syn-default` | = `--foreground` | #D4D4D4 | code: everything else |
+| `--syn-inserted` | #1A7030 | #30D158 | a diff fence's added lines |
+| `--syn-deleted` | #C8000F | #FF6961 | a diff fence's removed lines (the bad red is 4.09:1 on the dark well) |
 
 The `-dot` variants are a filled dot's colour: a non-text mark owes 3:1, so in
 light it may be brighter than the text colour; in dark the two are one value.
@@ -132,19 +134,20 @@ otherwise.
 | `--muted-foreground` (and `--st-idle`) | 5.36 | 5.94 | >= 4.5 |
 | every status colour as text | >= 5.19 (running) | >= 4.66 (running) | >= 4.5 |
 | status text on `--well` (forbidden, 2.3) | >= 4.87 | 3.82 (running), 4.09 (bad) | - |
-| status text on `--raised` | >= 5.80 | 3.82 (running), 4.09 (bad) | - |
+| status text on `--raised` | >= 5.80 | 3.82 (running), 4.09 (bad); `st-blocked` 6.78 | - |
 | status dots (`-dot`, or the text colour) | >= 3.20 (blocked dot) | >= 4.66 (running) | >= 3 |
 | `--st-blocked` on its own `/10` tint | 4.54 (card), 5.03 (ground) | 6.93 (card), 5.60 (raised) | >= 4.5 |
 | other status text on its own `/10` tint, over card | >= 4.51 | 4.20 (running) | - |
 | status text on its own `/15` tint, over card | 4.14 (bad) - 4.51 | 3.90 (running) | - |
 | `--foreground` on any status `/10` or `/15` tint | >= 12.88 | >= 11.76 | >= 7 |
-| `--input` boundary | 3.72 | 3.25 | >= 3 |
+| `--input` boundary | 3.72; 3.49 on well | 4.09; 3.35 on well and raised | >= 3 |
 | `--focus` ring, worst of all six planes | 4.87 (well) | 3.82 (raised) | >= 3 |
-| `--subtle-foreground` | 2.92 | 3.25 | redundant text only |
+| `--subtle-foreground` (a mark, not text), worst of every plane it sits on | 3.08 (well) | 3.25 (card) | >= 3 |
 | bubble text | 16.26 | 13.94 | >= 7 |
 | primary pill text | 18.88 | 21.00 | >= 7 |
 | destructive fill text | 6.06 | 6.16 | >= 4.5 |
-| syntax colours on `--well` | >= 4.52 (function) | >= 4.64 (comment) | >= 4.5 |
+| syntax colours on `--well`, diff lines included | >= 4.52 (function) | >= 4.64 (comment) | >= 4.5 |
+| `--muted-foreground` on `--card` inside a raised dock card | 5.36 | 5.94 | >= 4.5 |
 | plane steps ground->sidebar / ground->card / card->well | 1.071 / 1.118 / 1.065 | 1.096 / 1.234 / 1.221 | separable; hairlines carry the rest |
 
 The rows that miss their target are why the rules in 2.3 exist: status text
@@ -160,16 +163,25 @@ is the blocked orange at `/10`.
 - **Status text sits on ground, sidebar, card or surface only** - never on
   `--well`, and never on `--raised` (in dark, raised is the well's value). A
   state inside a popover or sheet sits on a `--surface` element in it, or is a
-  dot plus `--foreground` text.
+  dot plus `--foreground` text. One measured exception: the answer card is on
+  `--raised` (so in dark it stands a step above the card grey), and its
+  "Needs your answer" is `st-blocked`, 6.78:1 there; no other status colour
+  goes on it.
+- **The dock's two cards** (the answer card and the composer) are `--raised`:
+  white in light, #2C2C2E in dark, one step above the card grey, so each reads
+  as a lit plane over the black ground and not only as a hairline. A fill
+  inside them (a chip, a number badge, the picked answer) is `--card`, the
+  plane below, never `--well` (the same value as raised in dark).
 - **Tints: `/10` and `/15` only, and the only status text on a tint is
   `st-blocked` on its own `/10`** (the answer card's word). Any other tint is a
   ground under `--foreground` text, or decoration with no text on it. A tint is
   never composited over `--well`.
 - **`bad` and `warn` are never told apart by colour alone** - glyph + word.
-- **`--subtle-foreground` never carries a fact.** Only text redundant beside
-  something already on screen: a `-` placeholder, a unit beside a stated
-  number, a path echoed under a value. The answer to "I want this quieter" is
-  `--muted-foreground` one size down, not a fourth grey.
+- **`--subtle-foreground` is decoration, never text.** A mark that repeats
+  what is already on screen - a row's chevron, the large mark on the empty
+  main panel - held to 3:1 on every plane. Every word, a `-` placeholder and a
+  line number included, is `--muted-foreground`. The answer to "I want this
+  quieter" is `--muted-foreground` one size down, not a fourth grey.
 - **`--input` is the boundary of every transparent control** (Input, Textarea,
   Select trigger, `outline` and `quiet` buttons, Toggle, the Switch's
   unchecked track) - WCAG 1.4.11 wants 3:1. `--border-strong` is decoration
@@ -270,7 +282,7 @@ overrides. Copied code converts by this table and nothing else:
 |---|---|
 | `text-zinc-100` `text-zinc-200` `text-zinc-300` | `text-foreground` |
 | `text-zinc-400` `text-zinc-500` | `text-muted-foreground` |
-| `text-zinc-600` | `text-subtle`, UNLESS it carries a fact - then `text-muted-foreground` |
+| `text-zinc-600` | `text-muted-foreground` (text); `text-subtle` only for a decorative mark |
 | `border-zinc-700` `border-zinc-800` `border-zinc-900` `border-zinc-300` | `border-border` |
 | `border-zinc-500` `border-zinc-600` | `border-border-strong` |
 | `bg-zinc-100` | `bg-primary` |
@@ -587,7 +599,7 @@ stale (`Banner`), empty (`EmptyState`), a refusal (`Notice`), an offline Mac
 | `needs_input` | blocked, solid | ping once on arrival | needs input / "waiting for you" | "Needs you" group; the orange dot replaces the time; question line in `st-blocked` |
 | `idle` | idle, solid | none | idle | plain |
 | `ended` | idle, hollow | none | ended | faded |
-| `unknown - machine offline` | warn, hollow | none | machine offline (+ `WifiOff`) | faded, `WifiOff` + "offline" in `st-warn` |
+| `unknown - machine offline` | warn, hollow, faded (Happy's disconnected dot) | none | machine offline; the dock's status row says "Mac offline" with `WifiOff` | faded, `WifiOff` + "offline" in `st-warn` |
 | report `done` / `failed` | good / bad | none | done / failed (+ icon) | Session only |
 
 Grouping is presentation only: the list is exactly what core returned, split in

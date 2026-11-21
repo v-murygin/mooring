@@ -12,13 +12,14 @@ import { ControlStrip } from '@/components/ControlStrip'
 import { Loading } from '@/components/Loading'
 import { Notice } from '@/components/Notice'
 import { ReportView } from '@/components/ReportView'
-import { CommandNote, ResumeDialog, useCommandFollow } from '@/components/SessionActions'
+import { CommandNote, ResumeDialog } from '@/components/SessionActions'
 import { SessionHeader } from '@/components/SessionHeader'
 import { SessionInfo } from '@/components/SessionInfo'
 import { Terminal } from '@/components/Terminal'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useCommandFollow } from '@/components/useCommandFollow'
 import { openSessionSocket, type SessionSocket } from '@/lib/sessionSocket'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn } from '@/lib/utils'
@@ -135,6 +136,10 @@ function SessionFrame({ id }: { id: string }) {
     void refresh()
     void refreshMachines()
   }, [refresh, refreshMachines])
+  // Stop's follow-up lives here, above Session info, so it is said under the
+  // header whenever Session info is shut - a sheet closed while the machine
+  // answers must not swallow "unreachable - not done".
+  const stop = useCommandFollow(detail.data?.session.machine_name ?? '', changed)
 
   if (detail.data === null) {
     if (detail.error) {
@@ -184,6 +189,7 @@ function SessionFrame({ id }: { id: string }) {
         onOpenInfo={() => setInfoOpen(true)}
         onToggleInfo={() => setInfoOpen((was) => !was)}
         infoRef={infoButton}
+        oneTab={!live}
         tabs={socket && (
           <TabsList>
             <TabsTrigger value="chat">Chat</TabsTrigger>
@@ -191,7 +197,12 @@ function SessionFrame({ id }: { id: string }) {
           </TabsList>
         )}
       />
-      {detail.stale && <div className="px-4 pt-3 [grid-area:stale] md:px-6"><Banner kind="stale" /></div>}
+      {(detail.stale || (!infoOpen && (stop.busy || stop.outcome))) && (
+        <div className="flex flex-col gap-2 px-4 pt-3 [grid-area:stale] md:px-6">
+          {detail.stale && <Banner kind="stale" />}
+          {!infoOpen && <CommandNote busy={stop.busy} outcome={stop.outcome} />}
+        </div>
+      )}
       {socket && (
         <>
           {/* forceMount on both: xterm attaches to its container on mount,
@@ -230,6 +241,7 @@ function SessionFrame({ id }: { id: string }) {
         detail={shown}
         machine={machine}
         onChanged={changed}
+        stop={stop}
         placement={wide ? 'column' : 'sheet'}
         open={infoOpen}
         onOpenChange={setInfoOpen}

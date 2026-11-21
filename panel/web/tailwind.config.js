@@ -89,6 +89,8 @@ export default {
           number: 'hsl(var(--syn-number) / <alpha-value>)',
           function: 'hsl(var(--syn-function) / <alpha-value>)',
           default: 'hsl(var(--syn-default) / <alpha-value>)',
+          inserted: 'hsl(var(--syn-inserted) / <alpha-value>)',
+          deleted: 'hsl(var(--syn-deleted) / <alpha-value>)',
         },
         background: 'hsl(var(--background) / <alpha-value>)',
         foreground: 'hsl(var(--foreground) / <alpha-value>)',

@@ -16,7 +16,7 @@ import { Loading } from '@/components/Loading'
 import { Segmented } from '@/components/Segmented'
 import { NativeSelect, projectName, sessionTitle } from '@/components/SessionHeader'
 import { SessionRow } from '@/components/SessionRow'
-import { useShell } from '@/components/ShellContext'
+import { useShell } from '@/components/useShell'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { clearAttention, setAttention } from '@/lib/attention'
@@ -36,11 +36,6 @@ const ORIGINS: SessionOrigin[] = ['platform', 'local', 'external']
 
 /** From here the shell has its sidebar, and the list lives there (spec 4). */
 export const WIDE = '(min-width: 768px)'
-
-/** The old split-view width. Nothing in this file keys on it any more; it
- *  stays exported because `routes/Session.tsx` still imports it until the
- *  session frame drops its own list pane. */
-export const SPLIT = '(min-width: 1024px)'
 
 type Group = { key: string; title: string; offline: boolean; needs: boolean; rows: Row[] }
 

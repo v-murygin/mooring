@@ -2,8 +2,11 @@
 // Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/utils/flatSessionRowPresentation.ts (MIT)
 // Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/SessionActionsPopover.tsx (MIT)
 
-import { useState } from 'react'
-import { Cloud, Copy, ExternalLink, FolderOpen, SquareArrowOutUpRight, SquareTerminal, WifiOff, type LucideIcon } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import {
+  Check, Cloud, Copy, ExternalLink, FolderOpen, SquareArrowOutUpRight, SquareTerminal, TriangleAlert, WifiOff,
+  type LucideIcon,
+} from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import type { SessionOrigin, SessionRow as Row } from '@/api/sessions'
@@ -31,6 +34,9 @@ const ORIGIN_ICON: Record<SessionOrigin, LucideIcon> = {
 }
 
 const OFFLINE = 'unknown - machine offline'
+
+/** How long the row says what a menu copy did. */
+const COPY_NOTE_MS = 2000
 
 /** The first line of the open question, when the session waits on one. */
 function question(row: Row): string | null {
@@ -84,7 +90,10 @@ function presentation(state: string) {
  *  `compact` is the sidebar: a 28px avatar and a `body` title, because the
  *  column is 250-360px wide. A right-click (or the context-menu key on the
  *  focused link) opens the row's menu: Open, Open in new tab, Copy session id,
- *  Copy folder path - local actions, no request. */
+ *  Copy folder path - local actions, no request. The menu has closed by the
+ *  time a copy lands, so the row itself says what happened for a moment
+ *  ("Copied session id", or "Not copied" when the clipboard refused): a
+ *  refused write must not look like a copied one. */
 export function SessionRow({ row, current = false, compact = false }: {
   row: Row
   current?: boolean
@@ -101,9 +110,17 @@ export function SessionRow({ row, current = false, compact = false }: {
   const hasModel = row.model !== null || row.effort !== null
   const href = `/sessions/${row.id}`
 
-  function copy(text: string) {
-    // A refused write changes nothing on screen; the menu has already closed.
-    void navigator.clipboard?.writeText(text).catch(() => {})
+  const [copyNote, setCopyNote] = useState<{ ok: boolean; text: string } | null>(null)
+  useEffect(() => {
+    if (!copyNote) return
+    const timer = window.setTimeout(() => setCopyNote(null), COPY_NOTE_MS)
+    return () => window.clearTimeout(timer)
+  }, [copyNote])
+
+  function copy(text: string, what: string) {
+    const refused = () => setCopyNote({ ok: false, text: 'Not copied' })
+    if (!navigator.clipboard) return refused()
+    navigator.clipboard.writeText(text).then(() => setCopyNote({ ok: true, text: `Copied ${what}` }), refused)
   }
 
   return (
@@ -171,6 +188,17 @@ export function SessionRow({ row, current = false, compact = false }: {
               {row.account !== null && <><Dot /><span className="num">#{row.account}</span></>}
               <span className="sr-only">, started <Age iso={row.created_at} /></span>
             </p>
+            {copyNote && (
+              <span
+                aria-hidden="true"
+                className={cn('inline-flex shrink-0 items-center gap-1', copyNote.ok ? 'text-muted-foreground' : 'text-st-warn')}
+              >
+                {copyNote.ok
+                  ? <Check strokeWidth={1.75} className="size-3.5" />
+                  : <TriangleAlert strokeWidth={1.75} className="size-3.5" />}
+                {copyNote.ok ? 'Copied' : 'Not copied'}
+              </span>
+            )}
             {look.offline && (
               <span className="inline-flex shrink-0 items-center gap-1 text-st-warn">
                 <WifiOff aria-hidden="true" strokeWidth={1.75} className="size-3.5" />
@@ -178,6 +206,8 @@ export function SessionRow({ row, current = false, compact = false }: {
               </span>
             )}
           </div>
+          {/* Always in the page, so a screen reader hears the copy land. */}
+          <span role="status" className="sr-only">{copyNote?.text ?? ''}</span>
 
           {ask && <p className="truncate text-meta text-st-blocked">{ask}</p>}
         </div>
@@ -202,10 +232,10 @@ export function SessionRow({ row, current = false, compact = false }: {
             <DropdownMenuItem onSelect={() => { window.open(href, '_blank', 'noopener') }}>
               <ExternalLink aria-hidden="true" strokeWidth={1.75} />Open in new tab
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => copy(`cs-${row.id}`)}>
+            <DropdownMenuItem onSelect={() => copy(`cs-${row.id}`, 'session id')}>
               <Copy aria-hidden="true" strokeWidth={1.75} />Copy session id
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => copy(row.cwd)}>
+            <DropdownMenuItem onSelect={() => copy(row.cwd, 'folder path')}>
               <FolderOpen aria-hidden="true" strokeWidth={1.75} />Copy folder path
             </DropdownMenuItem>
           </DropdownMenuGroup>

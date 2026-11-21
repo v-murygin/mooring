@@ -297,7 +297,7 @@ export function NewSession() {
               )}
               {refusal && <Notice>{refusal}</Notice>}
 
-              <div className="sticky bottom-0 z-10 -mx-4 mt-auto bg-background/90 px-4 pb-safe pt-3 backdrop-blur-xl md:static md:mx-0 md:bg-transparent md:p-0 md:backdrop-blur-none">
+              <div data-sticky-dock className="sticky bottom-0 z-10 -mx-4 mt-auto bg-background/90 px-4 pb-safe pt-3 backdrop-blur-xl md:static md:mx-0 md:bg-transparent md:p-0 md:backdrop-blur-none">
                 <div className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-3 focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-background">
                   <Textarea id="ns-prompt" aria-label="Prompt" rows={3} value={prompt}
                     placeholder="What should Claude do?"

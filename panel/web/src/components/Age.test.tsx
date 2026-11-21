@@ -29,7 +29,7 @@ describe('Age', () => {
 
   it('draws a missing timestamp as the placeholder it is', () => {
     render(<Age iso={null} />)
-    expect(screen.getByText('-').className).toContain('text-subtle')
+    expect(screen.getByText('-').className).toContain('text-muted-foreground')
   })
 
   it('counts seconds under a minute for a heartbeat, and minutes above', () => {

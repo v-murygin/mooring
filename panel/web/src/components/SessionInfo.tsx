@@ -12,10 +12,11 @@ import { Confirm } from '@/components/Confirm'
 import { Item, ItemGroup } from '@/components/ItemGroup'
 import { ProjectAvatar } from '@/components/ProjectAvatar'
 import { ReportView } from '@/components/ReportView'
-import { CommandNote, useCommandFollow } from '@/components/SessionActions'
+import { CommandNote } from '@/components/SessionActions'
 import { modelEffort, projectName, sessionTitle } from '@/components/SessionHeader'
 import { Timeline } from '@/components/Timeline'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import type { CommandFollow } from '@/components/useCommandFollow'
 import { toneText } from '@/lib/tone'
 import { cn } from '@/lib/utils'
 
@@ -32,12 +33,15 @@ function GroupTitle({ children }: { children: React.ReactNode }) {
  *
  *  Stop session lives here and nowhere else: it ends the session, where the
  *  composer's Interrupt only stops the turn. Resume is the ended dock's. The
- *  Stop follow-up's state is held above the sheet, so closing the sheet while
- *  the machine is answering loses nothing - reopening shows the outcome. */
-export function SessionInfo({ detail, machine, onChanged, placement, open, onOpenChange, returnFocus }: {
+ *  Stop follow-up (`stop`) is the Session frame's: it says the outcome under
+ *  the header while Session info is shut, and here, under the Actions it
+ *  belongs to, while it is open - so closing the sheet while the machine is
+ *  answering hides nothing. */
+export function SessionInfo({ detail, machine, onChanged, stop, placement, open, onOpenChange, returnFocus }: {
   detail: SessionDetail
   machine: Machine | null
   onChanged: () => void
+  stop: CommandFollow
   placement: 'sheet' | 'column'
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -45,7 +49,7 @@ export function SessionInfo({ detail, machine, onChanged, placement, open, onOpe
 }) {
   const s = detail.session
   const [confirmStop, setConfirmStop] = useState(false)
-  const { busy, outcome, follow } = useCommandFollow(s.machine_name, onChanged)
+  const { busy, outcome, follow } = stop
   const ended = s.state === 'ended'
   const stoppable = !ended && s.origin !== 'external'
 
@@ -75,14 +79,11 @@ export function SessionInfo({ detail, machine, onChanged, placement, open, onOpe
           )}
           <Item icon={<Monitor />} title={`Open ${s.machine_name}`} to={`/machines?machine=${s.machine_id}`} chevron />
         </ItemGroup>
-        <CommandNote busy={busy} outcome={outcome} className="px-1" />
+        <CommandNote busy={busy} outcome={outcome} className="px-4" />
       </div>
 
       {machine?.accounts && (
-        <section className="flex flex-col gap-1.5">
-          <div className="px-4"><GroupTitle>Account</GroupTitle></div>
-          <AccountSwitch machine={machine} onSwitched={onChanged} rows />
-        </section>
+        <AccountSwitch machine={machine} onSwitched={onChanged} rows title={<GroupTitle>Account</GroupTitle>} />
       )}
 
       {/* An ended session's report is the ended dock's preview, opened in place

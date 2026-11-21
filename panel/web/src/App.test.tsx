@@ -34,7 +34,9 @@ describe('the navigation', () => {
     open('/settings')
     const main = screen.getByRole('main')
     expect(document.activeElement).not.toBe(main)
-    fireEvent.click(screen.getByRole('link', { name: 'Machines' }))
+    // The nav's link: Settings itself also links to Machines.
+    const nav = screen.getByRole('navigation', { name: 'Primary' })
+    fireEvent.click(within(nav).getByRole('link', { name: 'Machines' }))
     await screen.findByRole('heading', { name: 'Machines' })
     expect(document.activeElement).toBe(main)
   })
@@ -58,6 +60,10 @@ describe('the navigation', () => {
     cleanup()
     open('/machines')
     expect(screen.getByRole('navigation', { name: 'Primary' })).toHaveAttribute('data-detail', 'false')
+    cleanup()
+    // A machine's detail is the same path with a query, and is a detail too.
+    open('/machines?machine=1')
+    expect(screen.getByRole('navigation', { name: 'Primary' })).toHaveAttribute('data-detail', 'true')
   })
 })
 

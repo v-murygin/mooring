@@ -36,6 +36,15 @@ const NOT_CONFIRMED = 'Not confirmed - check the terminal before sending again'
 /** The Esc key's bytes: what the Esc key chip sends, and what Interrupt sends. */
 const ESC = '\x1b'
 
+/** The send chord's modifier as this keyboard prints it: Cmd on a Mac (and an
+ *  iPad with a keyboard), Ctrl everywhere else - both send (the box takes
+ *  either), so this is the hint's word only. */
+function sendModifier(): 'Cmd' | 'Ctrl' {
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } }
+  const platform = nav.userAgentData?.platform || nav.platform || ''
+  return /mac|iphone|ipad|ipod/i.test(platform) ? 'Cmd' : 'Ctrl'
+}
+
 /** The relay drops a keys frame longer than this (`relay.MAX_KEYS_CHARS`). */
 const MAX_TEXT = 8192
 
@@ -94,7 +103,8 @@ export function KeyboardClaim({ writer, taken, canClaim, onClaim, onRelease, sta
   return (
     <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-caption">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">{status}</div>
-      <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+      {/* `ml-auto`: when a phone wraps the row, the claim still sits on the right. */}
+      <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
         <span className={cn('inline-flex min-w-0 items-center gap-1.5', tone)}>
           <Icon aria-hidden="true" strokeWidth={1.75} className="size-4 shrink-0" />
           <span className="inline-block first-letter:uppercase">{word}</span>
@@ -278,7 +288,7 @@ export function ControlStrip({ socket, detail, onAnswered }: {
       <div
         className={cn(
           '[&:not(:has(>:not(:empty)))]:-mb-2',
-          asking && 'flex flex-col gap-3 rounded-lg border border-st-blocked/40 bg-surface p-3',
+          asking && 'flex flex-col gap-3 rounded-lg border border-st-blocked/40 bg-raised p-3',
         )}
       >
         <div aria-live="polite" className={cn(asking && 'flex flex-col gap-2')}>
@@ -294,7 +304,7 @@ export function ControlStrip({ socket, detail, onAnswered }: {
                 {token && (
                   <span
                     translate="no"
-                    className="min-w-0 truncate rounded-sm bg-well px-1.5 py-0.5 font-mono text-caption font-normal text-muted-foreground"
+                    className="min-w-0 truncate rounded-sm bg-card px-1.5 py-0.5 font-mono text-caption font-normal text-muted-foreground"
                   >
                     {token}
                   </span>
@@ -323,11 +333,14 @@ export function ControlStrip({ socket, detail, onAnswered }: {
           <form onSubmit={(e) => { void send(e) }} className="flex flex-col gap-2">
             <label htmlFor={messageId} className="sr-only">Message</label>
             {/* Happy's composer: one card, the box on top and the action row
-                under it. `--surface` is white on the light ground and the
-                card grey on the dark one, as the spec draws it. */}
+                under it. On `--raised`, as the answer card is: white on the
+                light ground, and in dark one step above the card grey, so
+                the card is a lit plane over the black ground and not only a
+                hairline. What sits inside it on a fill uses `--card`, the
+                plane below it in either theme. */}
             <div
               className={cn(
-                'flex flex-col rounded-lg border border-border bg-surface px-1.5 pb-1.5 pt-1',
+                'flex flex-col rounded-lg border border-border bg-raised px-1.5 pb-1.5 pt-1',
                 'has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-ring has-[textarea:focus-visible]:ring-offset-2 has-[textarea:focus-visible]:ring-offset-background',
                 (dialog || offline) && 'opacity-60',
               )}
@@ -352,9 +365,9 @@ export function ControlStrip({ socket, detail, onAnswered }: {
               <div className="flex items-center justify-between gap-2 pl-1">
                 {/* A hint for a keyboard, so only where there is a mouse:
                     a phone has no Cmd key to press. */}
-                <span className="hidden items-center gap-1.5 rounded-full bg-well px-2.5 py-1 text-caption font-normal text-muted-foreground [@media(pointer:fine)]:inline-flex">
+                <span className="hidden items-center gap-1.5 rounded-full bg-card px-2.5 py-1 text-caption font-normal text-muted-foreground [@media(pointer:fine)]:inline-flex">
                   <Keyboard aria-hidden="true" strokeWidth={1.75} className="size-3.5 shrink-0" />
-                  Cmd+Enter to send
+                  {sendModifier()}+Enter to send
                 </span>
                 {action === 'interrupt' ? (
                   // The Esc key's bytes, through the same gate as the Esc

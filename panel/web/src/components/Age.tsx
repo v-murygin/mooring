@@ -28,9 +28,9 @@ export function Age({ iso, warnAfterMin, seconds = false }: {
   warnAfterMin?: number
   seconds?: boolean
 }) {
-  // A missing timestamp is a placeholder, not a fact - the one thing the subtle
-  // token exists for.
-  if (!iso) return <span className="text-subtle">-</span>
+  // A missing timestamp is a placeholder, not a fact - but still a word on
+  // screen, so muted (subtle is decoration only, DESIGN.md 2.3).
+  if (!iso) return <span className="text-muted-foreground">-</span>
   const elapsed = Math.max(0, (Date.now() - Date.parse(iso)) / 1000)
   const minutes = Math.floor(elapsed / 60)
   const label = seconds ? secondsLabel(Math.floor(elapsed)) : durationLabel(minutes)

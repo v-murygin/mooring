@@ -161,6 +161,24 @@ describe('Session', () => {
     expect(posts('/stop')[0][0]).toBe('/_api/sessions/42/stop')
   })
 
+  it("says a stop's outcome under the header once Session info is shut", async () => {
+    current = detail()
+    const answer = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => (url.includes('/commands/')
+      ? new Response(JSON.stringify({ command: { id: 'c', type: 'stop', status: 'expired', detail: null } }))
+      : answer(url, init)))
+    renderSession()
+    fireEvent.click(await screen.findByRole('button', { name: 'Session info' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop session' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    // Inside the sheet first, under the Actions it came from.
+    const sheet = screen.getByRole('dialog', { name: 'Session info' })
+    expect(await within(sheet).findByText('studio is unreachable - not done')).toBeInTheDocument()
+    fireEvent.keyDown(sheet, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session info' })).toBeNull())
+    expect(screen.getByText('studio is unreachable - not done')).toBeInTheDocument()
+  })
+
   it('resume with another account sends switch_to', async () => {
     current = detail({ state: 'ended', display_state: 'ended' })
     renderSession()

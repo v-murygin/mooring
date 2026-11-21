@@ -160,8 +160,10 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
                 data-picked={isPicked || undefined}
                 aria-expanded={button.choice === 'other' ? otherOpen : undefined}
                 className={cn(
-                  'w-full justify-start gap-3 px-3 text-left md:w-auto md:max-w-full',
-                  isPicked && 'bg-well disabled:opacity-100',
+                  // On the raised answer card the hover is the plane below it,
+                  // as the picked fill is: `--well` is raised's own value in dark.
+                  'w-full justify-start gap-3 px-3 text-left hover:bg-card md:w-auto md:max-w-full',
+                  isPicked && 'bg-card disabled:opacity-100',
                   picked !== null && !isPicked && 'opacity-50',
                 )}
                 onClick={() => {
@@ -176,7 +178,7 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
                     aria-hidden="true"
                     className={cn(
                       'num inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-caption text-muted-foreground',
-                      isPicked ? 'bg-surface' : 'bg-well',
+                      isPicked ? 'bg-raised' : 'bg-card',
                     )}
                   >
                     {index + 1}

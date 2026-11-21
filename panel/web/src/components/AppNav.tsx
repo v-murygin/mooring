@@ -32,8 +32,11 @@ const RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring
  *  From 768 it is the sidebar's footer, and the Sidebar renders it: Machines,
  *  Health and Settings as 36px icon buttons (label `sr-only`, a tooltip for the
  *  pointer), and New session as the ink "New session" pill on the right. The
- *  row may wrap at the largest text sizes rather than push the pill out of a
- *  250px sidebar.
+ *  pill says its words only where the footer has room for them on one line
+ *  (a container query, 17rem: the icons, the gap and the worded pill, with
+ *  44px icons under a coarse pointer); in a narrower sidebar (250px at 768) it
+ *  is a round ink key with the pen, named by the same `sr-only` words. The
+ *  row may still wrap at the largest text sizes rather than overflow.
  *
  *  `detail` (a session, the new-session flow, a machine's detail) hides the
  *  bar under 768 - those screens own the bottom edge and carry a back chevron
@@ -50,7 +53,7 @@ export function AppNav({ detail }: { detail: boolean }) {
         className={cn(
           'fixed inset-x-3 bottom-[max(env(safe-area-inset-bottom),12px)] z-40 flex items-center gap-3 pl-safe pr-safe',
           'max-md:data-[detail=true]:hidden',
-          'md:static md:flex-wrap md:justify-between md:gap-2 md:border-t-hairline md:border-border md:px-3 md:pt-2.5',
+          'md:static md:flex-wrap md:justify-between md:gap-2 md:border-t-hairline md:border-border md:px-3 md:pt-2.5 md:[container-type:inline-size]',
           'md:pb-[max(env(safe-area-inset-bottom),0.625rem)]',
         )}
       >
@@ -90,13 +93,13 @@ export function AppNav({ detail }: { detail: boolean }) {
           to="/new"
           className={cn(
             'flex size-14 shrink-0 items-center justify-center gap-1.5 rounded-full bg-primary text-primary-foreground shadow-float hover:bg-primary/90 active:opacity-70',
-            'md:h-9 md:w-auto md:px-3 md:shadow-none coarse:md:h-11',
+            'md:h-9 md:w-auto md:px-2.5 md:shadow-none coarse:md:h-11 coarse:md:px-3.5 md:[@container(min-width:17rem)]:px-3',
             'aria-[current=page]:outline aria-[current=page]:outline-2 aria-[current=page]:outline-offset-2 aria-[current=page]:outline-border-strong',
             RING,
           )}
         >
           <SquarePen aria-hidden="true" strokeWidth={1.75} className="size-5 md:size-4" />
-          <span className="text-meta font-semibold max-md:sr-only">New session</span>
+          <span className="sr-only text-meta font-semibold md:[@container(min-width:17rem)]:not-sr-only">New session</span>
         </NavLink>
       </nav>
     </TooltipProvider>

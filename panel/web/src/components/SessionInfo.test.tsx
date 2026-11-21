@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import type { Machine } from '@/api/machines'
 import type { SessionDetail } from '@/api/sessions'
 import { SessionInfo } from './SessionInfo'
+import { useCommandFollow } from './useCommandFollow'
 
 function detail(over: Partial<SessionDetail['session']> = {}, events: SessionDetail['events'] = []): SessionDetail {
   return {
@@ -38,19 +39,34 @@ function reply(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status })
 }
 
+const noop = () => {}
+
+/** The Session frame holds Stop's follow-up; this stands in for it. */
+function Framed({ d, placement, machine }: {
+  d: SessionDetail
+  placement: 'column' | 'sheet'
+  machine: Machine | null
+}) {
+  const stop = useCommandFollow(d.session.machine_name, noop)
+  return (
+    <SessionInfo
+      detail={d}
+      machine={machine}
+      onChanged={noop}
+      stop={stop}
+      placement={placement}
+      open
+      onOpenChange={noop}
+    />
+  )
+}
+
 function renderInfo(d: SessionDetail, {
   placement = 'column' as 'column' | 'sheet', machine = null as Machine | null,
 } = {}) {
   render(
     <MemoryRouter>
-      <SessionInfo
-        detail={d}
-        machine={machine}
-        onChanged={() => {}}
-        placement={placement}
-        open
-        onOpenChange={() => {}}
-      />
+      <Framed d={d} placement={placement} machine={machine} />
     </MemoryRouter>,
   )
 }
@@ -121,7 +137,11 @@ describe('SessionInfo', () => {
 
   it('switches the account from the session, with the other-sessions warning', () => {
     renderInfo(detail(), { machine: MACHINE })
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to #2 - b@x' }))
+    // One group under one title, at the info's own level.
+    expect(screen.getByRole('heading', { level: 3, name: 'Account' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Accounts' })).toBeNull()
+    fireEvent.click(within(screen.getByRole('region', { name: 'Account' }))
+      .getByRole('button', { name: 'Switch to #2 - b@x' }))
     expect(screen.getByRole('dialog', { name: 'Switch studio to #2?' })).toHaveTextContent(
       'Switching studio to #2 also switches its 1 other running sessions')
   })

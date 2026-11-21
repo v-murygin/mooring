@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 import type { SessionDetail } from '@/api/sessions'
-import { ShellContext } from '@/components/ShellContext'
+import { ShellContext } from '@/components/useShell'
 import { SessionHeader } from './SessionHeader'
 
 function detail(over: Partial<SessionDetail['session']> = {}): SessionDetail {
@@ -75,5 +75,38 @@ describe('SessionHeader', () => {
     }
     expect(header(true)).not.toHaveClass('md:pl-16')
     expect(header(false)).toHaveClass('md:pl-16')
+  })
+
+  it('does not draw a one-tab pill, but keeps the tab for a reader and shows it on focus', () => {
+    const tabs = <div role="tablist"><button type="button" role="tab" aria-selected="true">Chat</button></div>
+    render(
+      <MemoryRouter>
+        <SessionHeader detail={detail()} infoOpen={false} onOpenInfo={() => {}} onToggleInfo={() => {}} tabs={tabs} oneTab />
+      </MemoryRouter>,
+    )
+    const holder = screen.getByRole('tab', { name: 'Chat' }).closest('[role=tablist]')!.parentElement!
+    expect(holder).toHaveClass('sr-only', 'focus-within:not-sr-only')
+    cleanup()
+    render(
+      <MemoryRouter>
+        <SessionHeader detail={detail()} infoOpen={false} onOpenInfo={() => {}} onToggleInfo={() => {}} tabs={tabs} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('tab', { name: 'Chat' }).closest('[role=tablist]')!.parentElement).not.toHaveClass('sr-only')
+  })
+
+  it("draws a silent Mac's state as a faded dot beside the word", () => {
+    const { container } = render(
+      <MemoryRouter>
+        <SessionHeader
+          detail={detail({ online: false, display_state: 'unknown - machine offline' })}
+          infoOpen={false}
+          onOpenInfo={() => {}}
+          onToggleInfo={() => {}}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('machine offline')).toBeInTheDocument()
+    expect(container.querySelector('[data-lamp][data-faded="true"]')).not.toBeNull()
   })
 })

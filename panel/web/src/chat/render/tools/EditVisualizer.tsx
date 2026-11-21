@@ -161,10 +161,10 @@ const renderDiff = (
               <div key={`${hunk.oldStart}:${hunk.newStart}`} className="min-w-max">
                 {hunk.lines.map((line, index) => (
                   <div key={index} className={cn("flex whitespace-pre", TINT[line.type])}>
-                    <span className="num w-9 shrink-0 select-none pr-1 text-right text-subtle">
+                    <span className="num w-9 shrink-0 select-none pr-1 text-right text-muted-foreground">
                       {line.oldLineNumber}
                     </span>
-                    <span className="num w-9 shrink-0 select-none pr-1 text-right text-subtle">
+                    <span className="num w-9 shrink-0 select-none pr-1 text-right text-muted-foreground">
                       {line.newLineNumber}
                     </span>
                     <span aria-hidden="true" className={cn("w-5 shrink-0 select-none text-center", SIGN_TONE[line.type])}>

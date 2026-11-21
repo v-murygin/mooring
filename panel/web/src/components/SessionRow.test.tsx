@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 import type { SessionRow as Row } from '@/api/sessions'
@@ -109,6 +109,20 @@ describe('SessionRow', () => {
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Copy session id' }))
     expect(writeText).toHaveBeenCalledWith('cs-42')
     expect(screen.queryByRole('menu')).toBeNull()
+    // The menu has closed, so the row says the copy landed.
+    expect(await screen.findByRole('status')).toHaveTextContent('Copied session id')
+    vi.unstubAllGlobals()
+  })
+
+  it('a refused copy from the row menu says so, not "Copied"', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'))
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    show(row())
+    fireEvent.contextMenu(screen.getByRole('link', { name: 'Fix it' }))
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Copy folder path' }))
+    expect(writeText).toHaveBeenCalledWith('/Users/me/Development/app')
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Not copied'))
+    expect(screen.queryByText(/Copied/)).toBeNull()
     vi.unstubAllGlobals()
   })
 

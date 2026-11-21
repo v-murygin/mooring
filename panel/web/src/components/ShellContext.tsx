@@ -1,25 +1,12 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 
-export type Shell = {
-  /** The 768+ sidebar is drawn. Below 768 there is no sidebar and this is moot. */
-  sidebarOpen: boolean
-  setSidebarOpen: (open: boolean) => void
-}
+import { ShellContext } from '@/components/useShell'
 
-/** The shell's one piece of state: whether the sidebar is shown. In memory
- *  only - no storage key - so a reload always brings the sidebar back.
- *
- *  The default is "open, and the setter does nothing", so a screen rendered
- *  without the provider (every route test) behaves exactly as it does beside
- *  an open sidebar. */
-export const ShellContext = createContext<Shell>({ sidebarOpen: true, setSidebarOpen: () => {} })
-
+/** Holds the shell's state (`useShell.ts`): whether the 768+ sidebar is shown.
+ *  The context and its hook live in their own file, so this one exports only
+ *  a component. */
 export function ShellProvider({ children }: { children: ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const value = useMemo(() => ({ sidebarOpen, setSidebarOpen }), [sidebarOpen])
   return <ShellContext.Provider value={value}>{children}</ShellContext.Provider>
-}
-
-export function useShell(): Shell {
-  return useContext(ShellContext)
 }

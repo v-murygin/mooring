@@ -41,9 +41,10 @@ for (const [alias, grammar] of [
 /* The syntax theme, written from the panel's `--syn-*` tokens (Happy's
    theme.ts `syntax*`, held to 4.5:1 on the well where every code block sits)
    so a block follows the light and dark themes. Punctuation and operators are
-   the code's default ink; comments are italic. The one exception is a diff
-   fence's added and removed lines, which keep the good and bad status colours
-   - the `+` and `-` signs carry the same meaning in text. */
+   the code's default ink; comments are italic. A diff fence's added and
+   removed lines take `--syn-inserted` / `--syn-deleted`, the good and bad hues
+   held to the same 4.5:1 on the well (the bad red is not, in dark) - the `+`
+   and `-` signs carry the same meaning in text. */
 const hue = (token: string): React.CSSProperties => ({ color: `hsl(var(--${token}))` })
 const SYNTAX: Record<string, React.CSSProperties> = {
   'pre[class*="language-"]': { margin: 0, background: 'transparent', ...hue('syn-default') },
@@ -71,15 +72,15 @@ const SYNTAX: Record<string, React.CSSProperties> = {
   symbol: hue('syn-number'),
   function: hue('syn-function'),
   'class-name': hue('syn-function'),
-  inserted: hue('st-good'),
-  deleted: hue('st-bad'),
+  inserted: hue('syn-inserted'),
+  deleted: hue('syn-deleted'),
   important: { fontWeight: 600 },
   bold: { fontWeight: 600 },
   italic: { fontStyle: 'italic' },
 }
 
-/** Line numbers repeat what the reader can count: subtle, never selected. */
-const LINE_NUMBER: React.CSSProperties = { ...hue('subtle-foreground'), minWidth: '2.5em', paddingRight: '1em' }
+/** Line numbers repeat what the reader can count: muted, never selected. */
+const LINE_NUMBER: React.CSSProperties = { ...hue('muted-foreground'), minWidth: '2.5em', paddingRight: '1em' }
 
 /** The block's Copy key: 32px, 44px under a coarse pointer, and a tick for a
  *  moment once the text is on the clipboard. A refused clipboard leaves the

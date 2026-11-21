@@ -1,11 +1,10 @@
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/RoundButton.tsx (MIT)
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/tools/PermissionFooter.tsx (MIT)
 import * as React from "react"
 import { Slot } from "@radix-ui/react-slot"
 import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
-
-// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/RoundButton.tsx (MIT)
-// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/tools/PermissionFooter.tsx (MIT)
 
 // Sizes grow to 44px on a coarse pointer (spec 8). The press is Happy's: the
 // button dims to 70% for 80ms (`opacity` is in the transition list beside the

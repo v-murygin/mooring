@@ -40,9 +40,12 @@ export const toneRail: Record<Tone, string> = {
  *  one. Exactly backwards, and silent.
  *
  *  A tint is composited over what is BEHIND it, so the caller must not put one
- *  on top of `bg-well`: tone text on a tint over the well fill measures
- *  3.7-4.1:1 in light. `Well` handles this by dropping `bg-well` when it is
- *  toned - see Surface.tsx. */
+ *  on top of `bg-well`: tone text on its `/15` tint over the well fill
+ *  measures 3.90-4.26:1 in light. `Well` handles this by dropping `bg-well`
+ *  when it is toned - see Surface.tsx. Over `--surface` the same pair is
+ *  4.59-5.00:1 light but 3.90 (running) / 4.23 (bad) dark, so the words on a
+ *  tint are `--foreground` and the tone stays on the rail and the icon
+ *  (DESIGN.md 2.3). */
 export const toneTint: Record<Tone, string> = {
   idle: '',
   running: 'bg-st-running/15',

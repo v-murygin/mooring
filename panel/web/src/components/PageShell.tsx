@@ -2,7 +2,7 @@ import type * as React from 'react'
 import { ChevronLeft } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
-import { useShell } from '@/components/ShellContext'
+import { useShell } from '@/components/useShell'
 import { cn } from '@/lib/utils'
 
 /** TWO widths, and the reason there are two rather than one.

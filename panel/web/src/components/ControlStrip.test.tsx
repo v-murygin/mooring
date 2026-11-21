@@ -79,6 +79,17 @@ describe('ControlStrip', () => {
     }
   })
 
+  it('names the send chord as this keyboard prints it: Cmd on a Mac, Ctrl elsewhere', () => {
+    for (const [platform, hint] of [['MacIntel', 'Cmd+Enter to send'], ['Win32', 'Ctrl+Enter to send'], ['Linux x86_64', 'Ctrl+Enter to send']]) {
+      vi.stubGlobal('navigator', { ...navigator, platform, userAgentData: undefined })
+      const { ws } = setup()
+      ws.push({ t: 'claim', writer: true })
+      expect(screen.getByText(hint)).toBeInTheDocument()
+      cleanup()
+      FakeWebSocket.instances = []
+    }
+  })
+
   it('sends the escape sequence for each key on the bar', () => {
     const { ws } = setup()
     ws.push({ t: 'claim', writer: true })

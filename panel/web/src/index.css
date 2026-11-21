@@ -54,23 +54,23 @@
     --foreground: 0 0% 6.7%;          /* #111111 */
     --muted-foreground: 240 1.5% 39.4%; /* #636366 */
 
-    /* The one text token below 4.5:1, deliberately: 2.92:1 light, 3.25:1
-       dark. It is NOT safe on any plane. What keeps it legal is the usage
-       rule: it may carry only text that is redundant beside something already
-       on screen - a `-` placeholder, a path echoed under a value, the absolute
-       clock beside the duration it restates - and never a fact of its own.
-       That is why `Field`'s hint is `--muted-foreground` and not this. The
-       answer to "I want this quieter" is `--muted-foreground` one size down,
-       not a fourth grey. */
-    --subtle-foreground: 240 2.3% 56.7%; /* #8E8E93 */
+    /* Decoration only - never text. A mark that repeats what is already on
+       screen: a row's chevron, the large mark on the empty main panel. It is
+       held to 3:1 as a non-text mark on every plane it can sit on (worst
+       3.08:1 light on the well, 3.25:1 dark on the card), below the 4.5:1 a
+       word owes, so every word - a `-` placeholder and a line number
+       included - is `--muted-foreground`. The answer to "I want this
+       quieter" is `--muted-foreground` one size down, not a fourth grey. */
+    --subtle-foreground: 240 2.1% 53.1%; /* #85858A */
 
     /* The boundary of every transparent control - Input, Textarea, a Select
        trigger, the `outline` and `quiet` buttons, Toggle, the Switch's
        unchecked track. Those are `bg-transparent`, so this border is the only
        thing on screen that says a control is there: WCAG 1.4.11 wants 3:1.
-       3.72:1 light, 3.25:1 dark. It is NOT `--border-strong`, which is
-       decoration (a hover edge, a pressed segment) beside a fill and a word
-       and owes nothing. */
+       3.72:1 light, 4.09:1 dark on ground, sidebar and card; 3.49 / 3.35 on
+       the well and the raised plane, where the dock's answer buttons sit.
+       It is NOT `--border-strong`, which is decoration (a hover edge, a
+       pressed segment) beside a fill and a word and owes nothing. */
     --input: 240 1.6% 49.4%;          /* #7C7C80 */
 
     /* Ink, not a colour. The primary button and the `pill` (New session,
@@ -124,6 +124,10 @@
     --syn-number: 189.3 84.7% 28.2%;  /* #0B7285 */
     --syn-function: 271.5 81.3% 55.9%; /* #9333EA */
     --syn-default: var(--foreground);
+    /* A diff fence's added and removed lines: the good and bad hues, held to
+       4.5:1 on the well like the rest (5.18 / 5.09 light). */
+    --syn-inserted: 135 62% 27%;      /* #1A7030 */
+    --syn-deleted: 355.5 100% 39.2%;  /* #C8000F */
 
     --shadow-float: 0 8px 24px -8px rgb(0 0 0 / 0.18);
 
@@ -161,7 +165,7 @@
     --foreground: 0 0% 100%;          /* #FFFFFF */
     --muted-foreground: 240 3.5% 61%; /* #98989F */
     --subtle-foreground: 240 1.8% 43.1%; /* #6C6C70 */
-    --input: 240 1.8% 43.1%;          /* #6C6C70 */
+    --input: 240 1.6% 49.4%;          /* #7C7C80 */
 
     --primary: 0 0% 100%;             /* #FFFFFF */
     --primary-foreground: 0 0% 0%;    /* #000000 */
@@ -192,6 +196,9 @@
     --syn-number: 99.5 27.9% 73.3%;   /* #B5CEA8 */
     --syn-function: 60 41.7% 76.5%;   /* #DCDCAA */
     --syn-default: 0 0% 83%;          /* #D4D4D4 */
+    /* The bad red is 4.09:1 on the dark well; iOS's lighter red is 4.94. */
+    --syn-inserted: 134.9 63.6% 50.4%; /* #30D158 */
+    --syn-deleted: 3 100% 69%;        /* #FF6961 */
 
     --shadow-float: 0 8px 24px -8px rgb(0 0 0 / 0.6);
 
@@ -230,13 +237,19 @@
     html { overscroll-behavior: none; }
   }
 
-  /* Under 768 the document is the scroller, and its bottom edge is covered:
-     by the tab bar on a root screen (56px), by the sticky Start bar on New
-     session (61px), each plus `pb-safe`'s max(inset, 8px). 64px plus the
-     inset clears the taller one, so focusing a control (Tab, the iOS form
-     arrows) scrolls it clear of the bar rather than under it. */
+  /* Under 768 the document is the scroller, and its bottom edge is covered,
+     so focusing a control (Tab, the iOS form arrows) must scroll it clear of
+     what covers it rather than under it:
+     - a root screen: the floating bottom bar, 3.5rem tall, floating
+       max(inset, 12px) above the bottom, plus the 0.75rem gap App keeps
+       under the last row - the same sum as App's bottom padding;
+     - New session: its sticky composer (`data-sticky-dock`), about 10.5rem
+       with its own padding at the default text size, plus `pb-safe`'s
+       max(inset, 8px). A detail screen has no bottom bar, so the composer is
+       the only thing there. */
   @media (max-width: 767px) {
-    html { scroll-padding-bottom: calc(4rem + max(env(safe-area-inset-bottom), 8px)); }
+    html { scroll-padding-bottom: calc(3.5rem + max(env(safe-area-inset-bottom), 12px) + 0.75rem); }
+    html:has([data-sticky-dock]) { scroll-padding-bottom: calc(10.5rem + max(env(safe-area-inset-bottom), 8px)); }
   }
 
   /* The panel is a tool. Colour and opacity, nothing else, and only this fast.

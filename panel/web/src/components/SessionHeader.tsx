@@ -6,7 +6,7 @@ import { ChevronLeft, Info } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import type { SessionDetail, SessionRow } from '@/api/sessions'
-import { useShell } from '@/components/ShellContext'
+import { useShell } from '@/components/useShell'
 import { StatusChip } from '@/components/StatusChip'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -55,14 +55,20 @@ export function NativeSelect({ className, ...props }: React.ComponentProps<'sele
  *  button, not the other way round, so the heading is still a heading.
  *
  *  When the shell's sidebar is hidden, its "Show sidebar" button floats at the
- *  main panel's top-left, so the header keeps that corner clear from 768. */
-export function SessionHeader({ detail, infoOpen, onOpenInfo, onToggleInfo, infoRef, tabs }: {
+ *  main panel's top-left, so the header keeps that corner clear from 768.
+ *
+ *  `oneTab`: an ended or external session has Chat alone, and a one-tab pill
+ *  is a switch with nothing to switch to, so it is not drawn (spec 6.2). It
+ *  stays in the page for a reader - the panel is still a tab panel - and shows
+ *  itself only while it holds keyboard focus, as the skip link does. */
+export function SessionHeader({ detail, infoOpen, onOpenInfo, onToggleInfo, infoRef, tabs, oneTab = false }: {
   detail: SessionDetail
   infoOpen: boolean
   onOpenInfo: () => void
   onToggleInfo: () => void
   infoRef?: React.Ref<HTMLButtonElement>
   tabs?: React.ReactNode
+  oneTab?: boolean
 }) {
   const s = detail.session
   const { sidebarOpen } = useShell()
@@ -103,7 +109,16 @@ export function SessionHeader({ detail, infoOpen, onOpenInfo, onToggleInfo, info
           <span className="machine shrink-0" translate="no">cs-{s.id}</span>
         </div>
       </div>
-      {tabs && <div className="flex min-w-0 px-1 pb-2 [grid-area:tabs] md:p-0">{tabs}</div>}
+      {tabs && (
+        <div
+          className={cn(
+            'flex min-w-0 px-1 pb-2 [grid-area:tabs] md:p-0',
+            oneTab && 'sr-only focus-within:not-sr-only',
+          )}
+        >
+          {tabs}
+        </div>
+      )}
       <Button
         ref={infoRef}
         variant="ghost"

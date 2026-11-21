@@ -85,6 +85,7 @@ Upstream prefix `HA` = `packages/happy-app/sources`.
 |---|---|
 | `src/index.css` (tokens, reduced-motion shimmer) | `HA/theme.ts`, `HA/theme.css` |
 | `tailwind.config.js` (`pulse-dot`, `shimmer`) | `HA/components/StatusDot.tsx`, `HA/theme.css` |
+| `src/components/ui/button.tsx` (`pill`, `quiet`, `icon-sm`) | `HA/components/RoundButton.tsx`, `HA/components/tools/PermissionFooter.tsx` |
 | `src/components/ItemGroup.tsx` | `HA/components/ItemGroup.tsx`, `HA/components/Item.tsx` |
 | `src/components/ProjectAvatar.tsx` | `HA/components/entityColor.ts` |
 | `src/components/ShimmerText.tsx` | `HA/components/ShimmerText.web.tsx` |
@@ -94,12 +95,22 @@ Upstream prefix `HA` = `packages/happy-app/sources`.
 | `src/lib/attention.ts` | `HA/components/web/FaviconPermissionIndicator.tsx`, `HA/utils/web/faviconGenerator.ts` |
 | `src/components/Sidebar.tsx` | `HA/components/SidebarView.tsx`, `HA/components/SidebarNavigator.tsx` |
 | `src/components/AppNav.tsx` | `HA/components/TabBar.tsx`, `HA/components/SidebarView.tsx` |
-| `src/routes/Sessions.tsx`, `src/components/SessionRow.tsx` | `HA/components/SessionsList.tsx`, `HA/components/FlatSessionRow.tsx`, `HA/utils/flatSessionRowPresentation.ts` |
+| `src/routes/Sessions.tsx` | `HA/components/SessionsList.tsx`, `HA/components/EmptyMainScreen.tsx` |
+| `src/components/SessionRow.tsx` | `HA/components/FlatSessionRow.tsx`, `HA/utils/flatSessionRowPresentation.ts`, `HA/components/SessionActionsPopover.tsx` |
+| `src/routes/Session.tsx` | `HA/-session/SessionView.tsx` |
 | `src/components/SessionInfo.tsx` | `HA/app/(app)/session/[id]/info.tsx` |
 | `src/components/SessionHeader.tsx` | `HA/components/ChatHeaderView.tsx` |
-| `src/components/ControlStrip.tsx`, `src/components/AnswerButtons.tsx` | `HA/components/AgentInput.tsx`, `HA/components/AgentQuestionBanner.tsx`, `HA/components/tools/PermissionFooter.tsx` |
-| `src/routes/NewSession.tsx` | `HA/app/(app)/new/index.tsx` |
+| `src/components/ControlStrip.tsx` | `HA/components/AgentInput.tsx`, `HA/components/AgentQuestionBanner.tsx` |
+| `src/components/AnswerButtons.tsx` | `HA/components/tools/PermissionFooter.tsx`, `HA/components/tools/views/InlineQuestionForm.tsx` |
+| `src/routes/NewSession.tsx` | `HA/app/(app)/new/index.tsx`, `HA/components/AgentInput.tsx` |
+| `src/routes/Machines.tsx` | `HA/app/(app)/machine/[id].tsx` |
+| `src/components/UsageMeter.tsx` | `HA/components/usage/UsageBar.tsx` |
+| `src/routes/Settings.tsx` | `HA/components/SettingsView.tsx` |
+| `src/components/ThemeToggle.tsx` | `HA/app/(app)/settings/appearance.tsx` |
 | `src/chat/render/Trace.tsx` | `HA/components/tools/ToolView.tsx` |
+| `src/chat/render/AssistantConversationContent.tsx` (second line, under its claude-code-viewer header) | `HA/components/tools/ToolView.tsx` |
+| `src/chat/render/ConversationItemView.tsx` | `HA/components/MessageView.tsx` |
+| `src/chat/render/Divider.tsx` | `HA/components/MessageView.tsx` |
 
 ```
 MIT License

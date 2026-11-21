@@ -7,7 +7,7 @@ import { Link, useMatch } from 'react-router-dom'
 
 import { AppNav } from '@/components/AppNav'
 import { Brand } from '@/components/Brand'
-import { useShell } from '@/components/ShellContext'
+import { useShell } from '@/components/useShell'
 import { Button } from '@/components/ui/button'
 import { SessionsPane } from '@/routes/Sessions'
 import { cn } from '@/lib/utils'
@@ -41,7 +41,7 @@ export function Sidebar({ toggleRef }: { toggleRef?: React.Ref<HTMLButtonElement
         <Link
           to="/"
           aria-label="Sessions home"
-          className="-ml-1 flex min-h-9 items-center rounded-md px-1 active:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="-ml-1 flex min-h-9 items-center rounded-md px-1 active:opacity-70 coarse:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Brand />
         </Link>

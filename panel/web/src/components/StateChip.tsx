@@ -25,13 +25,14 @@ import { toneText, type Tone } from '@/lib/tone'
  *  layer the chip sits on a `--surface` element inside it. The raw value sits
  *  on the outer span (`data-state`); the inner span carries the tone. */
 export function StateChip({
-  label, tone, icon: Icon, motion, hollow, 'data-state': state,
+  label, tone, icon: Icon, motion, hollow, faded, 'data-state': state,
 }: {
   label: string
   tone: Tone
   icon?: LucideIcon
   motion?: LampMotion
   hollow?: boolean
+  faded?: boolean
   'data-state'?: string
 }) {
   return (
@@ -45,7 +46,7 @@ export function StateChip({
         {Icon ? (
           <Icon aria-hidden="true" strokeWidth={1.75} className="size-3.5 shrink-0" />
         ) : (
-          <Lamp tone={tone} motion={motion} hollow={hollow} />
+          <Lamp tone={tone} motion={motion} hollow={hollow} faded={faded} />
         )}
         <span>{label}</span>
       </span>

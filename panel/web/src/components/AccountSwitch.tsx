@@ -77,14 +77,17 @@ export function AccountSelect({
  *  "Accounts" group (an `ItemGroup`, `footer` under it): every account a row
  *  (number, name, the `active` word, the two usage meters under them) with a
  *  small "Switch" on each non-active one and a check on the active one - same
- *  Confirm flow, and the button's accessible name stays "Switch to #n - name". */
+ *  Confirm flow, and the button's accessible name stays "Switch to #n - name".
+ *  `title` is the group's title, "Accounts" unless the screen names it at its
+ *  own heading level (Session info's "Account"). */
 export function AccountSwitch({
-  machine, onSwitched, rows = false, footer,
+  machine, onSwitched, rows = false, footer, title = 'Accounts',
 }: {
   machine: SwitchMachine
   onSwitched?: () => void
   rows?: boolean
   footer?: ReactNode
+  title?: ReactNode
 }) {
   const [target, setTarget] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
@@ -113,7 +116,7 @@ export function AccountSwitch({
   return (
     <div className="flex flex-col gap-2">
       {rows ? (
-        <ItemGroup title="Accounts" footer={footer}>
+        <ItemGroup title={title} footer={footer}>
           {accounts.accounts.map((a) => (
             // A row of the group drawn by hand: an Item has no place for the
             // meters. The divider is Item's own (hidden on the first row).

@@ -41,13 +41,16 @@ export function PanelCard({
  *  whole list.
  *
  *  A well carries its state on its FILL, and the tint REPLACES `bg-well` rather
- *  than sitting on top of it. That is arithmetic, not taste: a tint composited
- *  over the well fill drops tone text to 3.7-4.1:1 in light. A toned well brings
- *  its own `--surface` under the tint (the tint is a layer behind the content,
- *  clipped to the padding box by `overflow-hidden`), so the pair is the measured
- *  "tint over surface" wherever the well lands - in a card, and also on a
- *  dialog, a sheet or the dock, where the tint straight on `--raised` measures
- *  4.32:1 for bad in dark (DESIGN.md 2.2).
+ *  than sitting on top of it. That is arithmetic, not taste: a `/15` tint
+ *  composited over the well fill drops tone text to 3.90-4.26:1 in light. A
+ *  toned well brings its own `--surface` under the tint (the tint is a layer
+ *  behind the content, clipped to the padding box by `overflow-hidden`), so the
+ *  pair is the measured "tint over surface" wherever the well lands - in a
+ *  card, and also on a dialog, a sheet or the dock's raised cards, where the
+ *  tint straight on `--raised` measures 3.24 (running) - 3.48 (bad) in dark.
+ *  Even over surface, dark running and bad stay under 4.5:1 (3.90 / 4.23), so
+ *  a toned well's words are `--foreground`: the tone is the rail and the icon
+ *  (DESIGN.md 2.2).
  *
  *  A well never contains another well. One level of inset, and if you want a
  *  third you want a second card. */

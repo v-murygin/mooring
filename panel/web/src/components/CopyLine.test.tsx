@@ -57,7 +57,7 @@ describe('CopyLine', () => {
 
   it('draws a missing value as the placeholder it is', () => {
     render(<CopyLine value={null} />)
-    expect(screen.getByText('-').className).toContain('text-subtle')
+    expect(screen.getByText('-').className).toContain('text-muted-foreground')
   })
 
   it('block draws the value in a full-width mono well', () => {
