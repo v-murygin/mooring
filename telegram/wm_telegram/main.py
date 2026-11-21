@@ -59,13 +59,33 @@ def bot_id_of(token: str) -> int:
     return int(prefix) if prefix.isascii() and prefix.isdigit() else 0
 
 
-def register_commands(tg, chat_id: int, log=log.info) -> None:
-    """The command menu of the owner's chat, once per start. A failure is logged (its type
-    only: the URL holds the token) and the bot runs on without a menu."""
+# Waits between failed menu registrations: these, then RETRY_EVERY_SECONDS for good.
+RETRY_DELAYS = (5, 30)
+RETRY_EVERY_SECONDS = 300
+
+
+def register_commands(tg, chat_id: int, log=log.info) -> bool:
+    """One attempt at the command menu of the owner's chat; whether it succeeded. A failure
+    is logged (its type only: the URL holds the token)."""
     try:
         tg.set_my_commands(bot.COMMANDS, chat_id)
     except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as err:
         log(f"telegram setMyCommands failed: {type(err).__name__}")
+        return False
+    return True
+
+
+def register_commands_until_ok(
+    tg, chat_id: int, stop_event, log=log.info, delays=RETRY_DELAYS, every=RETRY_EVERY_SECONDS
+) -> None:
+    """Register the menu, retrying with backoff until it succeeds once or `stop_event` is set.
+    Runs off the delivery and polling threads, so a dead network never blocks them."""
+    waits = iter(delays)
+    while not stop_event.is_set():
+        if register_commands(tg, chat_id, log):
+            return
+        if stop_event.wait(next(waits, every)):
+            return
 
 
 def main() -> int:
@@ -140,7 +160,12 @@ def main() -> int:
     signal.signal(signal.SIGTERM, handle_signal)
     signal.signal(signal.SIGINT, handle_signal)
 
-    register_commands(tg, chat_id)
+    threading.Thread(
+        target=register_commands_until_ok,
+        args=(tg, chat_id, stop_event, log.info),
+        name="commands",
+        daemon=True,
+    ).start()
     log.info("wm-telegram starting: %s", ", ".join(t.name for t in threads))
     for thread in threads:
         thread.start()

@@ -125,3 +125,67 @@ def test_commands_are_the_spec_list():
     log = []
     tg_main.register_commands(tg, 42, log=log.append)
     assert log == ["telegram setMyCommands failed: HTTPError"]
+
+
+class _Stop:
+    """A stop flag whose wait() records the delay and never sleeps."""
+
+    def __init__(self, stop_after=None):
+        self.waits = []
+        self.stop_after = stop_after
+
+    def is_set(self):
+        return self.stop_after is not None and len(self.waits) >= self.stop_after
+
+    def wait(self, seconds):
+        self.waits.append(seconds)
+        return self.is_set()
+
+
+def _flaky(fail_times):
+    from conftest import FakeTelegram
+
+    tg = FakeTelegram()
+    attempts = []
+
+    def set_my_commands(commands, chat_id):
+        attempts.append(1)
+        if len(attempts) <= fail_times:
+            raise urllib.error.URLError("down")
+
+    tg.set_my_commands = set_my_commands
+    return tg, attempts
+
+
+def test_failing_first_attempt_then_success_registers_once():
+    sys.path.insert(0, str(TG_DIR))
+    from wm_telegram import main as tg_main
+
+    tg, attempts = _flaky(1)
+    stop, log = _Stop(), []
+    tg_main.register_commands_until_ok(tg, 42, stop, log=log.append)
+    assert len(attempts) == 2
+    assert stop.waits == [5]
+    assert log == ["telegram setMyCommands failed: URLError"]
+
+
+def test_repeated_failures_back_off_then_every_five_minutes():
+    sys.path.insert(0, str(TG_DIR))
+    from wm_telegram import main as tg_main
+
+    tg, attempts = _flaky(100)
+    stop = _Stop(stop_after=4)
+    tg_main.register_commands_until_ok(tg, 42, stop, log=[].append)
+    assert stop.waits == [5, 30, 300, 300]
+    assert len(attempts) == 4
+
+
+def test_success_stops_the_retries():
+    sys.path.insert(0, str(TG_DIR))
+    from wm_telegram import main as tg_main
+
+    tg, attempts = _flaky(0)
+    stop = _Stop()
+    tg_main.register_commands_until_ok(tg, 42, stop, log=[].append)
+    assert len(attempts) == 1
+    assert stop.waits == []
