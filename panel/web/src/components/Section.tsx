@@ -3,32 +3,33 @@ import type * as React from 'react'
 import { PanelCard } from '@/components/Surface'
 import type { Tone } from '@/lib/tone'
 
-/** The eyebrow. It existed at 31 sites in three spellings and four elements.
+/** A section's heading. It existed at 31 sites in three spellings and four
+ *  elements, so it is spelled here once.
  *
- *  `text-muted-foreground` and not `text-subtle`: an eyebrow names the block
- *  under it, which is a fact, and the subtle token is only ever allowed to carry
- *  something already stated elsewhere. */
+ *  Sentence case at `lead` weight 600, in the body colour: the old uppercase
+ *  eyebrow is retired (spec 1), and a heading names the block under it, so it
+ *  reads as a heading and not as a label. */
 export function SectionLabel({ children, as: As = 'h2' }: {
   children: React.ReactNode
   as?: 'h2' | 'h3' | 'legend' | 'span'
 }) {
   return (
-    <As className="text-eyebrow font-medium uppercase tracking-wide text-muted-foreground">
+    <As className="text-lead font-semibold text-foreground text-balance">
       {children}
     </As>
   )
 }
 
-/** An eyebrow over a surface, the rule on every screen.
+/** A heading over a surface, the rule on every screen.
  *
  *  It owns NO outer margin, and neither does PanelCard. Section-to-section
- *  spacing is `space-y-6` on the parent, always. A component carrying its own
+ *  spacing is the parent's gap, always. A component carrying its own
  *  `mb-6` doubles up wherever a parent already spaces its children, and thirteen
  *  agents each choosing between the two is thirteen vertical rhythms - which is
  *  the first thing a reader flipping Sessions -> Session -> Machines would
  *  notice.
  *
- *  `boxed={false}` is an eyebrow over loose content: a list of cards, where the
+ *  `boxed={false}` is a heading over loose content: a list of cards, where the
  *  cards below are themselves the objects and a container around them would nest
  *  two identical drawings at the same rung of the ladder. A tone only draws when
  *  boxed, because the rail is an edge of the surface. */
@@ -41,7 +42,7 @@ export function Section({ title, as = 'h2', tone, boxed = true, action, children
   children: React.ReactNode
 }) {
   return (
-    <section className="space-y-2">
+    <section className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <SectionLabel as={as}>{title}</SectionLabel>
         {action}

@@ -18,6 +18,8 @@ describe('Toggle', () => {
     const button = screen.getByRole('button', { name: /active only/i })
     expect(button).toHaveAttribute('aria-pressed', 'true')
     expect(button.className).toContain('aria-pressed:bg-primary')
+    expect(button.className).toContain('aria-pressed:hover:bg-primary/90')
+    expect(button.className).toContain('rounded-full')
   })
 
   it('keeps its identifying words when it is not pressed', () => {

@@ -34,6 +34,7 @@ describe('Age', () => {
 
   it('lines up in a column', () => {
     render(<Age iso={minutesAgo(3)} />)
-    expect(screen.getByText('3m').className).toContain('machine')
+    // Tabular sans, not mono: a duration is a number (spec 2.2).
+    expect(screen.getByText('3m').className).toContain('num')
   })
 })

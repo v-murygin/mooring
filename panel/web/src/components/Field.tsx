@@ -1,4 +1,5 @@
 import type * as React from 'react'
+import { CircleHelp } from 'lucide-react'
 
 import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -23,25 +24,31 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
  *  The help trigger is a SIBLING of the label and never a descendant of it: a
  *  button inside a label is also a click on the labelled control, so opening the
  *  help would have focused - and on a checkbox, toggled - the field it was
- *  explaining. */
-export function Field({ label, hint, help, htmlFor, children }: {
+ *  explaining. The trigger draws at 24px and answers a 44px square: its
+ *  `after:` box is the target, so it does not push the label row apart.
+ *
+ *  `invalid` puts `data-invalid` on the field and turns the hint to the bad
+ *  colour; the control states it itself with `aria-invalid`, which Input,
+ *  Textarea and the Select trigger draw. */
+export function Field({ label, hint, help, htmlFor, invalid, children }: {
   label: string
   hint?: string
   help?: React.ReactNode
   htmlFor?: string
+  invalid?: boolean
   children: React.ReactNode
 }) {
-  const text = <span className="text-body text-muted-foreground">{label}</span>
+  const text = <span className="text-meta font-medium text-muted-foreground">{label}</span>
   return (
-    <div className="space-y-1">
-      <div className="flex items-baseline gap-1">
+    <div data-invalid={invalid || undefined} className="group flex flex-col gap-1.5">
+      <div className="flex items-start gap-1">
         {htmlFor ? (
-          <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <Label htmlFor={htmlFor}>{text}</Label>
             {children}
           </div>
         ) : (
-          <Label className="block min-w-0 flex-1 space-y-1">
+          <Label className="flex min-w-0 flex-1 flex-col gap-1.5">
             {text}
             {children}
           </Label>
@@ -51,15 +58,17 @@ export function Field({ label, hint, help, htmlFor, children }: {
             <PopoverTrigger
               type="button"
               aria-label={`about ${label}`}
-              className="shrink-0 rounded-full border border-border px-1.5 text-eyebrow text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="relative inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground after:absolute after:-inset-2.5 after:content-[''] hover:bg-well hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              ?
+              <CircleHelp aria-hidden="true" strokeWidth={1.75} className="size-4" />
             </PopoverTrigger>
             <PopoverContent className="text-meta">{help}</PopoverContent>
           </Popover>
         )}
       </div>
-      {hint && <p className="text-meta text-muted-foreground">{hint}</p>}
+      {hint && (
+        <p className="text-meta text-muted-foreground group-data-[invalid]:text-destructive">{hint}</p>
+      )}
     </div>
   )
 }

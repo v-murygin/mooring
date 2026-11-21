@@ -33,12 +33,17 @@ describe('Well', () => {
     expect(container.firstElementChild?.className).toContain('bg-well')
   })
 
-  it('lets the tint REPLACE the fill, not sit on it', () => {
+  it('lets the tint REPLACE the fill and brings its own surface under it', () => {
     // A tint composited over the well fill drops tone text to 3.7-4.1:1 in
-    // light; on the card underneath it measures 5.4-5.7:1.
+    // light, and straight onto `--raised` (a dialog, the dock) to 4.32:1 in
+    // dark. Over `--surface` it is the measured pair, wherever the well lands.
     const { container } = render(<Well tone="warn">x</Well>)
     const well = container.firstElementChild as HTMLElement
-    expect(well.className).toContain('bg-st-warn/15')
+    expect(well.className).toContain('bg-surface')
     expect(well.className).not.toContain('bg-well')
+    const tint = well.querySelector('.bg-st-warn\\/15')
+    expect(tint).toHaveAttribute('aria-hidden', 'true')
+    expect(tint?.className).toContain('-z-10')
+    expect(well.className).toContain('isolate')
   })
 })

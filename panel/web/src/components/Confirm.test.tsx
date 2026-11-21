@@ -70,14 +70,15 @@ describe('Confirm', () => {
     // the quietest button in its own dialog.
     render(<Confirm title="Stop session #7?" detail="ends claude in cs-7" destructive
                     confirmLabel="Stop" onConfirm={() => {}} onCancel={() => {}} />)
+    // `destructiveSolid`: the fill itself, not the outline's hover tint.
     expect(screen.getByRole('button', { name: 'Stop' }).className)
-      .toContain('bg-destructive')
+      .toMatch(/(^|\s)bg-destructive(\s|$)/)
 
     cleanup()
     render(<Confirm title="Switch to account 2?" detail="for new sessions on mac-studio"
                     confirmLabel="Switch" onConfirm={() => {}} onCancel={() => {}} />)
     expect(screen.getByRole('button', { name: 'Switch' }).className)
-      .not.toContain('bg-destructive')
+      .not.toContain('destructive')
   })
 
   it('asks for a session id with the keyboard the id was copied from', () => {

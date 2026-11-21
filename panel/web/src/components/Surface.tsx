@@ -23,7 +23,7 @@ export function PanelCard({
   return (
     <As
       className={cn(
-        'rounded-lg border border-border bg-surface p-3',
+        'rounded-lg border border-border bg-surface p-4',
         tone && toneRail[tone],
         className,
       )}
@@ -40,10 +40,12 @@ export function PanelCard({
  *
  *  A well carries its state on its FILL, and the tint REPLACES `bg-well` rather
  *  than sitting on top of it. That is arithmetic, not taste: a tint composited
- *  over the well fill drops tone text to 3.7-4.1:1 in light, where the same tint
- *  on the card's `--surface` measures 5.4-5.7:1. Dropping the fill puts the tint
- *  exactly where it was measured - which is also why "inside a card" is a hard
- *  requirement and not a description.
+ *  over the well fill drops tone text to 3.7-4.1:1 in light. A toned well brings
+ *  its own `--surface` under the tint (the tint is a layer behind the content,
+ *  clipped to the padding box by `overflow-hidden`), so the pair is the measured
+ *  "tint over surface" wherever the well lands - in a card, and also on a
+ *  dialog, a sheet or the dock, where the tint straight on `--raised` measures
+ *  4.32:1 for bad in dark (DESIGN.md 2.2).
  *
  *  A well never contains another well. One level of inset, and if you want a
  *  third you want a second card. */
@@ -56,10 +58,11 @@ export function Well({ tone, className, children }: {
     <div
       className={cn(
         'rounded-md border border-border p-2',
-        tone ? cn(toneRail[tone], toneTint[tone]) : 'bg-well',
+        tone ? cn('relative isolate overflow-hidden bg-surface', toneRail[tone]) : 'bg-well',
         className,
       )}
     >
+      {tone && <span aria-hidden="true" className={cn('absolute inset-0 -z-10', toneTint[tone])} />}
       {children}
     </div>
   )

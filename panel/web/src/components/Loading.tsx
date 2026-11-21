@@ -1,9 +1,12 @@
-/** The word, alone.
+import { Skeleton } from '@/components/ui/skeleton'
+
+/** The word, alone - or, for a list whose shape is known, still rows.
  *
- *  No spinner and no skeleton. The panel's loading states are one honest line;
- *  a shimmer would promise a shape nobody knows yet, and a spinner would be the
- *  only continuous motion in the app - on screens that poll, decorating the
- *  least important moment.
+ *  `page` and `block` are one honest line. `rows` is for the two lists whose
+ *  shape is certain before the data lands (sessions, machines): `count` still
+ *  blocks in the well colour, no shimmer, so nothing promises a shape nobody
+ *  knows and nothing moves on a screen that is only waiting. The word is still
+ *  there for a screen reader, `sr-only`.
  *
  *  `aria-live` is the point: without it a screen-reader user gets silence
  *  between the request and the data.
@@ -12,10 +15,21 @@
  *  a lowercase word here reads as a typo next to the capitalised phrases the
  *  screens pass, and the component cannot capitalise for the caller without
  *  mangling any name that is deliberately lowercase. */
-export function Loading({ what = 'Loading', level = 'page' }: {
+export function Loading({ what = 'Loading', level = 'page', count = 3 }: {
   what?: string
-  level?: 'page' | 'block'
+  level?: 'page' | 'block' | 'rows'
+  count?: number
 }) {
+  if (level === 'rows') {
+    return (
+      <div role="status" aria-live="polite" className="flex flex-col gap-2">
+        <span className="sr-only">{what}…</span>
+        {Array.from({ length: count }, (_, i) => (
+          <Skeleton key={i} aria-hidden="true" className="h-16 rounded-lg" />
+        ))}
+      </div>
+    )
+  }
   return (
     <p
       role="status"

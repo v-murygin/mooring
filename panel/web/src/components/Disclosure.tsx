@@ -10,19 +10,18 @@ import type { Tone } from '@/lib/tone'
 /** A `Section` that can be folded shut.
  *
  *  IT IS THE SAME DRAWING AS `Section`, ONE STEP FOLDED - same `<section>`, same
- *  `space-y-2`, same eyebrow from `SectionLabel`, same `PanelCard` under it. A
- *  page that mixes the two must not read as two design languages, so the only
- *  things this adds are a chevron, a summary and the fold itself. That is also
- *  why the eyebrow is not re-spelled here: `SectionLabel` owns the 31 sites that
- *  used to spell it four ways, and a second spelling in this file would be the
- *  32nd.
+ *  gap, same heading from `SectionLabel`, same `PanelCard` under it. A page that
+ *  mixes the two must not read as two design languages, so the only things this
+ *  adds are a chevron, a summary and the fold itself. That is also why the
+ *  heading is not re-spelled here: `SectionLabel` owns the 31 sites that used to
+ *  spell it four ways, and a second spelling in this file would be the 32nd.
  *
  *  THE HEADING WRAPS A REAL `<button>`, which is the whole accessibility story.
  *  Enter, Space, the focus ring and the "button" announcement all come free from
  *  the element; `aria-expanded` says which way it is folded and `aria-controls`
  *  says what it folds. Nothing here re-implements a keypress. The button fills
- *  the heading row - a chevron alone is a 16px target on a screen the owner
- *  reads on a phone.
+ *  the heading row and is 44px tall under a coarse pointer - a chevron alone is a
+ *  16px target on a screen the owner reads on a phone.
  *
  *  THE PANEL STAYS MOUNTED WHEN CLOSED. `ui/collapsible` unmounts, and that is
  *  precisely why it is not used here: collapsing is a LAYOUT decision, and a
@@ -93,7 +92,7 @@ export function Disclosure({
   const panelId = useId()
 
   return (
-    <section className="space-y-2">
+    <section className="flex flex-col gap-3">
       <div className="flex items-center gap-x-3">
         <div className="min-w-0 flex-1">
           <SectionLabel as={as}>
@@ -102,23 +101,14 @@ export function Disclosure({
               aria-expanded={open}
               aria-controls={panelId}
               onClick={() => setOpen((was) => !was)}
-              /* `[text-transform:inherit]` is not decoration. Tailwind's preflight
-                 makes form controls inherit font-family, size, weight, line-height
-                 and colour precisely so a button reads as its surroundings - and it
-                 does not list text-transform, so the UA's `none` wins inside the
-                 `uppercase` heading. A fold's title would render mixed case beside
-                 an uppercase eyebrow, two heading treatments one line apart, which
-                 is the drift composing SectionLabel was meant to prevent. Inherit
-                 rather than re-spelling `uppercase` here, so this follows
-                 SectionLabel if it ever changes. */
-              className="flex w-full items-center gap-2 rounded-sm text-left [text-transform:inherit] outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="flex w-full items-center gap-2 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background coarse:min-h-11"
             >
               {/* Decorative. `aria-expanded` on the button already says open or
                   closed, and a screen reader announcing a chevron beside it says
                   the same thing twice in two vocabularies. */}
               <ChevronRight
                 aria-hidden="true"
-                className={cn('size-3.5 shrink-0 transition-transform', open && 'rotate-90')}
+                className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-base ease-out', open && 'rotate-90')}
               />
               <span className="min-w-0 truncate">{title}</span>
               {/* The bare space is load-bearing and the `gap-2` beside it is not
@@ -129,7 +119,7 @@ export function Disclosure({
               {summary != null && (
                 <>
                   {' '}
-                  <span className="normal-case tracking-normal">{summary}</span>
+                  <span className="font-normal text-muted-foreground">{summary}</span>
                 </>
               )}
             </button>

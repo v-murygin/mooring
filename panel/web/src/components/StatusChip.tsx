@@ -1,21 +1,46 @@
-import { StateChip } from '@/components/StateChip'
-import { statusTone } from '@/lib/tone'
+import { useState } from 'react'
+import { CircleCheck, CircleX, WifiOff, type LucideIcon } from 'lucide-react'
 
-// The session states, the display state for a silent machine, and a report's
-// outcome. Glyph AND word: a glyph is aria-hidden decoration over the word, and one
-// glyph must not carry two readings on one page - ⚪ and 🟢 are also
-// EnabledMark's off / on.
-const GLYPH: Record<string, string> = {
-  starting: '⏳', running: '⚙️', needs_input: '✋', idle: '💤', ended: '⏹️',
-  'unknown - machine offline': '📴', done: '✅', failed: '❌',
+import { StateChip } from '@/components/StateChip'
+import type { LampMotion } from '@/components/Lamp'
+import { statusLabel, statusTone } from '@/lib/tone'
+
+// The state language (spec 5): what the lamp does for each word. A word this map
+// has never heard of gets a still solid lamp on idle and prints verbatim.
+const LAMP: Record<string, { motion?: LampMotion; hollow?: boolean; icon?: LucideIcon }> = {
+  starting: { motion: 'breathe', hollow: true },
+  running: { motion: 'breathe' },
+  ended: { hollow: true },
+  'unknown - machine offline': { icon: WifiOff },
+  done: { icon: CircleCheck },
+  failed: { icon: CircleX },
 }
 
-/** A status word, in the chip every state word in the panel uses.
+/** A status word, in the chip every state word in the panel uses. The word is
+ *  `statusLabel`'s reading of it; the raw value stays in `data-state` for
+ *  anything that matches on it.
  *
- *  The glyph and the colour both stay. In one grey with the whole state signal
- *  offloaded onto the emoji, `needs_input` and `idle` are typographically identical -
- *  and an emoji is the one part of a page a reader can be blind to, or have
- *  rendered as a box. */
+ *  A chip that turns to `needs_input` while mounted pings its lamp once - the
+ *  arrival is the moment worth a movement. One already waiting when the page
+ *  loads does not: nothing arrived, the owner just looked. */
 export function StatusChip({ status }: { status: string }) {
-  return <StateChip label={status} tone={statusTone(status)} glyph={GLYPH[status] ?? '❔'} />
+  const [seen, setSeen] = useState(status)
+  const [arrived, setArrived] = useState(false)
+  // Caught during render, as Disclosure catches its rising edge, so the ping is
+  // in the first paint of the new state rather than one frame late.
+  if (status !== seen) {
+    setSeen(status)
+    setArrived(status === 'needs_input')
+  }
+  const lamp = LAMP[status] ?? {}
+  return (
+    <StateChip
+      data-state={status}
+      label={statusLabel(status)}
+      tone={statusTone(status)}
+      icon={lamp.icon}
+      motion={arrived ? 'ping' : lamp.motion}
+      hollow={lamp.hollow}
+    />
+  )
 }

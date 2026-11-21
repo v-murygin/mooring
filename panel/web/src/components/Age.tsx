@@ -15,7 +15,8 @@ import { toneText } from '@/lib/tone'
  *  machine's last heartbeat on Health, say - the screen renders the absolute
  *  time visibly beside this instead.
  *
- *  `machine` so a column of durations lines up, and the "Xh Ym" shape stays:
+ *  `num` (sans, tabular figures) so a column of durations lines up; a duration
+ *  is a number, not a machine value, so it is not mono. The "Xh Ym" shape stays:
  *  Intl.RelativeTimeFormat would say "2 hours ago" where the reader is counting
  *  minutes against a threshold. */
 export function Age({ iso, warnAfterMin }: { iso: string | null; warnAfterMin?: number }) {
@@ -26,7 +27,7 @@ export function Age({ iso, warnAfterMin }: { iso: string | null; warnAfterMin?: 
   const label = durationLabel(minutes)
   const warn = warnAfterMin !== undefined && minutes >= warnAfterMin
   return (
-    <time dateTime={iso} className={cn('machine', warn ? toneText.warn : 'text-muted-foreground')}>
+    <time dateTime={iso} className={cn('num', warn ? toneText.warn : 'text-muted-foreground')}>
       {label}
     </time>
   )

@@ -1,44 +1,60 @@
+import type { LucideIcon } from 'lucide-react'
+
+import { Lamp, type LampMotion } from '@/components/Lamp'
 import { cn } from '@/lib/utils'
 import { toneChip, type Tone } from '@/lib/tone'
 
-/** One concept, one drawing. A short state word in its status colour, outlined
- *  rather than filled - the fill is spent on the rail and nowhere else.
+/** One concept, one drawing: a short state word in a tinted pill, led by a lamp
+ *  or by an icon.
  *
- *  The glyph is decoration and is marked `aria-hidden`; the LABEL carries the
- *  meaning. That is not politeness, it is the only way `bad` and `warn` are
- *  separable: there is no pair of triplets that keeps both above 4.5:1, keeps
- *  warn recognisably amber, and separates them under deuteranopia in light -
- *  they measure 2.2 dE2000 apart, which is the same colour. So a bad or a warn
- *  without a word beside it is drawn wrong.
+ *  The lamp or icon is decoration and is `aria-hidden`; the LABEL carries the
+ *  meaning. That is the only way `bad` and `warn` are separable: they measure
+ *  2.2 dE2000 apart under deuteranopia in light, which is the same colour. So a
+ *  bad or a warn without a word beside it is drawn wrong.
  *
  *  The label is a VALUE the machine reported and never a sentence the panel
- *  wrote: a session state (`running`, `needs_input`, `ended`), a machine's
- *  `online` / `offline`, a command's `failed`. A chip is the drawing for "this is the
- *  word core put in the row", so a seven-word clause in the same outlined
- *  pill makes the panel's commentary and the machine's value indistinguishable -
- *  and only one of the two is a string the reader can search a log for.
- *  A clause goes in a plain toned span beside the chip -
+ *  wrote: a session state, a machine's `online` / `offline`, a command's
+ *  `failed`. A chip is the drawing for "this is the word core put in the row", so
+ *  a clause in the same pill makes the panel's commentary and the machine's value
+ *  indistinguishable. A clause goes in a plain toned span beside the chip -
  *  `<span className={toneText.warn}>no heartbeat for 3 min</span>`.
  *
- *  The chip shell is written here rather than taken from `ui/badge`: that file
- *  still carries the generated `variant` axis whose default is a SOLID pill, and
- *  `src/components/ui/` is not this layer's to edit. The class string is the one
- *  the design spec gives `badgeVariants`, so the drawing is the same either way.
- *  If the tone axis lands in `ui/badge`, this shell is what it should look like. */
-export function StateChip({ label, tone, glyph }: {
+ *  THE PILL CARRIES ITS OWN `--surface` BACKING: the tint is drawn on an inner
+ *  span over a `bg-surface` shell, so the text-on-tint pair is the one DESIGN.md
+ *  2.2 measured (over surface, >= 4.85:1 dark) wherever the chip lands. Composited
+ *  straight onto `--raised` (a sheet, a dialog, the dock) the dark /15 tint
+ *  measures 4.32:1 for bad, and onto a well it is thinner still.
+ *
+ *  `glyph` is the old text mark, kept only while Health and Machines still pass
+ *  one; it goes once they pass `icon`. */
+export function StateChip({
+  label, tone, icon: Icon, glyph, motion, hollow, 'data-state': state,
+}: {
   label: string
   tone: Tone
+  icon?: LucideIcon
   glyph?: string
+  motion?: LampMotion
+  hollow?: boolean
+  'data-state'?: string
 }) {
   return (
-    <span
-      className={cn(
-        'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-eyebrow font-medium',
-        toneChip[tone],
-      )}
-    >
-      {glyph ? <span aria-hidden="true">{glyph}</span> : null}
-      <span>{label}</span>
+    <span data-state={state} className="inline-flex shrink-0 rounded-full bg-surface">
+      <span
+        className={cn(
+          'inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full px-2 text-caption font-medium',
+          toneChip[tone],
+        )}
+      >
+        {Icon ? (
+          <Icon aria-hidden="true" strokeWidth={1.75} className="size-3.5 shrink-0" />
+        ) : glyph ? (
+          <span aria-hidden="true">{glyph}</span>
+        ) : (
+          <Lamp tone={tone} motion={motion} hollow={hollow} />
+        )}
+        <span>{label}</span>
+      </span>
     </span>
   )
 }

@@ -35,6 +35,14 @@ describe('Field', () => {
     expect(trigger.closest('label')).toBeNull()
   })
 
+  it('marks itself invalid for the hint and the control to follow', () => {
+    const { container } = render(
+      <Field label="title" hint="Too long." invalid><input aria-invalid="true" /></Field>,
+    )
+    expect(container.firstElementChild).toHaveAttribute('data-invalid', 'true')
+    expect(screen.getByText('Too long.').className).toContain('group-data-[invalid]:text-destructive')
+  })
+
   it('renders the hint under the control', () => {
     render(<Field label="title" hint="Shown in the list and in Telegram."><input /></Field>)
     expect(screen.getByText('Shown in the list and in Telegram.')).toBeInTheDocument()

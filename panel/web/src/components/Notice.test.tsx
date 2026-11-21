@@ -17,6 +17,14 @@ describe('Notice', () => {
     expect(screen.getByRole('status')).toHaveAttribute('aria-live', 'polite')
   })
 
+  it('leads with an icon that is not part of what is announced', () => {
+    // bad and warn differ by shape as well as by word: a CircleX against a
+    // TriangleAlert. The live element holds core's text and nothing else.
+    const { container } = render(<Notice tone="warn">stale reading</Notice>)
+    expect(container.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.getByRole('alert').textContent).toBe('stale reading')
+  })
+
   it('renders core word for word, line breaks and all', () => {
     render(<Notice tone="warn">{'first line\nsecond line'}</Notice>)
     const said = screen.getByRole('alert')

@@ -94,11 +94,13 @@ export function Confirm({
           )}
           <DialogFooter>
             {/* Loud when the action cannot be undone, which is what `destructive`
-                is asked to state - not when a challenge happens to be typed. */}
+                is asked to state - not when a challenge happens to be typed.
+                `destructiveSolid` is the one filled red in the panel, and this
+                is its only caller. */}
             <Button variant="ghost" type="button" onClick={onCancel}>Cancel</Button>
             <Button
               type="submit"
-              variant={loud ? 'destructive' : 'default'}
+              variant={loud ? 'destructiveSolid' : 'default'}
               disabled={!armed}
             >
               {confirmLabel}

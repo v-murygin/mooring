@@ -17,4 +17,15 @@ describe('Loading', () => {
     render(<Loading level="block" what="Waiting for the machines" />)
     expect(screen.getByRole('status').textContent).toBe('Waiting for the machines…')
   })
+
+  it('draws still rows for a list whose shape is known, and still says the word', () => {
+    const { container } = render(<Loading level="rows" count={4} what="Loading sessions" />)
+    const status = screen.getByRole('status')
+    expect(status).toHaveAttribute('aria-live', 'polite')
+    expect(status.textContent).toBe('Loading sessions…')
+    expect(screen.getByText('Loading sessions…').className).toContain('sr-only')
+    const rows = container.querySelectorAll('[aria-hidden="true"]')
+    expect(rows).toHaveLength(4)
+    for (const row of rows) expect(row.className).not.toContain('animate-')
+  })
 })
