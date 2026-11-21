@@ -57,4 +57,4 @@ def test_spa_routes_match_app_tsx():
 
 
 def test_the_internal_app_is_its_own_app():
-    assert internal.internal_app is not main.app and internal.internal_app.routes == []
+    assert internal.internal_app is not main.app

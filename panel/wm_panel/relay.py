@@ -1,51 +1,60 @@
-"""The terminal relay: one socket in from the daemon, many out to browsers.
+"""The terminal relay: one socket in from each machine's agent, many out to browsers.
 
-A copy kept as the base that task P2 rewrites into the multi-machine relay; no
-route mounts it until then (P2 adds the routes in `ws.py` and `internal.py`).
+Each paired machine's agent connects OUT to this panel (`/ws/agent`) and each
+browser connects to one session's socket (`/ws/session/<id>`). Nothing here
+talks to tmux, to Postgres or to core: this module moves frames between sockets
+and remembers, for as long as they are open, who is attached, who holds the
+keyboard and which acks are still awaited.
 
-The daemon connects OUT to this panel (`/ws/agent`) and each browser connects
-to one session's socket. Nothing here talks to tmux, to Postgres or to
-core: this module moves frames between two sockets and remembers, for as
-long as they are open, who is attached and who holds the keyboard.
+**Machines never cross.** An agent's connection is resolved to one machine id
+when it opens (`ws.py`), and every frame it sends is routed by THAT id, never by
+a field of the frame: an agent can only reach viewers of its own machine's
+sessions and resolve acks the relay sent to its own machine.
 
 **On the panel's "no state of its own" rule (platform spec).** That rule forbids the
 panel keeping DURABLE state - a second, staler answer to a question core or
 tmux already answers. What lives here is the opposite of durable: registrations
 are per-connection and vanish on restart, and nothing reads them as truth. The
-daemon reconnects, the viewers reconnect, tmux never noticed. Losing this table
+agent reconnects, the viewers reconnect, tmux never noticed. Losing this table
 costs a reconnect, not a fact.
 
 **The channel is a window, never a control path.** A frame that cannot be
-delivered is dropped, never queued and never retried. Nothing in the daemon's
-loop may block on this socket, so nothing here may push back on it.
+delivered is dropped, never queued and never retried. Nothing in the agent's
+loop may block on this socket, so nothing here may push back on it. The one
+answer anyone waits for is an ack, and it is bounded by a timeout.
 
 Frames are JSON text.
-  up   (daemon -> viewers): {"t": "out", "session": ..., "b64": ...}
-  up   (daemon -> ONE viewer): the same, plus "viewer": <id>
-  down (viewer -> daemon):  {"t": "keys", "session": ..., "text": ...}
+  up   (agent -> viewers):  {"t": "out", "session": ..., "b64": ...[, "viewer": <id>]}
+  up   (agent -> ONE viewer): {"t": "chat", "session": ..., "viewer": <id>, ...}
+  up   (agent -> relay):    {"t": "ack", "ack": <id>, "ok": bool[, "reason": ...]}
+  down (relay -> agent):    {"t": "attach", "session": ..., "viewer": <id>}
+                            {"t": "keys", "session": ..., "text": ...[, "ack", "enter",
+                             "guard", "expect"]}
                             {"t": "resize", "session": ..., "cols": ..., "rows": ...}
-  down (panel -> daemon):   {"t": "attach", "session": ..., "viewer": <id>}
-  local (viewer -> panel):  {"t": "claim"} / {"t": "release"}
-  local (panel -> viewer):  {"t": "claim", "writer": true|false[, "taken": true]}
+  browser -> relay:         {"t": "claim"} / {"t": "release"}
+                            {"t": "keys", "text": ...[, "expect": ..., "ack": ...]}
+                            {"t": "resize", "cols": ..., "rows": ...}
+  relay -> browser:         {"t": "claim", "writer": bool[, "taken": true]}
+                            {"t": "agent", "online": bool}
+                            {"t": "ack", "ack": <the browser's id>, "ok": bool[, "reason"]}
 
-`attach` is the second frame no browser can produce, and it exists because of
-the one thing only this side knows: a viewer has just opened a socket onto a
-session that may have been silent for ten minutes, and a terminal printing
-nothing is indistinguishable from a session that has died. The daemon keeps a
-bounded tail of every session it is streaming and
-replays it when this frame arrives. The `viewer` id is this process's own handle
-for the connection, echoed back on the reply so the tail reaches the browser
-that just attached rather than the one that has been watching all along.
+`attach` exists because of the one thing only this side knows: a viewer has
+just opened a socket onto a session that may have been silent for ten minutes,
+and a terminal printing nothing is indistinguishable from a session that has
+died. The agent keeps a bounded tail of every session it is streaming and
+replays it when this frame arrives, addressed to the `viewer` id it names.
 
 Frame contents are never logged. Terminal output is whatever the session printed,
 which includes anything a build or a test happened to echo.
 """
 import asyncio
+import itertools
 import json
 import logging
 import re
 import threading
 import time
+import uuid
 
 log = logging.getLogger("wm-panel.relay")
 
@@ -59,11 +68,10 @@ WRITER_IDLE_SECONDS = 60
 # for every other viewer of the same session.
 SEND_TIMEOUT_SECONDS = 5.0
 
-# What the agent's tmux session naming can produce, and nothing else. The
-# name arrives in a URL path from the browser and leaves in a frame the daemon
-# resolves to a tmux target, so this is the last place between a cookie and a
-# `-t <name>` argv. A leading "-" alone would be read by tmux as a flag.
-SESSION_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+# A core session id, the only thing a browser names a session by. It arrives in
+# a URL path and leaves in a frame the agent resolves to the tmux session
+# `cs-<id>`, so this is the last place between a cookie and a `-t` argv.
+SESSION_ID = re.compile(r"^[1-9][0-9]{0,9}$")
 
 # Bounds on a resize, for the same reason: cols/rows reach a tmux command.
 MAX_TERMINAL_DIMENSION = 1000
@@ -71,13 +79,12 @@ MAX_TERMINAL_DIMENSION = 1000
 # The ceiling on ONE `keys` frame, in characters of the JSON string.
 #
 # WHY THERE IS A CEILING AT ALL. Whatever a viewer puts in `text` is re-emitted
-# on the daemon's socket, and that socket has a peer with a limit:
-# `channel._connect` takes the `websockets` default `max_size` of 1 MiB, so a
-# frame past it is not truncated - the daemon's client closes the connection
-# (1009) and every terminal on this panel goes dark until the reconnect ladder
-# brings it back. uvicorn accepts up to 16 MiB inbound, so without this an
-# authenticated viewer could take the window down on demand, in a loop, with one
-# message. The resize path was already bounded; this is the same door.
+# on the agent's socket, and that socket has a peer with a limit: the agent's
+# `websockets` client takes the default `max_size` of 1 MiB, so a frame past it
+# is not truncated - the client closes the connection (1009) and every terminal
+# of that machine goes dark until the reconnect ladder brings it back. uvicorn
+# accepts up to 16 MiB inbound, so without this an authenticated viewer could
+# take the window down on demand, in a loop, with one message.
 #
 # WHY THIS NUMBER. A keystroke is one character. The only large frame a real
 # terminal produces is a bracketed paste, and what a person pastes into a shell
@@ -86,83 +93,117 @@ MAX_TERMINAL_DIMENSION = 1000
 # paste is refused and no accepted frame can close the channel.
 MAX_KEYS_CHARS = 8192
 
+# An answer-button press: the option label the agent checks is on screen, and
+# the browser's own id for the ack it waits for.
+MAX_EXPECT_CHARS = 200
+MAX_BROWSER_ACK_CHARS = 64
 
-def is_session_name(name) -> bool:
-    return isinstance(name, str) and bool(SESSION_NAME.match(name))
+OFFLINE = {"ok": False, "reason": "offline"}
+
+# An agent ack's `reason` -> what `route_input` answers. Any other refusal is
+# "offline": the keys did not provably arrive.
+_REFUSALS = {
+    "not_mapped": "not_typable",
+    "dialog_open": "dialog_open",
+    "dialog_changed": "dialog_changed",
+}
+
+
+def is_session_id(value) -> bool:
+    # fullmatch: `$` alone also matches before a trailing newline.
+    return isinstance(value, str) and SESSION_ID.fullmatch(value) is not None
 
 
 class Viewer:
-    """One browser connection.
+    """One browser connection (or one input-route call, with `ws` None).
 
     THE WRITER CLAIM IS HELD BY THIS OBJECT, not by a user and not by a cookie.
     Both tabs of a two-device owner carry the same cookie; only the connection
     tells them apart, and telling them apart is the entire point.
 
-    `vid` is the same connection said in a way that survives a round trip
-    through another process: the daemon cannot hold a reference to this object,
+    `viewer_id` is the same connection said in a way that survives a round trip
+    through another process: the agent cannot hold a reference to this object,
     so the replay it sends back names the viewer by this string. Handed out by
     `Registry.attach_viewer` from a counter and never reused while this process
-    lives - `id(self)` would be reused as soon as a closed tab's Viewer is
-    collected, and a late frame would then be delivered to whoever inherited the
-    address.
+    lives.
     """
 
-    __slots__ = ("session", "vid", "ws")
+    __slots__ = ("machine_id", "session_id", "streams", "viewer_id", "ws")
 
-    def __init__(self, session: str, ws, vid: str):
-        self.session = session
+    def __init__(self, ws, session_id: str, machine_id: int, streams: frozenset[str],
+                 viewer_id: str):
         self.ws = ws
-        self.vid = vid
+        self.session_id = session_id
+        self.machine_id = machine_id
+        self.streams = streams
+        self.viewer_id = viewer_id
 
 
 class Registry:
-    """Who is attached, and who holds the keyboard.
+    """Who is attached, who holds the keyboard, which acks are awaited.
 
-    Guarded by a threading.Lock rather than an asyncio primitive: production
-    runs one uvicorn worker and one event loop, where the lock is free, while
-    the tests drive each socket from its own portal thread. An asyncio.Lock
-    would be bound to whichever loop created it and would be wrong in the second
-    case for no gain in the first.
+    Guarded by a threading.Lock: the sync methods are also called from outside
+    the loop (a test registering a fake agent), and every critical section is a
+    few dict operations with no await inside. Sends happen outside the lock.
     """
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._agent = None                  # the daemon's socket, or None
-        self._viewers: dict[str, set] = {}  # session -> {Viewer}
-        self._writers: dict[str, tuple] = {}  # session -> (Viewer, last activity)
-        # The source of `Viewer.vid`. A plain counter under the same lock: it
-        # only has to be unique among the connections this process currently
-        # holds, because nothing outside it ever stores one.
+        self.agents: dict[int, object] = {}          # machine id -> the agent's socket
+        self.viewers: dict[str, set[Viewer]] = {}    # session id -> attached viewers
+        self._writers: dict[str, tuple[Viewer, float]] = {}  # session id -> (holder, activity)
+        self._acks: dict[tuple[int, str], asyncio.Future] = {}
+        self._viewer_acks: dict[tuple[int, str], tuple[Viewer, str]] = {}
         self._viewer_seq = 0
+        self._tasks: set[asyncio.Task] = set()
 
-    # --- the daemon side -----------------------------------------------------
+    # --- the agent side ------------------------------------------------------
 
-    def attach_agent(self, ws) -> None:
-        """Newest connection wins.
+    def attach_agent(self, machine_id: int, ws) -> None:
+        """Newest connection per machine wins.
 
-        A daemon that lost its network keeps a half-open socket the panel cannot
-        distinguish from a live one; when the real daemon reconnects, its socket
-        is the one that reaches a Mac. The stale reader's own loop ends on its
+        An agent that lost its network keeps a half-open socket the panel cannot
+        distinguish from a live one; when the real agent reconnects, its socket
+        is the one that reaches the Mac. The stale reader's own loop ends on its
         own, and `detach_agent` checks identity so it cannot unregister the
         connection that replaced it.
         """
         with self._lock:
-            self._agent = ws
-        log.info("agent channel attached")
+            self.agents[machine_id] = ws
+        log.info("agent channel attached for machine %s", machine_id)
 
-    def detach_agent(self, ws) -> None:
-        with self._lock:
-            if self._agent is ws:
-                self._agent = None
-                log.info("agent channel detached")
+    def detach_agent(self, machine_id: int, ws) -> bool:
+        """Unregister `ws` if it is still the machine's live socket.
 
-    def has_agent(self) -> bool:
+        Then every ack awaited from that machine is answered offline - a route's
+        future at once, a viewer's press with an `ack` frame - and the machine's
+        viewers are told `agent {online: false}`. True when `ws` was live.
+        """
         with self._lock:
-            return self._agent is not None
+            if self.agents.get(machine_id) is not ws:
+                return False
+            del self.agents[machine_id]
+            futures = [self._acks.pop(k) for k in [k for k in self._acks if k[0] == machine_id]]
+            presses = [self._viewer_acks.pop(k)
+                       for k in [k for k in self._viewer_acks if k[0] == machine_id]]
+            watching = self._viewers_of_machine_locked(machine_id)
+        log.info("agent channel detached for machine %s", machine_id)
+        for future in futures:
+            if not future.done():
+                future.set_result(OFFLINE)
+        sends = [(v, _ack_frame(browser_ack, OFFLINE)) for v, browser_ack in presses]
+        sends += [(v, json.dumps({"t": "agent", "online": False})) for v in watching]
+        if sends:
+            self._spawn(self._send_each(sends))
+        return True
 
-    async def send_to_agent(self, frame: str) -> bool:
+    def has_agent(self, machine_id: int) -> bool:
         with self._lock:
-            agent = self._agent
+            return machine_id in self.agents
+
+    async def send_to_agent(self, machine_id: int, frame: str) -> bool:
+        with self._lock:
+            agent = self.agents.get(machine_id)
         if agent is None:
             # A keystroke with nowhere to go is dropped, not queued. A queue
             # here would replay someone's typing into a session minutes later,
@@ -172,72 +213,129 @@ class Registry:
             await asyncio.wait_for(agent.send_text(frame), SEND_TIMEOUT_SECONDS)
             return True
         except Exception:  # noqa: BLE001 - any send failure drops the peer
-            self.detach_agent(agent)
+            self.detach_agent(machine_id, agent)
             return False
+
+    # --- acks ----------------------------------------------------------------
+
+    def expect_ack(self, machine_id: int, ack_id: str) -> asyncio.Future:
+        future = asyncio.get_running_loop().create_future()
+        with self._lock:
+            self._acks[(machine_id, ack_id)] = future
+        return future
+
+    def forget_ack(self, machine_id: int, ack_id: str) -> None:
+        with self._lock:
+            self._acks.pop((machine_id, ack_id), None)
+
+    def expect_viewer_ack(self, machine_id: int, ack_id: str, viewer: Viewer,
+                          browser_ack: str) -> None:
+        with self._lock:
+            self._viewer_acks[(machine_id, ack_id)] = (viewer, browser_ack)
+
+    def resolve_ack(self, machine_id: int, ack_id: str, frame: dict) -> None:
+        """The agent's answer to an acked frame, keyed by the machine it came from.
+
+        A route's future gets the frame itself; a viewer's press is answered to
+        that viewer alone, under the browser's own ack id. An id nobody awaits
+        (late, foreign, or a viewer that left) reaches nobody.
+        """
+        key = (machine_id, ack_id)
+        with self._lock:
+            future = self._acks.pop(key, None)
+            press = self._viewer_acks.pop(key, None)
+        if future is not None and not future.done():
+            future.set_result(frame)
+        if press is not None:
+            viewer, browser_ack = press
+            self._spawn(self._send_each([(viewer, _ack_frame(browser_ack, frame))]))
 
     # --- the browser side ----------------------------------------------------
 
-    def attach_viewer(self, session: str, ws) -> Viewer:
+    def attach_viewer(self, ws, session_id: str, machine_id: int,
+                      streams: frozenset[str]) -> Viewer:
         with self._lock:
             self._viewer_seq += 1
-            viewer = Viewer(session, ws, str(self._viewer_seq))
-            self._viewers.setdefault(session, set()).add(viewer)
+            viewer = Viewer(ws, session_id, machine_id, streams, str(self._viewer_seq))
+            self.viewers.setdefault(session_id, set()).add(viewer)
         return viewer
 
     def detach_viewer(self, viewer: Viewer) -> None:
-        """A closed tab takes its keyboard with it. That is the release path
-        that always runs, whatever the browser did or failed to send."""
+        """A closed tab takes its keyboard and its awaited acks with it. That is
+        the release path that always runs, whatever the browser did or failed to
+        send."""
         with self._lock:
-            watching = self._viewers.get(viewer.session)
+            watching = self.viewers.get(viewer.session_id)
             if watching is not None:
                 watching.discard(viewer)
                 if not watching:
-                    del self._viewers[viewer.session]
+                    del self.viewers[viewer.session_id]
             self._release_locked(viewer)
+            for key in [k for k, (v, _) in self._viewer_acks.items() if v is viewer]:
+                del self._viewer_acks[key]
 
-    def viewer_count(self, session: str) -> int:
+    def terminal_viewers(self, machine_id: int) -> list[Viewer]:
         with self._lock:
-            return len(self._viewers.get(session, ()))
+            return [v for v in self._viewers_of_machine_locked(machine_id)
+                    if "terminal" in v.streams]
 
-    async def broadcast(self, session: str, frame: str) -> None:
+    def viewers_of_machine(self, machine_id: int) -> list[Viewer]:
         with self._lock:
-            targets = list(self._viewers.get(session, ()))
-        for viewer in targets:
+            return self._viewers_of_machine_locked(machine_id)
+
+    def _viewers_of_machine_locked(self, machine_id: int) -> list[Viewer]:
+        return [v for watching in self.viewers.values() for v in watching
+                if v.machine_id == machine_id]
+
+    async def relay_out(self, machine_id: int, session_id: str, viewer_id: str | None,
+                        raw: str) -> None:
+        """Terminal output to the session's terminal viewers ON THIS MACHINE.
+
+        Relayed verbatim: the panel does not decode, re-encode or inspect
+        terminal bytes. A replay names the viewer that asked for it and reaches
+        it alone - broadcasting a session's tail would repaint the terminal of
+        whoever was already watching. Lossy: a viewer whose send fails or times
+        out is detached, never buffered for; the agent's ring replays on its next
+        attach.
+        """
+        with self._lock:
+            targets = [v for v in self.viewers.get(session_id, ())
+                       if v.machine_id == machine_id and "terminal" in v.streams
+                       and (viewer_id is None or v.viewer_id == viewer_id)]
+        await self._send_each([(v, raw) for v in targets])
+
+    async def relay_chat(self, machine_id: int, session_id: str, viewer_id: str,
+                         raw: str) -> None:
+        """A chat frame to the ONE viewer it names, if that viewer reads chat."""
+        with self._lock:
+            targets = [v for v in self.viewers.get(session_id, ())
+                       if v.machine_id == machine_id and "chat" in v.streams
+                       and v.viewer_id == viewer_id]
+        await self._send_each([(v, raw) for v in targets])
+
+    async def send_to_viewer(self, viewer: Viewer, frame: str) -> None:
+        await self._send_each([(viewer, frame)])
+
+    async def _send_each(self, sends) -> None:
+        for viewer, frame in sends:
+            if viewer.ws is None:
+                continue
             try:
                 await asyncio.wait_for(viewer.ws.send_text(frame), SEND_TIMEOUT_SECONDS)
             except Exception:  # noqa: BLE001 - any send failure drops the peer
-                # Drop it from the fan-out and release whatever it held; its own
-                # read loop owns the socket and will close it. Frames are not
-                # buffered for it: the ring buffer that replays a session lives in
-                # the daemon, and a viewer that comes back gets it from there.
+                # Its own read loop owns the socket and will close it.
                 self.detach_viewer(viewer)
 
-    async def send_to_viewer(self, session: str, vid: str, frame: str) -> None:
-        """One frame to ONE attached connection, or nowhere.
-
-        The other half of the replay: the daemon answers an `attach` with a
-        frame carrying the same `vid`, and it must reach that browser alone -
-        broadcasting a session's tail would repaint the terminal of whoever was
-        already watching it, at the moment a second device opened the same session.
-
-        A `vid` this process no longer knows reaches nobody and says nothing.
-        That is the ordinary case rather than an error: a tab that closed while
-        the replay was in flight is exactly the tab whose scrollback no longer
-        matters.
-        """
-        with self._lock:
-            target = next((v for v in self._viewers.get(session, ())
-                           if v.vid == vid), None)
-        if target is None:
-            return
-        try:
-            await asyncio.wait_for(target.ws.send_text(frame), SEND_TIMEOUT_SECONDS)
-        except Exception:  # noqa: BLE001 - any send failure drops the peer
-            self.detach_viewer(target)
+    def _spawn(self, coro) -> None:
+        # Sends started from a sync method. The set holds the task until it ends:
+        # the loop keeps only a weak reference.
+        task = asyncio.get_running_loop().create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     # --- the keyboard --------------------------------------------------------
 
-    def claim_writer(self, session: str, viewer: Viewer,
+    def claim_writer(self, session_id: str, viewer: Viewer,
                      now: float | None = None) -> tuple[bool, "Viewer | None"]:
         """Grant the keyboard unless someone else is holding it and still active.
 
@@ -249,25 +347,19 @@ class Registry:
         the tuple is for. Its tab still shows "you have the keyboard" with stdin
         enabled, so the owner on a laptop goes on typing into a terminal that is
         lying to them: every frame it sends is dropped by `may_write` and
-        nothing on screen says so. A terminal that lies about being live is the
-        one failure this component is built to rule out.
-
-        Told by the CALLER, not from in here: this method runs under a
-        threading.Lock and sending on a socket is an await that can block for
-        the send timeout. The registry never touches a socket.
+        nothing on screen says so. Told by the CALLER, not from in here: this
+        method runs under the lock and a send is an await.
 
         The claim lapses after WRITER_IDLE_SECONDS of no keystrokes, evaluated
         here rather than on a timer: the lapse is only observable when a second
-        viewer asks for the keyboard, and that is exactly this call. A holder
-        nobody is contending with keeps typing instead of losing the first
-        keystroke after every pause.
+        viewer asks for the keyboard, and that is exactly this call.
         """
         now = time.monotonic() if now is None else now
         with self._lock:
-            held = self._writers.get(session)
+            held = self._writers.get(session_id)
             if held is not None and held[0] is not viewer and now - held[1] < WRITER_IDLE_SECONDS:
                 return False, None
-            self._writers[session] = (viewer, now)
+            self._writers[session_id] = (viewer, now)
             displaced = held[0] if held is not None and held[0] is not viewer else None
             return True, displaced
 
@@ -280,24 +372,35 @@ class Registry:
     def _release_locked(self, viewer: Viewer) -> None:
         # Callers hold the lock. threading.Lock is not reentrant, so the two
         # release paths share this body rather than calling one another.
-        held = self._writers.get(viewer.session)
+        held = self._writers.get(viewer.session_id)
         if held is not None and held[0] is viewer:
-            del self._writers[viewer.session]
+            del self._writers[viewer.session_id]
 
-    def may_write(self, session: str, viewer: Viewer, now: float | None = None) -> bool:
+    def may_write(self, session_id: str, viewer: Viewer, now: float | None = None) -> bool:
         """Does this connection hold the keyboard? Typing counts as activity."""
         now = time.monotonic() if now is None else now
         with self._lock:
-            held = self._writers.get(session)
+            held = self._writers.get(session_id)
             if held is None or held[0] is not viewer:
                 return False
-            self._writers[session] = (viewer, now)
+            self._writers[session_id] = (viewer, now)
             return True
 
 
 # The one live registry. Per-process and per-run: see the module docstring on
 # why that is not the durable state the panel's no-state rule forbids.
 registry = Registry()
+
+# Route viewers' ids: never handed to a browser and never in `registry.viewers`.
+_route_seq = itertools.count(1)
+
+
+def _ack_frame(browser_ack: str, answer: dict) -> str:
+    out = {"t": "ack", "ack": browser_ack, "ok": answer.get("ok") is True}
+    reason = answer.get("reason")
+    if isinstance(reason, str):
+        out["reason"] = reason
+    return json.dumps(out)
 
 
 def _parse(raw: str):
@@ -323,54 +426,61 @@ async def _text_frames(ws):
             yield text
 
 
-async def serve_agent(ws) -> None:
-    """The daemon's read loop. Authentication happened in the route."""
-    await ws.accept()
-    registry.attach_agent(ws)
+async def serve_agent(ws, machine_id: int) -> None:
+    """An agent's read loop. `ws.py` resolved the machine and accepted the socket.
+
+    On attach every viewer of the machine hears it is online and every terminal
+    viewer's `attach` is re-sent, so the agent's ring replays after an agent
+    restart. Frames are routed by `machine_id`, never by a field of the frame.
+    """
+    registry.attach_agent(machine_id, ws)
     try:
+        online = json.dumps({"t": "agent", "online": True})
+        for v in registry.viewers_of_machine(machine_id):
+            await registry.send_to_viewer(v, online)
+        for v in registry.terminal_viewers(machine_id):
+            await registry.send_to_agent(machine_id, json.dumps(
+                {"t": "attach", "session": v.session_id, "viewer": v.viewer_id}))
         async for raw in _text_frames(ws):
             frame = _parse(raw)
             if frame is None:
                 continue
-            session = frame.get("session")
-            if not is_session_name(session):
-                continue
-            # Relayed verbatim either way: the panel does not decode, re-encode
-            # or inspect terminal bytes. A re-encode is a chance to mangle the
-            # escape sequences the browser needs to draw the screen. The one
-            # field read out of the frame is the address - a replay names the
-            # viewer that asked for it, live output names none and goes to
-            # everyone watching.
-            vid = frame.get("viewer")
-            if isinstance(vid, str):
-                await registry.send_to_viewer(session, vid, raw)
-            else:
-                await registry.broadcast(session, raw)
+            kind = frame.get("t")
+            if kind == "out":
+                session_id, viewer_id = frame.get("session"), frame.get("viewer")
+                if is_session_id(session_id) and (viewer_id is None or isinstance(viewer_id, str)):
+                    await registry.relay_out(machine_id, session_id, viewer_id, raw)
+            elif kind == "chat":
+                session_id, viewer_id = frame.get("session"), frame.get("viewer")
+                if is_session_id(session_id) and isinstance(viewer_id, str):
+                    await registry.relay_chat(machine_id, session_id, viewer_id, raw)
+            elif kind == "ack":
+                ack_id = frame.get("ack")
+                if isinstance(ack_id, str):
+                    registry.resolve_ack(machine_id, ack_id, frame)
+            # Anything else is dropped silently.
     finally:
-        registry.detach_agent(ws)
+        registry.detach_agent(machine_id, ws)
 
 
-async def serve_viewer(session: str, ws) -> None:
-    """A browser's read loop. The route that calls it (P2) authenticates the socket first.
+async def serve_viewer(ws, viewer: Viewer) -> None:
+    """A browser's read loop. `ws.py` authenticated the socket, accepted it,
+    read its streams and attached `viewer`.
 
-    THE ATTACH IS TOLD TO THE DAEMON, and it is the only thing this function
-    does that is not plumbing. Only this side knows a viewer just arrived: the
-    daemon streams a session's new bytes and has no idea whether anybody is
-    reading them, so a terminal opened onto a session that is mid-`swift build`
-    and printing nothing would stay an empty black rectangle - the state that is
-    indistinguishable from a dead session. The daemon answers with the tail it
-    has been keeping, addressed to this connection.
-
-    Its answer is dropped, deliberately: `send_to_agent` is False when no daemon
-    is connected, and a window that cannot be replayed is still a window. The
-    window-not-control-path rule runs in this direction too - nothing here may
-    fail because the Mac is offline.
+    THE ATTACH IS TOLD TO THE AGENT, and it is the only thing here that is not
+    plumbing: the agent streams a session's new bytes with no idea whether
+    anybody is reading them, so a terminal opened onto a session printing
+    nothing would stay an empty rectangle - indistinguishable from a dead
+    session. The agent answers with the tail it has been keeping, addressed to
+    this connection. With no agent connected the attach is dropped: a window
+    that cannot be replayed is still a window.
     """
-    await ws.accept()
-    viewer = registry.attach_viewer(session, ws)
     try:
-        await registry.send_to_agent(json.dumps(
-            {"t": "attach", "session": session, "viewer": viewer.vid}))
+        online = registry.has_agent(viewer.machine_id)
+        await registry.send_to_viewer(viewer, json.dumps({"t": "agent", "online": online}))
+        if "terminal" in viewer.streams:
+            await registry.send_to_agent(viewer.machine_id, json.dumps(
+                {"t": "attach", "session": viewer.session_id, "viewer": viewer.viewer_id}))
         async for raw in _text_frames(ws):
             await _handle_viewer_frame(viewer, raw)
     finally:
@@ -384,55 +494,67 @@ async def _handle_viewer_frame(viewer: Viewer, raw: str) -> None:
     kind = frame.get("t")
 
     if kind == "claim":
-        granted, displaced = registry.claim_writer(viewer.session, viewer)
-        await _reply(viewer, json.dumps({"t": "claim", "writer": granted}))
+        granted, displaced = registry.claim_writer(viewer.session_id, viewer)
+        await registry.send_to_viewer(viewer, json.dumps({"t": "claim", "writer": granted}))
         if displaced is not None:
             # The claimer is answered FIRST: this second send goes to a
             # connection that has already stopped keeping its claim alive, and a
             # peer that stopped draining would otherwise hold the new writer's
-            # own answer for the send timeout.
-            #
-            # Same frame the viewer already knows, with one field added rather
-            # than a second vocabulary: `taken` is the difference between "you
-            # released it" and "somebody else has it now", which is the only
-            # thing the displaced tab cannot work out for itself.
-            await _reply(displaced, json.dumps(
+            # own answer for the send timeout. `taken` is the difference between
+            # "you released it" and "somebody else has it now".
+            await registry.send_to_viewer(displaced, json.dumps(
                 {"t": "claim", "writer": False, "taken": True}))
         return
 
     if kind == "release":
         registry.release_writer(viewer)
-        await _reply(viewer, json.dumps({"t": "claim", "writer": False}))
+        await registry.send_to_viewer(viewer, json.dumps({"t": "claim", "writer": False}))
         return
 
+    # `chat-resume` and unknown kinds are dropped here.
     if kind not in ("keys", "resize"):
         return
 
-    if not registry.may_write(viewer.session, viewer):
+    if "terminal" not in viewer.streams or not registry.may_write(viewer.session_id, viewer):
         # DROPPED SILENTLY - no error frame, no close. An error reply is a probe
         # oracle: it tells a caller which sessions exist and when one is idle
         # enough to steal. A dropped frame tells it nothing.
         return
 
     # Rebuilt, never forwarded: what the browser contributes is the payload,
-    # not the shape. In particular `session` comes from the URL this socket was
-    # opened on - a viewer must not be able to type into a session it did not
-    # open by naming it in a frame.
-    if kind == "keys":
-        text = frame.get("text")
-        if not isinstance(text, str) or len(text) > MAX_KEYS_CHARS:
-            # See MAX_KEYS_CHARS: an oversized frame is not merely useless
-            # typing, it is a frame the daemon's own client would close the
-            # channel over. Dropped here, at the door, and silently like every
-            # other refusal on this socket.
-            return
-        out = {"t": "keys", "session": viewer.session, "text": text}
-    else:
+    # not the shape. `session` comes from the URL this socket was opened on, and
+    # no `guard` or `enter` is ever taken from a browser frame.
+    if kind == "resize":
         cols, rows = frame.get("cols"), frame.get("rows")
         if not _dimension(cols) or not _dimension(rows):
             return
-        out = {"t": "resize", "session": viewer.session, "cols": cols, "rows": rows}
-    await registry.send_to_agent(json.dumps(out))
+        await registry.send_to_agent(viewer.machine_id, json.dumps(
+            {"t": "resize", "session": viewer.session_id, "cols": cols, "rows": rows}))
+        return
+
+    text = frame.get("text")
+    if not isinstance(text, str) or len(text) > MAX_KEYS_CHARS:
+        # See MAX_KEYS_CHARS: an oversized frame is a frame the agent's own
+        # client would close the channel over. Dropped at the door.
+        return
+    out = {"t": "keys", "session": viewer.session_id, "text": text}
+    if "expect" not in frame and "ack" not in frame:
+        await registry.send_to_agent(viewer.machine_id, json.dumps(out))
+        return
+
+    # An answer-button press: `expect` and `ack` together or not at all.
+    expect, browser_ack = frame.get("expect"), frame.get("ack")
+    if not (isinstance(expect, str) and len(expect) <= MAX_EXPECT_CHARS
+            and isinstance(browser_ack, str) and len(browser_ack) <= MAX_BROWSER_ACK_CHARS):
+        return
+    # The relay's own id on the agent's socket, never the browser's: a browser
+    # must not be able to resolve a route's future by guessing its id.
+    ack_id = uuid.uuid4().hex
+    out.update(expect=expect, ack=ack_id)
+    registry.expect_viewer_ack(viewer.machine_id, ack_id, viewer, browser_ack)
+    if not await registry.send_to_agent(viewer.machine_id, json.dumps(out)):
+        # Not sent: answered offline now (a no-op if a detach already did).
+        registry.resolve_ack(viewer.machine_id, ack_id, OFFLINE)
 
 
 def _dimension(value) -> bool:
@@ -442,8 +564,53 @@ def _dimension(value) -> bool:
         and 1 <= value <= MAX_TERMINAL_DIMENSION
 
 
-async def _reply(viewer: Viewer, frame: str) -> None:
+async def route_input(session_id: str, machine_id: int, *, text: str | None = None,
+                      keys: str | None = None, expect: str | None = None, enter: bool = False,
+                      timeout: float = 10.0) -> str:
+    """Type into a session for the internal input route (Telegram). ONE acked frame.
+
+    `text` goes with `enter: true, guard: "prompt"`: the agent types it, then
+    Enter, then acks, and refuses while a dialog is open (text plus Enter would
+    confirm the dialog's highlighted default). `keys` goes as is, with `expect`
+    (an answer the agent checks is on screen) or with `enter: true` and no guard
+    (the "Other..." free text, typed while its question's marker is still open).
+
+    The route takes the writer claim like a viewer, so it never types over a
+    person typing in the panel, and gives it back in `finally`. "sent" only on the
+    agent's ack; a timeout or a lost agent is "offline", also when the keys were
+    typed and only the ack was lost.
+    """
+    if not registry.has_agent(machine_id):
+        return "offline"
+    viewer = Viewer(None, session_id, machine_id, frozenset({"terminal"}),
+                    f"route-{next(_route_seq)}")
+    granted, displaced = registry.claim_writer(session_id, viewer)
+    if not granted:
+        return "panel_typing"
+    ack_id = uuid.uuid4().hex
     try:
-        await asyncio.wait_for(viewer.ws.send_text(frame), SEND_TIMEOUT_SECONDS)
-    except Exception:  # noqa: BLE001 - any send failure drops the peer
-        registry.detach_viewer(viewer)
+        if displaced is not None:
+            await registry.send_to_viewer(displaced, json.dumps(
+                {"t": "claim", "writer": False, "taken": True}))
+        if text is not None:
+            frame = {"t": "keys", "session": session_id, "text": text, "enter": True,
+                     "guard": "prompt", "ack": ack_id}
+        else:
+            frame = {"t": "keys", "session": session_id, "text": keys, "ack": ack_id}
+            if expect is not None:
+                frame["expect"] = expect
+            elif enter:
+                frame["enter"] = True
+        future = registry.expect_ack(machine_id, ack_id)
+        if not await registry.send_to_agent(machine_id, json.dumps(frame)):
+            return "offline"
+        try:
+            answer = await asyncio.wait_for(future, timeout)
+        except TimeoutError:
+            return "offline"
+        if answer.get("ok") is True:
+            return "sent"
+        return _REFUSALS.get(answer.get("reason"), "offline")
+    finally:
+        registry.forget_ack(machine_id, ack_id)
+        registry.release_writer(viewer)
