@@ -59,8 +59,10 @@ const COMMAND_NAME = /<command-name>([^<]*)<\/command-name>/
 const COMMAND_ARGS = /<command-args>([^<]*)<\/command-args>/
 const COMMAND_STDOUT = /^\s*<local-command-stdout>([\s\S]*)<\/local-command-stdout>\s*$/
 /** Nothing but tag elements (`command-name`, `command-message`, `command-args`,
- *  `skill-format`, in either order): a prompt that only quotes a tag is text. */
-const TAGS_ONLY = /^\s*(?:<([a-z][a-z-]*)>[\s\S]*?<\/\1>\s*)+$/
+ *  `skill-format`, in either order): a prompt that only quotes a tag is text.
+ *  An element's body never runs past its own closing tag, so each element
+ *  matches one way and the test stays linear in the prompt's length. */
+const TAGS_ONLY = /^\s*(?:<([a-z][a-z-]*)>(?:(?!<\/\1>)[\s\S])*<\/\1>\s*)+$/
 
 /** A slash command's prompt is Claude Code's tag envelope, and its output a
  *  second one: each becomes one divider, as the TUI draws them. */

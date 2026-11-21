@@ -203,6 +203,22 @@ describe('ChatView', () => {
     expect(screen.getByText('/review 42')).toBeInTheDocument()
   })
 
+  it('the slash-command check is linear: 200 repeated tags and text render at once', () => {
+    const { socket, push } = fakeSocket()
+    render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    const text = '<li>a</li>'.repeat(200) + ' and then some text'
+    const started = performance.now()
+    push([
+      user('u1', text),
+      user('u2', '<command-name>/compact</command-name>\n  <command-message>compact</command-message>\n  <command-args></command-args>'),
+      user('u3', 'see <command-name>/y</command-name> in the log'),
+    ])
+    expect(performance.now() - started).toBeLessThan(100)
+    expect(screen.getByText('/compact')).toBeInTheDocument()
+    expect(screen.getByText('see <command-name>/y</command-name> in the log')).toBeInTheDocument()
+    expect(screen.queryByText('/y')).toBeNull()
+  })
+
   it('a refused resume says so until a frame arrives', () => {
     const { socket, push, refuse } = fakeSocket()
     render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
