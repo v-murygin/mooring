@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 import type { SessionDetail } from '@/api/sessions'
+import { ShellContext } from '@/components/ShellContext'
 import { SessionHeader } from './SessionHeader'
 
 function detail(over: Partial<SessionDetail['session']> = {}): SessionDetail {
@@ -20,61 +21,59 @@ function detail(over: Partial<SessionDetail['session']> = {}): SessionDetail {
   }
 }
 
-function reply(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), { status })
-}
-
 afterEach(() => {
   cleanup()
-  vi.unstubAllGlobals()
 })
 
 describe('SessionHeader', () => {
-  it('an expired stop says the machine is unreachable', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) =>
-      url.includes('/commands/')
-        ? reply({ command: { id: 'c1', type: 'stop', status: 'expired', detail: null } })
-        : reply({ command_id: 'c1' }, 201)))
+  it('shows the title, the state, the machine and the cs-id, and a way back to Sessions', () => {
     render(
       <MemoryRouter>
-        <SessionHeader detail={detail()} machine={null} onChanged={() => {}} />
-      </MemoryRouter>,
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'Stop session' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
-    expect(await screen.findByText('studio is unreachable - not done')).toBeInTheDocument()
-    expect(screen.queryByText('Stopping...')).toBeNull()
-  })
-
-  it('shows the fields with permission mode and generation', () => {
-    render(
-      <MemoryRouter>
-        <SessionHeader
-          detail={detail({ meta: { label: 'Panel work' } })}
-          machine={null}
-          onChanged={() => {}}
-        />
+        <SessionHeader detail={detail()} infoOpen={false} onOpenInfo={() => {}} onToggleInfo={() => {}} />
       </MemoryRouter>,
     )
     expect(screen.getByRole('heading', { level: 1, name: 'Fix it' })).toBeInTheDocument()
-    expect(screen.getByText('Panel work')).toBeInTheDocument()
-    expect(screen.getByText('auto')).toBeInTheDocument()
-    expect(screen.getByText('3')).toBeInTheDocument()
-    expect(screen.getByText('opus / high')).toBeInTheDocument()
+    expect(screen.getByText('running')).toBeInTheDocument()
+    expect(screen.getByText('studio')).toBeInTheDocument()
+    expect(screen.getByText('cs-42')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Sessions' })).toHaveAttribute('href', '/')
   })
 
-  it('offers Resume in platform for an ended external session and no Stop', () => {
-    render(
+  it('the title opens Session info and the info button toggles it, saying whether it is open', () => {
+    const onOpenInfo = vi.fn()
+    const onToggleInfo = vi.fn()
+    const { rerender } = render(
       <MemoryRouter>
-        <SessionHeader
-          detail={detail({ origin: 'external', state: 'ended', display_state: 'ended' })}
-          machine={null}
-          onChanged={() => {}}
-        />
+        <SessionHeader detail={detail()} infoOpen={false} onOpenInfo={onOpenInfo} onToggleInfo={onToggleInfo} />
       </MemoryRouter>,
     )
-    expect(screen.getByRole('button', { name: 'Resume in platform' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Stop session' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Fix it' }))
+    expect(onOpenInfo).toHaveBeenCalledTimes(1)
+    const info = screen.getByRole('button', { name: 'Session info' })
+    expect(info).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(info)
+    expect(onToggleInfo).toHaveBeenCalledTimes(1)
+    rerender(
+      <MemoryRouter>
+        <SessionHeader detail={detail()} infoOpen onOpenInfo={onOpenInfo} onToggleInfo={onToggleInfo} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('button', { name: 'Session info' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it("keeps the corner clear for the shell's Show sidebar button while the sidebar is hidden", () => {
+    const header = (sidebarOpen: boolean) => {
+      cleanup()
+      render(
+        <ShellContext.Provider value={{ sidebarOpen, setSidebarOpen: () => {} }}>
+          <MemoryRouter>
+            <SessionHeader detail={detail()} infoOpen={false} onOpenInfo={() => {}} onToggleInfo={() => {}} />
+          </MemoryRouter>
+        </ShellContext.Provider>,
+      )
+      return screen.getByRole('banner')
+    }
+    expect(header(true)).not.toHaveClass('md:pl-16')
+    expect(header(false)).toHaveClass('md:pl-16')
   })
 })

@@ -14,12 +14,13 @@ function newestFirst(a: SessionEvent, b: SessionEvent): number {
  *  event's type in the tone of the state it names (idle for any other word),
  *  how long ago, and the exact time in the DOM and in the event's line. The
  *  payload is folded under it. Folded by default - it is the record behind
- *  the screen, not what the screen is for. Unboxed: it lives in the
- *  inspector, which is already a pane. */
+ *  the screen, not what the screen is for. It is the last group of Session
+ *  info: an `h3` under "Session info", its list in a card like the groups
+ *  above it. */
 export function Timeline({ events }: { events: SessionEvent[] }) {
   const sorted = [...events].sort(newestFirst)
   return (
-    <Disclosure title="Timeline" summary={`(${sorted.length})`} boxed={false}>
+    <Disclosure title="Timeline" as="h3" summary={`(${sorted.length})`}>
       {sorted.length === 0 ? (
         <EmptyState>No events yet.</EmptyState>
       ) : (

@@ -1,14 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
-import type { SessionDetail, SessionRow } from '@/api/sessions'
-
-const { listSessions } = vi.hoisted(() => ({ listSessions: vi.fn() }))
-vi.mock('@/api/sessions', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/api/sessions')>()),
-  listSessions,
-}))
+import type { SessionDetail } from '@/api/sessions'
 
 // Radix Select does not answer fireEvent in jsdom (DESIGN.md 7.2), so the
 // account choice is a native select here, with the same props.
@@ -76,7 +70,6 @@ const posts = (part: string) =>
   fetchMock.mock.calls.filter(([url, init]) => init?.method === 'POST' && String(url).includes(part))
 
 beforeEach(() => {
-  listSessions.mockReset().mockResolvedValue([])
   fetchMock.mockReset().mockImplementation(async (url: string) => {
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
     if (url === '/_api/sessions/42') return json(current)
@@ -157,6 +150,7 @@ describe('Session', () => {
   it('stop asks before stopping', async () => {
     current = detail()
     renderSession()
+    fireEvent.click(await screen.findByRole('button', { name: 'Session info' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Stop session' }))
     expect(posts('/stop')).toHaveLength(0)
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -269,26 +263,87 @@ describe('Session', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Fix it' })).toBeInTheDocument()
   })
 
-  it('from 1024 the list pane renders beside the session', async () => {
+  it('the title opens Session info and Escape returns focus to the info button', async () => {
     current = detail()
-    const listed = (over: Partial<SessionRow>): SessionRow => {
-      const { report: _r, report_status: _s, report_attachments: _a, ...rest } = detail().session
-      return { ...rest, ...over }
-    }
-    listSessions.mockResolvedValue([listed({ id: 41, title: 'Other work' }), listed({})])
+    renderSession()
+    fireEvent.click(await screen.findByRole('button', { name: 'Fix it' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Session info' })
+    expect(within(sheet).getByRole('region', { name: 'Session' })).toBeInTheDocument()
+    const info = screen.getAllByRole('button', { name: 'Session info', hidden: true })
+      .find((b) => b.hasAttribute('aria-expanded'))!
+    expect(info).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.keyDown(sheet, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(info).toHaveFocus()
+    expect(info).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('from 1280 Session info is a column, open, and the info button closes it', async () => {
+    current = detail()
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === '(min-width: 1024px)',
+      matches: query === '(min-width: 1280px)',
       media: query, onchange: null,
       addListener: () => {}, removeListener: () => {},
       addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
     }))
     renderSession()
-    expect(await screen.findByRole('heading', { level: 2, name: 'Sessions' })).toBeInTheDocument()
-    const row = await screen.findByRole('link', { name: 'Fix it' })
-    expect(row).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByRole('link', { name: 'Other work' })).not.toHaveAttribute('aria-current')
-    expect(listSessions).toHaveBeenLastCalledWith({ view: 'active' })
-    // The session's own title is still the screen's one h1.
-    expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['Fix it'])
+    const column = await screen.findByRole('complementary', { name: 'Session details' })
+    expect(within(column).getByRole('button', { name: 'Stop session' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    const info = screen.getByRole('button', { name: 'Session info' })
+    expect(info).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(info)
+    expect(screen.queryByRole('complementary', { name: 'Session details' })).toBeNull()
+    expect(info).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(info)
+    expect(screen.getByRole('complementary', { name: 'Session details' })).toBeInTheDocument()
+  })
+
+  it("an ended session's dock shows the ended line, Resume and the report preview", async () => {
+    current = detail({
+      state: 'ended', display_state: 'ended', end_reason: 'exited', ended_at: '2026-11-20T12:00:00Z',
+      report: 'Released **0.2.1**.', report_status: 'done',
+    })
+    renderSession()
+    const line = await screen.findByRole('heading', { level: 2, name: /^Ended/ })
+    expect(line).toHaveTextContent('exited')
+    const dock = screen.getByRole('region', { name: /^Ended/ })
+    expect(dock).toContainElement(line)
+    expect(within(dock).getByRole('button', { name: 'Resume' })).toBeInTheDocument()
+    expect(within(dock).getByRole('heading', { level: 3, name: 'Report' })).toBeInTheDocument()
+    expect(within(dock).getByText('0.2.1')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Controls' })).toBeNull()
+  })
+
+  it('offers Resume in platform for an ended external session, and Session info has no Stop', async () => {
+    current = detail({ origin: 'external', state: 'ended', display_state: 'ended' })
+    renderSession()
+    expect(await screen.findByRole('button', { name: 'Resume in platform' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Session info' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Session info' })
+    expect(within(sheet).queryByRole('button', { name: 'Stop session' })).toBeNull()
+    expect(within(sheet).queryAllByRole('button', { name: /Resume/ })).toHaveLength(0)
+  })
+
+  it('Stop session is rendered once', async () => {
+    current = detail()
+    renderSession()
+    await screen.findByRole('heading', { level: 1, name: 'Fix it' })
+    // Shut, the sheet renders nothing; open, it holds the one Stop.
+    expect(screen.queryAllByRole('button', { name: 'Stop session' })).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Session info' }))
+    expect(await screen.findAllByRole('button', { name: 'Stop session' })).toHaveLength(1)
+    cleanup()
+
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(min-width: 1280px)',
+      media: query, onchange: null,
+      addListener: () => {}, removeListener: () => {},
+      addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
+    }))
+    renderSession()
+    await screen.findByRole('complementary', { name: 'Session details' })
+    expect(screen.getAllByRole('button', { name: 'Stop session' })).toHaveLength(1)
   })
 })
