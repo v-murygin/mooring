@@ -1,6 +1,6 @@
 """The route table: every module's ROUTES, concatenated."""
 
-from . import answers, commands, events, health, machines, outbox, sessions, watchdog
+from . import answers, commands, events, health, machines, outbox, sessions, tgsettings, watchdog
 
 ROUTES = (
     health.ROUTES
@@ -11,4 +11,5 @@ ROUTES = (
     + events.ROUTES
     + answers.ROUTES
     + watchdog.ROUTES
+    + tgsettings.ROUTES
 )

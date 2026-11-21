@@ -9,10 +9,10 @@ from datetime import timedelta
 import psycopg
 import pytest
 from conftest import TEST_DSN
-from helpers import PANEL_TOKEN, assert_other_machine_refused, call, make_machine
+from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, assert_other_machine_refused, call, make_machine
 from psycopg.rows import dict_row
 
-from wm_core import http, scheduler, watchdog
+from wm_core import http, scheduler, tgsettings, watchdog
 
 CLAIM = "/api/machine/watchdog/commands/claim"
 BEAT = "/api/machine/watchdog/heartbeat"
@@ -75,6 +75,24 @@ def test_a_request_creates_one_pending_command_and_tells_the_owner(conn):
     [note] = notifications(conn)
     assert note["source"] == "watchdog"
     assert note["title"] == "Watchdog on studio: restart requested"
+
+
+def test_every_watchdog_notification_carries_the_watchdog_kind_and_can_be_off(conn):
+    mid, _ = wd(conn, "studio")
+    command = ask(conn, mid)["command"]
+    watchdog.report_event(conn, mid, "restarted", {"reason": "alive stale"}, None, "restarted")
+    conn.commit()
+    kinds = conn.execute("SELECT source, kind FROM notifications ORDER BY id").fetchall()
+    assert [(k["source"], k["kind"]) for k in kinds] == [("watchdog", "watchdog")] * 2
+    assert "watchdog" in tgsettings.KINDS and "watchdog" not in tgsettings.NEVER_OFF
+    status, _ = call(conn, "PUT", "/api/telegram/settings", TELEGRAM_TOKEN,
+                     {"kinds": {"watchdog": "off"}})
+    assert status == 200
+    assert call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)[1] == {"notification": None}
+    suppressed = conn.execute(
+        "SELECT count(*) AS n FROM notifications WHERE suppressed_at IS NOT NULL"
+    ).fetchone()
+    assert suppressed["n"] == 2 and command["status"] == "pending"
 
 
 def test_an_identical_pending_command_is_returned_not_duplicated(conn):

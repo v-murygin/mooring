@@ -83,7 +83,7 @@ def _record_event(conn, machine_id, actor, type_, title, text, *, command_id=Non
         "VALUES (%s, %s, %s, %s, %s) RETURNING id",
         (machine_id, actor, type_, command_id, None if payload is None else Jsonb(payload)),
     ).fetchone()["id"]
-    db.insert_notification(conn, title, text, source=_SOURCE)
+    db.insert_notification(conn, title, text, source=_SOURCE, kind=_SOURCE)
     return event_id
 
 

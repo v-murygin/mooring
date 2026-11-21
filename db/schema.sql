@@ -141,6 +141,13 @@ CREATE TABLE IF NOT EXISTS telegram_prompts (
   created_at          timestamptz NOT NULL DEFAULT now()
 );
 
+-- The owner's Telegram notification settings, one row: `{quiet, kinds}` (tgsettings.py).
+CREATE TABLE IF NOT EXISTS telegram_settings (
+  id         int PRIMARY KEY CHECK (id = 1),
+  settings   jsonb NOT NULL DEFAULT '{}',
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS watchdog_heartbeat (
   machine_id int PRIMARY KEY REFERENCES machines(id),
   at         timestamptz NOT NULL DEFAULT now(),
@@ -177,3 +184,11 @@ CREATE TABLE IF NOT EXISTS watchdog_events (
   command_id int REFERENCES watchdog_commands(id),
   payload    jsonb
 );
+
+-- Added after the first deploy.
+
+-- The notice's kind (notify.Notice.kind, or the scheduler's machine_down / machine_back); NULL for
+-- a row written before it and for sources that set none, which read as normal.
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS kind text;
+-- A row its kind's setting turned off: claim marks it delivered and suppressed, never sends it.
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS suppressed_at timestamptz;

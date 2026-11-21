@@ -77,6 +77,7 @@ def insert_notification(
     dedupe_key: str | None = None,
     source: str = "platform",
     session_id: int | None = None,
+    kind: str | None = None,
 ) -> tuple[int, bool]:
     """Queue one outbox row; return `(id, created)`.
 
@@ -88,13 +89,13 @@ def insert_notification(
     with conn.cursor(row_factory=dict_row) as cur:
         row = cur.execute(
             "INSERT INTO notifications "
-            "(session_id, title, text, facts, buttons, callbacks, silent, dedupe_key, source) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "(session_id, title, text, facts, buttons, callbacks, silent, dedupe_key, source, kind) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING "
             "RETURNING id",
             (
                 session_id, title, text, Jsonb(list(facts)), Jsonb(list(buttons)),
-                Jsonb(list(callbacks)), silent, dedupe_key, source,
+                Jsonb(list(callbacks)), silent, dedupe_key, source, kind,
             ),
         ).fetchone()
         if row is not None:

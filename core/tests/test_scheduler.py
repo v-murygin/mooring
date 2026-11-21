@@ -99,6 +99,19 @@ def test_down_once_per_outage_and_back_silent(conn):
     assert back["dedupe_key"] == f"machine-back:{m}:{start}"
 
 
+def test_machine_down_and_back_rows_carry_their_kind(conn):
+    m = _machine(conn, "Studio", NOW - timedelta(minutes=20))
+    state = _watched()
+    _tick(conn, NOW, state)
+    _seen(conn, m, NOW)
+    _tick(conn, NOW, state)
+    rows = conn.execute(
+        "SELECT dedupe_key, kind FROM notifications WHERE dedupe_key LIKE 'machine-%' ORDER BY id"
+    ).fetchall()
+    assert [(r["dedupe_key"].split(":")[0], r["kind"]) for r in rows] == [
+        ("machine-down", "machine_down"), ("machine-back", "machine_back")]
+
+
 def test_each_machine_has_its_own_outage(conn):
     a = _machine(conn, "Studio", NOW - timedelta(minutes=20))
     b = _machine(conn, "Laptop", NOW - timedelta(minutes=1))

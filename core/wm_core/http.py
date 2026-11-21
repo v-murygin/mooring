@@ -223,6 +223,9 @@ def _make_handler(routes: list[Route]):
         def do_POST(self):
             self._handle("POST")
 
+        def do_PUT(self):
+            self._handle("PUT")
+
         def do_PATCH(self):
             self._handle("PATCH")
 

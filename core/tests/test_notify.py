@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta, timezone
 
-from wm_core import commands, notify
+from wm_core import commands, notify, tgsettings
 from wm_core.states import SessionView
 
 BOOT = datetime(2026, 11, 20, 8, 30, tzinfo=UTC)
@@ -115,6 +115,7 @@ def test_write_passes_buttons_callbacks_and_source_platform(monkeypatch):
     assert kw == {
         "facts": ["Machine=studio"], "buttons": [notify.open_button(7)], "callbacks": [],
         "silent": True, "dedupe_key": "platform:7:e:e-1", "source": "platform", "session_id": 7,
+        "kind": "paused",
     }
     cb = ({"text": "Allow", "data": "ans:7:1:allow"},)
     with_cb = notify.Notice(kind="needs_input", title="t", text="x", dedupe_key="k",
@@ -126,3 +127,28 @@ def test_write_passes_buttons_callbacks_and_source_platform(monkeypatch):
     assert calls[-1][3]["callbacks"] == override
     notify.write("CONN", notify.restarted("studio", 2, 4, BOOT), session_id=None)
     assert (calls[-1][3]["buttons"], calls[-1][3]["session_id"]) == ([], None)
+
+
+def test_every_notice_writes_its_kind(conn, monkeypatch):
+    monkeypatch.setattr(commands, "CLAIMED_TIMEOUTS", {"stop": 90, "switch_account": 90},
+                        raising=False)
+    v = view()
+    notices = [
+        notify.needs_input(v, "permission", "Allow Bash?", "e-1"),
+        notify.report(v, "done", "all green", 2),
+        notify.failed(v, "stop_failure", "overloaded", "e-2"),
+        notify.ended(v, "crashed", 1),
+        notify.paused(v, "e-3"),
+        notify.restarted("studio", 2, 4, BOOT),
+        notify.command_not_done("studio", command("stop", "expired", session_id=7)),
+    ]
+    ids = [notify.write(conn, n, session_id=None) for n in notices]
+    conn.commit()
+    rows = conn.execute(
+        "SELECT id, kind FROM notifications WHERE id = ANY(%s) ORDER BY id", (ids,)
+    ).fetchall()
+    assert [r["kind"] for r in rows] == [n.kind for n in notices]
+    assert {n.kind for n in notices} == {
+        "needs_input", "report", "failed", "paused", "restarted", "command_not_done"}
+    # every kind a builder writes is one the settings can set
+    assert {n.kind for n in notices} <= set(tgsettings.KINDS)

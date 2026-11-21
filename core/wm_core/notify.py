@@ -190,6 +190,6 @@ def write(
     row_id, _ = db.insert_notification(
         conn, notice.title, notice.text, facts=list(notice.facts), buttons=buttons,
         callbacks=list(callbacks or notice.callbacks), silent=notice.silent,
-        dedupe_key=notice.dedupe_key, source="platform", session_id=session_id,
+        dedupe_key=notice.dedupe_key, source="platform", session_id=session_id, kind=notice.kind,
     )
     return row_id

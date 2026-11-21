@@ -1,3 +1,5 @@
+import re
+
 import psycopg
 import pytest
 
@@ -60,21 +62,30 @@ def test_dedupe_key_is_unique(conn):
     assert conn.execute("SELECT count(*) AS n FROM notifications").fetchone()["n"] == 1
 
 
-def test_the_file_is_create_statements_only_and_carries_every_column(conn):
-    # no database is deployed yet, so nothing is appended as ALTER
+def test_the_file_is_creates_then_appended_add_columns_and_carries_every_column(conn):
+    # a deployed database never re-runs a CREATE body, so a later column is an appended ALTER
     text = db._schema_path().read_text()
     code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("--"))
     statements = [s.strip() for s in code.split(";") if s.strip()]
-    assert statements and all(s.startswith(("CREATE TABLE IF NOT EXISTS ",
-                                            "CREATE INDEX IF NOT EXISTS ",
-                                            "CREATE UNIQUE INDEX IF NOT EXISTS "))
-                              for s in statements)
+    creates = ("CREATE TABLE IF NOT EXISTS ", "CREATE INDEX IF NOT EXISTS ",
+               "CREATE UNIQUE INDEX IF NOT EXISTS ")
+    first_alter = next((i for i, s in enumerate(statements) if not s.startswith(creates)),
+                       len(statements))
+    assert first_alter > 0
+    assert all(s.startswith(creates) for s in statements[:first_alter])
+    add_column = re.compile(r"ALTER TABLE \w+ ADD COLUMN IF NOT EXISTS \w+ [^;]+")
+    assert all(add_column.fullmatch(s) for s in statements[first_alter:]), statements[first_alter:]
     columns = {
         (r["table_name"], r["column_name"]): r for r in conn.execute(
             "SELECT table_name, column_name, is_nullable, column_default "
             "FROM information_schema.columns WHERE table_schema = 'public'").fetchall()
     }
     assert ("notifications", "refused_at") in columns
+    for name in ("kind", "suppressed_at"):
+        column = columns[("notifications", name)]
+        assert (column["is_nullable"], column["column_default"]) == ("YES", None)
+    assert {c for t, c in columns if t == "telegram_settings"} == {"id", "settings", "updated_at"}
+    assert columns[("telegram_settings", "settings")]["is_nullable"] == "NO"
     assert columns[("sessions", "marker_seq")]["column_default"] == "0"
     accounts = columns[("machines", "accounts")]
     assert (accounts["is_nullable"], accounts["column_default"]) == ("YES", None)

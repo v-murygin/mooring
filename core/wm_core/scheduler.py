@@ -136,6 +136,7 @@ def machine_alerts(conn, now: datetime, state: dict) -> None:
                 "Its sessions show as unknown until it is back.",
                 facts=[f"Last heartbeat={_owner_time(last)}", f"Age={_duration(age)}"],
                 dedupe_key=f"{DOWN_KEY}{machine_id}:{start}", source="scheduler",
+                kind="machine_down",
             )
             down[machine_id] = start
         elif announced is not None:
@@ -145,6 +146,7 @@ def machine_alerts(conn, now: datetime, state: dict) -> None:
                 "Its agent is sending heartbeats again.",
                 facts=[f"Downtime={_duration(down_for)}"], silent=True,
                 dedupe_key=f"{BACK_KEY}{machine_id}:{announced}", source="scheduler",
+                kind="machine_back",
             )
             down[machine_id] = None
 

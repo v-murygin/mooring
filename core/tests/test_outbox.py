@@ -1,6 +1,8 @@
+from datetime import UTC, datetime, timedelta
+
 from helpers import TELEGRAM_TOKEN, call, make_machine
 
-from wm_core import db, outbox
+from wm_core import db, outbox, scheduler
 
 
 def _queue(conn):
@@ -133,3 +135,113 @@ def test_an_id_no_row_can_have_is_404_on_every_route(conn):
         for nid in (2**31, 10**30):
             status, body = call(conn, "POST", f"/api/outbox/{nid}/{action}", TELEGRAM_TOKEN, {})
             assert (status, body) == (404, {"detail": "not found"}), (action, nid)
+
+
+def _queue_kind(conn, kind, *, silent=False):
+    nid, _ = db.insert_notification(conn, "T", "x", kind=kind, silent=silent)
+    conn.commit()
+    return nid
+
+
+def _set(conn, body):
+    status, answer = call(conn, "PUT", "/api/telegram/settings", TELEGRAM_TOKEN, body)
+    assert status == 200, answer
+
+
+def _stored(conn, nid):
+    row = conn.execute("SELECT * FROM notifications WHERE id = %s", (nid,)).fetchone()
+    conn.rollback()
+    return row
+
+
+def _claim(conn):
+    status, body = call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)
+    assert status == 200
+    return body["notification"]
+
+
+def test_a_kind_set_off_is_suppressed_and_the_next_row_is_claimed(conn):
+    _set(conn, {"kinds": {"report": "off", "machine_back": "off"}})
+    report = _queue_kind(conn, "report")
+    back = _queue_kind(conn, "machine_back")
+    failed = _queue_kind(conn, "failed")
+    claimed = _claim(conn)
+    assert (claimed["id"], claimed["kind"], claimed["silent"]) == (failed, "failed", False)
+    assert claimed["suppressed_at"] is None and claimed["delivered_at"] is None
+    for nid in (report, back):
+        row = _stored(conn, nid)
+        assert row["delivered_at"] is not None and row["suppressed_at"] == row["delivered_at"]
+        assert row["telegram_message_id"] is None and row["refused_at"] is None
+    assert _claim(conn) is None
+
+
+def test_a_suppressed_row_counts_as_delivered_in_health(conn):
+    _set(conn, {"kinds": {"report": "off"}})
+    _queue_kind(conn, "report")
+    assert call(conn, "GET", "/api/health", None)[1]["outbox_undelivered"] == 1
+    assert _claim(conn) is None
+    body = call(conn, "GET", "/api/health", None)[1]
+    assert (body["outbox_undelivered"], body["outbox_oldest_age_seconds"]) == (0, None)
+
+
+def test_a_silent_kind_is_claimed_silent_and_stored_unchanged(conn):
+    _set(conn, {"kinds": {"report": "silent", "needs_input": "silent"}})
+    report = _queue_kind(conn, "report")
+    asking = _queue_kind(conn, "needs_input")
+    loud = _queue_kind(conn, "failed")
+    for nid in (report, asking):
+        claimed = _claim(conn)
+        assert (claimed["id"], claimed["silent"]) == (nid, True)
+        assert _stored(conn, nid)["silent"] is False
+    claimed = _claim(conn)
+    assert (claimed["id"], claimed["silent"]) == (loud, False)
+
+
+def _quiet_from_now(conn, hours_ago, hours_ahead):
+    """A quiet window around this minute on the owner's clock (claim reads the real clock)."""
+    local = datetime.now(UTC).astimezone(scheduler.OWNER_TZ)
+    start = (local - timedelta(hours=hours_ago)).strftime("%H:%M")
+    end = (local + timedelta(hours=hours_ahead)).strftime("%H:%M")
+    _set(conn, {"quiet": {"start": start, "end": end}})
+
+
+def test_quiet_hours_make_every_claimed_row_silent(conn):
+    _quiet_from_now(conn, 1, 1)
+    nids = [_queue_kind(conn, k) for k in ("needs_input", "failed", "machine_down", "report")]
+    nids.append(_queue_kind(conn, None))
+    for nid in nids:
+        claimed = _claim(conn)
+        assert (claimed["id"], claimed["silent"]) == (nid, True)
+        assert _stored(conn, nid)["silent"] is False
+    # outside the window the same kinds come back as stored
+    _quiet_from_now(conn, -1, 2)
+    nid = _queue_kind(conn, "failed")
+    claimed = _claim(conn)
+    assert (claimed["id"], claimed["silent"]) == (nid, False)
+
+
+def test_a_row_without_a_kind_is_normal(conn):
+    _set(conn, {"kinds": {k: "off" for k in ("report", "paused", "machine_back", "restarted",
+                                              "command_not_done")}})
+    legacy = _queue(conn)
+    quiet_legacy = _queue_kind(conn, None, silent=True)
+    assert _stored(conn, legacy)["kind"] is None
+    claimed = _claim(conn)
+    assert (claimed["id"], claimed["kind"], claimed["silent"]) == (legacy, None, False)
+    claimed = _claim(conn)
+    assert (claimed["id"], claimed["silent"]) == (quiet_legacy, True)
+
+
+def test_a_claim_suppresses_at_most_the_bound_then_returns_none(conn):
+    _set(conn, {"kinds": {"report": "off"}})
+    off = [_queue_kind(conn, "report") for _ in range(outbox.SUPPRESS_LIMIT + 1)]
+    wanted = _queue_kind(conn, "failed")
+    assert outbox.SUPPRESS_LIMIT == 50
+    assert _claim(conn) is None
+    suppressed = conn.execute(
+        "SELECT id FROM notifications WHERE suppressed_at IS NOT NULL ORDER BY id"
+    ).fetchall()
+    conn.rollback()
+    assert [r["id"] for r in suppressed] == off[:outbox.SUPPRESS_LIMIT]
+    assert _claim(conn)["id"] == wanted
+    assert _stored(conn, off[-1])["suppressed_at"] is not None
