@@ -1,6 +1,7 @@
 """The terminal service: the session-map gate, the dialog guards, the acks and the pane
 stream. A fake channel and a fake tmux module record into one ordered `log`, so every
 test reads the order of keystrokes and acks directly."""
+import subprocess
 import threading
 import time
 from datetime import UTC, datetime
@@ -511,3 +512,42 @@ def test_a_rotation_while_closed_is_said_once_the_channel_is_back(svc, fake_chan
     fake_channel.open = True
     svc.stream_once()
     assert _outs(log) == [("out", "7", channel.marker(b"log rotated"))]
+
+
+# --- the public screen read ------------------------------------------------------------
+
+def test_read_screen_is_public_and_strips_dim(fake_capture, agent_env, monkeypatch):
+    fake_capture("\x1b[1m> \x1b[22m\x1b[2mghost text\x1b[22m typed\n"
+                 "\x1b[38;5;2m  \u23f8 plan mode on\x1b[0m")
+    screen = terminal.read_screen(tmux, 7)
+    assert screen == ">  typed\n  \u23f8 plan mode on"
+    assert _tmux_calls(agent_env)[-1] == ["-L", "wm", "capture-pane", "-p", "-e", "-t", "=cs-7:"]
+    # keep_dim reads the plain text tmux prints without -e
+    fake_capture("> ghost text typed\n  \u23f8 plan mode on")
+    assert (terminal.read_screen(tmux, 7, keep_dim=True)
+            == "> ghost text typed\n  \u23f8 plan mode on")
+    assert _tmux_calls(agent_env)[-1] == ["-L", "wm", "capture-pane", "-p", "-t", "=cs-7:"]
+    monkeypatch.setenv("WM_FAKE_TMUX_EXIT", "1")
+    assert terminal.read_screen(tmux, 7) is None
+
+
+def test_read_screen_on_a_real_pane_drops_dim_only_without_keep_dim(real_tmux, tmp_path):
+    name = tmux.session_name(4242)
+    script = tmp_path / "paint.sh"
+    script.write_text("printf 'A\\033[2mDIM\\033[22mB\\n\\033[36m  plan mode on\\033[0m'; "
+                      "sleep 30\n")
+    try:
+        subprocess.run(tmux.tmux_argv("new-session", "-d", "-s", name, "-x", "80", "-y", "10",
+                                      "--", "/bin/sh", str(script)), check=True)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            plain = terminal.read_screen(tmux, 4242, keep_dim=True)
+            if plain and "plan mode on" in plain:
+                break
+            time.sleep(0.05)
+        stripped = terminal.read_screen(tmux, 4242)
+    finally:
+        tmux.kill_session(name)
+    assert plain.splitlines()[:2] == ["ADIMB", "  plan mode on"]
+    assert "\x1b" not in plain
+    assert stripped.splitlines()[:2] == ["AB", "  plan mode on"]

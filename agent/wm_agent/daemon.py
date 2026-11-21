@@ -55,6 +55,7 @@ class Timings:
     # How long a beat waits for an accounts read it started; a slower cswap lands on a
     # later beat.
     accounts_wait: float = 2.0
+    attachments_sweep: float = 3600.0
 
 
 # The built-in long-lived threads and how long each may go without progress.
@@ -96,6 +97,9 @@ class Components:
     cswap_version: Callable[[], str | None]
     config: AgentConfig
     extra_threads: Sequence[ExtraThread]
+    # The attachments sweep (`Attachments.sweep`), run by the pane monitor every
+    # `Timings.attachments_sweep` seconds with the wall clock.
+    attachments_sweep: Callable[[float], object] | None = None
 
 
 @dataclass
@@ -142,6 +146,7 @@ class Daemon:
         self._folders_unsent: list[str] | None = None
         # pane monitor
         self._ends: dict[tuple[int, int | None], _End] = {}
+        self._swept_at: float | None = None
 
     # --- progress and the alive rule ------------------------------------------------------
 
@@ -370,6 +375,17 @@ class Daemon:
                 self._reap(session_id, generation, end)
         self._c.startup_check(self._now())
         self._repair_map(panes, reaping, now)
+        self._sweep_attachments()
+
+    def _sweep_attachments(self) -> None:
+        sweep = self._c.attachments_sweep
+        if sweep is None or not self._due(self._swept_at, self._t.attachments_sweep):
+            return
+        self._swept_at = self._mono()
+        try:
+            sweep(time.time())
+        except Exception as error:  # noqa: BLE001 - a failed sweep waits for the next hour
+            log.warning("attachments sweep raised %s", type(error).__name__)
 
     def _spool_end(self, pane: PaneInfo, now: datetime) -> str:
         record = hook.base_record(

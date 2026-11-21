@@ -107,6 +107,19 @@ def visible_text(screen: str) -> str:
     return _OTHER_ESCAPE.sub("", "".join(out))
 
 
+def read_screen(tmux_mod, session_id: int, *, keep_dim: bool = False) -> str | None:
+    """A session pane's screen as text, or None when tmux did not answer. Read in memory
+    only. Dim runs are dropped (a dim suggestion in the input box is not input) unless
+    `keep_dim`, which reads the plain `capture-pane -p` text the spike measured footers on."""
+    flags = ("-p",) if keep_dim else ("-p", "-e")
+    argv = tmux_mod.tmux_argv("capture-pane", *flags, "-t", tmux.target(session_id))
+    result = subprocess.run(argv, check=False, capture_output=True, text=True,
+                            errors="replace")
+    if result.returncode != 0:
+        return None
+    return result.stdout if keep_dim else visible_text(result.stdout)
+
+
 class TerminalService:
     def __init__(self, channel: Channel, session_map: SessionMap, tmux_mod=tmux,
                  pane_mod=pane):
@@ -184,14 +197,7 @@ class TerminalService:
         self._ack(frame, None if ok else "tmux_refused")
 
     def _screen(self, session_id: int) -> str | None:
-        """The pane's visible text, or None when tmux did not answer."""
-        argv = self._tmux.tmux_argv("capture-pane", "-p", "-e", "-t",
-                                    tmux.target(session_id))
-        result = subprocess.run(argv, check=False, capture_output=True, text=True,
-                                errors="replace")
-        if result.returncode != 0:
-            return None
-        return visible_text(result.stdout)
+        return read_screen(self._tmux, session_id)
 
     def _ack(self, frame: dict, reason: str | None) -> None:
         if "ack" not in frame:

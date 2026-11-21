@@ -41,6 +41,8 @@ CHAT_BOUND_SECONDS = 90.0
 TERMINAL_FRAMES = ("keys", "resize", "attach")
 CHAT_FRAMES = ("chat-attach", "chat-detach", "history-list")
 QUERY_FRAMES = ("query",)
+MODE_FRAMES = ("mode",)
+UPLOAD_FRAMES = ("upload-begin", "upload-chunk", "upload-end")
 LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_BACKUPS = 3
 NOT_PAIRED = "not paired - run wm pair"
@@ -96,8 +98,23 @@ def run_channel(channel: Channel) -> Callable[[threading.Event, Callable[[], Non
     return run
 
 
+def on_open(*fns: Callable[[], None]) -> Callable[[], None]:
+    """One function for `Channel.on_open` (which keeps one) that calls each of `fns`; one
+    that raises is logged and does not stop the others."""
+
+    def run() -> None:
+        for fn in fns:
+            try:
+                fn()
+            except Exception:  # each reconnect step stands alone
+                log.exception("a channel open step raised")
+
+    return run
+
+
 def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = None) -> Daemon:
     from wm_agent import folders, startup, tmux
+    from wm_agent.attachments import Attachments
     from wm_agent.attribution import Attributor
     from wm_agent.channel import Channel
     from wm_agent.chat import ChatService
@@ -107,6 +124,7 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
     from wm_agent.external import ExternalTracker
     from wm_agent.forwarder import Forwarder
     from wm_agent.http import CoreClient
+    from wm_agent.modeswitch import ModeSwitch
     from wm_agent.queries import Queries
     from wm_agent.session_map import SessionMap
     from wm_agent.terminal import TerminalService
@@ -129,7 +147,13 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
     queries = Queries(channel, config)
     for kind in QUERY_FRAMES:
         channel.handle(kind, queries.on_frame)
-    channel.on_open(chat.on_connect)
+    modes = ModeSwitch(channel, session_map, config)
+    for kind in MODE_FRAMES:
+        channel.handle(kind, modes.on_frame)
+    attachments = Attachments(channel, session_map)
+    for kind in UPLOAD_FRAMES:
+        channel.handle(kind, attachments.on_frame)
+    channel.on_open(on_open(chat.on_connect, attachments.on_connect))
     components = Components(
         client, handlers, tmux.list_panes, session_map, forwarder, external,
         lambda now: startup.check(session_map, now),
@@ -139,6 +163,7 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
         [ExtraThread("channel", CHANNEL_BOUND_SECONDS, run_channel(channel)),
          ExtraThread("terminal", TERMINAL_BOUND_SECONDS, terminal.stream_panes),
          ExtraThread("chat", CHAT_BOUND_SECONDS, chat.run)],
+        attachments.sweep,
     )
     return Daemon(components, timings=timings or Timings())
 
