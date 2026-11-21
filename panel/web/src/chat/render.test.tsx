@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { buildConversation, type ConversationItem } from './model'
 import { entriesFromJsonl } from './__fixtures__/load'
 import { ConversationItemView } from './render/ConversationItemView'
@@ -116,5 +116,58 @@ describe('ConversationItemView', () => {
     const name = screen.getByText('claude_ai_Claude_Docs/batch')
     expect(name).toHaveAttribute('title', 'mcp__claude_ai_Claude_Docs__batch')
     expect(screen.queryByText('mcp__claude_ai_Claude_Docs__batch')).toBeNull()
+  })
+
+  it('a user prompt is a right bubble', () => {
+    const { container } = renderItems([{ kind: 'user', key: 'u', text: 'ship it' }])
+    const text = container.querySelector('p')!
+    expect(text.textContent).toBe('You: ship it')
+    expect(within(text).getByText('You:', { exact: false })).toHaveClass('sr-only')
+    const bubble = text.parentElement!
+    expect(bubble).toHaveClass('bg-bubble', 'text-bubble-foreground', 'rounded-xl', 'max-w-[85%]')
+    expect(bubble.parentElement).toHaveClass('justify-end')
+  })
+
+  const bash = (status: 'running' | 'done'): ConversationItem => ({
+    kind: 'assistant', key: `a-${status}`, blocks: [{ type: 'tool', call: {
+      id: 'toolu_1', name: 'Bash', summary: 'npm test', input: { command: 'npm test' }, status, truncated: false,
+      result: status === 'done'
+        ? { output: { type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok' }, toolUseResult: { stdout: 'all green' } }
+        : null,
+      children: [],
+    } }],
+  })
+
+  it('a running tool row shows a spinner and says running', () => {
+    const { container } = renderItems([bash('running')])
+    const summary = container.querySelector('summary')!
+    expect(summary.querySelector('.animate-spin')).not.toBeNull()
+    expect(within(summary).getByText('running')).toHaveClass('sr-only')
+    expect(within(summary).getByText('Bash')).toBeInTheDocument()
+    expect(within(summary).getByText('npm test')).toBeInTheDocument()
+
+    // Done says nothing at all.
+    const done = renderItems([bash('done')]).container.querySelector('summary')!
+    expect(done.querySelector('.animate-spin')).toBeNull()
+    expect(within(done).queryByText('running')).toBeNull()
+  })
+
+  it('an expanded tool shows its card', () => {
+    const { container } = renderItems([bash('done')])
+    expect(container.querySelector('[data-slot="tool-card"]')).toBeNull()
+    const details = container.querySelector('details')!
+    details.open = true
+    fireEvent(details, new Event('toggle'))
+    const card = container.querySelector<HTMLElement>('[data-slot="tool-card"]')!
+    expect(card).toHaveClass('rounded-lg', 'overflow-hidden')
+    const header = card.firstElementChild as HTMLElement
+    expect(header).toHaveClass('bg-well')
+    expect(within(header).getByText('toolu_1')).toBeInTheDocument()
+    const raw = within(header).getByRole('button', { name: 'Raw' })
+    expect(raw).toHaveAttribute('aria-pressed', 'false')
+    expect(within(card).getByText('all green')).toBeInTheDocument()
+    fireEvent.click(raw)
+    expect(raw).toHaveAttribute('aria-pressed', 'true')
+    expect(within(card).getByText('Input')).toBeInTheDocument()
   })
 })

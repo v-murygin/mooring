@@ -38,38 +38,39 @@ for (const [alias, grammar] of [
   SyntaxHighlighter.registerLanguage(alias, grammar)
 }
 
-/* The syntax theme, written from the panel's tokens so a block follows the
-   light and dark themes: keywords in the running colour, strings in good,
-   numbers and constants in warn, comments subtle and italic, function names
-   in the foreground at 600, punctuation muted. Signal magenta is never a
-   syntax colour - it means "waiting on you" and nothing else - and neither is
-   `bad`, outside a diff's removed lines. */
+/* The syntax theme, written from the panel's `--syn-*` tokens (Happy's
+   theme.ts `syntax*`, held to 4.5:1 on the well where every code block sits)
+   so a block follows the light and dark themes. Punctuation and operators are
+   the code's default ink; comments are italic. The one exception is a diff
+   fence's added and removed lines, which keep the good and bad status colours
+   - the `+` and `-` signs carry the same meaning in text. */
 const hue = (token: string): React.CSSProperties => ({ color: `hsl(var(--${token}))` })
 const SYNTAX: Record<string, React.CSSProperties> = {
-  'pre[class*="language-"]': { margin: 0, background: 'transparent' },
-  'code[class*="language-"]': { fontFamily: 'inherit', background: 'transparent' },
-  comment: { ...hue('subtle-foreground'), fontStyle: 'italic' },
-  prolog: { ...hue('subtle-foreground'), fontStyle: 'italic' },
-  doctype: { ...hue('subtle-foreground'), fontStyle: 'italic' },
-  cdata: { ...hue('subtle-foreground'), fontStyle: 'italic' },
-  punctuation: hue('muted-foreground'),
-  operator: hue('muted-foreground'),
-  entity: hue('muted-foreground'),
-  url: hue('muted-foreground'),
-  keyword: hue('st-running'),
-  atrule: hue('st-running'),
-  tag: hue('st-running'),
-  string: hue('st-good'),
-  char: hue('st-good'),
-  'attr-value': hue('st-good'),
-  regex: hue('st-good'),
-  'template-string': hue('st-good'),
-  number: hue('st-warn'),
-  boolean: hue('st-warn'),
-  constant: hue('st-warn'),
-  symbol: hue('st-warn'),
-  function: { ...hue('foreground'), fontWeight: 600 },
-  'class-name': { ...hue('foreground'), fontWeight: 600 },
+  'pre[class*="language-"]': { margin: 0, background: 'transparent', ...hue('syn-default') },
+  'code[class*="language-"]': { fontFamily: 'inherit', background: 'transparent', ...hue('syn-default') },
+  comment: { ...hue('syn-comment'), fontStyle: 'italic' },
+  prolog: { ...hue('syn-comment'), fontStyle: 'italic' },
+  doctype: { ...hue('syn-comment'), fontStyle: 'italic' },
+  cdata: { ...hue('syn-comment'), fontStyle: 'italic' },
+  punctuation: hue('syn-default'),
+  operator: hue('syn-default'),
+  entity: hue('syn-default'),
+  url: hue('syn-string'),
+  keyword: hue('syn-keyword'),
+  atrule: hue('syn-keyword'),
+  tag: hue('syn-keyword'),
+  builtin: hue('syn-keyword'),
+  string: hue('syn-string'),
+  char: hue('syn-string'),
+  'attr-value': hue('syn-string'),
+  regex: hue('syn-string'),
+  'template-string': hue('syn-string'),
+  number: hue('syn-number'),
+  boolean: hue('syn-number'),
+  constant: hue('syn-number'),
+  symbol: hue('syn-number'),
+  function: hue('syn-function'),
+  'class-name': hue('syn-function'),
   inserted: hue('st-good'),
   deleted: hue('st-bad'),
   important: { fontWeight: 600 },

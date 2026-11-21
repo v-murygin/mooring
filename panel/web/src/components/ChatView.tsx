@@ -148,9 +148,9 @@ function shown(items: ConversationItem[], debug: boolean): ConversationItem[] {
  *  end while the reader is at the end, and stays put once they scroll up;
  *  "Jump to latest" then takes them back to the end and follows again.
  *
- *  It fills the box it is given (the Session frame sizes it): the toolbar and
- *  any notice sit at the top of a 720px column, and the conversation scrolls
- *  in the rest. */
+ *  It fills the box it is given (the Session frame sizes it): the toolbar is
+ *  its own first row, and it and any notice sit at the top of an 800px column
+ *  (Happy's layout.maxWidth); the conversation scrolls in the rest. */
 export function ChatView({ socket, origin, onTitle }: {
   socket: SessionSocket
   origin: 'platform' | 'local' | 'external'
@@ -233,13 +233,10 @@ export function ChatView({ socket, origin, onTitle }: {
 
   const notices = origin === 'external' || connection === 'closed' || refused
   return (
-    <div className="flex h-full min-h-0 flex-col [container-type:inline-size]">
-      {/* On the right, and as tall as the Session's tab list (py-3 around a
-          small toggle = py-2 around the list), because the Session lays the
-          tabs over this row's left end. Where the two do not fit side by side
-          - 22rem, so it follows the text size: a 320px phone, or a larger
-          Dynamic Type step - the row drops under the tabs by their height. */}
-      <div className="mx-auto flex w-full max-w-[720px] shrink-0 items-center justify-end gap-3 px-4 py-3 md:px-6 [@container(max-width:22rem)]:mt-14 [@container(max-width:22rem)]:coarse:mt-[4.25rem]">
+    <div className="flex h-full min-h-0 flex-col">
+      {/* The chat's own first row: the count and Debug, small and muted, on
+          the right of the column. */}
+      <div className="mx-auto flex w-full max-w-[800px] shrink-0 items-center justify-end gap-3 px-4 py-2">
         <span className="text-caption text-muted-foreground">
           {!online ? <span className={toneText.warn}>Mac offline</span>
             : <><span className="num">{items.length}</span> {items.length === 1 ? 'item' : 'items'}</>}
@@ -249,7 +246,7 @@ export function ChatView({ socket, origin, onTitle }: {
         </Toggle>
       </div>
       {notices && (
-        <div className="mx-auto flex w-full max-w-[720px] shrink-0 flex-col gap-2 px-4 pb-2 md:px-6">
+        <div className="mx-auto flex w-full max-w-[800px] shrink-0 flex-col gap-2 px-4 pb-2">
           {origin === 'external' && (
             <Notice tone="idle">
               Started outside the platform - read-only. Use <code className="machine" translate="no">wm run</code> or Resume in platform to type here.
@@ -282,7 +279,7 @@ export function ChatView({ socket, origin, onTitle }: {
           className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           {items.length === 0 ? (
-            <div className="mx-auto w-full max-w-[720px] px-4 py-6 md:px-6">
+            <div className="mx-auto w-full max-w-[800px] px-4 py-6">
               <EmptyState icon={online ? MessagesSquare : WifiOff}>
                 {online ? 'No conversation yet' : 'Mac offline - the conversation shows when it is back'}
               </EmptyState>
@@ -295,18 +292,14 @@ export function ChatView({ socket, origin, onTitle }: {
                   data-index={row.index}
                   ref={virtualizer.measureElement}
                   className={cn(
-                    'absolute left-0 top-0 w-full min-w-0 px-4 md:px-6',
+                    'absolute left-0 top-0 w-full min-w-0 px-4',
                     row.index === 0 && 'pt-2',
                     row.index === items.length - 1 && 'pb-6',
                   )}
                   style={{ transform: `translateY(${row.start}px)` }}
                 >
-                  <div className="mx-auto w-full min-w-0 max-w-[720px]">
-                    <ConversationItemView
-                      item={items[row.index]}
-                      prev={items[row.index - 1]}
-                      next={items[row.index + 1]}
-                    />
+                  <div className="mx-auto w-full min-w-0 max-w-[800px]">
+                    <ConversationItemView item={items[row.index]} />
                   </div>
                 </div>
               ))}
@@ -314,13 +307,14 @@ export function ChatView({ socket, origin, onTitle }: {
           )}
         </div>
         {away && items.length > 0 && (
+          // Happy's: a round floating key, bottom-centre above the dock.
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             size="icon"
             aria-label="Jump to latest"
             onClick={jumpToLatest}
-            className="absolute bottom-4 right-4 animate-fade-in rounded-full border-border bg-raised shadow-float hover:bg-well"
+            className="absolute bottom-4 left-1/2 size-9 -translate-x-1/2 animate-fade-in rounded-full border-hairline border-border bg-raised shadow-float hover:bg-well coarse:size-11"
           >
             <ArrowDown aria-hidden="true" strokeWidth={1.75} className="!size-5" />
           </Button>

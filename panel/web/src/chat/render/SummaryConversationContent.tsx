@@ -5,9 +5,9 @@ import { Fold } from "./RawJson";
 
 export const SummaryConversationContent: FC<{ text: string }> = ({ text }) => {
   return (
-    <Fold icon={Archive} summary={<span className="text-meta font-medium text-muted-foreground">Summarized</span>}>
+    <Fold icon={Archive} summary={<span className="text-body text-muted-foreground">Summarized</span>}>
       {() => (
-        <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md bg-well p-3 font-sans text-meta">
+        <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words font-sans text-meta">
           {text}
         </pre>
       )}

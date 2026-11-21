@@ -1,3 +1,4 @@
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/MessageView.tsx (MIT)
 import { useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { Bot } from 'lucide-react'
@@ -24,15 +25,10 @@ const renderNested = (item: ConversationItem) => <ConversationItemView item={ite
 const visibleBlocks = (blocks: AssistantBlock[]): AssistantBlock[] =>
   blocks.filter((block) => !(block.type === 'thinking' && block.text === ''))
 
-/** Prose stands on its own; everything else - tool calls, thinking, an
- *  unknown block - is a row of the trace. */
-const isTraceBlock = (block: AssistantBlock | undefined): boolean =>
-  block !== undefined && block.type !== 'text'
-
 type Group = { type: 'text'; text: string } | { type: 'trace'; blocks: AssistantBlock[] }
 
-/** An assistant item's blocks as prose and traces: consecutive trace blocks
- *  are one trace. */
+/** An assistant item's blocks as prose and traces: consecutive blocks that
+ *  are not prose - tool calls, thinking, an unknown block - are one trace. */
 function groupBlocks(blocks: AssistantBlock[]): Group[] {
   const groups: Group[] = []
   for (const block of blocks) {
@@ -44,33 +40,10 @@ function groupBlocks(blocks: AssistantBlock[]): Group[] {
   return groups
 }
 
-const assistantBlocks = (item: ConversationItem | undefined): AssistantBlock[] =>
-  item?.kind === 'assistant' ? visibleBlocks(item.blocks) : []
-
-/** The agent's mark in the gutter of a turn's first item: the brand mark's
- *  tile and prompt chevron at 20px, WITHOUT its lamp. The mark repeats on
- *  every turn, and magenta in the conversation means only "waiting on you"
- *  (the owner's ruling); the full mark with its lamp stays on the rail. */
-function AgentMark({ className }: { className: string }) {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 512 512" className={cn('absolute left-0 size-5', className)}>
-      <rect x="8" y="8" width="496" height="496" rx="112" strokeWidth="16" className="fill-surface stroke-border-strong" />
-      <path
-        d="M143 174 L236 256 L143 338"
-        fill="none"
-        strokeWidth="46"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        className="stroke-foreground"
-      />
-    </svg>
-  )
-}
-
 const PROMPT_LINES = 'line-clamp-[12]'
 
-/** The owner's prompt: a bubble on the right, held to twelve lines with "Show
- *  more" when it runs past. */
+/** The owner's prompt: a bubble on the right (Happy's user bubble, in its
+ *  colours), held to twelve lines with "Show more" when it runs past. */
 function Prompt({ text }: { text: string }) {
   const body = useRef<HTMLParagraphElement>(null)
   const [all, setAll] = useState(false)
@@ -81,7 +54,7 @@ function Prompt({ text }: { text: string }) {
   }, [text, all])
   return (
     <div className="flex justify-end">
-      <div className="flex min-w-0 max-w-[85%] flex-col items-start rounded-xl rounded-br-sm bg-bubble px-3.5 py-2.5 text-body text-bubble-foreground">
+      <div className="flex min-w-0 max-w-[85%] flex-col items-start rounded-xl bg-bubble px-3 py-1.5 text-prose text-bubble-foreground">
         <p ref={body} className={cn('min-w-0 whitespace-pre-wrap break-words', !all && PROMPT_LINES)}>
           <span className="sr-only">You: </span>
           {stripAnsi(text)}
@@ -100,98 +73,73 @@ function Prompt({ text }: { text: string }) {
   )
 }
 
-/** One chat row. The owner's prompt is a bubble; the agent's reply is prose
- *  on the page beside its mark, with its tool calls as a trace of folded
- *  one-line rows; everything that is not conversation - thinking,
- *  attachments, raw entries - is folded shut.
+/** One chat row, in Happy's rhythm (MessageView). The owner's prompt is a
+ *  bubble, 6px below what came before; the agent's prose stands on the page
+ *  with no mark and no bubble, 10px above and below; its tool calls are
+ *  compact rows 2px apart; dividers and events are centred muted text, 8px
+ *  above and below. Everything that is not conversation - thinking,
+ *  attachments, raw entries - is a folded row.
  *
- *  `prev` and `next` are the rows around it in the list, for the spacing: a
- *  turn starts 20px below the last one, rows in a turn sit 12px apart, and two
- *  items whose traces meet close up so their trace reads as one. `nested` is a
- *  row inside a subagent, which has no gutter and no spacing of its own. */
-export function ConversationItemView({ item, prev, next, nested = false }: {
+ *  The spacing is padding, never margin: the chat measures each row as drawn,
+ *  and a margin would escape the measurement. `nested` is a row inside a
+ *  subagent or a tool's card, which keeps its own spacing and no wrapper. */
+export function ConversationItemView({ item, nested = false }: {
   item: ConversationItem
-  prev?: ConversationItem
-  next?: ConversationItem
   nested?: boolean
 }) {
-  const gutter = !nested && 'pl-8'
   let body: React.ReactNode
-  let joinTop = false
-  let joinBottom = false
+  let space = 'py-0.5'
   switch (item.kind) {
     case 'user':
       body = <Prompt text={item.text} />
+      space = 'pb-3 pt-1.5'
       break
-    case 'assistant': {
-      const blocks = visibleBlocks(item.blocks)
-      const groups = groupBlocks(blocks)
-      joinTop = !nested && isTraceBlock(blocks[0]) && isTraceBlock(assistantBlocks(prev).at(-1))
-      joinBottom = !nested && isTraceBlock(blocks.at(-1)) && isTraceBlock(assistantBlocks(next)[0])
-      const lead = !nested && prev?.kind !== 'assistant'
+    case 'assistant':
       body = (
-        <div className={cn('relative flex min-w-0 flex-col gap-3', gutter)}>
-          {lead && groups.length > 0 && (
-            <AgentMark className={groups[0].type === 'trace' ? 'top-2 coarse:top-3' : 'top-0.5'} />
-          )}
-          {groups.map((group, index) => group.type === 'text'
-            ? <Markdown key={index} text={group.text} />
-            : (
-              <Trace
-                key={index}
-                blocks={group.blocks}
-                renderItem={renderNested}
-                joinTop={joinTop && index === 0}
-                joinBottom={joinBottom && index === groups.length - 1}
-              />
-            ))}
+        <div className="flex min-w-0 flex-col">
+          {groupBlocks(visibleBlocks(item.blocks)).map((group, index) => group.type === 'text'
+            ? <div key={index} className="min-w-0 py-2.5"><Markdown text={group.text} /></div>
+            : <Trace key={index} blocks={group.blocks} renderItem={renderNested} />)}
         </div>
       )
+      space = ''
       break
-    }
     case 'divider':
       body = <Divider label={item.label} />
+      space = 'py-2'
       break
     case 'summary':
-      body = <div className={cn('min-w-0', gutter)}><SummaryConversationContent text={item.text} /></div>
+      body = <SummaryConversationContent text={item.text} />
       break
     case 'attachment':
-      body = <div className={cn('min-w-0', gutter)}><RawJson title={item.label} note="attachment" value={item.raw} /></div>
+      body = <RawJson title={item.label} note="attachment" value={item.raw} />
       break
     case 'subagent':
       body = (
-        <div className={cn('min-w-0', gutter)}>
-          <Fold
-            icon={Bot}
-            summary={
-              <>
-                <span className="shrink-0 text-meta font-semibold">Subagent</span>
-                {item.agentType ? (
-                  <span translate="no" className="machine min-w-0 truncate text-meta text-muted-foreground">{item.agentType}</span>
-                ) : null}
-              </>
-            }
-            trailing={<Steps count={item.children.length} />}
-          >
-            {() => (
-              <div className="flex min-w-0 flex-col gap-2 border-l border-border-strong pl-3">
-                {item.children.map((child) => (
-                  <div key={child.key}>{renderNested(child)}</div>
-                ))}
-              </div>
-            )}
-          </Fold>
-        </div>
+        <Fold
+          icon={Bot}
+          summary={
+            <span className="min-w-0 flex-1 truncate text-body text-muted-foreground">
+              <span className="font-medium">Subagent</span>
+              {item.agentType ? <> <span translate="no">{item.agentType}</span></> : null}
+            </span>
+          }
+          trailing={<Steps count={item.children.length} />}
+        >
+          {() => (
+            <div className="flex min-w-0 flex-col gap-2 border-l border-border-strong pl-3">
+              {item.children.map((child) => (
+                <div key={child.key}>{renderNested(child)}</div>
+              ))}
+            </div>
+          )}
+        </Fold>
       )
       break
     case 'raw':
-      body = <div className={cn('min-w-0', gutter)}><RawJson title={entryType(item.raw)} note={item.reason} value={item.raw} /></div>
+      body = <RawJson title={entryType(item.raw)} note={item.reason} value={item.raw} />
       break
   }
   if (nested) return body
-  return (
-    <div className={cn('min-w-0', item.kind === 'user' ? 'pt-3.5' : 'pt-1.5', joinTop && 'pt-0', joinBottom ? 'pb-0' : 'pb-1.5')}>
-      {body}
-    </div>
-  )
+  return <div className={cn('min-w-0', space)}>{body}</div>
 }

@@ -10,15 +10,19 @@ import { cn } from '@/lib/utils'
  *  fold in the chat is one of these - raw entries, attachments, thinking, the
  *  compaction summary and the tool rows.
  *
- *  With an `icon` it is a trace row: the icon in a tile on the left (the
- *  trace's connector runs through that column), the chevron on the right, and
- *  the opened body aligned to the text column - past the tile and its gap,
- *  2.375rem. Without one it is a small fold inside a tool's detail (a long
- *  error, a subagent's result). */
-export function Fold({ icon: Icon, summary, trailing, className, children }: {
+ *  With an `icon` it is a compact activity row (Happy's ToolView): a 20px icon,
+ *  a one-line label and the `trailing` status, with no chevron and no tile.
+ *  Opened, its body is a card under the row: a header strip on the well with
+ *  the icon, the full `title` (the summary when there is none) and an
+ *  `action`, then the body. A card inside a card takes a hairline, since both
+ *  sit on the card plane. Without an icon it is a small fold inside a tool's
+ *  detail (a long error, a subagent's result). */
+export function Fold({ icon: Icon, summary, trailing, title, action, className, children }: {
   icon?: LucideIcon
   summary: React.ReactNode
   trailing?: React.ReactNode
+  title?: React.ReactNode
+  action?: React.ReactNode
   className?: string
   children: () => React.ReactNode
 }) {
@@ -30,30 +34,43 @@ export function Fold({ icon: Icon, summary, trailing, className, children }: {
     >
       <summary
         className={cn(
-          'flex min-w-0 cursor-pointer list-none items-center gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden',
-          Icon ? 'min-h-9 px-1.5 hover:bg-well coarse:min-h-11' : 'min-h-8 coarse:min-h-11',
+          'flex min-w-0 cursor-pointer list-none items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden',
+          Icon
+            ? 'min-h-7 gap-2.5 px-2 py-0.5 hover:bg-well active:opacity-70 coarse:min-h-11'
+            : 'min-h-8 gap-2 coarse:min-h-11',
         )}
       >
         {Icon && (
-          <span
-            data-slot="row-icon"
-            className="relative flex size-6 shrink-0 items-center justify-center rounded-sm bg-well text-muted-foreground ring-1 ring-inset ring-border"
-          >
-            <Icon aria-hidden="true" strokeWidth={1.75} className="size-3.5" />
+          <span data-slot="row-icon" className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
+            <Icon aria-hidden="true" strokeWidth={1.75} className="size-[1.125rem]" />
           </span>
         )}
         <span className="flex min-w-0 flex-1 items-center gap-2">{summary}</span>
         {trailing}
-        <ChevronRight
-          aria-hidden="true"
-          strokeWidth={1.75}
-          className="size-4 shrink-0 text-muted-foreground transition-transform duration-base ease-out [details[open]>summary>&]:rotate-90"
-        />
+        {!Icon && (
+          <ChevronRight
+            aria-hidden="true"
+            strokeWidth={1.75}
+            className="size-4 shrink-0 text-muted-foreground transition-transform duration-base ease-out [details[open]>summary>&]:rotate-90"
+          />
+        )}
       </summary>
       {open ? (
-        <div className={cn('min-w-0', Icon ? 'mb-2 ml-[2.375rem] mt-1 flex flex-col gap-2' : 'mt-1')}>
-          {children()}
-        </div>
+        Icon ? (
+          <div
+            data-slot="tool-card"
+            className="mb-1.5 mt-1 min-w-0 overflow-hidden rounded-lg bg-card [[data-slot=tool-card]_&]:border-hairline [[data-slot=tool-card]_&]:border-border"
+          >
+            <div className="flex min-w-0 items-start gap-2.5 bg-well px-3 py-2">
+              <Icon aria-hidden="true" strokeWidth={1.75} className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+              <div className="min-w-0 flex-1 text-meta">{title ?? summary}</div>
+              {action}
+            </div>
+            <div className="flex min-w-0 flex-col gap-2 p-3">{children()}</div>
+          </div>
+        ) : (
+          <div className="mt-1 min-w-0">{children()}</div>
+        )
       ) : null}
     </details>
   )
@@ -114,7 +131,7 @@ export function RawJson({ title, note, value }: { title: string; note?: string; 
     <Fold
       icon={Braces}
       summary={
-        <span className="min-w-0 truncate text-meta text-muted-foreground">
+        <span className="min-w-0 truncate text-body text-muted-foreground">
           <span className="machine" translate="no">{title}</span>
           {note ? ` - ${note}` : null}
         </span>

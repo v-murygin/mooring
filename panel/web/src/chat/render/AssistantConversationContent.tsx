@@ -1,5 +1,6 @@
 // Adapted from d-kimuson/claude-code-viewer@9367cf006be9965c954e6cd36526f2195dce67ea src/web/app/projects/[projectId]/sessions/[sessionId]/components/conversationList/AssistantConversationContent.tsx (MIT)
-import { CircleX } from "lucide-react";
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/tools/ToolView.tsx (MIT)
+import { CircleAlert } from "lucide-react";
 import { type FC, type ReactNode, useState } from "react";
 import { Toggle } from "@/components/Toggle";
 import { toneText } from "@/lib/tone";
@@ -40,10 +41,11 @@ export const Steps: FC<{ count: number }> = ({ count }) => (
   </span>
 );
 
-// The row's right side. Running is a turning ring in the running colour (a
-// still dot when motion is reduced) and the word for a screen reader; an error
-// is the icon and the word; a cut result says so with its size; done says
-// nothing at all.
+// The row's right side (Happy's compact row). Running is a 12px turning ring in
+// the running colour (a still dot when motion is reduced) and the word for a
+// screen reader; Happy also prints the seconds since the call began, but a
+// ToolCall carries no time of its own, so none is shown. An error is the alert
+// icon and the word; a cut result says so with its size; done says nothing.
 const ToolStatus: FC<{ call: ToolCall }> = ({ call }) => (
   <>
     {call.status === "running" && (
@@ -55,7 +57,7 @@ const ToolStatus: FC<{ call: ToolCall }> = ({ call }) => (
     )}
     {call.status === "error" && (
       <span className={cn("flex shrink-0 items-center gap-1 text-meta font-medium", toneText.bad)}>
-        <CircleX aria-hidden="true" strokeWidth={1.75} className="size-3.5" />
+        <CircleAlert aria-hidden="true" strokeWidth={1.75} className="size-4" />
         error
       </span>
     )}
@@ -85,18 +87,21 @@ const ToolUseContent: FC<{ call: ToolCall; renderItem: RenderItem }> = ({ call, 
   const effectiveMode =
     viewMode === "visual" && Visualizer && visualizerElement === null ? "raw" : viewMode;
 
+  const argument = call.summary !== "" ? call.summary : <ToolInputOneLine input={input} />;
+
+  // The row is the activity label - the tool's name and its key argument, as
+  // "Read src/App.tsx" - on one muted line. The card's header strip repeats it
+  // whole, wrapped, with the call's id under it and the Raw switch beside it.
   return (
     <Fold
       icon={toolIcon(call.name)}
       summary={
-        <>
-          <span title={call.name} translate="no" className="shrink-0 text-meta font-semibold">
+        <span className="min-w-0 flex-1 truncate text-body text-muted-foreground">
+          <span title={call.name} translate="no" className="font-medium">
             {toolLabel(call.name)}
-          </span>
-          <span translate="no" className={cn(codeMonoClass, "min-w-0 flex-1 truncate text-meta text-muted-foreground")}>
-            {call.summary !== "" ? call.summary : <ToolInputOneLine input={input} />}
-          </span>
-        </>
+          </span>{" "}
+          <span translate="no">{argument}</span>
+        </span>
       }
       trailing={
         <>
@@ -104,24 +109,29 @@ const ToolUseContent: FC<{ call: ToolCall; renderItem: RenderItem }> = ({ call, 
           <ToolStatus call={call} />
         </>
       }
+      title={
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="min-w-0 break-words">
+            <span translate="no" className="font-semibold">{toolLabel(call.name)}</span>{" "}
+            <span translate="no" className={cn(codeMonoClass, "break-all text-muted-foreground")}>{argument}</span>
+          </span>
+          <span translate="no" className="machine min-w-0 break-all text-caption text-muted-foreground">{call.id}</span>
+        </div>
+      }
+      action={
+        Visualizer && (
+          <Toggle
+            size="sm"
+            pressed={effectiveMode === "raw"}
+            onToggle={() => setViewMode(effectiveMode === "raw" ? "visual" : "raw")}
+          >
+            Raw
+          </Toggle>
+        )
+      }
     >
       {() => (
         <>
-          <div className="flex flex-wrap items-center gap-2">
-            <span translate="no" className="machine min-w-0 break-all text-caption text-muted-foreground">{call.id}</span>
-            {Visualizer && (
-              <span className="ml-auto">
-                <Toggle
-                  size="sm"
-                  pressed={effectiveMode === "raw"}
-                  onToggle={() => setViewMode(effectiveMode === "raw" ? "visual" : "raw")}
-                >
-                  Raw
-                </Toggle>
-              </span>
-            )}
-          </div>
-
           {effectiveMode === "visual" && visualizerElement}
 
           {effectiveMode === "raw" && (
