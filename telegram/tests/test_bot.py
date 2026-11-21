@@ -266,21 +266,6 @@ def test_nw_sends_the_new_session_prompt(ctx, tg, handlers):
     ]
 
 
-@pytest.mark.parametrize("update, call", [
-    (callback("h"), "answer_callback"),
-    (callback("rr:42"), "answer_callback"),
-    (message("/home"), "send_message"),
-    (message("/start s42"), "send_message"),
-    (message("/start m1"), "send_message"),
-    (message("/history"), "send_message"),
-    (message("/settings"), "send_message"),
-])
-def test_the_stubs_say_not_built_yet(ctx, tg, update, call):
-    bot.handle_update(ctx, update)
-    assert len(tg.calls) == 1 and tg.calls[0][0] == call
-    assert "Not built yet" in tg.calls[0][1].values()
-
-
 def test_a_non_text_message_and_an_edit_are_ignored(ctx, tg, handlers):
     bot.handle_update(ctx, {"message": {"message_id": 1, "chat": {"id": OWNER},
                                         "from": {"id": OWNER}}})

@@ -128,6 +128,11 @@ def once(action: str, chat_id: int, message_id: int) -> bool:
     return True
 
 
+def release(action: str, chat_id: int, message_id: int) -> None:
+    """Forget a `once` key, so the next press of `action` on this message is a first press."""
+    _done.discard((action, chat_id, message_id))
+
+
 # --- building blocks ---------------------------------------------------------------------------
 
 

@@ -1,0 +1,252 @@
+"""No dead buttons: every button on every screen reaches a handler, under 64 bytes.
+
+Phase 1 renders the screens for real (core and panel are loopback doubles, Telegram is the
+`FakeTelegram` recorder) and harvests every `callback_data` the keyboards carry. Phase 2
+sends each one through `bot.handle_update` with the handlers replaced by recorders: it must
+reach exactly one handler, the one `bot.CALLBACKS` names for its first field, and never the
+"Unknown button" answer. The screens come from what the bot renders, so a new screen's
+buttons are walked as soon as a command or press reaches it, and
+`test_every_registered_prefix_has_a_button` fails when a prefix in `bot.CALLBACKS` is
+rendered nowhere.
+"""
+
+import pytest
+import worlds
+from conftest import FakeTelegram
+from fake_core import FakeCore
+from fake_panel import FakePanel
+
+from wm_telegram import (
+    answer_buttons,
+    bot,
+    history,
+    home,
+    lists,
+    machines_view,
+    nav,
+    newsession,
+    prompts,
+    replies,
+    sessions_view,
+    settings_view,
+    ui,
+)
+from wm_telegram.bot import BotContext
+from wm_telegram.core import Core
+from wm_telegram.panel_input import PanelInput
+
+OWNER = 42
+CARD = 9
+SETTINGS = {"settings": {"quiet": {"start": "22:00", "end": "08:00"},
+                         "kinds": {kind: "normal" for kind in nav.KINDS.values()}},
+            "tz": "America/New_York", "quiet_now": False}
+
+# (machines, sessions): 0, 1 and 2 machines against 0, 1, 9 and 17 sessions.
+WORLDS = [(m, s) for m in (0, 1, 2) for s in (0, 1, 9, 17) if m or not s]
+
+# The needs-input kinds, then the other states, in the order a world's sessions cycle.
+STATES = [("needs_input", "permission"), ("needs_input", "question"),
+          ("needs_input", "elicitation"), ("needs_input", "notify"), ("needs_input", "ask"),
+          ("needs_input", "startup"), ("needs_input", "quota"), ("starting", None),
+          ("running", None), ("idle", None), ("ended", None)]
+
+
+def make_machines(count):
+    # machine 1 has the agent watchdog, machine 2 does not (and is offline)
+    return [worlds.machine(1, "Mac Studio", has_watchdog=True, accounts=(1, 2, 3)),
+            worlds.machine(2, "MacBook Air", online=False)][:count]
+
+
+def make_sessions(count, machines):
+    rows = []
+    for n in range(count):
+        state, kind = STATES[n % len(STATES)]
+        row = worlds.session(10 + n, machines[n % len(machines)]["id"], state=state, kind=kind)
+        if n == 9:  # an ended session with no model of its own: Resume asks for one
+            row.update(model=None, effort=None, permission_mode=None)
+        if n == 10 and count > 10:
+            row["origin"] = "external"
+        rows.append(row)
+    return rows
+
+
+def make_details(sessions):
+    return {r["id"]: worlds.detail(r, buttons=[("1", "Yes"), ("2", "No")])
+            for r in sessions if r["state"] == "needs_input"}
+
+
+def make_items(sessions):
+    items = [{"claude_session_id": r["claude_session_id"], "cwd": r["cwd"],
+              "title": f"conversation of cs-{r['id']}", "last_at": worlds.iso_ago(100 * i)}
+             for i, r in enumerate(sessions[:4])]
+    items += [{"claude_session_id": f"{n:08d}-1111-4000-8000-000000000000",
+               "cwd": f"/Users/me/dev/old{n}", "title": f"old conversation {n}",
+               "last_at": worlds.iso_ago(5000 + n)} for n in range(1, 18)]
+    return items
+
+
+class Walk:
+    """One world's bot, its doubles, and the buttons its screens carried."""
+
+    def __init__(self, machines, sessions):
+        self.core = FakeCore().start()
+        self.panel = FakePanel().start()
+        self.tg = FakeTelegram()
+        self.data = {}      # callback_data -> the screen that carried it
+        self._seen = 0
+        self.machines = make_machines(machines)
+        self.sessions = make_sessions(sessions, self.machines) if machines else []
+
+        def extra(method, path, body):
+            if path == "/api/telegram/settings":
+                return 200, SETTINGS
+            return None
+
+        worlds.serve(self.core, self.machines, self.sessions,
+                     details=make_details(self.sessions), extra=extra)
+        items = make_items(self.sessions)
+        self.panel.router = lambda method, path, body: (200, {"items": items})
+        self.ctx = BotContext(core=Core(self.core.url, "token", timeout=2), tg=self.tg,
+                              chat_id=OWNER, panel=PanelInput(self.panel.url, "tok", timeout=2),
+                              panel_url="https://panel.example")
+        self.items = items
+
+    def close(self):
+        self.core.stop()
+        self.panel.stop()
+
+    def harvest(self, screen):
+        for name, kw in self.tg.calls[self._seen:]:
+            if name in ("send_message", "edit_message"):
+                for row in (kw.get("reply_markup") or {}).get("inline_keyboard", []):
+                    for button in row:
+                        if "callback_data" in button:
+                            self.data.setdefault(button["callback_data"], screen)
+        self._seen = len(self.tg.calls)
+
+    def command(self, text):
+        bot.handle_update(self.ctx, {"update_id": 1, "message": {
+            "message_id": 5, "chat": {"id": OWNER}, "from": {"id": OWNER}, "text": text}})
+        self.harvest(text)
+
+    def press(self, data):
+        ui._done.clear()
+        bot.handle_update(self.ctx, {"update_id": 1, "callback_query": {
+            "id": "cb", "data": data, "from": {"id": OWNER},
+            "message": {"message_id": CARD, "chat": {"id": OWNER}}}})
+        self.harvest(data)
+
+    def render_everything(self):
+        for text in ("/home", "/inbox", "/sessions", "/machines", "/history", "/settings",
+                     "a draft prompt"):
+            self.command(text)
+        for data in ("h", "cf", "ml", "hm:0:0"):
+            self.press(data)
+        for f in nav.FILTERS:  # every list filter, every machine scope, the second page
+            for scope in (0, *(m["id"] for m in self.machines)):
+                self.press(nav.sessions(f, scope, 0))
+            self.press(nav.sessions(f, 0, 1))
+        for q in range(4):
+            self.press(nav.settings_quiet(q))
+        for kind in nav.KINDS:
+            self.press(nav.settings_kind(kind))
+        for m in self.machines:
+            self.press(nav.machine(m["id"]))
+            self.press(nav.history(m["id"], 0))
+            self.press(nav.history(m["id"], 1))
+            for c in nav.WATCHDOG:
+                self.press(nav.watchdog(m["id"], c))
+            for n in (1, 2, 3):  # the switch ask (a switch itself is `swc`, not pressed here)
+                self.press(f"sw:{m['id']}:{n}")
+            for item in self.items[:6] + self.items[-1:]:
+                self.press(nav.history_item(m["id"], nav.history_hash(item["claude_session_id"]),
+                                            0))
+        for row in self.sessions:  # a card of every state, its stop ask and its resume step
+            s = row["id"]
+            self.press(nav.card(s, nav.back_home()))
+            self.press(nav.stop(s, nav.back_home()))
+            if row["state"] == "ended" and not row.get("model"):
+                self.press(nav.resume_now(s, nav.back_home()))
+        # the notice a reply to an ended session gets, and the other prompts' keyboards
+        if self.sessions:
+            _, markup = replies.ended_offer(self.sessions[0]["id"])
+            self.tg.calls.append(("send_message", {"reply_markup": markup}))
+            self.harvest("ended_offer")
+
+
+@pytest.fixture
+def recorders(monkeypatch):
+    """Every handler `bot.CALLBACKS` can reach, replaced by a recorder of its calls."""
+    hits = []
+
+    def screen(module):
+        def handle(ctx, callback, route):
+            hits.append((module.__name__, route.prefix, callback["data"]))
+        monkeypatch.setattr(module, "handle", handle)
+
+    for module in (home, sessions_view, machines_view, history, prompts, settings_view):
+        screen(module)
+    for module, name in ((answer_buttons, "handle_answer_callback"),
+                         (newsession, "handle_ns_callback"), (lists, "handle_switch_callback")):
+        monkeypatch.setattr(module, name,
+                            lambda ctx, callback, _m=module.__name__:
+                            hits.append((_m, None, callback["data"])))
+    for prefix in (nav.NOP, "nw"):
+        monkeypatch.setitem(bot.CALLBACKS, prefix, lambda ctx, callback, _p=prefix:
+                            hits.append(("bot", _p, callback["data"])))
+    return hits
+
+
+def walk_all():
+    """Render every world; the union of what its screens carried, data -> a screen."""
+    found = {}
+    for machines, sessions in WORLDS:
+        walk = Walk(machines, sessions)
+        try:
+            walk.render_everything()
+        finally:
+            walk.close()
+        for data, screen in walk.data.items():
+            found.setdefault(data, f"{screen} (machines={machines}, sessions={sessions})")
+    return found
+
+
+def test_every_button_on_every_screen_decodes_to_a_handler(recorders):
+    found = walk_all()
+    assert found, "no screen carried a button"
+    tg = FakeTelegram()
+    ctx = BotContext(core=None, tg=tg, chat_id=OWNER, panel=None, panel_url="")
+    failures = []
+    for data, screen in sorted(found.items()):
+        before = len(recorders)
+        tg.calls.clear()
+        if len(data.encode()) >= nav.MAX_BYTES:
+            failures.append(f"{data!r} from {screen}: {len(data.encode())} bytes")
+            continue
+        bot.handle_update(ctx, {"update_id": 1, "callback_query": {
+            "id": "cb", "data": data, "from": {"id": OWNER},
+            "message": {"message_id": CARD, "chat": {"id": OWNER}}}})
+        hits = recorders[before:]
+        unknown = [kw for name, kw in tg.calls
+                   if name == "answer_callback" and kw["text"] == bot.UNKNOWN]
+        if len(hits) != 1 or unknown:
+            failures.append(f"{data!r} from {screen}: handlers {hits}, unknown {bool(unknown)}")
+        elif hits[0][1] is not None and hits[0][1] != data.split(":", 1)[0]:
+            failures.append(f"{data!r} from {screen}: parsed as {hits[0][1]!r}")
+    assert not failures, "\n".join(failures)
+
+
+def test_every_registered_prefix_has_a_button():
+    prefixes = {data.split(":", 1)[0] for data in walk_all()}
+    missing = sorted(set(bot.CALLBACKS) - prefixes)
+    assert not missing, f"no screen carries a button for: {missing}"
+
+
+def test_an_unregistered_prefix_is_not_a_handler(recorders):
+    tg = FakeTelegram()
+    ctx = BotContext(core=None, tg=tg, chat_id=OWNER, panel=None, panel_url="")
+    bot.handle_update(ctx, {"update_id": 1, "callback_query": {
+        "id": "cb", "data": "zz:1", "from": {"id": OWNER},
+        "message": {"message_id": CARD, "chat": {"id": OWNER}}}})
+    assert recorders == []
+    assert tg.calls == [("answer_callback", {"callback_id": "cb", "text": bot.UNKNOWN})]

@@ -222,6 +222,21 @@ def test_watchdog_confirm_then_one_post(ctx, core, tg):
     assert [b["command"] for _, b in posts(core)] == ["restart", "stop", "start"]
 
 
+def test_a_second_restart_from_the_same_card_posts_again(ctx, core, tg):
+    watchdog_world(core, [worlds.machine(1, "Mac Studio", has_watchdog=True)])
+    bot.handle_update(ctx, press("wd:1:r"))
+    bot.handle_update(ctx, press("wdc:1:r"))
+    bot.handle_update(ctx, press("wdc:1:r"))  # a double tap of that Confirm
+    assert len(posts(core)) == 1
+    # minutes later: the owner presses Restart on the same card again, then Confirm
+    bot.handle_update(ctx, press("wd:1:r"))
+    bot.handle_update(ctx, press("wdc:1:r"))
+    bot.handle_update(ctx, press("wdc:1:r"))
+    assert len(posts(core)) == 2
+    assert answers(tg).count("Sent to the watchdog") == 2
+    assert answers(tg).count("Already sent") == 2
+
+
 def test_a_watchdog_refusal_is_toasted(ctx, core, tg):
     watchdog_world(core, [worlds.machine(1, "Mac Studio", has_watchdog=True)],
                    post=(409, {"detail": "this machine has no watchdog"}))

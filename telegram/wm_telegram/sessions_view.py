@@ -313,8 +313,8 @@ def _guarded(ctx, callback: dict, action: str, row: dict) -> bool:
 def _release(ctx, callback: dict, action: str, row: dict) -> None:
     """Undo the guard after a post core refused or never received, so the owner can press
     again once the session allows it."""
-    ui._done.discard((f"{action}.{row['id']}.{row.get('generation')}", ctx.chat_id,
-                      callback["message"]["message_id"]))
+    ui.release(f"{action}.{row['id']}.{row.get('generation')}", ctx.chat_id,
+               callback["message"]["message_id"])
 
 
 def _needs_model(row: dict) -> bool:

@@ -96,6 +96,35 @@ A session's page has a Chat tab and, for live sessions started through the platf
 
 Each machine card has a History tab: the machine's recent conversations (title, folder, last activity), read live from the Mac and never stored on the server. Continue opens the New session form with the machine and folder fixed and the conversation to resume.
 
+## Telegram
+
+The bot serves the owner's chat only; anything from another chat or user is dropped in silence. A screen is a message you pulled: a button press edits the screen it is on, a command sends a fresh screen at the bottom and deletes the previous command screen. Every press is answered once; a slow one (History reads the Mac) shows a loading line first.
+
+**Commands** (the menu is set at start-up): `/home` counts and shortcuts, `/inbox` sessions that need input, `/sessions` active sessions, `/new` start a session (or send any plain text as the prompt), `/history` continue a past conversation, `/machines` machines, accounts, agent, `/settings` quiet hours and notifications, `/help`. `/start s<id>` and `/start m<id>` open that session's or machine's card, `/start inbox` the inbox; a bare `/start` is Home.
+
+**Screens.**
+
+- *Home* - counts of sessions needing input, running and idle (by display state, so a session on an offline machine counts as "state unknown"), a line per machine, and a fixed button grid: Needs input, Running, All sessions, History, New session, Machines, Settings, Refresh. A zero count still shows "(0)".
+- *Sessions list* - the filters Input, Running, Idle, Active, Ended, a row of machines to narrow it, pages of eight; a row opens the session card.
+- *Session card* - state, machine, account, model, folder, last report. Buttons follow the state: Type and Stop on a live session, the answer buttons of an open dialog, Reply for an `ask`, Resume and Resume with message on an ended one (an external or `wm run` session without a model of its own asks for one first), Open in panel, Refresh, Back, Machine, Home. Stop asks first; a session started outside the platform is read-only.
+- *Machines* - the list and a card per machine: agent and cswap versions, accounts with Switch buttons (each asks before switching), its sessions, and, when it has a watchdog, Restart, Stop, Start (each asks first) and Update (asks for the tag). A second Restart pressed from the same card later posts again; a double tap of one Confirm posts once.
+- *History* - the machine's recent conversations, read live from the Mac through the panel; Continue starts one as a new platform session (once per card), a conversation already running offers its card, one that ended offers Resume.
+- *Settings* - quiet hours (off, 22-08, 23-07, 00-08; in the window every message arrives without sound) and a level per notification kind: normal, silent or off. Needs input, Failed and Machine not responding never go off. Core applies the settings when it claims a notification, so the screen always shows core's own state.
+
+**Prompts.** Some buttons send a message asking for a reply (a force-reply): type into a session, resume with a message, the tag to update an agent to, and the first message of a new session. The prompt's first line is its whole state, so the reply is routed by reading it back; send the reply to that message. A reply to a session notice types into that session, and a reply to "cs-N has ended." offers to resume it with your text.
+
+**What an error line means.**
+
+- "Core is unreachable" (with "not sent", "not stopped", "not resumed" or "settings unchanged") - the bot could not reach core; nothing was done. Retry when core is back.
+- "Core refused: ..." - core answered with a refusal and gave its reason; the same text is toasted on an action.
+- "Panel is typing - not sent", "<machine> is offline - not sent", "Panel unreachable - not sent" - see Troubleshooting.
+- "Already sent" - that confirm was already acted on (a double tap); to repeat the action press it again on its card.
+- "May not have started - check /sessions" - Continue's request may have reached core without an answer; look in `/sessions` before pressing again.
+- "Unknown button" - the button is older than the bot's grammar (an old message); open the screen again.
+- "Telegram is busy - try again in Ns" - Telegram rate-limited an edit.
+
+A test (`telegram/tests/test_buttons_reachable.py`) renders every screen over worlds of 0, 1 and 2 machines and 0, 1, 9 and 17 sessions and checks that every button reaches a handler with `callback_data` under 64 bytes.
+
 ## Troubleshooting
 
 **Machine offline.** The panel calls a machine offline when its last heartbeat is older than 60 s. On the Mac:

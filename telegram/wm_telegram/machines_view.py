@@ -221,6 +221,10 @@ _VERB = {"r": "Restart", "t": "Stop", "s": "Start"}
 
 
 def _ask(ctx, callback: dict, mid: int, c: str) -> None:
+    # A press of Restart/Stop/Start is a fresh ask: its Confirm is a first press even when an
+    # earlier confirm of the same command was acted on from this card (a double tap of ONE
+    # Confirm never passes through here, so it still posts once).
+    ui.release(f"wdc:{c}", ctx.chat_id, callback["message"]["message_id"])
     try:
         machine = next((m for m in _machines(ctx) if m.get("id") == mid), None)
     except (CoreDown, CoreRefused) as err:
@@ -243,7 +247,7 @@ def _confirm(ctx, callback: dict, mid: int, c: str) -> None:
         return
     ok, toast = actions.watchdog(ctx, mid, nav.WATCHDOG[c])
     if not ok:  # nothing was sent: the next try is a first press, not a double tap
-        ui._done.discard((f"wdc:{c}", ctx.chat_id, message_id))
+        ui.release(f"wdc:{c}", ctx.chat_id, message_id)
     text, markup = render_card(ctx, mid)
     ui.show(ctx, callback, text, markup, toast=toast)
 

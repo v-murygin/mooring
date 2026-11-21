@@ -162,6 +162,15 @@ def test_once_is_true_only_the_first_time():
     assert ui.once("sxc", 7, 9)       # another chat
 
 
+def test_release_makes_the_next_once_a_first_press():
+    assert ui.once("sxc", OWNER, 9)
+    ui.release("sxc", OWNER, 10)  # another message: the guard on 9 stays
+    assert not ui.once("sxc", OWNER, 9)
+    ui.release("sxc", OWNER, 9)
+    assert ui.once("sxc", OWNER, 9)
+    ui.release("never", OWNER, 1)  # forgetting an unknown key is fine
+
+
 def test_pager_keeps_three_cells():
     def make(p):
         return nav.sessions("a", 0, p)
