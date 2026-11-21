@@ -12,6 +12,7 @@
 - No Prettier, anywhere (it rewrites whole files).
 - Python is formatted for ruff with line length 100.
 - No AI attribution lines in commits.
+- Backlog: GitHub Issues with labels idea / bug / later - see Brain dev/backlog-github-issues
 
 ## Tests
 
