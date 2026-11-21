@@ -103,3 +103,19 @@ def test_blobs_live_under_blobs_and_are_written_whole(tmp_path):
     assert path == where / "blobs" / "e1.json"
     assert json.loads(path.read_text()) == {"summary": "done", "attachments": []}
     assert os.listdir(where / "blobs") == ["e1.json"]
+
+
+def test_clear_oldest_keyed_matches_the_key_across_kinds(tmp_path):
+    where = tmp_path / "sp"
+    spool.set_marker(5, "question", "k", {"at": "2026-11-20T10:00:02+00:00"}, spool=where)
+    spool.set_marker(5, "permission", "k", {"at": "2026-11-20T10:00:01+00:00"}, spool=where)
+    spool.set_marker(5, "permission", "k2", {"at": "2026-11-20T10:00:00+00:00"}, spool=where)
+    spool.set_marker(5, "notify", "k", {"at": "2026-11-20T09:00:00+00:00"}, spool=where)
+    assert spool.clear_oldest_keyed(5, ("permission", "question"), "k", spool=where)
+    assert _names(where) == ["5.waiting.notify.k", "5.waiting.permission.k2",
+                             "5.waiting.question.k"]
+    assert not spool.clear_oldest_keyed(6, ("permission", "question"), "k", spool=where)
+    assert not spool.clear_oldest_keyed(5, ("permission",), "k*", spool=where)
+    assert spool.clear_oldest_keyed(5, ("permission", "question"), "k", spool=where)
+    assert not spool.clear_oldest_keyed(5, ("permission", "question"), "k", spool=where)
+    assert _names(where) == ["5.waiting.notify.k", "5.waiting.permission.k2"]

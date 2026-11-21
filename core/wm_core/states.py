@@ -36,6 +36,9 @@ _QUOTA_OPEN = ("quota_auto_resume_stale", "quota_auto_resume_disabled")
 _DIALOG_PROMPTS = ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog")
 # Kinds a dialog answered in the terminal leaves open, since no hook reports it (spike row 6).
 _UNREPORTED = ("permission", "question", "notify")
+# The tools whose PostToolUse input differs from their request's (spike row 3), so their call
+# key cannot match; every other tool's input is identical.
+_INPUT_CHANGES = ("AskUserQuestion", "ExitPlanMode")
 _UNCHANGED = None
 
 
@@ -256,11 +259,18 @@ def _pre_tool_use(s: _Step) -> None:
 
 
 def _tool_done(s: _Step) -> None:
-    """PostToolUse and PostToolUseFailure: one agent shows one dialog at a time, so the oldest
-    marker of its tool is the one answered (spike row 3: the input can differ, keys are not
-    compared)."""
-    agent, tool = s.fields.get("agent_id"), s.fields.get("tool_name")
-    _clear_tool_marker(s, lambda m: (m.agent_id, m.tool_name) == (agent, tool))
+    """PostToolUse and PostToolUseFailure: the marker with the call's exact key. Only for a tool
+    whose input changes on the way (spike row 3) and with no exact match, the oldest marker of
+    the same agent and tool - one agent shows one dialog at a time - so an auto-allowed call of
+    another tool never clears a waiting dialog."""
+    key, agent, tool = (s.fields.get("call_key"), s.fields.get("agent_id"),
+                        s.fields.get("tool_name"))
+    if any(m.kind in _TOOL_KINDS and m.call_key == key for m in s.markers):
+        _clear_tool_marker(s, lambda m: m.call_key == key)
+    elif tool in _INPUT_CHANGES:
+        _clear_tool_marker(s, lambda m: (m.agent_id, m.tool_name) == (agent, tool))
+    else:
+        _clear_tool_marker(s, lambda m: False)
 
 
 def _permission_denied(s: _Step) -> None:
@@ -348,7 +358,10 @@ def _stop_failure(s: _Step) -> None:
         s.notices.append(notify.paused(s.current(), s.event.event_id))
     else:
         s.last_error = error
-        s.notices.append(notify.failed(s.current(), "stop_failure", error, s.event.event_id))
+        # spec 13: a session started outside the platform gets no "failed" message
+        if s.view.origin != "external":
+            s.notices.append(notify.failed(s.current(), "stop_failure", error,
+                                           s.event.event_id))
 
 
 def _ask(s: _Step) -> None:

@@ -28,6 +28,9 @@ log = logging.getLogger("wm.daemon")
 
 # The longest a loop waits without marking progress.
 PROGRESS_STEP_SECONDS = 5.0
+# The least time from one claim to the next: a core (or a proxy) that answers at once
+# instead of long-polling must not turn the claim loop into a busy loop.
+CLAIM_MIN_INTERVAL_SECONDS = 1.0
 REFUSED = "machine token refused - re-pair this Mac"
 # A command that may change the active account: the next heartbeat re-reads accounts.
 _SWITCHING = ("start", "resume")
@@ -167,6 +170,7 @@ class Daemon:
     def claim_once(self) -> None:
         """One long-poll. Leaves the wait before the next one in `_claim_delay`."""
         self.progress("claim")
+        began = self._mono()
         try:
             status, body = self._c.client.request(
                 "POST", f"/api/machine/commands/claim?wait={self._t.claim_wait}", {},
@@ -189,7 +193,7 @@ class Daemon:
             return
         self._refused = False
         self._claim_ladder = backoff_delays()
-        self._claim_delay = 0.0
+        self._claim_delay = max(0.0, CLAIM_MIN_INTERVAL_SECONDS - (self._mono() - began))
         command = body.get("command")
         if isinstance(command, dict):
             threading.Thread(target=self._run_command, args=(command,),

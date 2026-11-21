@@ -190,6 +190,8 @@ def test_external_session_end_with_reason_other_ends_without_a_message(conn):
     sid = add_session(conn, mid, origin="external")
     post_events(conn, token, item(sid, "SessionEnd", reason="clear"))
     assert session_row(conn, sid)["state"] == "running"
+    post_events(conn, token, item(sid, "SessionEnd", reason="resume"))
+    assert session_row(conn, sid)["state"] == "running"
     post_events(conn, token, item(sid, "SessionEnd", reason="other"))
     row = session_row(conn, sid)
     assert (row["state"], row["end_reason"]) == ("ended", "exited")
@@ -312,3 +314,44 @@ def test_a_startup_timeout_after_a_hook_event_adds_no_marker(conn):
     [note] = notifications(conn)
     assert note["text"] == notify.STARTUP_TEXT
     assert failed_rows(conn) == []
+
+
+def test_a_report_event_row_keeps_only_its_status(conn):
+    # the bounded copy lives in the session row; the event list never carries the body
+    mid, token = machine(conn)
+    sid = add_session(conn, mid)
+    post_events(conn, token, item(sid, "wm.report", status="done", summary="x" * 70_000,
+                                  attachments=[{"name": "a.json", "content": "y" * 1000}]))
+    [event] = [e for e in events_of(conn, sid) if e["type"] == "wm.report"]
+    assert event["payload"] == {"generation": 0, "fields": {"status": "done"},
+                                "claude_session_id": None}
+    post_events(conn, token, item(sid, "wm.report", status=7, summary="again"))
+    assert [e["payload"]["fields"] for e in events_of(conn, sid)
+            if e["type"] == "wm.report"] == [{"status": "done"}, {"status": None}]
+    detail = call(conn, "GET", f"/api/sessions/{sid}", PANEL_TOKEN)[1]
+    assert detail["session"]["report"].startswith("x" * 100)
+    assert all("summary" not in (e["payload"] or {}).get("fields", {}) for e in detail["events"])
+
+
+def test_unreadable_fields_are_rejected_at_warning_with_type_and_class(conn, monkeypatch,
+                                                                       caplog):
+    mid, token = machine(conn)
+    sid = add_session(conn, mid)
+
+    def broken(view, event):
+        raise TypeError("secret text")
+
+    monkeypatch.setattr(states, "apply_event", broken)
+    with caplog.at_level("INFO", logger="wm-core"):
+        out = post_events(conn, token, item(sid, "PreToolUse", tool_name="AskUserQuestion"),
+                          item(sid, "Stop\nforged line"),
+                          {**item(sid, "Stop"), "event_id": "nope"})[1]
+    assert out == {"accepted": 0, "duplicates": 0, "rejected": 3}
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert warnings == [
+        "event rejected: PreToolUse fields not readable (TypeError)",
+        "event rejected: (unnamed type) fields not readable (TypeError)",
+    ]
+    infos = [r.getMessage() for r in caplog.records if r.levelname == "INFO"]
+    assert infos == ["event rejected: event_id is not a UUID"]
+    assert all("secret" not in r.getMessage() for r in caplog.records)

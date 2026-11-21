@@ -114,3 +114,10 @@ def test_refused_needs_read_scope(conn):
     assert call(conn, "POST", f"/api/outbox/{nid}/refused", None)[0] == 401
     _, token = make_machine(conn, "m1")
     assert call(conn, "POST", f"/api/outbox/{nid}/refused", token)[0] == 403
+
+
+def test_an_id_no_row_can_have_is_404_on_every_route(conn):
+    for action in ("delivered", "release", "refused"):
+        for nid in (2**31, 10**30):
+            status, body = call(conn, "POST", f"/api/outbox/{nid}/{action}", TELEGRAM_TOKEN, {})
+            assert (status, body) == (404, {"detail": "not found"}), (action, nid)

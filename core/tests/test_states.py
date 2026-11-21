@@ -200,8 +200,33 @@ def test_updated_input_falls_back_to_oldest_same_agent_and_tool():
     assert kinds(v) == ["question"]
     v = step(v, post("q2", tool="AskUserQuestion"))
     assert (v.state, kinds(v)) == ("running", [])
-    v, _ = run(view(), [perm("k1", agent="a1"), post("k1", agent="a2")])
+    v, _ = run(view(), [perm("k1", tool="ExitPlanMode", agent="a1"),
+                        post("k2", tool="ExitPlanMode", agent="a2")])
     assert kinds(v) == ["permission"]
+
+
+def test_the_exact_call_key_is_tried_first():
+    v, _ = run(view(), [perm("k1", tool="ExitPlanMode"), perm("k2", tool="ExitPlanMode"),
+                        post("k2", tool="ExitPlanMode")])
+    assert [m.call_key for m in v.markers] == ["k1"]
+
+
+@pytest.mark.parametrize("tool", ["Bash", "Edit", "Write", "mcp__probe__ask"])
+def test_an_auto_allowed_call_of_the_same_tool_never_clears_a_waiting_one(tool):
+    # spike row 3: these tools' inputs are identical, so a PostToolUse with another key is
+    # another call - one the mode allowed without a dialog
+    v, _ = run(view(), [perm("k1", tool=tool), note("permission_prompt"), post("k2", tool=tool)])
+    assert (v.state, v.needs_input_kind, [m.call_key for m in v.markers]) == (
+        "needs_input", "permission", ["k1"])
+    v = step(v, post("k1", tool=tool))
+    assert (v.state, kinds(v)) == ("running", [])
+
+
+def test_an_oversize_post_tool_use_clears_an_oversize_request():
+    # a payload too large to read has no call key, tool or agent on either side
+    oversize = ev("PermissionRequest", oversize=True)
+    v, _ = run(view(), [perm("k1"), oversize, ev("PostToolUse", oversize=True)])
+    assert [m.call_key for m in v.markers] == ["k1"]
 
 
 def test_a_task_notification_prompt_is_not_owner_input():
@@ -304,6 +329,14 @@ def test_other_stop_failure_sends_failed():
     assert (n.kind, n.title, n.text, n.silent, n.dedupe_key) == (
         "failed", "cs-7 failed", "Stopped with error server_error.", False,
         notify.key_event(7, e.event_id))
+
+
+def test_an_external_stop_failure_sends_no_failed_message():
+    # spec 13: external sessions get no "failed"; the state still follows the event
+    effect = apply_event(step(view(origin="external"), perm("k1")),
+                         ev("StopFailure", error="server_error"))
+    assert (effect.state, effect.markers, effect.last_error, effect.notices) == (
+        "idle", (), "server_error", ())
 
 
 def test_two_permission_prompts_in_one_generation_both_notify():
@@ -476,11 +509,14 @@ def test_startup_timeout_after_a_hook_event_is_recorded_only():
 
 
 def test_markers_round_trip_through_rows():
+    # `states.Marker`: test_events reloads `states`, and the reloaded `markers_from_rows` builds
+    # the reloaded class
     markers = (
-        Marker(id=1, kind="permission", call_key="k1", agent_id="a1", tool_name="Bash",
-               options=(), multi=False, notified=False),
-        Marker(id=3, kind="question", call_key="q1", agent_id=None, tool_name="AskUserQuestion",
-               options=("Yes", "No"), multi=False, notified=True, text="Deploy now?"),
+        states.Marker(id=1, kind="permission", call_key="k1", agent_id="a1", tool_name="Bash",
+                      options=(), multi=False, notified=False),
+        states.Marker(id=3, kind="question", call_key="q1", agent_id=None,
+                      tool_name="AskUserQuestion", options=("Yes", "No"), multi=False,
+                      notified=True, text="Deploy now?"),
     )
     rows = states.markers_to_rows(markers)
     assert rows[1]["options"] == ["Yes", "No"]

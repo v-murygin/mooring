@@ -220,3 +220,109 @@ def test_an_expired_or_failed_stop_and_switch_are_reported(conn):
         claim(conn, mid)
         assert answer(conn, token, done)[0] == 200
     assert len(notifications(conn)) == 3
+
+
+def test_a_claimed_stop_with_no_answer_still_counts_as_a_stop(conn):
+    # the agent took the stop and most likely ran it; only the answer was lost
+    mid, token = machine(conn)
+    sid, cid = start(conn, mid)
+    claim(conn, mid)
+    answer(conn, token, cid, data={"pane_pid": 3})
+    assert call(conn, "POST", f"/api/sessions/{sid}/stop", PANEL_TOKEN)[0] == 201
+    assert claim(conn, mid)["type"] == "stop"
+    commands.expire_stale(conn, http.utcnow() + timedelta(seconds=91))
+    conn.commit()
+    stop_row = commands_for(conn, sid)[-1]
+    assert (stop_row["status"], stop_row["result"]) == ("failed", None)
+    post_events(conn, token, item(sid, "wm.ended", exit_status=143, pane_dead=True))
+    row = session_row(conn, sid)
+    assert (row["state"], row["end_reason"]) == ("ended", "stopped")
+    assert failed_rows(conn) == []
+    assert [n["title"] for n in notifications(conn)] == [f"Stop of cs-{sid} not done"]
+
+
+def test_a_stop_the_agent_answered_failed_does_not_hide_a_later_crash(conn):
+    mid, token = machine(conn)
+    sid, cid = start(conn, mid)
+    claim(conn, mid)
+    answer(conn, token, cid, data={"pane_pid": 3})
+    stop_id = call(conn, "POST", f"/api/sessions/{sid}/stop", PANEL_TOKEN)[1]["command_id"]
+    claim(conn, mid)
+    assert answer(conn, token, stop_id, "failed", detail="still running")[0] == 200
+    post_events(conn, token, item(sid, "wm.ended", exit_status=1, pane_dead=True))
+    assert session_row(conn, sid)["end_reason"] == "crashed"
+    assert len(failed_rows(conn)) == 1
+
+
+def test_a_live_row_whose_start_result_was_lost_gets_one_from_its_listing(conn):
+    # a startup timeout moved it out of `starting` before any start result or snapshot
+    mid, token = machine(conn)
+    sid, _ = start(conn, mid)
+    claim(conn, mid)
+    post_events(conn, token, item(sid, "wm.startup_timeout"))
+    row = session_row(conn, sid)
+    assert (row["state"], row["needs_input_kind"], row["start_result_at"]) == (
+        "needs_input", "startup", None)
+    now = http.utcnow()
+    reconcile(conn, mid, [alive(sid)], now)
+    row = session_row(conn, sid)
+    assert (row["state"], row["start_result_at"]) == ("needs_input", now)
+    later = now + timedelta(seconds=30)
+    reconcile(conn, mid, [], later)
+    reconcile(conn, mid, [], later + timedelta(seconds=15))
+    assert session_row(conn, sid)["end_reason"] == "vanished"
+    other, _ = start(conn, mid)
+    claim(conn, mid)
+    post_events(conn, token, item(other, "wm.startup_timeout"))
+    reconcile(conn, mid, [alive(other)], now)
+    reconcile(conn, mid, None, now, boot_time=now + timedelta(seconds=1))
+    assert session_row(conn, other)["end_reason"] == "rebooted"
+
+
+def test_an_older_generations_late_end_or_hook_event_never_touches_the_resumed_one(conn):
+    mid, token = machine(conn)
+    sid = add_session(conn, mid, state="ended")
+    assert call(conn, "POST", f"/api/sessions/{sid}/resume", PANEL_TOKEN, {})[0] == 201
+    [command] = [c for c in commands_for(conn, sid) if c["type"] == "resume"]
+    claim(conn, mid)
+    answer(conn, token, str(command["id"]), data={"pane_pid": 9})
+    assert session_row(conn, sid)["state"] == "running"
+    out = post_events(
+        conn, token,
+        item(sid, "PermissionRequest", generation=0, call_key="k1", tool_name="Bash"),
+        item(sid, "wm.ended", generation=0, exit_status=1, pane_dead=True),
+    )[1]
+    assert out == {"accepted": 2, "duplicates": 0, "rejected": 0}
+    row = session_row(conn, sid)
+    assert (row["state"], row["generation"], row["markers"], row["end_reason"]) == (
+        "running", 1, [], None)
+    assert failed_rows(conn) == []
+
+
+def test_command_expiry_locks_the_sessions_it_names_in_id_order(conn, monkeypatch):
+    # the hooks lock one session per command, in expiry order, and hold it to the end of the
+    # tick; a heartbeat locks the same rows in id order - so expiry locks them all first
+    mid, _ = machine(conn)
+    first, second = add_session(conn, mid), add_session(conn, mid)
+    high, low = max(first, second), min(first, second)
+    for sid in (high, low):
+        assert call(conn, "POST", f"/api/sessions/{sid}/stop", PANEL_TOKEN)[0] == 201
+    statements = []
+    real_execute = type(conn).execute
+
+    def spy(self, query, params=None, *args, **kwargs):
+        statements.append((str(query), params))
+        return real_execute(self, query, params, *args, **kwargs)
+
+    monkeypatch.setattr(type(conn), "execute", spy)
+    commands.expire_stale(conn, http.utcnow() + timedelta(seconds=61))
+    monkeypatch.undo()
+    conn.commit()
+    session_locks = [(q, p) for q, p in statements if "FROM sessions" in q and "FOR UPDATE" in q]
+    query, params = session_locks[0]
+    assert "ORDER BY id FOR UPDATE" in query and params == ([low, high],)
+    first_update = next(i for i, (q, _) in enumerate(statements)
+                        if q.startswith("UPDATE machine_commands"))
+    assert statements.index(session_locks[0]) < first_update
+    assert [n["title"] for n in notifications(conn)] == [
+        f"Stop of cs-{high} not done", f"Stop of cs-{low} not done"]

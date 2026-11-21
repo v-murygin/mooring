@@ -299,6 +299,52 @@ def test_resume_refuses_a_live_session(conn):
     assert session_row(conn, ended)["prompted"] is False
 
 
+def test_resume_records_the_transition_and_keeps_the_last_report(conn):
+    mid, _ = machine(conn)
+    sid = add_session(conn, mid, state="ended")
+    conn.execute("UPDATE sessions SET report = 'done it', report_status = 'done', "
+                 "report_attachments = '[]' WHERE id = %s", (sid,))
+    conn.commit()
+    assert call(conn, "POST", f"/api/sessions/{sid}/resume", PANEL_TOKEN, {})[0] == 201
+    row = session_row(conn, sid)
+    assert (row["report"], row["report_status"], row["report_attachments"]) == (
+        "done it", "done", [])
+    assert [(e["type"], e["payload"]) for e in events_of(conn, sid)] == [
+        ("core.resumed", {"generation": 1})]
+
+
+def test_a_resume_after_a_start_that_never_ran_carries_the_first_prompt(conn):
+    # the agent starts such a conversation fresh when no transcript was ever written
+    mid, token = machine(conn)
+    sid, _ = start(conn, mid, prompt="fix the build")
+    commands.expire_stale(conn, http.utcnow() + timedelta(seconds=61))
+    conn.commit()
+    assert session_row(conn, sid)["end_reason"] == "start_failed"
+    assert call(conn, "POST", f"/api/sessions/{sid}/resume", PANEL_TOKEN, {})[0] == 201
+    resumed = commands_for(conn, sid)[-1]
+    assert (resumed["type"], resumed["args"]["prompt"]) == ("resume", "fix the build")
+    assert "message" not in resumed["args"]
+    assert session_row(conn, sid)["prompted"] is False
+    # a message wins: the prompt is not sent beside it
+    claim(conn, mid)
+    assert answer(conn, token, str(resumed["id"]), "failed", detail="x")[0] == 200
+    assert call(conn, "POST", f"/api/sessions/{sid}/resume", PANEL_TOKEN,
+                {"message": "go on"})[0] == 201
+    args = commands_for(conn, sid)[-1]["args"]
+    assert args["message"] == "go on" and "prompt" not in args
+    # a generation that reported its start has a conversation: no prompt
+    other, other_token = machine(conn, "book")
+    ran, ran_cid = start(conn, other, prompt="ship it")
+    claim(conn, other)
+    assert session_row(conn, ran)["state"] == "starting"
+    answer(conn, other_token, ran_cid, data={"pane_pid": 5})
+    assert session_row(conn, ran)["start_result_at"] is not None
+    sessions.end_session(conn, ran, "exited", exit_status=0, now=http.utcnow())
+    conn.commit()
+    assert call(conn, "POST", f"/api/sessions/{ran}/resume", PANEL_TOKEN, {})[0] == 201
+    assert "prompt" not in commands_for(conn, ran)[-1]["args"]
+
+
 # --- registration ---------------------------------------------------------------------------
 
 
@@ -450,4 +496,17 @@ def test_lists_filter_by_view_machine_state_and_origin(conn):
     assert by_id[asking]["display_state"] == "needs_input"
     detail = call(conn, "GET", f"/api/sessions/{gone}", PANEL_TOKEN)[1]["session"]
     assert detail["display_state"] == "ended"
+
+
+def test_the_list_carries_no_report_bodies_and_the_detail_does(conn):
+    mid, _ = machine(conn)
+    sid = add_session(conn, mid, state="ended")
+    conn.execute("UPDATE sessions SET report = %s, report_status = 'done', "
+                 "report_attachments = '[{\"name\": \"a\"}]' WHERE id = %s", ("r" * 1000, sid))
+    conn.commit()
+    [listed] = call(conn, "GET", "/api/sessions?view=all", PANEL_TOKEN)[1]["sessions"]
+    assert "report" not in listed and "report_attachments" not in listed
+    assert listed["report_status"] == "done" and listed["markers"] == []
+    detail = call(conn, "GET", f"/api/sessions/{sid}", PANEL_TOKEN)[1]["session"]
+    assert detail["report"] == "r" * 1000 and detail["report_attachments"] == [{"name": "a"}]
     assert call(conn, "GET", "/api/sessions/9999", PANEL_TOKEN)[0] == 404

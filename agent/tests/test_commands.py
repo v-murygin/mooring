@@ -233,6 +233,7 @@ def test_resume_refuses_a_live_pane_and_reopens_a_gone_session(lab):
     claude_id = str(uuid4())
     first = h["start"](lab.start_args(claude_session_id=claude_id)).data["pane_pid"]
     lab.claude_records()
+    _transcript(lab.work, claude_id)                     # what the real claude writes
 
     live = h["resume"](resume_args(claude_id, cwd=str(lab.work)))
     assert live.status == "failed" and live.detail == "session is running"
@@ -257,6 +258,49 @@ def test_resume_refuses_a_live_pane_and_reopens_a_gone_session(lab):
     assert third["pid"] == res.data["pane_pid"] and pane(9).generation == 2
     assert third["argv"][:4] == ["claude", "next", "--resume", claude_id]
     assert "--session-id" not in third["argv"]
+
+
+def test_resume_of_a_conversation_never_written_starts_it_fresh(lab):
+    # a gen-0 start that failed before claude ran: `--resume` would exit 1
+    ctx = lab.ctx_with()
+    h = make_handlers(ctx)
+    claude_id = str(uuid4())
+    res = h["resume"]({**resume_args(claude_id, message=None, cwd=str(lab.work)),
+                       "prompt": "fix the build", "title": "build"})
+    assert res.status == "done"
+    argv = lab.claude_records()[0]["argv"]
+    assert argv[:2] == ["claude", "fix the build"] and "--resume" not in argv
+    assert argv[argv.index("--session-id") + 1] == claude_id
+    assert argv[argv.index("-n") + 1] == "build"
+    entry = ctx.session_map.get(9)
+    assert (entry.claude_session_id, entry.prompted, entry.generation) == (claude_id, True, 1)
+
+    # a message wins over the first prompt; with neither, claude opens with no prompt
+    tmux.kill_session("cs-9")
+    res = h["resume"]({**resume_args(claude_id, generation=2, message="go on",
+                                     cwd=str(lab.work)), "prompt": "fix the build"})
+    assert res.status == "done"
+    argv = lab.claude_records(2)[1]["argv"]
+    assert argv[:2] == ["claude", "go on"] and "--session-id" in argv
+    tmux.kill_session("cs-9")
+    res = h["resume"](resume_args(claude_id, generation=3, message=None, cwd=str(lab.work)))
+    assert res.status == "done"
+    argv = lab.claude_records(3)[2]["argv"]
+    assert argv[:2] == ["claude", "--session-id"] and "--resume" not in argv
+    assert ctx.session_map.get(9).prompted is False
+
+
+def test_resume_with_a_transcript_in_another_project_dir_still_resumes(lab):
+    # `transcript_for` finds a conversation written under another folder of the same root
+    claude_id = str(uuid4())
+    other = lab.work / "sub"
+    other.mkdir()
+    _transcript(other, claude_id)
+    res = make_handlers(lab.ctx_with())["resume"](
+        {**resume_args(claude_id, message=None, cwd=str(lab.work)), "prompt": "fix"})
+    assert res.status == "done"
+    argv = lab.claude_records()[0]["argv"]
+    assert argv[:3] == ["claude", "--resume", claude_id] and "--session-id" not in argv
 
 
 def test_resume_switches_first_and_fails_on_a_failed_switch(lab):

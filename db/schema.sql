@@ -1,5 +1,5 @@
 -- workflow-murygin core schema.
--- Idempotent: every statement is CREATE ... IF NOT EXISTS. Additive from day one: a later
+-- Idempotent: every statement is CREATE ... IF NOT EXISTS. Once a database is deployed, a later
 -- column is `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` appended at the end of this file,
 -- never an edit to a CREATE body, because the CREATE never re-runs against a deployed database.
 
@@ -17,8 +17,10 @@ CREATE TABLE IF NOT EXISTS machines (
   boot_time        timestamptz,
   roots            jsonb NOT NULL DEFAULT '[]',
   recent_folders   jsonb NOT NULL DEFAULT '[]',
-  accounts         jsonb NOT NULL DEFAULT '[]',
-  cswap_auto       boolean,
+  -- The heartbeat's accounts object as the agent sent it, `{active, accounts, auto_running}`,
+  -- and NULL until its first report. The served `cswap_auto` is read from its `auto_running`,
+  -- so no column holds a second copy.
+  accounts         jsonb,
   created_at       timestamptz NOT NULL DEFAULT now(),
   last_seen_at     timestamptz
 );
@@ -45,6 +47,9 @@ CREATE TABLE IF NOT EXISTS sessions (
                     CHECK (state IN ('starting','running','needs_input','idle','ended')),
   needs_input_kind  text,
   markers           jsonb NOT NULL DEFAULT '[]',
+  -- The highest marker id the session has handed out; ids are never reused, so a stale
+  -- answer button can never match a newer dialog.
+  marker_seq        int NOT NULL DEFAULT 0,
   end_reason        text,
   exit_status       int,
   last_error        text,
@@ -96,6 +101,8 @@ CREATE TABLE IF NOT EXISTS machine_commands (
 
 CREATE INDEX IF NOT EXISTS idx_machine_commands_open
   ON machine_commands (machine_id, created_at) WHERE status IN ('pending','claimed');
+CREATE INDEX IF NOT EXISTS idx_machine_commands_session
+  ON machine_commands (session_id, created_at);
 
 -- The outbox. A notification is not a session event: nothing mirrors a delivery elsewhere.
 -- `callbacks` is the answer buttons [{text, data}]; `buttons` the link buttons.
@@ -113,7 +120,9 @@ CREATE TABLE IF NOT EXISTS notifications (
   telegram_message_id bigint,
   created_at          timestamptz NOT NULL DEFAULT now(),
   claimed_at          timestamptz,
-  delivered_at        timestamptz
+  delivered_at        timestamptz,
+  -- A row Telegram refuses for good. Claim never offers it again; it stays undelivered.
+  refused_at          timestamptz
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_notifications_dedupe_key
@@ -159,17 +168,3 @@ CREATE TABLE IF NOT EXISTS watchdog_events (
   command_id int REFERENCES watchdog_commands(id),
   payload    jsonb
 );
-
--- A row Telegram refuses for good. Claim never offers it again; it stays undelivered.
-ALTER TABLE notifications ADD COLUMN IF NOT EXISTS refused_at timestamptz;
-
--- `machines.accounts` is the heartbeat's accounts object as the agent sent it,
--- `{active, accounts, auto_running}`, and NULL until its first report. The served
--- `cswap_auto` is read from its `auto_running`, so no column holds a second copy.
-ALTER TABLE machines ALTER COLUMN accounts DROP NOT NULL;
-ALTER TABLE machines ALTER COLUMN accounts DROP DEFAULT;
-ALTER TABLE machines DROP COLUMN IF EXISTS cswap_auto;
-
--- The highest marker id a session has handed out; ids are never reused, so a stale answer
--- button can never match a newer dialog.
-ALTER TABLE sessions ADD COLUMN IF NOT EXISTS marker_seq int NOT NULL DEFAULT 0;

@@ -69,7 +69,7 @@ def _claim_route(ctx):
 
 
 def _delivered_route(ctx):
-    nid = int(ctx.params["id"])
+    nid = http.path_id(ctx.params["id"])
     message_id = ctx.body.get("telegram_message_id")
     if message_id is not None and (isinstance(message_id, bool) or not isinstance(message_id, int)):
         raise http.HttpError(400, "telegram_message_id must be an integer or null")
@@ -79,14 +79,14 @@ def _delivered_route(ctx):
 
 
 def _release_route(ctx):
-    nid = int(ctx.params["id"])
+    nid = http.path_id(ctx.params["id"])
     if not release(ctx.conn, nid):
         raise http.HttpError(404, "not found")
     return 200, {"notification": _row(ctx.conn, nid)}
 
 
 def _refused_route(ctx):
-    nid = int(ctx.params["id"])
+    nid = http.path_id(ctx.params["id"])
     if not refuse(ctx.conn, nid, ctx.now):
         raise http.HttpError(404, "not found")
     return 200, {"notification": _row(ctx.conn, nid)}

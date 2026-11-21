@@ -100,10 +100,9 @@ def record_result(
     return "late" if row is not None else "unknown"
 
 
-def _settle_each(conn, now, select, params, update, hook_name) -> None:
-    """Run `update` and its session hook once per row `select` finds, each in its own
-    savepoint: a hook that raises on one row leaves that row as it was and the rest settle."""
-    ids = [r["id"] for r in conn.execute(select, params).fetchall()]
+def _settle_each(conn, now, ids, params, update, hook_name) -> None:
+    """Run `update` and its session hook once per id, each in its own savepoint: a hook that
+    raises on one row leaves that row as it was and the rest settle."""
     for command_id in ids:
         try:
             with conn.transaction():
@@ -117,35 +116,46 @@ def _settle_each(conn, now, select, params, update, hook_name) -> None:
 def expire_stale(conn, now: datetime) -> None:
     """Pending past its TTL -> expired; claimed past its type's timeout -> failed. Never
     commits; the first SELECT opens the caller's transaction, so each row's block is a
-    savepoint inside it."""
-    _settle_each(
-        conn, now,
-        "SELECT id FROM machine_commands WHERE status = 'pending' AND created_at < %(cutoff)s "
-        "ORDER BY created_at, id",
+    savepoint inside it.
+
+    Every session the expiring rows name is locked first, in ascending id and in one
+    statement - the order `sessions.reconcile` and `events.ingest` take - because the hooks
+    lock their session one row at a time and hold it to the end of the tick."""
+    passes = [(
+        ("SELECT id, session_id FROM machine_commands "
+         " WHERE status = 'pending' AND created_at < %(cutoff)s ORDER BY created_at, id"),
         {
             "cutoff": now - timedelta(seconds=PENDING_TTL_SECONDS),
             "detail": f"not claimed within {PENDING_TTL_SECONDS} s",
         },
-        "UPDATE machine_commands SET status = 'expired', finished_at = %(now)s, "
-        "       detail = %(detail)s "
-        " WHERE id = %(id)s AND status = 'pending' RETURNING *",
+        ("UPDATE machine_commands SET status = 'expired', finished_at = %(now)s, "
+         "       detail = %(detail)s "
+         " WHERE id = %(id)s AND status = 'pending' RETURNING *"),
         "on_command_expired",
-    )
+    )]
     for type_, seconds in CLAIMED_TIMEOUTS.items():
-        _settle_each(
-            conn, now,
-            "SELECT id FROM machine_commands "
-            " WHERE status = 'claimed' AND type = %(type)s AND claimed_at < %(cutoff)s "
-            "ORDER BY claimed_at, id",
+        passes.append((
+            ("SELECT id, session_id FROM machine_commands "
+             " WHERE status = 'claimed' AND type = %(type)s AND claimed_at < %(cutoff)s "
+             "ORDER BY claimed_at, id"),
             {
                 "type": type_, "cutoff": now - timedelta(seconds=seconds),
                 "detail": f"no result within {seconds} s",
             },
-            "UPDATE machine_commands SET status = 'failed', finished_at = %(now)s, "
-            "       detail = %(detail)s "
-            " WHERE id = %(id)s AND status = 'claimed' RETURNING *",
+            ("UPDATE machine_commands SET status = 'failed', finished_at = %(now)s, "
+             "       detail = %(detail)s "
+             " WHERE id = %(id)s AND status = 'claimed' RETURNING *"),
             "on_command_timeout",
-        )
+        ))
+    found = [(conn.execute(select, params).fetchall(), params, update, hook)
+             for select, params, update, hook in passes]
+    named = sorted({r["session_id"] for rows, *_ in found for r in rows
+                    if r["session_id"] is not None})
+    if named:
+        conn.execute("SELECT id FROM sessions WHERE id = ANY(%s) ORDER BY id FOR UPDATE",
+                     (named,))
+    for rows, params, update, hook in found:
+        _settle_each(conn, now, [r["id"] for r in rows], params, update, hook)
 
 
 def wait_for_result(command_id: str, timeout: float) -> dict | None:

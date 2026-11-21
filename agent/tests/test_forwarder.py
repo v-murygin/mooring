@@ -156,6 +156,29 @@ def test_a_refused_item_is_skipped_alone(tmp_path, caplog):
     assert len(client.posted(EVENTS)) == 4
 
 
+def test_an_item_too_large_for_core_is_skipped_so_the_spool_never_stalls(tmp_path, caplog):
+    where, offsets = tmp_path / "spool", tmp_path / "offsets.json"
+    huge = "secret " * (200 * 1024)
+    write_lines(where, [record(0), record(1, event_type="wm.ask", fields={"text": huge}),
+                        record(2)])
+    big = ids([1])[0]
+
+    def core(body):
+        return 413 if any(e["event_id"] == big for e in body["events"]) else 200
+
+    client = FakeClient()
+    client.script(EVENTS, [core] * 6)
+    fwd = make(client, where, offsets)
+    assert fwd.flush(time.monotonic() + 2) is True
+    assert sent_ids(client) == ids([0, 2])
+    assert not fwd.acked(big)
+    assert f"event refused by core: {big} wm.ask" in caplog.messages
+    assert all("secret" not in m for m in caplog.messages)
+    assert fwd.forward_once() is True
+    assert json.loads(offsets.read_text()) == {f"{TODAY}.jsonl": (where / f"{TODAY}.jsonl")
+                                               .stat().st_size}
+
+
 def test_a_single_retry_that_fails_keeps_the_rest(tmp_path):
     where, offsets = tmp_path / "spool", tmp_path / "offsets.json"
     write_lines(where, [record(0), record(1), record(2)])

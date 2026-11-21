@@ -40,6 +40,8 @@ _STARTS = ("start", "resume")
 _LIVE = ("running", "needs_input", "idle")
 _NOT_DONE = ("stop", "switch_account")
 _ID_MAX = 2**31 - 1
+# The list carries no report bodies (up to 64 KB each, attachments more); the detail route does.
+_LIST_OMITS = ("report", "report_attachments")
 
 # (session_id, generation) -> consecutive non-null snapshots that omitted it.
 _absences: dict[tuple[int, int], int] = {}
@@ -117,10 +119,12 @@ def _iso_time(body: dict, key: str) -> datetime:
 _VIEW_SQL = (
     "SELECT s.*, m.name AS machine_name, "
     # a stop counts only once the agent took it, and only against the newest start/resume:
-    # a stop that expired unclaimed or came back failed stopped nothing
+    # a stop that expired unclaimed or that the agent answered `failed` stopped nothing, while
+    # one claimed and never answered (`failed` with no result) most likely ran
     "  EXISTS (SELECT 1 FROM machine_commands c "
     "           WHERE c.session_id = s.id AND c.type = 'stop' "
-    "             AND c.status IN ('claimed', 'done') "
+    "             AND (c.status IN ('claimed', 'done') "
+    "                  OR (c.status = 'failed' AND c.result IS NULL)) "
     "             AND c.created_at > COALESCE((SELECT max(b.created_at) FROM machine_commands b "
     "                                           WHERE b.session_id = s.id "
     "                                             AND b.type IN ('start', 'resume')), "
@@ -307,9 +311,23 @@ def stop(conn, session_id: int, actor: str, now: datetime) -> dict:
     return {"command_id": command_id}
 
 
+def _first_prompt(conn, session_id: int) -> str | None:
+    row = conn.execute(
+        "SELECT args->>'prompt' AS prompt FROM machine_commands "
+        "WHERE session_id = %s AND type = 'start' ORDER BY created_at, id LIMIT 1",
+        (session_id,),
+    ).fetchone()
+    return row["prompt"] if row else None
+
+
 def resume(conn, session_id: int, body: dict, actor: str, now: datetime) -> dict:
     """A new generation of an ended session; an ended external row becomes a platform one
-    ("Resume in platform")."""
+    ("Resume in platform").
+
+    The report fields stay: they hold the newest report until a later generation stores its
+    own. When the ended generation never reported a start and no message is given, the command
+    carries the session's first prompt: the agent starts the conversation fresh with it when
+    no transcript was ever written."""
     http.refuse_nul(body)
     model = _optional_text(body, "model")
     effort = _choice(body, "effort", EFFORTS, required=False)
@@ -323,6 +341,8 @@ def resume(conn, session_id: int, body: dict, actor: str, now: datetime) -> dict
     if not (model and effort and mode):
         # an external or `wm run` row has none of its own; the agent refuses a resume without
         raise http.HttpError(400, "model, effort and permission_mode are required for this session")
+    prompt = (_first_prompt(conn, session_id)
+              if message is None and row["start_result_at"] is None else None)
     row = conn.execute(
         "UPDATE sessions SET generation = generation + 1, state = 'starting', end_reason = NULL, "
         "exit_status = NULL, ended_at = NULL, start_result_at = NULL, last_error = NULL, "
@@ -339,10 +359,13 @@ def resume(conn, session_id: int, body: dict, actor: str, now: datetime) -> dict
     }
     if message is not None:
         args["message"] = message
+    if prompt is not None:
+        args["prompt"] = prompt
     if switch_to is not None:
         args["switch_to"] = switch_to
     command_id = commands.insert(conn, row["machine_id"], "resume", args, session_id=session_id,
                                  requested_by=actor)
+    _record(conn, session_id, "core.resumed", {"generation": row["generation"]}, now)
     return {"session_id": session_id, "command_id": command_id}
 
 
@@ -558,12 +581,15 @@ def reconcile(conn, machine_id: int, snapshot: list[dict] | None, boot_time: dat
 
 def _apply_listed(conn, row: dict, entry: dict, now: datetime) -> None:
     """A dead pane ends the session whatever its state (it is never promoted first); a live one
-    moves `starting` to `running`."""
+    moves `starting` to `running`, and gives a live row whose start result was lost its
+    `start_result_at`, so the absence and boot rules apply to it."""
     if entry.get("pane_dead") is True:
         exit_status = entry.get("exit_status") if _is_int(entry.get("exit_status")) else None
         _, view = load_view(conn, row["id"], lock=False)
         end_session(conn, row["id"], states.end_reason_for(exit_status, view.stop_requested),
                     exit_status=exit_status, now=now)
+    elif row["state"] in _LIVE and row["start_result_at"] is None:
+        conn.execute("UPDATE sessions SET start_result_at = %s WHERE id = %s", (now, row["id"]))
     elif row["state"] == "starting":
         conn.execute(
             "UPDATE sessions SET state = 'running', start_result_at = %s, "
@@ -627,8 +653,9 @@ def _list_route(ctx):
         (*params, LIST_LIMIT),
     ).fetchall()
     found = _machine_rows(ctx.conn, [r["machine_id"] for r in rows])
+    listed = [{k: v for k, v in r.items() if k not in _LIST_OMITS} for r in rows]
     return 200, {"sessions": [serialize_session(r, found[r["machine_id"]], ctx.now)
-                              for r in rows]}
+                              for r in listed]}
 
 
 def _get_route(ctx):

@@ -10,7 +10,14 @@ from pathlib import Path
 from wm_agent import paths, spool, tmux
 from wm_agent.channel import BACKOFF_CAP_SECONDS
 from wm_agent.config import AgentConfig
-from wm_agent.daemon import THREAD_BOUNDS, Components, Daemon, ExtraThread, Timings
+from wm_agent.daemon import (
+    CLAIM_MIN_INTERVAL_SECONDS,
+    THREAD_BOUNDS,
+    Components,
+    Daemon,
+    ExtraThread,
+    Timings,
+)
 from wm_agent.http import CoreUnreachable
 from wm_agent.session_map import Entry, SessionMap
 from wm_agent.tmux import PaneInfo
@@ -370,7 +377,47 @@ def test_an_unreachable_core_walks_the_ladder_and_a_command_resets_it():
         delays.append(d._claim_delay)
     assert 0 < delays[0] <= 1 < delays[2] <= 4
     d.claim_once()
+    assert d._claim_delay <= CLAIM_MIN_INTERVAL_SECONDS
+    client.script[f"POST {CLAIM}"] = [Unreachable()]
+    d.claim_once()
+    assert 0 < d._claim_delay <= 1                           # the ladder starts over
+
+
+def test_a_claim_answered_at_once_waits_a_second_before_the_next():
+    # a core or proxy that does not long-poll must not make the loop spin
+    clock = Clock()
+    command = {"id": "c1", "type": "x", "session_id": None, "args": {}}
+    client = FakeClient(script={f"POST {CLAIM}": [(200, {"command": None}),
+                                                  (200, {"command": command})]})
+    d = make_daemon(client=client, monotonic=clock)
+    d.claim_once()
+    assert d._claim_delay == CLAIM_MIN_INTERVAL_SECONDS
+    clock.t += 0.25
+    d.claim_once()
+    assert d._claim_delay == CLAIM_MIN_INTERVAL_SECONDS
+
+
+def test_a_long_poll_that_waited_claims_again_at_once():
+    clock = Clock()
+
+    class Waiting(FakeClient):
+        def request(self, method, path, body=None, *, retry=True, timeout=None):
+            clock.t += 25.0                                  # core held the poll open
+            return 200, {"command": None}
+
+    d = make_daemon(client=Waiting(), monotonic=clock)
+    d.claim_once()
     assert d._claim_delay == 0
+    clock_short = Clock()
+
+    class Partial(FakeClient):
+        def request(self, method, path, body=None, *, retry=True, timeout=None):
+            clock_short.t += 0.75
+            return 200, {"command": None}
+
+    d = make_daemon(client=Partial(), monotonic=clock_short)
+    d.claim_once()
+    assert d._claim_delay == 0.25
 
 
 # --- pane monitor ------------------------------------------------------------------------

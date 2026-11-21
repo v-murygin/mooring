@@ -21,6 +21,9 @@ from wm_agent import spool as spool_mod
 MAX_STDIN = 8 * 1024 * 1024
 
 ASK_TOOL = "AskUserQuestion"
+# The tools whose PostToolUse input differs from their request's (spike row 3), so their
+# call key cannot match; every other tool's input is identical.
+INPUT_CHANGES = (ASK_TOOL, "ExitPlanMode")
 TOOL_EVENTS = ("PermissionRequest", "PermissionDenied", "PostToolUse", "PostToolUseFailure",
                "PreToolUse")
 POST_EVENTS = ("PostToolUse", "PostToolUseFailure")
@@ -159,9 +162,11 @@ def allowlisted_fields(event: str, payload: dict) -> dict:
 
 def update_markers(event: str, record: dict, spool: Path | None = None) -> None:
     """Keep the fast path's waiting markers in step with core's clearing rules, so a
-    marker never goes while core still holds its counterpart open. An oversize record
-    has no tool, agent or call key, and is handled as core handles it: a `PermissionRequest`
-    opens a marker with none, and a `PostToolUse` clears the oldest such one."""
+    marker never goes while core still holds its counterpart open. A `PostToolUse` clears
+    the marker with its exact call key; only for a tool in `INPUT_CHANGES` with no exact
+    match, the oldest of the same agent and tool. An oversize record has no tool, agent or
+    call key, and is handled as core handles it: a `PermissionRequest` opens a marker with
+    none, and a `PostToolUse` clears the oldest such one."""
     pid = record.get("claude_pid")
     fields = record.get("fields") or {}
     if pid is None:
@@ -180,7 +185,10 @@ def update_markers(event: str, record: dict, spool: Path | None = None) -> None:
     elif event == "PreToolUse" and tool_name == ASK_TOOL:
         spool_mod.set_marker(pid, "question", key, info, spool)
     elif event in POST_EVENTS:
-        spool_mod.clear_oldest_marker(pid, ("permission", "question"), agent_id, tool_name, spool)
+        tool_kinds = ("permission", "question")
+        if not spool_mod.clear_oldest_keyed(pid, tool_kinds, key, spool) \
+                and tool_name in INPUT_CHANGES:
+            spool_mod.clear_oldest_marker(pid, tool_kinds, agent_id, tool_name, spool)
         spool_mod.clear_marker(pid, "notify", None, spool)
     elif event == "PermissionDenied":
         spool_mod.clear_marker(pid, "permission", key, spool)

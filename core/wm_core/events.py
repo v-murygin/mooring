@@ -8,7 +8,12 @@ other database error (a deadlock, a serialization failure, a lock timeout, a los
 fails the whole request, so the agent keeps its spool offset and resends, and `event_id` makes
 the resend safe.
 
-Log lines carry a reason or an exception class, never an event's fields.
+Log lines carry a reason, an event type or an exception class, never an event's fields. An
+item whose fields the state mapping cannot read is logged at WARNING: a mapping regression
+would otherwise drop every such event with no visible signal.
+
+A `wm.report`'s `session_events` row keeps only its `status`: the bounded copy lives in the
+session row, so no report body is kept twice or shipped with every event list.
 """
 
 import json
@@ -37,7 +42,26 @@ _UNREADABLE = (TypeError, ValueError, AttributeError, KeyError, IndexError)
 
 
 class _Rejected(Exception):
-    """A bad item; the message is a fixed reason, never a value from the item."""
+    """A bad item; the message is a fixed reason, never a field value."""
+
+
+class _Unreadable(_Rejected):
+    """Fields the state mapping could not read."""
+
+
+_TYPE_SHOWN = re.compile(r"[A-Za-z][A-Za-z0-9_.]{0,63}")
+
+
+def _shown_type(type_: str) -> str:
+    """An event type safe for a log line: a hook name or `wm.*` name as is, else a mark."""
+    return type_ if _TYPE_SHOWN.fullmatch(type_) else "(unnamed type)"
+
+
+def _stored_fields(type_: str, fields: dict) -> dict:
+    if type_ == "wm.report":
+        status = fields.get("status")
+        return {"status": status if isinstance(status, str) else None}
+    return fields
 
 
 def _session_id(value) -> int | None:
@@ -140,7 +164,8 @@ def _ingest_one(conn, item, owned: set[int], now: datetime) -> str:
     event_id, session_id, generation, type_, at, fields, claude_session_id = _parse(item)
     if session_id not in owned:
         raise _Rejected("not a session of this machine")
-    payload = {"generation": generation, "fields": fields, "claude_session_id": claude_session_id}
+    payload = {"generation": generation, "fields": _stored_fields(type_, fields),
+               "claude_session_id": claude_session_id}
     inserted = conn.execute(
         "INSERT INTO session_events (event_id, session_id, type, at, payload) "
         "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (event_id) DO NOTHING RETURNING id",
@@ -154,7 +179,8 @@ def _ingest_one(conn, item, owned: set[int], now: datetime) -> str:
     try:
         effect = states.apply_event(view, event)
     except _UNREADABLE as err:
-        raise _Rejected(f"fields not readable ({type(err).__name__})") from None
+        raise _Unreadable(
+            f"{_shown_type(type_)} fields not readable ({type(err).__name__})") from None
     if type_ == "wm.report":
         _store_report(conn, row, inserted["id"], generation, fields)
     elif type_ == "wm.meta":
@@ -185,7 +211,8 @@ def ingest(conn, machine_id: int, items: list, now: datetime) -> dict:
             with conn.transaction():
                 counts[_ingest_one(conn, item, owned, now)] += 1
         except _Rejected as why:
-            log.info("event rejected: %s", why)
+            level = logging.WARNING if isinstance(why, _Unreadable) else logging.INFO
+            log.log(level, "event rejected: %s", why)
             counts["rejected"] += 1
         except psycopg.errors.DataError as err:
             log.info("event rejected: %s", type(err).__name__)

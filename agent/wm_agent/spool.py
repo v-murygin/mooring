@@ -125,6 +125,25 @@ def _age_key(path: Path, body: dict) -> tuple[float, str]:
     return at, path.name
 
 
+def _remove_oldest(matches: list[tuple[tuple[float, str], Path]]) -> bool:
+    if not matches:
+        return False
+    min(matches)[1].unlink(missing_ok=True)
+    return True
+
+
+def clear_oldest_keyed(claude_pid: int, kinds: Sequence[str], key: str,
+                       spool: Path | None = None) -> bool:
+    """Remove the oldest marker of `kinds` for that pid with that key; True when one was
+    removed."""
+    where = spool or default_dir()
+    matches = []
+    for kind in kinds:
+        for path in where.glob(f"{glob.escape(_marker_prefix(claude_pid, kind, key))}.*"):
+            matches.append((_age_key(path, _read_marker(path) or {}), path))
+    return _remove_oldest(matches)
+
+
 def clear_oldest_marker(claude_pid: int, kinds: Sequence[str], agent_id: str | None,
                         tool_name: str | None, spool: Path | None = None) -> bool:
     """Remove the oldest marker of `kinds` for that pid whose `(agent_id, tool_name)`
@@ -137,10 +156,7 @@ def clear_oldest_marker(claude_pid: int, kinds: Sequence[str], agent_id: str | N
             if body is not None and body.get("agent_id") == agent_id \
                     and body.get("tool_name") == tool_name:
                 matches.append((_age_key(path, body), path))
-    if not matches:
-        return False
-    min(matches)[1].unlink(missing_ok=True)
-    return True
+    return _remove_oldest(matches)
 
 
 def has_markers(claude_pid: int, spool: Path | None = None) -> bool:

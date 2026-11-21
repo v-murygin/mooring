@@ -17,7 +17,7 @@ from pathlib import Path
 import psutil
 
 from wm_agent import argv, folders, pane, procs, tmux
-from wm_agent.claude_paths import project_dir_for
+from wm_agent.claude_paths import project_dir_for, transcript_for
 from wm_agent.config import AgentConfig
 from wm_agent.cswap import Cswap, CswapError
 from wm_agent.install import launchd_path_env
@@ -161,9 +161,7 @@ def make_handlers(ctx: CommandContext, *, sleep: Callable[[float], None] = time.
             failure = switch_first(args)
             if failure is not None:
                 return _failed(failure)
-            command = argv.resume_argv(message=args.get("message"),
-                                       claude_session_id=args["claude_session_id"],
-                                       title=args.get("title"), **options(args))
+            command, prompted = resume_command(args)
             try:
                 if current is not None:
                     pane_pid = tmux.respawn(session_id, command, env(session_id),
@@ -177,7 +175,21 @@ def make_handlers(ctx: CommandContext, *, sleep: Callable[[float], None] = time.
                 return _failed(str(refused))
             previous = ctx.session_map.get(session_id)
             return opened(args, pane_pid, previous.origin if previous else "platform",
-                          bool(args.get("message")), args["claude_session_id"])
+                          prompted, args["claude_session_id"])
+
+    def resume_command(args: dict) -> tuple[list[str], bool]:
+        """`--resume` when the conversation's transcript exists. A conversation never
+        written - a start that failed before claude ran, or a session stopped before its
+        first input - has nothing to resume (`claude --resume` would exit 1), so it starts
+        fresh under the same id with the message, else the first prompt core sent."""
+        claude_session_id = args["claude_session_id"]
+        if transcript_for(str(args["cwd"]), claude_session_id).exists():
+            message = args.get("message")
+            return argv.resume_argv(message=message, claude_session_id=claude_session_id,
+                                    title=args.get("title"), **options(args)), bool(message)
+        text = args.get("message") or args.get("prompt")
+        return argv.start_argv(prompt=text, title=args.get("title"),
+                               claude_session_id=claude_session_id, **options(args)), bool(text)
 
     def kill_a_half_respawn(session_id: int) -> None:
         """A chained command failed after `respawn-pane` ran: claude runs under the

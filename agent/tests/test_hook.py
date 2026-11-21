@@ -326,7 +326,8 @@ def test_an_oversize_dialog_opens_and_clears_a_marker_as_core_does(monkeypatch,
     assert markers() == sorted([perm, f"{p}.permission.oversize"])
     (oversize,) = spool_dir().glob(f"{p}.permission.oversize.*")
     assert json.loads(oversize.read_text())["tool_name"] is None
-    # the oversize PostToolUse clears the field-less one, not the Bash one (core: (None, None))
+    # the oversize PostToolUse clears the field-less one by its key, not the Bash one
+    # (core: call key None on both sides)
     hook_main_in_process("PostToolUse", {**big, "tool_response": "y" * 200})
     assert markers() == [perm]
     hook_main_in_process("PostToolUse", {**big, "tool_response": "y" * 200})
@@ -394,12 +395,15 @@ def test_markers_follow_core_clearing_rules(fake_claude_parent):
         ("PermissionRequest", pr_bash, sorted([perm, sub])),
         ("PostToolUse", fixture("48"), [perm]),
         ("PostToolUse", fixture("21"), []),
-        # the oldest of two same-tool markers goes when the input matches neither
+        # another call of the same tool (auto-allowed, no dialog) clears neither waiting one
+        # (spike row 3: a Bash input is identical, so another key is another call)
         ("PermissionRequest", first, [f"{p}.permission.{_key(first)}"]),
         ("PermissionRequest", second, sorted([f"{p}.permission.{_key(first)}",
                                               f"{p}.permission.{_key(second)}"])),
         ("PostToolUseFailure", {**_bash("third"), "is_interrupt": False},
-         [f"{p}.permission.{_key(second)}"]),
+         sorted([f"{p}.permission.{_key(first)}", f"{p}.permission.{_key(second)}"])),
+        ("PostToolUse", {**_bash("second"), "hook_event_name": "PostToolUse"},
+         [f"{p}.permission.{_key(first)}"]),
         ("UserPromptSubmit", fixture("02"), []),
         # PermissionDenied clears its own key only
         ("PermissionRequest", pr_bash, [perm]),

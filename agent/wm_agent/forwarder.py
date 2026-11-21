@@ -35,8 +35,9 @@ ACKED_MAX = 10_000
 IDLE_SECONDS = 1.0
 EVENTS = "/api/machine/events"
 # Answers about the batch's content: one item in it may be the cause, so the items
-# are retried one by one and only those core refuses alone are dropped.
-REFUSED = frozenset({400, 404, 409, 422})
+# are retried one by one and only those core refuses alone are dropped. 413 is one: a
+# single item past core's body limit would otherwise hold the spool back for good.
+REFUSED = frozenset({400, 404, 409, 413, 422})
 
 _DAY_FILE = re.compile(r"\d{4}-\d{2}-\d{2}\.jsonl")
 _DONE, _MORE, _FAILED = "done", "more", "failed"
