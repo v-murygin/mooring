@@ -66,6 +66,8 @@ def test_the_file_is_creates_then_appended_add_columns_and_carries_every_column(
     # a deployed database never re-runs a CREATE body, so a later column is an appended ALTER
     text = db._schema_path().read_text()
     code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("--"))
+    # the 0.4.0 CHECK swap is one idempotent DO block; its inner semicolons are not statements
+    code = re.sub(r"DO \$\$ BEGIN.*?END \$\$", "DO_BLOCK", code, flags=re.DOTALL)
     statements = [s.strip() for s in code.split(";") if s.strip()]
     creates = ("CREATE TABLE IF NOT EXISTS ", "CREATE INDEX IF NOT EXISTS ",
                "CREATE UNIQUE INDEX IF NOT EXISTS ")
@@ -74,7 +76,10 @@ def test_the_file_is_creates_then_appended_add_columns_and_carries_every_column(
     assert first_alter > 0
     assert all(s.startswith(creates) for s in statements[:first_alter])
     add_column = re.compile(r"ALTER TABLE \w+ ADD COLUMN IF NOT EXISTS \w+ [^;]+")
-    assert all(add_column.fullmatch(s) for s in statements[first_alter:]), statements[first_alter:]
+    # after the first ALTER only idempotent additions: a column, a table or an index, or the
+    # one DO block
+    additive = [s for s in statements[first_alter:] if s != "DO_BLOCK" and not s.startswith(creates)]
+    assert all(add_column.fullmatch(s) for s in additive), additive
     columns = {
         (r["table_name"], r["column_name"]): r for r in conn.execute(
             "SELECT table_name, column_name, is_nullable, column_default "
@@ -94,3 +99,59 @@ def test_the_file_is_creates_then_appended_add_columns_and_carries_every_column(
         "SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_machine_commands_session'"
     ).fetchone()
     assert index is not None and "(session_id, created_at)" in index["indexdef"]
+
+
+def test_feature_columns_exist(conn):
+    rows = conn.execute(
+        "SELECT table_name, column_name, data_type FROM information_schema.columns "
+        "WHERE table_schema = 'public'"
+    ).fetchall()
+    types = {(r["table_name"], r["column_name"]): r["data_type"] for r in rows}
+    assert types[("sessions", "archived_at")] == "timestamp with time zone"
+    assert types[("sessions", "forked_from")] == "integer"
+    assert types[("sessions", "worktree")] == "jsonb"
+    assert types[("notifications", "push_claimed_at")] == "timestamp with time zone"
+    assert types[("notifications", "push_done_at")] == "timestamp with time zone"
+    idx = {r["indexname"] for r in conn.execute("SELECT indexname FROM pg_indexes").fetchall()}
+    assert {"idx_sessions_archived", "idx_notifications_push_due"} <= idx
+
+
+def test_push_subscriptions_table(conn):
+    sql = "INSERT INTO push_subscriptions (endpoint, p256dh, auth, label) VALUES (%s, 'k', 'a', %s)"
+    conn.execute(sql, ("https://push.example/1", "iPhone"))
+    conn.execute(sql, ("https://push.example/2", "Mac Safari"))
+    conn.commit()
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        conn.execute(sql, ("https://push.example/1", "again"))
+    conn.rollback()
+    n = conn.execute("SELECT count(*) AS n FROM push_subscriptions").fetchone()["n"]
+    assert n == 2
+
+
+def _command(conn, mid, type_):
+    conn.execute(
+        "INSERT INTO machine_commands (id, machine_id, type, args, requested_by) "
+        "VALUES (gen_random_uuid(), %s, %s, '{}', 't')",
+        (mid, type_),
+    )
+
+
+def test_command_type_check_accepts_worktree_remove(conn):
+    mid = _machine(conn)
+    _command(conn, mid, "worktree_remove")
+    conn.commit()
+    with pytest.raises(psycopg.errors.CheckViolation):
+        _command(conn, mid, "bogus")
+    conn.rollback()
+
+
+def test_command_check_block_is_idempotent(conn):
+    db.apply_schema(conn)
+    db.apply_schema(conn)
+    conn.commit()
+    defs = conn.execute(
+        "SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint "
+        "WHERE conname = 'machine_commands_type_check'"
+    ).fetchall()
+    assert len(defs) == 1
+    assert defs[0]["d"].count("worktree_remove") == 1

@@ -192,3 +192,41 @@ CREATE TABLE IF NOT EXISTS watchdog_events (
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS kind text;
 -- A row its kind's setting turned off: claim marks it delivered and suppressed, never sends it.
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS suppressed_at timestamptz;
+
+-- 0.4.0: archive, fork, worktree, push
+-- Archive (P9): only an ended session is archived; a resume clears it.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS archived_at timestamptz;
+CREATE INDEX IF NOT EXISTS idx_sessions_archived ON sessions (archived_at)
+  WHERE archived_at IS NOT NULL;
+
+-- Fork (P10): the session this one was forked from.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS forked_from int REFERENCES sessions(id);
+
+-- Worktree (P14): {path, branch, repo}, plus removed_at once removed.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS worktree jsonb;
+
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'machine_commands_type_check'
+                 AND pg_get_constraintdef(oid) LIKE '%worktree_remove%') THEN
+    ALTER TABLE machine_commands DROP CONSTRAINT IF EXISTS machine_commands_type_check;
+    ALTER TABLE machine_commands ADD CONSTRAINT machine_commands_type_check CHECK (type IN
+      ('start','stop','resume','switch_account','list_dir','worktree_remove'));
+  END IF;
+END $$;
+
+-- Web push (P13): one row per subscribed browser; notifications get a second, independent
+-- consumer (the panel's sender) with its own lease and done markers.
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id           serial PRIMARY KEY,
+  endpoint     text UNIQUE NOT NULL,
+  p256dh       text NOT NULL,
+  auth         text NOT NULL,
+  label        text,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  last_ok_at   timestamptz,
+  failures     int NOT NULL DEFAULT 0
+);
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS push_claimed_at timestamptz;
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS push_done_at timestamptz;
+CREATE INDEX IF NOT EXISTS idx_notifications_push_due ON notifications (id)
+  WHERE push_done_at IS NULL;
