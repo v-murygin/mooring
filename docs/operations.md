@@ -61,8 +61,6 @@ The Watchdog section of a machine shows its last beat, version and last command,
 
 Independently of the panel, the watchdog restarts an agent whose alive file has gone stale or whose heartbeat core reports as too old, within a restart budget; when the budget is spent it gives up and says so.
 
-Once a day, only between 04:00 and 05:00 local time and only while Docker is running, the watchdog runs `docker system prune -f`, which also removes stopped containers. A Mac asleep through that hour skips the day; installing or restarting the watchdog later in the day never prunes.
-
 ## Remove machine
 
 Machines > Remove > Remove machine. Core drops the machine's token; its sessions stay in the list. On the Mac, run `launchctl bootout gui/$(id -u)/com.murygin.workflow-murygin.agent` (and the same for `.watchdog`) and delete the plists in `~/Library/LaunchAgents/` to stop the jobs; the hook entries in `~/.claude/settings.json` do nothing without a paired agent, and the backups `settings.json.wm-backup-*` stay.

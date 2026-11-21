@@ -63,7 +63,7 @@ class SettingsError(ValueError):
 def launchd_path_env() -> str:
     home = str(Path.home())
     return ":".join([f"{home}/.local/bin", "/opt/homebrew/bin", "/usr/local/bin",
-                     f"{home}/.docker/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
+                     "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
 
 
 def render_plist(label: str, argv: list[str], path_env: str) -> bytes:

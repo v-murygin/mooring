@@ -13,7 +13,6 @@ Every 10 seconds, one pass:
   pass) and the heartbeat age core reports in the answer to this process's own beat - and
   a `launchctl kickstart -k` when they say the agent is hung, at most RESTART_BUDGET
   times an hour;
-- once a day between 04:00 and 05:00 local time, a docker prune;
 - its own heartbeat to core.
 
 Every core route this calls may answer 404 on a core deployed before them, and that is
@@ -64,11 +63,6 @@ RESTART_GRACE_SECONDS = 120
 CORE_SETTLE_SECONDS = ALIVE_STALE_SECONDS
 RESTART_BUDGET = 3
 RESTART_WINDOW_SECONDS = 3600
-# The prune runs only inside this local hour, once a day: never just because the watchdog
-# started (an install, a restart, an update) later in the day.
-PRUNE_HOUR = 4
-DOCKER_INFO_TIMEOUT_SECONDS = 60
-PRUNE_TIMEOUT_SECONDS = 900
 
 # One core call may take this long, and is tried once: the next pass is ten seconds
 # away, and a pass that waited out several attempts on a black-holed core would watch
@@ -116,13 +110,12 @@ def _tail(text: str | None, limit: int = DETAIL_CHARS) -> str:
 
 class Watchdog:
     def __init__(self, client: CoreClient | None, agent_label: str, state_dir: Path, *,
-                 monotonic=time.monotonic, wall=time.time, local_now=datetime.now, run=run):
+                 monotonic=time.monotonic, wall=time.time, run=run):
         self.client = client
         self.agent_label = agent_label
         self.state_dir = state_dir
         self.monotonic = monotonic
         self.wall = wall
-        self.local_now = local_now
         self.run = run
         self._stale_checks = 0
         self._gone_since: float | None = None
@@ -131,8 +124,6 @@ class Watchdog:
         self._last_restart: float | None = None  # monotonic time of any restart
         self._gave_up = False
         self._last_action: dict | None = None
-        self._last_prune: dict | None = None
-        self._prune_day = None
         self._agent_age: float | None = None    # from the last heartbeat answer
         self._standing: dict[str, str | None] = {}
 
@@ -487,26 +478,6 @@ class Watchdog:
             ok, detail = False, f"{name} raised {error!r}"
         self._finish(command_id, name, ok, detail)
 
-    # -- docker ----------------------------------------------------------------------
-
-    def _utc_now(self) -> str:
-        return datetime.fromtimestamp(self.wall(), UTC).isoformat()
-
-    def maybe_prune(self) -> None:
-        local = self.local_now()
-        if local.hour != PRUNE_HOUR or self._prune_day == local.date():
-            return
-        self._prune_day = local.date()
-        rc, out = self.run(["docker", "info"], timeout=DOCKER_INFO_TIMEOUT_SECONDS)
-        if rc != 0:
-            self._last_prune = {"at": self._utc_now(), "ok": False,
-                                "detail": "docker is not running - skipped"}
-            return
-        rc, out = self.run(["docker", "system", "prune", "-f"], timeout=PRUNE_TIMEOUT_SECONDS)
-        self._last_prune = {"at": self._utc_now(), "ok": rc == 0,
-                            "detail": _tail(f"prune: rc={rc} {out}", 500)}
-        log.info("daily docker prune: %s", self._last_prune["detail"])
-
     # -- the pass --------------------------------------------------------------------
 
     def beat(self, agent: dict) -> None:
@@ -520,7 +491,6 @@ class Watchdog:
                 "restarts_last_hour": len(recent),
                 "gave_up": self._gave_up,
                 "last_action": self._last_action,
-                "last_prune": self._last_prune,
             },
         })
         age = answer.get("agent_age_seconds") if isinstance(answer, dict) else None
@@ -536,7 +506,6 @@ class Watchdog:
         health = self._call("GET", "/api/health")
         agent = self.probe()
         self.watch(agent, health)
-        self.maybe_prune()
         self.beat(agent)
 
     def run_forever(self) -> None:

@@ -7,7 +7,6 @@ the fake `uv` and `docker` recorders sit first on PATH for every test in this fi
 import os
 import shutil
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -32,8 +31,6 @@ class FakeLaunchd:
         self.pid = 4242
         self.disabled = False
         self.tools = tools
-        self.docker_up = True
-        self.docker_prune_rc = 0
         self.calls: list[list[str]] = []
         self.timeouts: list[tuple[list[str], float | None]] = []
         self.fail: set[str] = set()      # launchctl verbs that answer non-zero
@@ -49,10 +46,6 @@ class FakeLaunchd:
             if argv[1:3] == ["tool", "dir"]:
                 return 0, str(self.tools) + "\n"
             return self.uv_rc, "Installed 1 package" if self.uv_rc == 0 else "uv exploded"
-        if argv[0] == "docker":
-            if argv[1] == "info":
-                return (0, "ok") if self.docker_up else (1, "Cannot connect")
-            return self.docker_prune_rc, "Total reclaimed space: 0B"
         verb = argv[1]
         if verb in self.fail:
             return 5, f"{verb} failed"
@@ -133,7 +126,6 @@ class FakeCore:
 class Clock:
     def __init__(self):
         self.mono = 10_000.0
-        self.local = datetime(2026, 10, 11, 12, 0, 0)
 
     def advance(self, seconds):
         self.mono += seconds
@@ -178,7 +170,7 @@ def execs(monkeypatch):
 def make(clock, launchd, core, *, client=True):
     return watchdog.Watchdog(core if client else None, LABEL, paths.state_dir(),
                              monotonic=lambda: clock.mono, wall=lambda: clock.mono,
-                             local_now=lambda: clock.local, run=launchd)
+                             run=launchd)
 
 
 @pytest.fixture
@@ -831,7 +823,7 @@ def test_every_pass_beats_with_what_it_saw(wd, core, clock):
     assert agent["pid"] == 4242 and agent["enabled"] is True
     assert agent["crashloop"] is False
     assert agent["alive_age_seconds"] == 17
-    for key in ("last_action", "last_prune", "gave_up", "restarts_last_hour"):
+    for key in ("last_action", "gave_up", "restarts_last_hour"):
         assert key in beat["state"]
 
 
@@ -843,55 +835,14 @@ def test_the_heartbeat_carries_the_last_action(wd, core):
     assert last["actor"] == "owner"
 
 
-# --- the daily docker prune -------------------------------------------------------
+# --- no docker ----------------------------------------------------------------------
 
-def test_the_prune_runs_once_a_day_inside_the_four_oclock_hour(wd, launchd, core, clock):
-    clock.local = datetime(2026, 10, 11, 3, 59)
-    wd.run_pass()
-    assert launchd.of("docker") == []
-    clock.local = datetime(2026, 10, 11, 4, 0)
-    wd.run_pass()
-    clock.local = datetime(2026, 10, 11, 4, 59)
-    wd.run_pass()
-    clock.local = datetime(2026, 10, 11, 23, 0)
-    wd.run_pass()
-    assert launchd.of("docker") == [["docker", "info"], ["docker", "system", "prune", "-f"]]
-    timeouts = {tuple(a): t for a, t in launchd.timeouts}
-    assert timeouts[("docker", "info")] == 60
-    assert timeouts[("docker", "system", "prune", "-f")] == 900
-    clock.local = datetime(2026, 10, 12, 4, 30)
-    wd.run_pass()
-    assert launchd.of("docker").count(["docker", "system", "prune", "-f"]) == 2
-    last = core.posted("/api/machine/watchdog/heartbeat")[-1]["state"]["last_prune"]
-    assert last["ok"] is True
-    assert datetime.fromisoformat(last["at"]) == datetime.fromtimestamp(clock.mono, UTC)
-
-
-@pytest.mark.parametrize("hour", [5, 12, 23])
-def test_a_watchdog_started_later_in_the_day_does_not_prune(launchd, core, clock, hour):
-    clock.local = datetime(2026, 11, 21, hour, 41)        # an install or restart at that hour
-    fresh = make(clock, launchd, core)
+def test_a_full_pass_never_calls_docker(wd, launchd, core, clock, agent_env):
     for _ in range(3):
-        fresh.run_pass()
+        wd.run_pass()
     assert launchd.of("docker") == []
-    clock.local = datetime(2026, 11, 22, 4, 10)           # the next morning, it does
-    fresh.run_pass()
-    assert ["docker", "system", "prune", "-f"] in launchd.of("docker")
-
-
-def test_a_prune_that_failed_is_reported_failed(wd, launchd, core, clock):
-    launchd.docker_prune_rc = 1
-    clock.local = datetime(2026, 10, 11, 4, 5)
-    wd.run_pass()
-    wd.run_pass()
-    assert core.posted("/api/machine/watchdog/heartbeat")[-1]["state"]["last_prune"]["ok"] is False
-
-
-def test_no_prune_when_docker_is_not_running(wd, launchd, clock):
-    launchd.docker_up = False
-    clock.local = datetime(2026, 10, 11, 4, 5)
-    wd.run_pass()
-    assert launchd.of("docker") == [["docker", "info"]]
+    assert fakes.calls(agent_env.fake_log, "docker") == []
+    assert "last_prune" not in core.posted("/api/machine/watchdog/heartbeat")[-1]["state"]
 
 
 # --- reading launchctl, running commands -------------------------------------------
