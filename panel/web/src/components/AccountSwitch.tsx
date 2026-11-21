@@ -1,15 +1,17 @@
-import { useId, useState } from 'react'
+import { Check } from 'lucide-react'
+import { useId, useState, type ReactNode } from 'react'
 
 import { commandOutcomeText, waitForCommand } from '@/api/sessions'
 import { switchAccount, type Account, type Machine } from '@/api/machines'
 import { Confirm } from '@/components/Confirm'
 import { Field } from '@/components/Field'
-import { StateChip } from '@/components/StateChip'
+import { ItemGroup } from '@/components/ItemGroup'
 import { UsageMeter } from '@/components/UsageMeter'
 import { Button } from '@/components/ui/button'
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
+import { cn } from '@/lib/utils'
 
 type SwitchMachine = Pick<Machine, 'id' | 'name' | 'accounts' | 'non_ended_sessions'>
 
@@ -71,16 +73,18 @@ export function AccountSelect({
 /** One button per non-active account; confirming sends one switch and waits for
  *  the machine to answer, so an expired or failed switch is said, not hidden.
  *
- *  By default it is just the buttons. With `rows` it draws every account as a
- *  row (number, name, `active` chip, the two usage meters) and puts a small
- *  "Switch" on each non-active one - same Confirm flow, and the button's
- *  accessible name stays "Switch to #n - name". */
+ *  By default it is just the buttons. With `rows` it is the machine screen's
+ *  "Accounts" group (an `ItemGroup`, `footer` under it): every account a row
+ *  (number, name, the `active` word, the two usage meters under them) with a
+ *  small "Switch" on each non-active one and a check on the active one - same
+ *  Confirm flow, and the button's accessible name stays "Switch to #n - name". */
 export function AccountSwitch({
-  machine, onSwitched, rows = false,
+  machine, onSwitched, rows = false, footer,
 }: {
   machine: SwitchMachine
   onSwitched?: () => void
   rows?: boolean
+  footer?: ReactNode
 }) {
   const [target, setTarget] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
@@ -109,33 +113,44 @@ export function AccountSwitch({
   return (
     <div className="flex flex-col gap-2">
       {rows ? (
-        <ul className="flex flex-col divide-y divide-border rounded-md border border-border">
+        <ItemGroup title="Accounts" footer={footer}>
           {accounts.accounts.map((a) => (
-            <li key={a.number} className="flex flex-col gap-2 p-3">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className="machine text-meta text-muted-foreground">#{a.number}</span>
-                <span className="min-w-0 break-words text-body font-medium">{a.alias ?? a.email ?? '-'}</span>
-                {a.alias && a.email && (
-                  <span className="machine min-w-0 break-all text-meta text-muted-foreground">{a.email}</span>
-                )}
-                <span className="ml-auto flex items-center">
-                  {a.number === accounts.active ? (
-                    <StateChip label="active" tone="idle" />
-                  ) : (
-                    <Button variant="outline" size="sm" disabled={busy} aria-label={`Switch to ${label(a)}`}
-                      onClick={() => setTarget(a.number)}>
-                      Switch
-                    </Button>
+            // A row of the group drawn by hand: an Item has no place for the
+            // meters. The divider is Item's own (hidden on the first row).
+            <li key={a.number} className="group/item relative flex flex-col gap-2 px-4 py-3">
+              <span aria-hidden="true"
+                className="pointer-events-none absolute left-4 right-0 top-0 h-px bg-border group-first/item:hidden" />
+              <div className="flex min-h-8 items-center gap-3 coarse:min-h-11">
+                <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+                  <span className="machine text-meta text-muted-foreground">#{a.number}</span>
+                  <span translate="no" className="min-w-0 break-words text-body font-medium">
+                    {a.alias ?? a.email ?? '-'}
+                  </span>
+                  {a.alias && a.email && (
+                    <span translate="no" className="machine min-w-0 break-all text-meta text-muted-foreground">
+                      {a.email}
+                    </span>
                   )}
-                </span>
+                  {a.number === accounts.active && (
+                    <span className="text-meta text-muted-foreground">active</span>
+                  )}
+                </div>
+                {a.number === accounts.active ? (
+                  <Check aria-hidden="true" strokeWidth={2} className="size-4 shrink-0 text-foreground" />
+                ) : (
+                  <Button variant="quiet" size="sm" className="shrink-0" disabled={busy}
+                    aria-label={`Switch to ${label(a)}`} onClick={() => setTarget(a.number)}>
+                    Switch
+                  </Button>
+                )}
               </div>
-              <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
+              <div className="grid max-w-md grid-cols-2 gap-x-6">
                 <UsageMeter label="5 h" pct={pct(a.usage, 'fiveHour')} />
                 <UsageMeter label="7 d" pct={pct(a.usage, 'sevenDay')} />
               </div>
             </li>
           ))}
-        </ul>
+        </ItemGroup>
       ) : (
         <div className="flex flex-wrap gap-2">
           {accounts.accounts.filter((a) => a.number !== accounts.active).map((a) => (
@@ -145,8 +160,8 @@ export function AccountSwitch({
           ))}
         </div>
       )}
-      {busy && <p className="text-meta text-muted-foreground">Switching...</p>}
-      {outcome && <p role="alert" className="text-meta">{outcome}</p>}
+      {busy && <p className={cn('text-meta text-muted-foreground', rows && 'px-4')}>Switching...</p>}
+      {outcome && <p role="alert" className={cn('text-meta', rows && 'px-4')}>{outcome}</p>}
       {target !== null && (
         <Confirm
           title={`Switch ${machine.name} to #${target}?`}

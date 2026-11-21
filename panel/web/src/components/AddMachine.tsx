@@ -80,15 +80,25 @@ function AddMachineForm({ onAdded }: { onAdded: () => void }) {
   )
 }
 
-export function AddMachine({ onAdded }: { onAdded: () => void }) {
+/** The Add machine dialog and its trigger. `compact` is the header's `+` icon
+ *  button (its name "Add machine" in an `sr-only` span); the default is the ink
+ *  pill with the words, for the empty state. */
+export function AddMachine({ onAdded, compact = false }: { onAdded: () => void; compact?: boolean }) {
   const [open, setOpen] = useState(false)
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button>
-          <Plus aria-hidden="true" strokeWidth={1.75} />
-          Add machine
-        </Button>
+        {compact ? (
+          <Button variant="ghost" size="icon">
+            <Plus aria-hidden="true" strokeWidth={1.75} className="!size-5" />
+            <span className="sr-only">Add machine</span>
+          </Button>
+        ) : (
+          <Button variant="pill">
+            <Plus aria-hidden="true" strokeWidth={1.75} />
+            Add machine
+          </Button>
+        )}
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>

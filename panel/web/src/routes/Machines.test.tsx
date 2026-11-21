@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 
 import { Machines } from './Machines'
 
@@ -40,8 +40,18 @@ function stub() {
   return fetchMock
 }
 
-// The History tab's Continue navigates, so the screen renders inside a router.
-const renderMachines = () => render(<MemoryRouter><Machines /></MemoryRouter>)
+function Where() {
+  const location = useLocation()
+  return <p data-testid="where">{location.pathname}{location.search}</p>
+}
+
+// The list links to `?machine=<id>`, the detail links back and History's
+// Continue navigates, so the screen renders inside a router at a given URL.
+const renderMachines = (url = '/machines') => render(
+  <MemoryRouter initialEntries={[url]}>
+    <Routes><Route path="/machines" element={<><Machines /><Where /></>} /></Routes>
+  </MemoryRouter>,
+)
 
 afterEach(() => {
   cleanup()
@@ -49,11 +59,38 @@ afterEach(() => {
 })
 
 describe('Machines', () => {
+  it('the list links each machine to its detail', async () => {
+    stub()
+    renderMachines()
+    const studio = await screen.findByRole('link', { name: 'studio' })
+    expect(studio).toHaveAttribute('href', '/machines?machine=4')
+    expect(screen.getByRole('link', { name: 'laptop' })).toHaveAttribute('href', '/machines?machine=5')
+    expect(screen.getByRole('heading', { level: 1, name: 'Machines' })).toBeInTheDocument()
+    // The row's subtitle carries the online state, the running count and the heartbeat.
+    expect(studio).toHaveAccessibleDescription(/^online · 2 running · heartbeat/)
+    fireEvent.click(studio)
+    expect(await screen.findByRole('heading', { level: 1, name: 'studio' })).toBeInTheDocument()
+    expect(screen.getByTestId('where')).toHaveTextContent('/machines?machine=4')
+    fireEvent.click(screen.getByRole('link', { name: 'Machines' }))
+    expect(await screen.findByRole('link', { name: 'laptop' })).toBeInTheDocument()
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/machines$/)
+  })
+
+  it('an unknown machine id shows the list with a notice', async () => {
+    stub()
+    renderMachines('/machines?machine=99')
+    expect(await screen.findByRole('link', { name: 'studio' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('No machine 99 in the list. It may have been removed.')
+  })
+
   it('watchdog section only with has_watchdog', async () => {
     const fetchMock = stub()
-    renderMachines()
-    await screen.findByText('laptop')
-    expect(screen.getAllByRole('heading', { name: 'Watchdog' })).toHaveLength(1)
+    renderMachines('/machines?machine=4')
+    expect(await screen.findByRole('heading', { name: 'Watchdog' })).toBeInTheDocument()
+    cleanup()
+    renderMachines('/machines?machine=5')
+    await screen.findByRole('heading', { level: 1, name: 'laptop' })
+    expect(screen.queryByRole('heading', { name: 'Watchdog' })).toBeNull()
     const urls = fetchMock.mock.calls.map(([u]) => u)
     expect(urls).toContain('/_api/machines/4/watchdog')
     expect(urls).not.toContain('/_api/machines/5/watchdog')
@@ -61,79 +98,94 @@ describe('Machines', () => {
 
   it('draws accounts, usage and the cswap auto state', async () => {
     stub()
-    renderMachines()
-    await screen.findByText('studio')
-    expect(screen.getByText('a@x')).toBeInTheDocument()
-    expect(screen.getByText('12%')).toBeInTheDocument()
-    expect(screen.getByText('40%')).toBeInTheDocument()
-    expect(screen.getByText('work')).toBeInTheDocument()
-    expect(screen.getByText('No account report yet')).toBeInTheDocument()
+    renderMachines('/machines?machine=4')
+    await screen.findByRole('heading', { level: 1, name: 'studio' })
+    const accounts = screen.getByRole('region', { name: 'Accounts' })
+    expect(within(accounts).getByText('a@x')).toBeInTheDocument()
+    expect(within(accounts).getByText('12%')).toBeInTheDocument()
+    expect(within(accounts).getByText('40%')).toBeInTheDocument()
+    expect(within(accounts).getByText('work')).toBeInTheDocument()
+    expect(within(accounts).getByText('cswap 0.29.0 · auto not running')).toBeInTheDocument()
+    cleanup()
+    renderMachines('/machines?machine=5')
+    await screen.findByRole('heading', { level: 1, name: 'laptop' })
+    expect(within(screen.getByRole('region', { name: 'Accounts' })).getByText('No account report yet'))
+      .toBeInTheDocument()
   })
 
-  it('remove confirms with the token sentence first', async () => {
+  it('remove confirms with the token sentence first, then goes back to the list', async () => {
     const fetchMock = stub()
-    renderMachines()
-    await screen.findByText('laptop')
-    fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[1])
+    renderMachines('/machines?machine=5')
+    await screen.findByRole('heading', { level: 1, name: 'laptop' })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
     expect(screen.getByText("Removes this machine's token. Its sessions stay in the list.")).toBeInTheDocument()
     expect(fetchMock.mock.calls.some(([, i]) => i?.method === 'DELETE')).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'Remove machine' }))
     await waitFor(() =>
       expect(fetchMock.mock.calls.some(([u, i]) => u === '/_api/machines/5' && i?.method === 'DELETE')).toBe(true))
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/machines$/))
   })
 
-  it('each machine has a History tab', async () => {
+  it('rename keeps its inline form and sends a PATCH', async () => {
     const fetchMock = stub()
-    renderMachines()
-    await screen.findByText('studio')
-    const cards = screen.getAllByRole('listitem').filter((li) => li.querySelector('h2'))
-    expect(cards).toHaveLength(2)
-    for (const card of cards) {
-      expect(within(card).getByRole('tab', { name: 'Details' })).toHaveAttribute('aria-selected', 'true')
-      expect(within(card).getByRole('tab', { name: 'History' })).toBeInTheDocument()
-    }
-    // History is asked for only when its tab opens: the Mac scans its transcripts.
+    renderMachines('/machines?machine=5')
+    await screen.findByRole('heading', { level: 1, name: 'laptop' })
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }))
+    fireEvent.change(screen.getByLabelText('Machine name'), { target: { value: 'air' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      const patch = fetchMock.mock.calls.find(([, i]) => i?.method === 'PATCH')
+      expect(patch?.[0]).toBe('/_api/machines/5')
+      expect(JSON.parse(patch?.[1].body)).toEqual({ name: 'air' })
+    })
+  })
+
+  it('past conversations open on request', async () => {
+    const fetchMock = stub()
+    renderMachines('/machines?machine=4')
+    await screen.findByRole('heading', { level: 1, name: 'studio' })
+    // History is asked for only when it is opened: the Mac scans its transcripts.
     const historyCalls = () => fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/history'))
     expect(historyCalls()).toHaveLength(0)
-    fireEvent.mouseDown(within(cards[0]).getByRole('tab', { name: 'History' }), { button: 0 })
-    expect(await within(cards[0]).findByText('Old talk')).toBeInTheDocument()
+    const past = screen.getByRole('region', { name: 'Past conversations' })
+    fireEvent.click(within(past).getByRole('button', { name: 'Show past conversations' }))
+    expect(await within(past).findByText('Old talk')).toBeInTheDocument()
+    expect(within(past).getByRole('button', { name: 'Continue Old talk' })).toBeInTheDocument()
     expect(historyCalls().map(([u]) => u)).toEqual(['/_api/machines/4/history'])
-    // Changed query: "Last heartbeat" moved into the card header (shown on both tabs),
-    // so "Roots" is now the marker of the Details tab being mounted or not.
-    expect(within(cards[0]).queryByText('Roots')).toBeNull()
-    expect(within(cards[1]).getByText('Roots')).toBeInTheDocument()
   })
 
-  it('stats tiles show sessions, agent and cswap with its auto state', async () => {
+  it('details and sessions show the agent, cswap, roots, heartbeat and the running count', async () => {
     stub()
-    renderMachines()
-    await screen.findByText('studio')
-    const card = screen.getAllByRole('listitem').filter((li) => li.querySelector('h2'))[0]
-    expect(within(card).getByText('Sessions').nextElementSibling).toHaveTextContent('2')
-    expect(within(card).getByText('Agent').nextElementSibling).toHaveTextContent('v0.1.0')
-    expect(within(card).getByText('cswap').nextElementSibling).toHaveTextContent('0.29.0')
-    expect(within(card).getByText('not running')).toBeInTheDocument()
-    expect(within(card).getByText(/^heartbeat/)).toBeInTheDocument()
+    renderMachines('/machines?machine=4')
+    await screen.findByRole('heading', { level: 1, name: 'studio' })
+    const sessions = screen.getByRole('region', { name: 'Sessions' })
+    expect(within(sessions).getByText('Running sessions').closest('li')).toHaveTextContent('2')
+    const details = screen.getByRole('region', { name: 'Details' })
+    expect(within(details).getByText('Agent version').closest('li')).toHaveTextContent('v0.1.0')
+    expect(within(details).getByText('cswap').closest('li')).toHaveTextContent('0.29.0')
+    expect(within(details).getByText('~/Development')).toBeInTheDocument()
+    expect(within(details).getByText('Heartbeat').closest('li')?.querySelector('time')).not.toBeNull()
+    expect(screen.getByText(/^heartbeat/)).toBeInTheDocument()
+    expect(screen.getByText('online')).toBeInTheDocument()
   })
 
   it('usage is a meter per window and Switch keeps its long name', async () => {
     stub()
-    renderMachines()
-    await screen.findByText('studio')
-    const card = screen.getAllByRole('listitem').filter((li) => li.querySelector('h2'))[0]
-    expect(within(card).getByRole('meter', { name: '5 h usage' })).toHaveAttribute('aria-valuenow', '12')
-    expect(within(card).getByRole('meter', { name: '7 d usage' })).toHaveAttribute('aria-valuenow', '40')
-    const sw = within(card).getByRole('button', { name: 'Switch to #2 - work' })
+    renderMachines('/machines?machine=4')
+    await screen.findByRole('heading', { level: 1, name: 'studio' })
+    expect(screen.getByRole('meter', { name: '5 h usage' })).toHaveAttribute('aria-valuenow', '12')
+    expect(screen.getByRole('meter', { name: '7 d usage' })).toHaveAttribute('aria-valuenow', '40')
+    const sw = screen.getByRole('button', { name: 'Switch to #2 - work' })
     expect(sw).toHaveTextContent(/^Switch$/)
   })
 
-  it('Remove is a quiet button, the filled one is the confirm', async () => {
+  it('Remove is a quiet row in the bad colour, the filled one is the confirm', async () => {
     stub()
-    renderMachines()
-    await screen.findByText('laptop')
-    const remove = screen.getAllByRole('button', { name: 'Remove' })[1]
+    renderMachines('/machines?machine=5')
+    await screen.findByRole('heading', { level: 1, name: 'laptop' })
+    const remove = screen.getByRole('button', { name: 'Remove' })
     expect(remove.className).not.toContain('bg-destructive')
-    expect(remove.className).toContain('text-st-bad')
+    expect(within(remove).getByText('Remove').className).toContain('text-st-bad')
     fireEvent.click(remove)
     expect(screen.getByRole('button', { name: 'Remove machine' }).className).toContain('bg-destructive')
   })

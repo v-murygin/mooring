@@ -1,13 +1,14 @@
+import { Play, RotateCw, Square } from 'lucide-react'
 import { useState } from 'react'
 
 import { watchdogCommand, watchdogStatus, type Machine, type WatchdogCommand } from '@/api/machines'
 import { Age } from '@/components/Age'
 import { Confirm } from '@/components/Confirm'
 import { Field } from '@/components/Field'
+import { Item, ItemGroup } from '@/components/ItemGroup'
 import { Lamp } from '@/components/Lamp'
 import { Loading } from '@/components/Loading'
 import { Notice } from '@/components/Notice'
-import { Section } from '@/components/Section'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { usePoll } from '@/usePoll'
@@ -23,9 +24,12 @@ const TAG = /^v[0-9]+\.[0-9]+\.[0-9]+$/
 
 const CONFIRMED: Exclude<WatchdogCommand, 'update'>[] = ['start', 'stop', 'restart']
 const noun: Record<string, string> = { start: 'Start', stop: 'Stop', restart: 'Restart' }
+const ICON = { start: Play, stop: Square, restart: RotateCw }
 
-/** The watchdog on one machine: its beat, its last command, and the four
- *  commands. Rendered only for a machine whose `has_watchdog` is true. */
+/** The watchdog on one machine, as the machine screen's "Watchdog" group: its
+ *  beat, its version and its last command as rows, Start / Stop / Restart as
+ *  rows that open the Confirm, and the Update row with its tag field. Rendered
+ *  only for a machine whose `has_watchdog` is true. */
 export function WatchdogSection({ machine }: { machine: Pick<Machine, 'id' | 'name'> }) {
   const { data, error, refresh } = usePoll(
     () => watchdogStatus(machine.id) as Promise<WatchdogStatus>, [machine.id])
@@ -57,46 +61,58 @@ export function WatchdogSection({ machine }: { machine: Pick<Machine, 'id' | 'na
   // Same threshold as the Age beside it: two minutes without a beat is stale.
   const stale = beat !== null && Date.now() - Date.parse(beat.at) >= 2 * 60000
   return (
-    <Section title="Watchdog" as="h3" boxed={false}>
-      <div className="flex flex-col gap-3 rounded-md border border-border p-3">
-        {error && !data && <Notice>{error.message}</Notice>}
-        {!error && !data && <Loading what="Reading the watchdog" level="block" />}
+    <div className="flex flex-col gap-2">
+      <ItemGroup title="Watchdog">
+        {error && !data && <li className="px-4 py-3"><Notice>{error.message}</Notice></li>}
+        {!error && !data && <li className="px-4 py-3"><Loading what="Reading the watchdog" level="block" /></li>}
         {data && (
-          <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-1 text-body">
-            <dt className="text-muted-foreground">Last beat</dt>
-            <dd className="flex items-center gap-2">
-              <Lamp tone={beat ? (stale ? 'warn' : 'good') : 'idle'} hollow={!beat} />
-              {beat ? <Age iso={beat.at} warnAfterMin={2} seconds /> : 'never'}
-            </dd>
-            <dt className="text-muted-foreground">Version</dt>
-            <dd className="machine">{beat ? beat.version : '-'}</dd>
-            <dt className="text-muted-foreground">Last command</dt>
-            <dd className="machine">{last ? `${last.command} - ${last.status}` : '-'}</dd>
-          </dl>
+          <>
+            <Item
+              title="Status"
+              right={(
+                <span className="flex items-center gap-2 text-meta text-muted-foreground">
+                  <Lamp tone={beat ? (stale ? 'warn' : 'good') : 'idle'} hollow={!beat} />
+                  {beat ? <span>last beat <Age iso={beat.at} warnAfterMin={2} seconds /></span> : 'never'}
+                </span>
+              )}
+            />
+            <Item title="Version" right={(
+              <span translate="no" className="machine text-meta text-muted-foreground">{beat ? beat.version : '-'}</span>
+            )} />
+            <Item title="Last command" right={(
+              <span translate="no" className="machine text-meta text-muted-foreground">
+                {last ? `${last.command} - ${last.status}` : '-'}
+              </span>
+            )} />
+          </>
         )}
-        <div className="inline-flex max-w-full gap-1 self-start rounded-md bg-well p-1">
-          {CONFIRMED.map((command) => (
-            <Button key={command} variant="ghost" size="sm" disabled={busy}
-              className="hover:bg-surface" onClick={() => setConfirming(command)}>
-              {noun[command]}
-            </Button>
-          ))}
-        </div>
-        {/* Update sits on the input's own line, and the hint goes under both:
-            beside a field with a hint, a bottom-aligned button lines up with
-            the hint, not with the box it acts on. */}
-        <form onSubmit={(e) => { e.preventDefault(); if (tagOk && !busy) void send('update', tag.trim()) }}>
-          <Field label="Tag" htmlFor={`wd-tag-${machine.id}`} hint="A release tag, e.g. v0.2.0">
-            <div className="flex items-center gap-2">
-              <Input id={`wd-tag-${machine.id}`} className="machine min-w-0 flex-1" value={tag} autoComplete="off"
-                autoCapitalize="off" spellCheck={false} onChange={(e) => setTag(e.target.value)} />
-              <Button type="submit" variant="soft" className="shrink-0" disabled={!tagOk || busy}>Update</Button>
-            </div>
-          </Field>
-        </form>
-        {outcome && <Notice tone="idle">{outcome}</Notice>}
-        {failed && <Notice>{failed}</Notice>}
-      </div>
+        {CONFIRMED.map((command) => {
+          const Icon = ICON[command]
+          return (
+            <Item key={command} title={noun[command]} icon={<Icon aria-hidden="true" strokeWidth={1.75} />}
+              disabled={busy} onClick={() => setConfirming(command)} />
+          )
+        })}
+        {/* Update is a row drawn by hand (an Item has no place for a form), with
+            Item's divider. The button sits on the input's own line and the
+            hint under both: beside a field with a hint, a bottom-aligned
+            button lines up with the hint, not with the box it acts on. */}
+        <li className="group/item relative px-4 py-3">
+          <span aria-hidden="true"
+            className="pointer-events-none absolute left-4 right-0 top-0 h-px bg-border group-first/item:hidden" />
+          <form onSubmit={(e) => { e.preventDefault(); if (tagOk && !busy) void send('update', tag.trim()) }}>
+            <Field label="Tag" htmlFor={`wd-tag-${machine.id}`} hint="A release tag, e.g. v0.2.0">
+              <div className="flex items-center gap-2">
+                <Input id={`wd-tag-${machine.id}`} className="machine min-w-0 flex-1" value={tag} autoComplete="off"
+                  autoCapitalize="off" spellCheck={false} onChange={(e) => setTag(e.target.value)} />
+                <Button type="submit" variant="quiet" className="shrink-0" disabled={!tagOk || busy}>Update</Button>
+              </div>
+            </Field>
+          </form>
+        </li>
+      </ItemGroup>
+      {outcome && <Notice tone="idle">{outcome}</Notice>}
+      {failed && <Notice>{failed}</Notice>}
       {confirming && (
         <Confirm
           title={`${noun[confirming]} the watchdog on ${machine.name}?`}
@@ -106,6 +122,6 @@ export function WatchdogSection({ machine }: { machine: Pick<Machine, 'id' | 'na
           onCancel={() => setConfirming(null)}
         />
       )}
-    </Section>
+    </div>
   )
 }
