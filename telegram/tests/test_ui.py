@@ -256,6 +256,8 @@ def test_actions_post_once_and_say_cores_answer(world, fake_core):
     assert actions.stop(world, 43) == (True, "Stop sent")
     assert actions.resume(world, 42) == (True, "Resume sent")
     assert actions.resume(world, 42, "go on") == (True, "Resume sent")
+    assert actions.resume(world, 42, model="sonnet") == (True, "Resume sent")
+    assert actions.resume(world, 42, "go on", model="opus") == (True, "Resume sent")
     assert actions.resume(world, 43) == (False, "The session is still running")
     assert actions.watchdog(world, 1, "restart") == (True, "Sent to the watchdog")
     assert actions.watchdog(world, 1, "update", "v0.2.2") == (True, "Sent to the watchdog")
@@ -265,6 +267,10 @@ def test_actions_post_once_and_say_cores_answer(world, fake_core):
         ("/api/sessions/43/stop", {}),
         ("/api/sessions/42/resume", {}),
         ("/api/sessions/42/resume", {"message": "go on"}),
+        ("/api/sessions/42/resume", {"model": "sonnet", "effort": "high",
+                                     "permission_mode": "auto"}),
+        ("/api/sessions/42/resume", {"message": "go on", "model": "opus", "effort": "high",
+                                     "permission_mode": "auto"}),
         ("/api/sessions/43/resume", {}),
         ("/api/machines/1/watchdog/commands", {"command": "restart"}),
         ("/api/machines/1/watchdog/commands", {"command": "update", "tag": "v0.2.2"}),

@@ -1,18 +1,413 @@
-"""sessions_view.py - the Sessions list and the Session card. T1 builds them.
+"""sessions_view.py - the Sessions list and the Session card.
 
-Prefixes: `sl s sc sx sxc rn rp tp`.
+Prefixes: `sl s sc sx sxc rn rp tp`. Every press re-reads core and re-renders, so an old
+screen is never wrong for long; a page past the end is clamped. A card carries its back
+token, so Back lands on the list page it came from. Stop and Resume post once per session
+generation and card message (`ui.once`); core re-validates every action. Resume of a session
+with no model of its own (external, `wm run`) asks Opus or Sonnet first, effort high and mode
+auto as the short form's.
 """
+
+import posixpath
+
+from . import actions, nav, prompts, ui
+from .core import CoreDown, CoreRefused
+from .tgapi import esc
+
+PAGE_ROWS = 8
+OFFLINE_STATE = "unknown - machine offline"
+DIALOG_KINDS = frozenset({"permission", "question", "elicitation", "notify"})
+TERMINAL_KINDS = frozenset({"startup", "quota"})
+# The needs-input kind as a list line reads it, and as a card's state line does.
+KIND_WORDS = {"permission": "permission", "question": "question", "elicitation": "MCP input",
+              "notify": "waiting", "ask": "ask", "startup": "startup", "quota": "usage limit"}
+CARD_KIND_WORDS = {**KIND_WORDS, "permission": "permission request",
+                   "startup": "waiting at startup"}
+TERMINAL_NOTE = "Open the terminal in the panel to answer this one."
+EXTERNAL_NOTE = "Started outside the platform - read-only"
+ALREADY_SENT = "Already sent"
+REPORT_CHARS = 300
+CWD_CHARS = 1000  # a whole card stays far below Telegram's 4096
+
+# filter -> (screen title, filter button, empty text)
+FILTERS = {
+    "n": ("Needs input", "Input", "No sessions need input."),
+    "r": ("Running", "Running", "No running sessions."),
+    "i": ("Idle", "Idle", "No idle sessions."),
+    "a": ("Active", "Active", "No active sessions."),
+    "e": ("Ended", "Ended", "No ended sessions."),
+}
+# The core query of a filter; running and the display-state filters are narrowed here.
+_QUERY = {"n": "view=active&state=needs_input", "r": "view=active",
+          "i": "view=active&state=idle", "a": "view=active", "e": "view=ended"}
+# The display states a filter keeps (None = every row core answered).
+_KEEP = {"n": {"needs_input"}, "r": {"running", "starting"}, "i": {"idle"}, "a": None, "e": None}
+# The order of `a`: needs input, running/starting, idle, then offline-unknown.
+_GROUP = {"needs_input": 0, "running": 1, "starting": 1, "idle": 2}
+_MACHINES_PER_ROW = 4
+
+
+def _selected(label: str, on: bool) -> str:
+    return f"• {label}" if on else label
+
+
+def _label(row: dict) -> str:
+    """`meta.label`, else the title, else the folder's name."""
+    meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+    cwd = row.get("cwd") or ""
+    return str(meta.get("label") or row.get("title") or posixpath.basename(cwd.rstrip("/"))
+               or cwd)
+
+
+def _name(row: dict) -> str:
+    return f"cs-{row['id']} {_label(row)}"
+
+
+def _kind(row: dict) -> str | None:
+    """The open needs-input kind: core's column, else the single open marker's."""
+    if row.get("needs_input_kind"):
+        return row["needs_input_kind"]
+    markers = row.get("markers") or []
+    return markers[0].get("kind") if len(markers) == 1 else None
+
+
+def _read(ctx, path: str) -> dict:
+    return ctx.core.call("GET", path)
+
+
+# --- the list ----------------------------------------------------------------------------------
+
+
+def _rows_for(ctx, f: str, m: int) -> list[dict]:
+    query = _QUERY[f] + (f"&machine_id={m}" if m else "")
+    rows = _read(ctx, f"/api/sessions?{query}").get("sessions") or []
+    keep = _KEEP[f]
+    if keep is not None:
+        rows = [r for r in rows if r.get("display_state") in keep]
+    if f == "a":  # sorted() is stable: core's order (newest activity first) inside a group
+        rows = sorted(rows, key=lambda r: _GROUP.get(r.get("display_state"), 3))
+    return rows
+
+
+def _row_line(row: dict) -> str:
+    state = row.get("display_state")
+    if state == "ended":
+        what, stamp = row.get("end_reason") or "ended", row.get("ended_at")
+    elif state == "needs_input":
+        what, stamp = KIND_WORDS.get(_kind(row), "needs input"), row.get("last_activity_at")
+    elif state == OFFLINE_STATE:
+        what, stamp = "state unknown", row.get("last_activity_at")
+    else:
+        what, stamp = state, row.get("last_activity_at")
+    return " · ".join(esc(part) for part in (what, ui.short(row.get("machine_name"), 60),
+                                              ui.age(stamp)))
+
+
+def _machine_rows(f: str, m: int, machines: list[dict]) -> list[list]:
+    """`[• All] [Mac Studio] ...`, only with two or more machines."""
+    if len(machines) < 2:
+        return []
+    cells = [ui.button(_selected("All", m == 0), nav.sessions(f, 0, 0))]
+    cells += [ui.button(_selected(ui.short(mach.get("name"), 12), m == mach["id"]),
+                        nav.sessions(f, mach["id"], 0)) for mach in machines]
+    return [cells[i:i + _MACHINES_PER_ROW] for i in range(0, len(cells), _MACHINES_PER_ROW)]
+
+
+def render_list(ctx, f: str, m: int, p: int) -> tuple[str, dict]:
+    """A Sessions list page, or the core-down / refused screen (Retry = the same page)."""
+    retry = nav.sessions(f, m, p)
+    try:
+        machines = [mach for mach in _read(ctx, "/api/machines").get("machines") or []
+                    if mach.get("state", "active") == "active"]
+        rows = _rows_for(ctx, f, m)
+    except CoreDown:
+        return ui.core_down(retry)
+    except CoreRefused as err:
+        return ui.refused(err.detail, retry)
+    title, _, empty = FILTERS[f]
+    where = "all machines"
+    if m:
+        where = next((mach.get("name") for mach in machines if mach["id"] == m), f"machine {m}")
+    pages = max(1, -(-len(rows) // PAGE_ROWS))
+    p = min(p, pages - 1)
+    shown = rows[p * PAGE_ROWS:(p + 1) * PAGE_ROWS]
+    head = f"<b>{title}</b> · {esc(ui.short(where, 60))}"
+    if shown:
+        head += f" · {p * PAGE_ROWS + 1}-{p * PAGE_ROWS + len(shown)} of {len(rows)}"
+    lines = [head, ""]
+    if not shown:
+        lines.append(empty)
+    for row in shown:
+        lines += [esc(ui.short(_name(row), 60)), _row_line(row)]
+    back = nav.back_list(f, m, p)
+    keyboard = [[ui.button(_selected(button, code == f), nav.sessions(code, m, 0))
+                 for code, (_, button, _) in FILTERS.items()]]
+    keyboard += _machine_rows(f, m, machines)
+    keyboard += [[ui.button(ui.short(_name(row), 32), nav.card(row["id"], back))]
+                 for row in shown]
+    if pages > 1:
+        keyboard.append(ui.pager(lambda page: nav.sessions(f, m, page), p, pages))
+    keyboard.append([ui.button("Home", nav.home())])
+    return "\n".join(lines), ui.keyboard(keyboard)
+
+
+# --- the card ----------------------------------------------------------------------------------
+
+
+def _state_line(row: dict) -> str:
+    state = row.get("display_state")
+    if state == OFFLINE_STATE:
+        return f"{esc(ui.short(row.get('machine_name'), 60))} is offline - state unknown"
+    if state == "ended":
+        line = f"Ended - {esc(row.get('end_reason') or 'ended')}"
+        if row.get("exit_status") not in (None, 0):
+            line += f" (exit {esc(row['exit_status'])})"
+        return f"{line} {ui.age(row.get('ended_at'))} ago"
+    if state == "needs_input":
+        return f"Needs input - {esc(CARD_KIND_WORDS.get(_kind(row), 'waiting'))}"
+    return {"running": "Running", "starting": "Starting",
+            "idle": "Idle - at the prompt"}.get(state, esc(state))
+
+
+def _card_text(row: dict, answer: dict) -> str:
+    where = [ui.short(row.get("machine_name"), 60)]
+    if row.get("account") is not None:
+        where.append(f"account #{row['account']}")
+    where += [row[key] for key in ("model", "effort", "permission_mode") if row.get(key)]
+    lines = [
+        f"<b>{esc(ui.short(_name(row), 60))}</b>",
+        _state_line(row),
+        " · ".join(esc(part) for part in where),
+        f"<code>{esc(ui.short(row.get('cwd'), CWD_CHARS))}</code>",
+        (f"Active {ui.age(row.get('last_activity_at'))} ago · started "
+         f"{ui.age(row.get('created_at'))} ago · generation {esc(row.get('generation'))}"),
+    ]
+    if row.get("last_error"):
+        lines.append(f"Last error: {esc(str(row['last_error']).replace('_', ' '))}")
+    if row.get("origin") == "external":
+        lines.append(EXTERNAL_NOTE)
+    if row.get("state") == "needs_input" and row.get("origin") != "external":
+        kind = _kind(row)
+        if kind in TERMINAL_KINDS:
+            lines.append(TERMINAL_NOTE)
+        elif kind in DIALOG_KINDS and not (answer.get("buttons") and _open_marker(row)):
+            lines.append(esc(answer.get("reason") or "Answer in the panel"))
+    if row.get("report"):
+        status = f" - {esc(row['report_status'])}" if row.get("report_status") else ""
+        lines += ["", f"<b>Last report{status}</b>", esc(ui.short(row["report"], REPORT_CHARS + 3))]
+    return "\n".join(lines)
+
+
+def _open_marker(row: dict) -> int | None:
+    """The id of the single open marker; None unless exactly one is open."""
+    markers = row.get("markers") or []
+    return markers[0].get("id") if len(markers) == 1 else None
+
+
+def _row_one(row: dict, answer: dict, b: str) -> list[list]:
+    s = row["id"]
+    stop = ui.button("Stop", nav.stop(s, b))
+    if row.get("state") == "ended":
+        if row.get("origin") == "external":
+            return [[ui.button("Resume in platform", nav.resume_now(s, b)),
+                     ui.button("with message", nav.resume_prompt(s))]]
+        return [[ui.button("Resume", nav.resume_now(s, b)),
+                 ui.button("Resume with message", nav.resume_prompt(s))]]
+    if row.get("origin") == "external":
+        return []
+    if row.get("state") == "needs_input":
+        kind = _kind(row)
+        if kind == "ask":
+            return [[ui.button("Reply", nav.type_prompt(s)), stop]]
+        if kind in TERMINAL_KINDS:
+            return [[stop]]
+        marker = _open_marker(row)
+        if marker is None:
+            return []
+        return [[ui.button(button["label"], f"ans:{s}:{marker}:{button['choice']}")]
+                for button in answer.get("buttons") or []]
+    return [[ui.button("Type", nav.type_prompt(s)), stop]]
+
+
+def _card_markup(ctx, row: dict, answer: dict, b: str) -> dict:
+    s = row["id"]
+    return ui.keyboard(_row_one(row, answer, b) + [
+        [ui.url_button("Open in panel", ui.session_url(ctx, s)),
+         ui.button("Refresh", nav.card(s, b))],
+        [ui.button("Back", nav.back_target(b)), ui.button("Machine", nav.machine(row["machine_id"])),
+         ui.button("Home", nav.home())],
+    ])
+
+
+def _missing(s: int, b: str) -> tuple[str, dict]:
+    return f"cs-{s} not found", ui.keyboard([[ui.button("Back", nav.back_target(b)),
+                                              ui.button("Home", nav.home())]])
+
+
+def _detail(ctx, s: int) -> dict | None:
+    """`GET /api/sessions/<s>`; None on a 404. Raises CoreDown / CoreRefused otherwise."""
+    try:
+        return _read(ctx, f"/api/sessions/{s}")
+    except CoreRefused as err:
+        if err.status == 404:
+            return None
+        raise
+
+
+def _card_of(ctx, body: dict, b: str) -> tuple[str, dict]:
+    answer = body.get("answer") or {}
+    return _card_text(body["session"], answer), _card_markup(ctx, body["session"], answer, b)
+
+
+def render_card(ctx, s: int, b: str) -> tuple[str, dict]:
+    """A Session card, "not found", or the core-down / refused screen (Retry = Refresh)."""
+    retry = nav.card(s, b)
+    try:
+        body = _detail(ctx, s)
+    except CoreDown:
+        return ui.core_down(retry)
+    except CoreRefused as err:
+        return ui.refused(err.detail, retry)
+    return _missing(s, b) if body is None else _card_of(ctx, body, b)
+
+
+# --- entry points ------------------------------------------------------------------------------
 
 
 def open(ctx, f: str) -> None:
     """`/inbox` (`f` = "n") and `/sessions` (`f` = "a"): a fresh Sessions list."""
-    ctx.tg.send_message(ctx.chat_id, "Not built yet")
+    ui.open_screen(ctx, *render_list(ctx, f, 0, 0))
 
 
 def open_card(ctx, s: int) -> None:
-    """`/start s<id>`: a fresh card of that session."""
-    ctx.tg.send_message(ctx.chat_id, "Not built yet")
+    """`/start s<id>`: a fresh card of that session, Back = Home."""
+    ui.open_screen(ctx, *render_card(ctx, s, nav.back_home()))
+
+
+def _send_card(ctx, callback: dict, s: int) -> None:
+    """`sc:<s>`: the card as a reply under the pressed notice; the notice is left as it is,
+    so a failure is a toast, never an edit of the notice."""
+    try:
+        body = _detail(ctx, s)
+    except CoreDown:
+        ctx.tg.answer_callback(callback["id"], ui.CORE_DOWN)
+        return
+    except CoreRefused as err:
+        ctx.tg.answer_callback(callback["id"], ui.short(err.detail, ui.TOAST_CHARS))
+        return
+    if body is None:
+        ctx.tg.answer_callback(callback["id"], f"cs-{s} not found")
+        return
+    try:
+        ui.reply_card(ctx, callback["message"]["message_id"], *_card_of(ctx, body, nav.back_home()))
+    finally:
+        ctx.tg.answer_callback(callback["id"])
+
+
+def _guarded(ctx, callback: dict, action: str, row: dict) -> bool:
+    """The double-tap guard of one action on one generation of a session, on this message."""
+    return ui.once(f"{action}.{row['id']}.{row.get('generation')}", ctx.chat_id,
+                   callback["message"]["message_id"])
+
+
+def _release(ctx, callback: dict, action: str, row: dict) -> None:
+    """Undo the guard after a post core refused or never received, so the owner can press
+    again once the session allows it."""
+    ui._done.discard((f"{action}.{row['id']}.{row.get('generation')}", ctx.chat_id,
+                      callback["message"]["message_id"]))
+
+
+def _needs_model(row: dict) -> bool:
+    """An ended external or `wm run` row has no model, effort or mode of its own, and core
+    refuses to resume it without them."""
+    return row.get("state") == "ended" and not (
+        row.get("model") and row.get("effort") and row.get("permission_mode"))
+
+
+def _model_step(row: dict, b: str) -> tuple[str, dict]:
+    """Resume of a session with no model of its own: pick one (effort high, mode auto)."""
+    s = row["id"]
+    text = (f"<b>Resume {esc(ui.short(_name(row), 60))}</b>\n"
+            "Which model? Effort high, mode auto.")
+    return text, ui.keyboard([
+        [ui.button(word.capitalize(), nav.resume_now(s, b, code))
+         for code, word in nav.MODELS.items()],
+        [ui.button("Cancel", nav.card(s, b))]])
+
+
+def _act(ctx, callback: dict, route, action: str) -> None:
+    """`sx`, `sxc` and `rn`: read the session, then ask (the stop confirm, the resume model
+    step), post once, or re-render."""
+    s, b = route.args["s"], route.args["b"]
+    try:
+        body = _detail(ctx, s)
+    except CoreDown:
+        if action == "stop" and route.args.get("confirm"):
+            # keep the confirm on the screen: nothing was sent
+            ctx.tg.answer_callback(callback["id"], f"{ui.CORE_DOWN} - not stopped")
+            return
+        ui.show(ctx, callback, *ui.core_down(nav.card(s, b)))
+        return
+    except CoreRefused as err:
+        ui.show(ctx, callback, *ui.refused(err.detail, nav.card(s, b)))
+        return
+    if body is None:
+        ui.show(ctx, callback, *_missing(s, b))
+        return
+    row = body["session"]
+    if action == "stop" and not route.args["confirm"]:
+        if row.get("state") == "ended" or row.get("origin") == "external":
+            ui.show(ctx, callback, *_card_of(ctx, body, b))  # nothing to stop any more
+            return
+        text = (f"<b>Stop {esc(ui.short(_name(row), 60))}?</b>\n"
+                f"The Claude process on {esc(ui.short(row.get('machine_name'), 60))} ends. "
+                "Resume brings the conversation back.")
+        ui.show(ctx, callback, text, ui.keyboard([[
+            ui.button("Stop", nav.stop(s, b, confirm=True), style="danger"),
+            ui.button("Cancel", nav.card(s, b))]]))
+        return
+    model = route.args.get("model")
+    if action == "resume" and model is None and _needs_model(row):
+        ui.show(ctx, callback, *_model_step(row, b))
+        return
+    if not _guarded(ctx, callback, action, row):
+        ctx.tg.answer_callback(callback["id"], ALREADY_SENT)
+        return
+    ok, toast = (actions.stop(ctx, s) if action == "stop"
+                 else actions.resume(ctx, s, model=model))
+    if not ok:
+        # core did nothing (refused, or never reached): a later press may try again
+        _release(ctx, callback, action, row)
+        if action == "stop" and toast.startswith(ui.CORE_DOWN):
+            ctx.tg.answer_callback(callback["id"], toast)  # keep the confirm
+            return
+    text, markup = render_card(ctx, s, b)
+    ui.show(ctx, callback, text, markup, toast=toast)
+
+
+def _prompt(ctx, callback: dict, purpose: str, s: int) -> None:
+    """`tp` / `rp`: a force-reply prompt as a reply to the card."""
+    try:
+        prompts.send(ctx, purpose, s, reply_to=callback["message"]["message_id"])
+    finally:
+        ctx.tg.answer_callback(callback["id"])
 
 
 def handle(ctx, callback: dict, route) -> None:
-    ctx.tg.answer_callback(callback["id"], "Not built yet")
+    args = route.args
+    if route.prefix == "sl":
+        ui.show(ctx, callback, *render_list(ctx, args["f"], args["m"], args["p"]))
+    elif route.prefix == "s":
+        ui.show(ctx, callback, *render_card(ctx, args["s"], args["b"]))
+    elif route.prefix == "sc":
+        _send_card(ctx, callback, args["s"])
+    elif route.prefix in ("sx", "sxc"):
+        _act(ctx, callback, route, "stop")
+    elif route.prefix == "rn":
+        _act(ctx, callback, route, "resume")
+    elif route.prefix == "tp":
+        _prompt(ctx, callback, "type", args["s"])
+    elif route.prefix == "rp":
+        _prompt(ctx, callback, "resume", args["s"])
+    else:
+        ctx.tg.answer_callback(callback["id"], "Unknown button")

@@ -1,0 +1,580 @@
+"""The Sessions list and the Session card: filters, machines, pages, the card by state, and
+the Stop / Resume / Type / Resume-with-message presses."""
+
+import pytest
+import worlds
+
+from wm_telegram import bot, sessions_view, ui
+from wm_telegram.bot import BotContext
+from wm_telegram.core import Core
+
+OWNER = 42
+STUDIO = worlds.machine(1, "Mac Studio", active=2)
+AIR = worlds.machine(2, "MacBook Air", online=False, active=1)
+
+
+@pytest.fixture
+def ctx(fake_core, tg):
+    return BotContext(core=Core(fake_core.url, "t", timeout=2), tg=tg, chat_id=OWNER,
+                      panel=None, panel_url="https://panel.example")
+
+
+def press(data, message_id=9, cb_id="cb1"):
+    return {"callback_query": {"id": cb_id, "data": data, "from": {"id": OWNER},
+                               "message": {"message_id": message_id, "chat": {"id": OWNER}}}}
+
+
+def command(text, message_id=5):
+    return {"message": {"message_id": message_id, "chat": {"id": OWNER}, "from": {"id": OWNER},
+                        "text": text}}
+
+
+def names(tg):
+    return [name for name, _ in tg.calls]
+
+
+def answers(tg):
+    return [kw["text"] for name, kw in tg.calls if name == "answer_callback"]
+
+
+def edits(tg):
+    return [kw for name, kw in tg.calls if name == "edit_message"]
+
+
+def data_rows(markup):
+    return [[cell.get("callback_data", cell.get("url")) for cell in row]
+            for row in markup["inline_keyboard"]]
+
+
+def posts(fake_core):
+    return [(path, body) for method, path, body in fake_core.calls if method == "POST"]
+
+
+def filter_row(selected="a", m=0):
+    labels = {"n": "Input", "r": "Running", "i": "Idle", "a": "Active", "e": "Ended"}
+    return [{"text": ("• " if code == selected else "") + label,
+             "callback_data": f"sl:{code}:{m}:0"} for code, label in labels.items()]
+
+
+HOME_ROW = [{"text": "Home", "callback_data": "h"}]
+
+
+# --- the list ----------------------------------------------------------------------------------
+
+
+def test_inbox_lists_needs_input_with_kind_words(ctx, tg, fake_core):
+    kinds = ["permission", "question", "elicitation", "notify", "ask", "startup", "quota"]
+    words = ["permission", "question", "MCP input", "waiting", "ask", "startup", "usage limit"]
+    sessions = [worlds.session(42, 1, state="needs_input", kind="permission",
+                               title="fix flaky tests", last_activity_at=worlds.iso_ago(250)),
+                worlds.session(51, 1, state="needs_input", kind="question",
+                               title="refactor auth", last_activity_at=worlds.iso_ago(720)),
+                worlds.session(60, 1, state="running")]
+    worlds.serve(fake_core, [STUDIO], sessions)
+    bot.handle_update(ctx, command("/inbox"))
+    assert [p for m, p, _ in fake_core.calls] == [
+        "/api/machines", "/api/sessions?view=active&state=needs_input"]
+    assert names(tg) == ["send_message"]
+    sent = tg.sent()[0]
+    assert sent["text"] == ("<b>Needs input</b> · all machines · 1-2 of 2\n\n"
+                            "cs-42 fix flaky tests\npermission · Mac Studio · 4m\n"
+                            "cs-51 refactor auth\nquestion · Mac Studio · 12m")
+    assert sent["reply_markup"] == {"inline_keyboard": [
+        filter_row("n"),
+        [{"text": "cs-42 fix flaky tests", "callback_data": "s:42:ln.0.0"}],
+        [{"text": "cs-51 refactor auth", "callback_data": "s:51:ln.0.0"}],
+        HOME_ROW]}
+    # every kind has its word
+    sessions[:] = [worlds.session(100 + i, 1, state="needs_input", kind=kind,
+                                  last_activity_at=worlds.iso_ago(60 * (i + 1)))
+                   for i, kind in enumerate(kinds)]
+    bot.handle_update(ctx, press("sl:n:0:0"))
+    lines = edits(tg)[0]["text"].split("\n")[2:]
+    assert [line.split(" · ")[0] for line in lines[1::2]] == words
+    assert answers(tg) == [None]
+
+
+def test_active_orders_input_running_idle_offline(ctx, tg, fake_core):
+    sessions = [worlds.session(1, 1, state="idle", last_activity_at=worlds.iso_ago(10)),
+                worlds.session(2, 2, state="running", last_activity_at=worlds.iso_ago(20)),
+                worlds.session(3, 1, state="running", last_activity_at=worlds.iso_ago(30)),
+                worlds.session(4, 1, state="starting", last_activity_at=worlds.iso_ago(40)),
+                worlds.session(5, 1, state="needs_input", last_activity_at=worlds.iso_ago(50)),
+                worlds.session(6, 1, state="ended")]
+    worlds.serve(fake_core, [STUDIO, AIR], sessions)
+    bot.handle_update(ctx, command("/sessions"))
+    sent = tg.sent()[0]
+    assert [row[0]["callback_data"] for row in sent["reply_markup"]["inline_keyboard"][2:-1]] == [
+        "s:5:la.0.0", "s:3:la.0.0", "s:4:la.0.0", "s:1:la.0.0", "s:2:la.0.0"]
+    assert sent["text"].split("\n")[2:] == [
+        "cs-5 proj5", "permission · Mac Studio · 50s",
+        "cs-3 proj3", "running · Mac Studio · 30s",
+        "cs-4 proj4", "starting · Mac Studio · 40s",
+        "cs-1 proj1", "idle · Mac Studio · 10s",
+        "cs-2 proj2", "state unknown · MacBook Air · 20s"]
+    # ended rows: their end reason and the age of ended_at
+    bot.handle_update(ctx, press("sl:e:0:0"))
+    assert edits(tg)[0]["text"].split("\n")[2:] == ["cs-6 proj6", "exited · Mac Studio · 10m"]
+
+
+def test_running_filter_includes_starting(ctx, tg, fake_core):
+    sessions = [worlds.session(1, 1, state="running"), worlds.session(2, 1, state="starting"),
+                worlds.session(3, 1, state="idle"), worlds.session(4, 2, state="running")]
+    worlds.serve(fake_core, [STUDIO, AIR], sessions)
+    bot.handle_update(ctx, press("sl:r:0:0"))
+    assert fake_core.calls[-1][1] == "/api/sessions?view=active"
+    edit = edits(tg)[0]
+    assert edit["text"].startswith("<b>Running</b> · all machines · 1-2 of 2")
+    rows = data_rows(edit["reply_markup"])
+    assert rows[2:-1] == [["s:2:lr.0.0"], ["s:1:lr.0.0"]]  # the offline one is not running
+    assert answers(tg) == [None]
+
+
+def test_machine_row_only_with_two_machines(ctx, tg, fake_core):
+    sessions = [worlds.session(1, 1, state="idle"), worlds.session(2, 2, state="idle")]
+    worlds.serve(fake_core, [STUDIO], sessions[:1])
+    bot.handle_update(ctx, press("sl:a:0:0"))
+    assert data_rows(edits(tg)[0]["reply_markup"]) == [
+        [c["callback_data"] for c in filter_row()], ["s:1:la.0.0"], ["h"]]
+    tg.calls.clear()
+    worlds.serve(fake_core, [STUDIO, AIR], sessions)
+    bot.handle_update(ctx, press("sl:a:0:0"))
+    assert edits(tg)[0]["reply_markup"]["inline_keyboard"][1] == [
+        {"text": "• All", "callback_data": "sl:a:0:0"},
+        {"text": "Mac Studio", "callback_data": "sl:a:1:0"},
+        {"text": "MacBook Air", "callback_data": "sl:a:2:0"}]
+    tg.calls.clear()
+    bot.handle_update(ctx, press("sl:a:2:0"))
+    assert fake_core.calls[-1][1] == "/api/sessions?view=active&machine_id=2"
+    edit = edits(tg)[0]
+    assert edit["text"].startswith("<b>Active</b> · MacBook Air · 1-1 of 1")
+    keyboard = edit["reply_markup"]["inline_keyboard"]
+    assert keyboard[0] == filter_row("a", m=2)  # the filter row keeps the machine
+    assert keyboard[1] == [{"text": "All", "callback_data": "sl:a:0:0"},
+                           {"text": "Mac Studio", "callback_data": "sl:a:1:0"},
+                           {"text": "• MacBook Air", "callback_data": "sl:a:2:0"}]
+    assert data_rows(edit["reply_markup"])[2:] == [["s:2:la.2.0"], ["h"]]
+
+
+def test_pages_of_eight_and_a_page_past_the_end_is_clamped(ctx, tg, fake_core):
+    sessions = [worlds.session(i, 1, last_activity_at=worlds.iso_ago(i)) for i in range(1, 18)]
+    worlds.serve(fake_core, [STUDIO], sessions)
+    bot.handle_update(ctx, press("sl:a:0:0"))
+    first = edits(tg)[-1]
+    assert first["text"].startswith("<b>Active</b> · all machines · 1-8 of 17\n")
+    rows = data_rows(first["reply_markup"])
+    assert rows[1:9] == [[f"s:{i}:la.0.0"] for i in range(1, 9)]
+    assert first["reply_markup"]["inline_keyboard"][9] == [
+        {"text": "·", "callback_data": "nop"}, {"text": "1/3", "callback_data": "nop"},
+        {"text": "Next >", "callback_data": "sl:a:0:1"}]
+    bot.handle_update(ctx, press("sl:a:0:2"))
+    last = edits(tg)[-1]
+    assert last["text"].startswith("<b>Active</b> · all machines · 17-17 of 17\n")
+    assert last["reply_markup"]["inline_keyboard"][2] == [
+        {"text": "< Prev", "callback_data": "sl:a:0:1"}, {"text": "3/3", "callback_data": "nop"},
+        {"text": "·", "callback_data": "nop"}]
+    # the list shrank since the button was drawn: page 9 is the last page
+    bot.handle_update(ctx, press("sl:a:0:9"))
+    assert edits(tg)[-1] == {**last, "message_id": 9}
+    del sessions[8:]
+    bot.handle_update(ctx, press("sl:a:0:1"))
+    shrunk = edits(tg)[-1]
+    assert shrunk["text"].startswith("<b>Active</b> · all machines · 1-8 of 8\n")
+    assert len(shrunk["reply_markup"]["inline_keyboard"]) == 10  # no pager on one page
+    assert answers(tg) == [None] * 4
+
+
+@pytest.mark.parametrize("f, title, empty", [
+    ("n", "Needs input", "No sessions need input."), ("r", "Running", "No running sessions."),
+    ("i", "Idle", "No idle sessions."), ("a", "Active", "No active sessions."),
+    ("e", "Ended", "No ended sessions."),
+])
+def test_empty_filters_say_so(ctx, tg, fake_core, f, title, empty):
+    worlds.serve(fake_core, [STUDIO], [])
+    bot.handle_update(ctx, press(f"sl:{f}:0:0"))
+    assert tg.calls == [
+        ("edit_message", {"chat_id": OWNER, "message_id": 9,
+                          "text": f"<b>{title}</b> · all machines\n\n{empty}",
+                          "reply_markup": {"inline_keyboard": [filter_row(f), HOME_ROW]}}),
+        ("answer_callback", {"callback_id": "cb1", "text": None}),
+    ]
+
+
+def test_list_core_down_and_refused_offer_retry(ctx, tg, fake_core):
+    fake_core.router = lambda method, path, body: (500, {"detail": "boom"})
+    bot.handle_update(ctx, press("sl:i:0:3"))
+    assert edits(tg)[0]["text"] == "Core refused: boom"
+    assert data_rows(edits(tg)[0]["reply_markup"]) == [["sl:i:0:3", "h"]]
+    fake_core.stop()
+    bot.handle_update(ctx, press("sl:i:0:3"))
+    assert edits(tg)[1]["text"] == "Core is unreachable"
+    assert data_rows(edits(tg)[1]["reply_markup"]) == [["sl:i:0:3", "h"]]
+    assert answers(tg) == [None, None]
+
+
+# --- the card ----------------------------------------------------------------------------------
+
+NOTE = "Open the terminal in the panel to answer this one."
+EXTERNAL = {"origin": "external", "model": None, "effort": None, "permission_mode": None}
+PLATFORM_ROWS = [["https://panel.example/sessions/42", "s:42:h"], ["h", "m:1", "h"]]
+TYPE_STOP = [["tp:42", "sx:42:h"]]
+
+# state, kind, extra row fields, machine, details kwargs, line 2, extra lines, row one
+CASES = {
+    "running": ("running", None, {}, STUDIO, {}, "Running", [], TYPE_STOP),
+    "starting": ("starting", None, {}, STUDIO, {}, "Starting", [], TYPE_STOP),
+    "idle": ("idle", None, {}, STUDIO, {}, "Idle - at the prompt", [], TYPE_STOP),
+    "permission": ("needs_input", "permission", {}, STUDIO,
+                   {"buttons": [("allow", "Yes"), ("deny", "No")]},
+                   "Needs input - permission request", [],
+                   [["ans:42:1:allow"], ["ans:42:1:deny"]]),
+    "question": ("needs_input", "question", {}, STUDIO,
+                 {"buttons": [("0", "Red"), ("other", "Other...")]},
+                 "Needs input - question", [], [["ans:42:1:0"], ["ans:42:1:other"]]),
+    "elicitation": ("needs_input", "elicitation", {}, STUDIO, {"reason": "Answer in the panel"},
+                    "Needs input - MCP input", ["Answer in the panel"], []),
+    "notify": ("needs_input", "notify", {}, STUDIO, {}, "Needs input - waiting",
+               ["Answer in the panel"], []),
+    "ask": ("needs_input", "ask", {}, STUDIO, {}, "Needs input - ask", [],
+            [["tp:42", "sx:42:h"]]),
+    "startup": ("needs_input", "startup", {}, STUDIO, {}, "Needs input - waiting at startup",
+                [NOTE], [["sx:42:h"]]),
+    "quota": ("needs_input", "quota", {"last_error": "usage_limit"}, STUDIO, {},
+              "Needs input - usage limit", ["Last error: usage limit", NOTE], [["sx:42:h"]]),
+    "ended": ("ended", None, {}, STUDIO, {}, "Ended - exited 10m ago", [],
+              [["rn:42:h", "rp:42"]]),
+    "crashed": ("ended", None, {"end_reason": "crashed", "exit_status": 1}, STUDIO, {},
+                "Ended - crashed (exit 1) 10m ago", [], [["rn:42:h", "rp:42"]]),
+    "external running": ("running", None, EXTERNAL, STUDIO, {"reason": "Answer in the terminal"},
+                         "Running", ["Started outside the platform - read-only"], []),
+    "external needs input": ("needs_input", "permission", EXTERNAL, STUDIO,
+                             {"reason": "Answer in the terminal"},
+                             "Needs input - permission request",
+                             ["Started outside the platform - read-only"], []),
+    "external ended": ("ended", None, EXTERNAL, STUDIO, {}, "Ended - exited 10m ago",
+                       ["Started outside the platform - read-only"], [["rn:42:h", "rp:42"]]),
+    "offline": ("running", None, {}, AIR, {},
+                "MacBook Air is offline - state unknown", [], TYPE_STOP),
+}
+
+
+def _card_world(fake_core, case):
+    state, kind, extra, mach, details, *_ = CASES[case]
+    row = worlds.session(42, mach["id"], state=state, kind=kind, title="fix flaky tests",
+                         **extra)
+    worlds.serve(fake_core, [STUDIO, AIR], [row], details={42: worlds.detail(row, **details)})
+    return row
+
+
+@pytest.mark.parametrize("case", list(CASES))
+def test_card_text_by_state(ctx, tg, fake_core, case):
+    _, _, extra, mach, _, line2, more, _ = CASES[case]
+    _card_world(fake_core, case)
+    bot.handle_update(ctx, press("s:42:h"))
+    where = [mach["name"], f"account #{mach['accounts']['active']}"]
+    if extra.get("origin") != "external":
+        where += ["opus", "high", "auto"]
+    assert edits(tg)[0]["text"] == "\n".join([
+        "<b>cs-42 fix flaky tests</b>", line2, " · ".join(where),
+        "<code>/Users/me/dev/proj42</code>",
+        "Active 4m ago · started 2h ago · generation 1", *more])
+    assert answers(tg) == [None]
+
+
+@pytest.mark.parametrize("case", list(CASES))
+def test_card_row_one_by_state(ctx, tg, fake_core, case):
+    *_, row_one = CASES[case]
+    row = _card_world(fake_core, case)
+    bot.handle_update(ctx, press("s:42:h"))
+    markup = edits(tg)[0]["reply_markup"]
+    machine_rows = [["https://panel.example/sessions/42", "s:42:h"],
+                    ["h", f"m:{row['machine_id']}", "h"]]
+    assert data_rows(markup) == row_one + machine_rows
+    assert [c["text"] for c in markup["inline_keyboard"][-2]] == ["Open in panel", "Refresh"]
+    assert [c["text"] for c in markup["inline_keyboard"][-1]] == ["Back", "Machine", "Home"]
+
+
+def test_card_row_one_labels(ctx, tg, fake_core):
+    for case, labels in [("running", ["Type", "Stop"]), ("ask", ["Reply", "Stop"]),
+                         ("ended", ["Resume", "Resume with message"]),
+                         ("external ended", ["Resume in platform", "with message"]),
+                         ("permission", ["Yes"])]:
+        tg.calls.clear()
+        _card_world(fake_core, case)
+        bot.handle_update(ctx, press("s:42:h"))
+        assert [c["text"] for c in edits(tg)[0]["reply_markup"]["inline_keyboard"][0]] == labels
+
+
+def test_card_shows_the_report_excerpt(ctx, tg, fake_core):
+    row = worlds.session(42, 1, state="ended", title="fix flaky tests")
+    body = worlds.detail(row)
+    body["session"].update(report="r" * 400, report_status="done")
+    worlds.serve(fake_core, [STUDIO], [row], details={42: body})
+    bot.handle_update(ctx, press("s:42:h"))
+    assert edits(tg)[0]["text"].endswith(
+        "generation 1\n\n<b>Last report - done</b>\n" + "r" * 300 + "...")
+
+
+def test_card_answer_buttons_use_the_open_marker(ctx, tg, fake_core):
+    marker = {"id": 7, "kind": "question", "call_key": "c", "agent_id": None,
+              "tool_name": "AskUserQuestion", "options": ["Red", "Blue"], "multi": False,
+              "notified": True, "text": None}
+    row = worlds.session(42, 1, state="needs_input", kind="question", markers=[marker])
+    worlds.serve(fake_core, [STUDIO], [row], details={42: worlds.detail(
+        row, buttons=[("0", "Red"), ("1", "Blue"), ("other", "Other...")])})
+    bot.handle_update(ctx, press("s:42:la.0.0"))
+    keyboard = edits(tg)[0]["reply_markup"]["inline_keyboard"]
+    assert keyboard[:3] == [[{"text": "Red", "callback_data": "ans:42:7:0"}],
+                            [{"text": "Blue", "callback_data": "ans:42:7:1"}],
+                            [{"text": "Other...", "callback_data": "ans:42:7:other"}]]
+    # two open markers: core offers no buttons, the card says where to answer
+    row["markers"] = [marker, {**marker, "id": 8}]
+    worlds.serve(fake_core, [STUDIO], [row], details={42: worlds.detail(
+        row, reason="Answer in the panel")})
+    bot.handle_update(ctx, press("s:42:la.0.0"))
+    second = edits(tg)[1]
+    assert second["text"].endswith("\nAnswer in the panel")
+    assert not any(c["callback_data"].startswith("ans:")
+                   for r in second["reply_markup"]["inline_keyboard"] for c in r
+                   if "callback_data" in c)
+    # a card's answer button reaches the existing answer handler
+    assert bot.CALLBACKS["ans"] is not bot.CALLBACKS["s"]
+
+
+def test_card_back_returns_to_the_same_list_page(ctx, tg, fake_core):
+    sessions = [worlds.session(i, 1, last_activity_at=worlds.iso_ago(i)) for i in range(1, 11)]
+    worlds.serve(fake_core, [STUDIO], sessions)
+    bot.handle_update(ctx, press("sl:a:0:1"))
+    row_button = edits(tg)[-1]["reply_markup"]["inline_keyboard"][1][0]
+    assert row_button == {"text": "cs-9 proj9", "callback_data": "s:9:la.0.1"}
+    bot.handle_update(ctx, press(row_button["callback_data"]))
+    back = edits(tg)[-1]["reply_markup"]["inline_keyboard"][-1][0]
+    assert back == {"text": "Back", "callback_data": "sl:a:0:1"}
+    bot.handle_update(ctx, press(back["callback_data"]))
+    assert edits(tg)[-1]["text"].startswith("<b>Active</b> · all machines · 9-10 of 10")
+    # a card reached from a Machine card goes back to it
+    bot.handle_update(ctx, press("s:9:m1"))
+    assert edits(tg)[-1]["reply_markup"]["inline_keyboard"][-1][0]["callback_data"] == "m:1"
+    assert answers(tg) == [None] * 4
+
+
+def test_send_card_replies_under_the_notice_and_leaves_it(ctx, tg, fake_core):
+    worlds.serve(fake_core, [STUDIO], [worlds.session(42, 1, title="fix flaky tests")])
+    bot.handle_update(ctx, press("sc:42", message_id=77))
+    assert names(tg) == ["send_message", "answer_callback"]
+    sent = tg.sent()[0]
+    assert sent["reply_to"] == 77
+    assert sent["text"].startswith("<b>cs-42 fix flaky tests</b>\nRunning\n")
+    assert data_rows(sent["reply_markup"]) == TYPE_STOP + PLATFORM_ROWS
+    assert answers(tg) == [None]
+    assert ui._screens == {}  # not a command screen: the next command leaves it
+    # a vanished session or a core that is down is a toast, the notice untouched
+    bot.handle_update(ctx, press("sc:43", message_id=77, cb_id="cb2"))
+    fake_core.stop()
+    bot.handle_update(ctx, press("sc:42", message_id=77, cb_id="cb3"))
+    assert names(tg)[2:] == ["answer_callback", "answer_callback"]
+    assert answers(tg)[1:] == ["cs-43 not found", "Core is unreachable"]
+
+
+def test_open_card_from_a_deep_link_backs_to_home(ctx, tg, fake_core):
+    worlds.serve(fake_core, [STUDIO], [worlds.session(42, 1)])
+    bot.handle_update(ctx, command("/start s42"))
+    sent = tg.sent()[0]
+    assert sent["reply_to"] is None and ui._screens == {OWNER: 100}
+    assert data_rows(sent["reply_markup"]) == TYPE_STOP + PLATFORM_ROWS
+
+
+# --- Stop and Resume ---------------------------------------------------------------------------
+
+
+def _accepting(fake_core, sessions, refuse=None):
+    def extra(method, path, body):
+        if method != "POST":
+            return None
+        if refuse is not None and path in refuse:
+            return 409, {"detail": refuse[path]}
+        return 201, {"command_id": 1}
+    worlds.serve(fake_core, [STUDIO], sessions, extra=extra)
+
+
+def test_stop_asks_then_stops_once(ctx, tg, fake_core):
+    _accepting(fake_core, [worlds.session(42, 1, title="fix flaky tests")])
+    bot.handle_update(ctx, press("sx:42:ln.0.0"))
+    assert posts(fake_core) == []
+    assert tg.calls == [
+        ("edit_message", {"chat_id": OWNER, "message_id": 9,
+                          "text": "<b>Stop cs-42 fix flaky tests?</b>\nThe Claude process on "
+                                  "Mac Studio ends. Resume brings the conversation back.",
+                          "reply_markup": {"inline_keyboard": [[
+                              {"text": "Stop", "callback_data": "sxc:42:ln.0.0",
+                               "style": "danger"},
+                              {"text": "Cancel", "callback_data": "s:42:ln.0.0"}]]}}),
+        ("answer_callback", {"callback_id": "cb1", "text": None}),
+    ]
+    tg.calls.clear()
+    bot.handle_update(ctx, press("sxc:42:ln.0.0", cb_id="cb2"))
+    assert posts(fake_core) == [("/api/sessions/42/stop", {})]
+    assert names(tg) == ["edit_message", "answer_callback"]
+    assert edits(tg)[0]["text"].startswith("<b>cs-42 fix flaky tests</b>\nRunning")
+    assert edits(tg)[0]["reply_markup"]["inline_keyboard"][-1][0]["callback_data"] == "sl:n:0:0"
+    assert answers(tg) == ["Stop sent"]
+
+
+def test_stop_on_an_ended_session_re_renders_the_card(ctx, tg, fake_core):
+    _accepting(fake_core, [worlds.session(42, 1, state="ended")])
+    bot.handle_update(ctx, press("sx:42:h"))
+    assert posts(fake_core) == []
+    assert edits(tg)[0]["text"].split("\n")[1] == "Ended - exited 10m ago"
+    assert answers(tg) == [None]
+
+
+def test_a_double_tap_on_stop_confirm_posts_once(ctx, tg, fake_core):
+    _accepting(fake_core, [worlds.session(42, 1)])
+    bot.handle_update(ctx, press("sxc:42:h"))
+    bot.handle_update(ctx, press("sxc:42:h", cb_id="cb2"))
+    assert posts(fake_core) == [("/api/sessions/42/stop", {})]
+    assert names(tg) == ["edit_message", "answer_callback", "answer_callback"]
+    assert answers(tg) == ["Stop sent", "Already sent"]
+    # another card message is its own press
+    bot.handle_update(ctx, press("sxc:42:h", message_id=10, cb_id="cb3"))
+    assert len(posts(fake_core)) == 2
+
+
+def test_a_refused_stop_is_toasted_and_the_card_re_rendered(ctx, tg, fake_core):
+    _accepting(fake_core, [worlds.session(42, 1)],
+               refuse={"/api/sessions/42/stop": "The session has already ended"})
+    bot.handle_update(ctx, press("sxc:42:h"))
+    assert names(tg) == ["edit_message", "answer_callback"]
+    assert edits(tg)[0]["text"].startswith("<b>cs-42 proj42</b>\nRunning")
+    assert answers(tg) == ["The session has already ended"]
+    # core did nothing, so the guard is not spent
+    bot.handle_update(ctx, press("sxc:42:h", cb_id="cb2"))
+    assert len(posts(fake_core)) == 2
+
+
+def test_stop_with_core_down_keeps_the_confirm(ctx, tg, fake_core):
+    fake_core.stop()
+    bot.handle_update(ctx, press("sxc:42:h"))
+    assert tg.calls == [("answer_callback", {"callback_id": "cb1",
+                                             "text": "Core is unreachable - not stopped"})]
+    bot.handle_update(ctx, press("sx:42:h", cb_id="cb2"))
+    assert edits(tg)[0]["text"] == "Core is unreachable"
+    assert data_rows(edits(tg)[0]["reply_markup"]) == [["s:42:h", "h"]]
+
+
+def test_resume_now_posts_once_and_re_renders(ctx, tg, fake_core):
+    row = worlds.session(42, 1, state="ended", title="fix flaky tests")
+    _accepting(fake_core, [row])
+    bot.handle_update(ctx, press("rn:42:la.0.0"))
+    assert posts(fake_core) == [("/api/sessions/42/resume", {})]
+    assert names(tg) == ["edit_message", "answer_callback"]
+    assert edits(tg)[0]["text"].startswith("<b>cs-42 fix flaky tests</b>\nEnded")
+    assert answers(tg) == ["Resume sent"]
+    bot.handle_update(ctx, press("rn:42:la.0.0", cb_id="cb2"))
+    assert len(posts(fake_core)) == 1 and answers(tg)[-1] == "Already sent"
+    # the next generation ended too: the same card may resume it
+    row.update(generation=2)
+    bot.handle_update(ctx, press("rn:42:la.0.0", cb_id="cb3"))
+    assert len(posts(fake_core)) == 2 and answers(tg)[-1] == "Resume sent"
+
+
+@pytest.mark.parametrize("origin", ["external", "local"])
+def test_resume_of_a_session_without_a_model_asks_which_model(ctx, tg, fake_core, origin):
+    row = worlds.session(42, 1, state="ended", title="fix flaky tests", origin=origin,
+                         model=None, effort=None, permission_mode=None)
+    _accepting(fake_core, [row])
+    bot.handle_update(ctx, press("rn:42:la.0.0"))
+    assert posts(fake_core) == []
+    assert tg.calls == [
+        ("edit_message", {"chat_id": OWNER, "message_id": 9,
+                          "text": "<b>Resume cs-42 fix flaky tests</b>\n"
+                                  "Which model? Effort high, mode auto.",
+                          "reply_markup": {"inline_keyboard": [
+                              [{"text": "Opus", "callback_data": "rn:42:la.0.0:o"},
+                               {"text": "Sonnet", "callback_data": "rn:42:la.0.0:s"}],
+                              [{"text": "Cancel", "callback_data": "s:42:la.0.0"}]]}}),
+        ("answer_callback", {"callback_id": "cb1", "text": None}),
+    ]
+    tg.calls.clear()
+    bot.handle_update(ctx, press("rn:42:la.0.0:s", cb_id="cb2"))
+    bot.handle_update(ctx, press("rn:42:la.0.0:o", cb_id="cb3"))  # a second pick: one post
+    assert posts(fake_core) == [("/api/sessions/42/resume", {
+        "model": "sonnet", "effort": "high", "permission_mode": "auto"})]
+    assert edits(tg)[0]["text"].startswith("<b>cs-42 fix flaky tests</b>\nEnded")
+    assert answers(tg) == ["Resume sent", "Already sent"]
+
+
+def test_a_refused_resume_is_toasted_and_the_card_re_rendered(ctx, tg, fake_core):
+    _accepting(fake_core, [worlds.session(42, 1, state="running")],
+               refuse={"/api/sessions/42/resume": "The session is still running"})
+    bot.handle_update(ctx, press("rn:42:h"))
+    assert posts(fake_core) == [("/api/sessions/42/resume", {})]
+    assert edits(tg)[0]["text"].split("\n")[1] == "Running"
+    assert answers(tg) == ["The session is still running"]
+
+
+def test_type_and_resume_prompts_are_sent_as_replies_to_the_card(ctx, tg, fake_core):
+    bot.handle_update(ctx, press("tp:42", message_id=33))
+    bot.handle_update(ctx, press("rp:42", message_id=33, cb_id="cb2"))
+    assert fake_core.calls == []
+    assert names(tg) == ["send_message", "answer_callback", "send_message", "answer_callback"]
+    first, second = tg.sent()
+    assert (first["text"], first["reply_to"], first["force_reply"],
+            first["force_reply_placeholder"]) == (
+        "cs-42 · type a message", 33, True, "Message for cs-42")
+    assert (second["text"], second["reply_to"], second["force_reply"],
+            second["force_reply_placeholder"]) == (
+        "cs-42 · resume with a message", 33, True, "First message after resume")
+    assert answers(tg) == [None, None]
+
+
+def test_a_failed_prompt_send_still_answers_the_press(ctx, tg, fake_core):
+    tg.fail_with = OSError("down")
+    with pytest.raises(OSError):
+        sessions_view.handle(ctx, press("tp:42")["callback_query"],
+                             bot.nav.parse("tp:42"))
+    assert names(tg) == ["send_message", "answer_callback"]
+
+
+def test_a_missing_session_says_not_found(ctx, tg, fake_core):
+    worlds.serve(fake_core, [STUDIO], [])
+    bot.handle_update(ctx, press("s:99:la.0.2"))
+    assert tg.calls == [
+        ("edit_message", {"chat_id": OWNER, "message_id": 9, "text": "cs-99 not found",
+                          "reply_markup": {"inline_keyboard": [[
+                              {"text": "Back", "callback_data": "sl:a:0:2"},
+                              {"text": "Home", "callback_data": "h"}]]}}),
+        ("answer_callback", {"callback_id": "cb1", "text": None}),
+    ]
+    for data in ("sx:99:la.0.2", "sxc:99:la.0.2", "rn:99:la.0.2"):
+        tg.calls.clear()
+        bot.handle_update(ctx, press(data))
+        assert edits(tg)[0]["text"] == "cs-99 not found" and answers(tg) == [None]
+    assert posts(fake_core) == []
+    tg.calls.clear()
+    bot.handle_update(ctx, command("/start s99"))
+    assert tg.sent()[0]["text"] == "cs-99 not found"
+    assert data_rows(tg.sent()[0]["reply_markup"]) == [["h", "h"]]
+
+
+def test_hostile_titles_and_paths_are_escaped(ctx, tg, fake_core):
+    hostile = worlds.machine(1, "<i>M&M</i>")
+    row = worlds.session(42, 1, state="ended", title="<b>x</b> & y", cwd="/tmp/<script>",
+                         end_reason="<crash>", meta={"label": None}, last_error="<e>")
+    body = worlds.detail(row)
+    body["session"].update(report="<a href='x'>r</a>", report_status="<done>")
+    worlds.serve(fake_core, [hostile, AIR], [row], details={42: body})
+    bot.handle_update(ctx, press("sl:e:0:0"))
+    bot.handle_update(ctx, press("s:42:h"))
+    listing, card = edits(tg)[0]["text"], edits(tg)[1]["text"]
+    assert "cs-42 &lt;b&gt;x&lt;/b&gt; &amp; y\n&lt;crash&gt; · &lt;i&gt;M&amp;M&lt;/i&gt;" in listing
+    assert card.startswith("<b>cs-42 &lt;b&gt;x&lt;/b&gt; &amp; y</b>\nEnded - &lt;crash&gt;")
+    assert "&lt;i&gt;M&amp;M&lt;/i&gt; · account #2" in card
+    assert "<code>/tmp/&lt;script&gt;</code>" in card
+    assert "Last error: &lt;e&gt;" in card
+    assert "<b>Last report - &lt;done&gt;</b>\n&lt;a href='x'&gt;r&lt;/a&gt;" in card
+    for text in (listing, card):
+        assert "<script>" not in text and "<i>" not in text and "<crash>" not in text
+    # a button label is plain text, never HTML; the machine filter cell is cut to 12
+    machine_cell = edits(tg)[0]["reply_markup"]["inline_keyboard"][1][1]
+    assert machine_cell == {"text": "<i>M&M</i>", "callback_data": "sl:e:1:0"}

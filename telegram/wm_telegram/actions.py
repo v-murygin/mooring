@@ -24,8 +24,13 @@ def stop(ctx, s: int) -> tuple[bool, str]:
     return _post(ctx, f"/api/sessions/{s}/stop", {}, "Stop sent", "not stopped")
 
 
-def resume(ctx, s: int, message: str | None = None) -> tuple[bool, str]:
+def resume(ctx, s: int, message: str | None = None,
+           model: str | None = None) -> tuple[bool, str]:
+    """`model` for a session with none of its own (external, `wm run`): core refuses such a
+    resume without a model, effort and permission mode; effort and mode are the short form's."""
     body = {} if message is None else {"message": message}
+    if model is not None:
+        body.update(model=model, effort="high", permission_mode="auto")
     return _post(ctx, f"/api/sessions/{s}/resume", body, "Resume sent", "not resumed")
 
 

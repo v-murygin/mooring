@@ -21,9 +21,11 @@ ID_MAX = 2**31 - 1
 FILTERS = "anrie"
 # Notification kind codes of the Settings screen.
 KINDS = {"n": "needs_input", "f": "failed", "r": "report", "p": "paused", "d": "machine_down",
-         "b": "machine_back", "x": "restarted", "c": "command_not_done"}
+         "b": "machine_back", "x": "restarted", "c": "command_not_done", "w": "watchdog"}
 # Agent watchdog command codes.
 WATCHDOG = {"r": "restart", "s": "start", "t": "stop"}
+# Resume model codes: the model step of a session that has none of its own.
+MODELS = {"o": "opus", "s": "sonnet"}
 NOP = "nop"
 
 Route = namedtuple("Route", "prefix args")
@@ -43,7 +45,7 @@ _GRAMMAR = {prefix: re.compile(pattern, re.ASCII) for prefix, pattern in {
     "sc": rf"sc:(?P<s>{_ID})",
     "sx": rf"sx:(?P<s>{_ID}):(?P<b>{_BACK})",
     "sxc": rf"sxc:(?P<s>{_ID}):(?P<b>{_BACK})",
-    "rn": rf"rn:(?P<s>{_ID}):(?P<b>{_BACK})",
+    "rn": rf"rn:(?P<s>{_ID}):(?P<b>{_BACK})(?::(?P<model>[{''.join(MODELS)}]))?",
     "rp": rf"rp:(?P<s>{_ID})",
     "tp": rf"tp:(?P<s>{_ID})",
     "rr": rf"rr:(?P<s>{_ID})",
@@ -126,8 +128,9 @@ def stop(s: int, b: str, confirm: bool = False) -> str:
     return _out(f"{'sxc' if confirm else 'sx'}:{s}:{b}")
 
 
-def resume_now(s: int, b: str) -> str:
-    return _out(f"rn:{s}:{b}")
+def resume_now(s: int, b: str, model: str | None = None) -> str:
+    """`model` is a code of MODELS, for a session with no model of its own."""
+    return _out(f"rn:{s}:{b}" + (f":{model}" if model else ""))
 
 
 def resume_prompt(s: int) -> str:
@@ -199,8 +202,9 @@ def _id(text: str, zero: bool = False) -> int:
 
 def parse(data: str) -> Route:
     """The route `data` names. `prefix` is the literal first field ("sxc", not "sx"); `args`
-    holds the typed fields: ints `s`, `m`, `p`, `mid`, `n`; strs `b`, `f`, `h`, `c`, `k`;
-    `confirm` for the stop and watchdog pairs. ValueError on anything outside the grammar."""
+    holds the typed fields: ints `s`, `m`, `p`, `mid`, `n`; strs `b`, `f`, `h`, `c`, `k`,
+    `model` (the model's word, only when the data names one); `confirm` for the stop and
+    watchdog pairs. ValueError on anything outside the grammar."""
     if not isinstance(data, str) or len(data.encode("utf-8")) >= MAX_BYTES:
         raise ValueError("not a screen button")
     prefix = data.split(":", 1)[0]
@@ -218,6 +222,8 @@ def parse(data: str) -> Route:
             args["m" if name == "m" else "mid"] = _id(value, zero=True)
         elif name in ("p", "n"):
             args[name] = int(value)
+        elif name == "model":
+            args[name] = MODELS[value]
         elif name == "b":
             back_target(value)  # range-checks the ids inside the token
             args[name] = value

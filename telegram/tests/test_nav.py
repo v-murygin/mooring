@@ -86,12 +86,31 @@ def test_every_encoder_stays_under_64_bytes_at_the_largest_ids():
     "sl:x:0:0", "sl:A:0:0", "sl:a:0:100", "hm:1:123", "hi:1:012345678:0", "hi:1:0123456789a:0",
     "hi:1:ABCDEF0123:0", "hg:1:g123456789", "wd:1:x", "wdc:1:", "wd:1:rr",
     "cf:q:4", "cf:q:", "cf:k:z", "cf:k:", "cf:x:1", "cf:q:1:2",
+    # the resume model step: one known code or none
+    "rn:1:h:", "rn:1:h:x", "rn:1:h:os", "rn:1:h:O", "rn:1:h:o:o",
     # overlong
     "s:1:h" + "0" * 60, "h" * 64,
 ])
 def test_parse_refuses_garbage_overlong_ids_and_unknown_prefixes(data):
     with pytest.raises(ValueError):
         nav.parse(data)
+
+
+def test_resume_now_carries_an_optional_model():
+    for code, word in nav.MODELS.items():
+        for b in BACKS:
+            data = nav.resume_now(7, b, code)
+            assert data == f"rn:7:{b}:{code}"
+            assert nav.parse(data) == nav.Route("rn", {"s": 7, "b": b, "model": word})
+    assert nav.MODELS == {"o": "opus", "s": "sonnet"}
+    longest = nav.resume_now(BIG, nav.back_list("a", BIG, 99), "o")
+    assert len(longest.encode()) == 32 < nav.MAX_BYTES
+    assert nav.parse(nav.resume_now(7, "h")).args == {"s": 7, "b": "h"}  # no model: as before
+
+
+def test_watchdog_is_a_settings_kind():
+    assert nav.KINDS["w"] == "watchdog"
+    assert nav.parse(nav.settings_kind("w")) == nav.Route("cf", {"k": "w"})
 
 
 def test_parse_refuses_what_is_not_a_string():
