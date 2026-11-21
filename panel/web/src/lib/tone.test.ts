@@ -1,33 +1,29 @@
 import { describe, expect, it } from 'vitest'
 
-import { stateTone, statusTone, toneRail, toneTint } from './tone'
+import { statusTone, toneRail, toneTint } from './tone'
 
 describe('the status scale', () => {
-  it('maps each state word to one tone', () => {
+  it('maps each session state to one tone', () => {
     // One function, so two screens that show one word never paint it differently.
-    expect(stateTone('open')).toBe('running')
-    expect(stateTone('overridden')).toBe('blocked')
-    expect(stateTone('superseded')).toBe('idle')
-    expect(stateTone('passed')).toBe('good')
-    expect(stateTone('reported')).toBe('good')
+    expect(statusTone('starting')).toBe('running')
+    expect(statusTone('running')).toBe('running')
+    expect(statusTone('needs_input')).toBe('blocked')
+    expect(statusTone('idle')).toBe('idle')
+    expect(statusTone('ended')).toBe('idle')
+    expect(statusTone('unknown - machine offline')).toBe('warn')
+  })
+
+  it('maps a report or command outcome', () => {
+    expect(statusTone('done')).toBe('good')
+    expect(statusTone('failed')).toBe('bad')
   })
 
   it('falls to the neutral tone for a state it has never heard of', () => {
     // The callers render the state's own name beside the tone, so a new state
     // reads even here.
-    expect(stateTone('invented-last-week')).toBe('idle')
-    expect(stateTone(null)).toBe('idle')
-    expect(stateTone(undefined)).toBe('idle')
-  })
-
-  it('maps the eight StatusChip words', () => {
-    expect(statusTone('in_progress')).toBe('running')
-    expect(statusTone('paused_quota')).toBe('warn')
-    expect(statusTone('done')).toBe('good')
-    expect(statusTone('failed')).toBe('bad')
-    for (const calm of ['queued', 'prepared', 'skipped', 'whatever']) {
-      expect(statusTone(calm)).toBe('idle')
-    }
+    expect(statusTone('invented-last-week')).toBe('idle')
+    expect(statusTone(null)).toBe('idle')
+    expect(statusTone(undefined)).toBe('idle')
   })
 
   it('draws nothing at all for idle', () => {

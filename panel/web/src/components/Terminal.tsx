@@ -8,41 +8,33 @@ import { Notice } from '@/components/Notice'
 import { Section } from '@/components/Section'
 import { Button } from '@/components/ui/button'
 import { toneText } from '@/lib/tone'
-import { TerminalKeys } from './TerminalKeys'
-import { socketUrl } from '@/api/client'
+import type { Connection, SessionSocket } from '@/lib/sessionSocket'
 
-type Phase = 'connecting' | 'open' | 'disconnected'
-
-/** One tmux pane, live - `WS /ws/session/{session}`.
+/** One tmux pane, live, over the screen's `SessionSocket`.
  *  A screen mounts this only for a session that has a live tmux pane; a
  *  terminal box with no pane behind it is a black rectangle that means
  *  nothing, and this component has no way to tell that apart from a quiet
  *  session on its own, so it does not try.
  *
- *  Owns exactly one socket for its own mounted lifetime - opened here, closed
- *  on unmount, never retried. A silent reconnect loop is the failure this
- *  component exists to rule out: it would turn a dead channel back into
+ *  The socket is the screen's, not this component's: one connection per screen
+ *  carries the pane, the writer claim and the control strip's keys, so the
+ *  terminal and the strip can never disagree about who holds the keyboard. The
+ *  socket reconnects on its own, and this component is where that is SAID: a
+ *  dropped connection shows the disconnected notice until a new one opens. A
+ *  reconnect that looked like nothing would turn a dead channel back into
  *  something that LOOKS like a quiet session, which is the one reading the
- *  disconnected banner below must never allow.
+ *  notice below must never allow.
  */
-export function Terminal({ session }: { session: string }) {
+export function Terminal({ socket }: { socket: SessionSocket }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const termRef = useRef<XTerm | null>(null)
-  const wsRef = useRef<WebSocket | null>(null)
-  const [phase, setPhase] = useState<Phase>('connecting')
+  const [phase, setPhase] = useState<Connection>('connecting')
   const [claimed, setClaimed] = useState(false)
   // Set by the panel when ANOTHER viewer took the keyboard off this tab after
   // the idle lapse (`relay.claim_writer`). It is the difference between "you
   // let it go" and "somebody else has it now", and the tab cannot infer it: to
   // this side both arrive as the same `writer: false`.
   const [taken, setTaken] = useState(false)
-
-  // term.onData is wired once, on mount, into a closure that outlives every
-  // render - it needs the CURRENT claim, not the one that was live when the
-  // socket was opened, or a `release` would leave keystrokes leaking to a
-  // session that no longer gave this tab the keyboard.
-  const claimedRef = useRef(false)
-  useEffect(() => { claimedRef.current = claimed }, [claimed])
 
   useEffect(() => {
     // Read-only from the first frame, not just from the first render: nothing
@@ -57,38 +49,20 @@ export function Terminal({ session }: { session: string }) {
     const onWindowResize = () => fit.fit()
     window.addEventListener('resize', onWindowResize)
 
-    const ws = new WebSocket(socketUrl('/ws/session/' + session))
-    wsRef.current = ws
-    setPhase('connecting')
-
-    ws.onopen = () => setPhase('open')
-    // Both mean the same thing to a viewer - the window went dark - and
-    // neither means the session did. The session, its machine and core live on
-    // the other side of a socket this tab does not control.
-    ws.onclose = () => setPhase('disconnected')
-    ws.onerror = () => setPhase('disconnected')
-    ws.onmessage = (event) => {
-      const frame = parseFrame(event.data)
-      if (!frame) return
-      if (frame.t === 'out' && typeof frame.b64 === 'string') {
-        term.write(decodeBytes(frame.b64))
-      } else if (frame.t === 'claim') {
-        // The frame is the only truth about the claim - this tab never assumes
-        // it still holds one, because the panel can hand it to a second viewer
-        // without this tab asking anything.
-        setClaimed(frame.writer === true)
-        setTaken(frame.writer !== true && frame.taken === true)
-      }
-    }
-
-    const dataSub = term.onData((text) => {
-      // Dropped client-side too, not just by the relay (which also drops a
-      // non-writer's frame): sending it anyway would let a viewer watch its
-      // own keystrokes vanish into a socket instead of never leaving the tab.
-      if (claimedRef.current && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ t: 'keys', text }))
-      }
+    // Both a drop and a refusal mean the same thing to a viewer - the window
+    // went dark - and neither means the session did. The session, its machine
+    // and core live on the other side of a socket this tab does not control.
+    const offConnection = socket.onConnection(setPhase)
+    const offBytes = socket.onTerminal((bytes) => term.write(bytes))
+    const offClaim = socket.onClaim(({ writer, taken }) => {
+      setClaimed(writer)
+      setTaken(taken)
     })
+
+    // The claim gate is the socket's (`sendKeys` sends only while this
+    // connection holds the claim and is open), so a keystroke from a
+    // non-writer never leaves the tab, and the gate is written once.
+    const dataSub = term.onData((text) => { socket.sendKeys(text) })
     const resizeSub = term.onResize(({ cols, rows }) => {
       // Claim-gated, exactly like a keystroke, and for a reason that is easy to
       // get backwards: the pane is SHARED. One tmux window backs the session, every
@@ -102,23 +76,21 @@ export function Terminal({ session }: { session: string }) {
       // window is a different shape sees the pane's wrapping, not its own.
       // Fitting the DISPLAY to the pane instead of the pane to the display is
       // the real answer and is not this slice.
-      if (claimedRef.current && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ t: 'resize', cols, rows }))
-      }
+      socket.sendResize(cols, rows)
     })
 
     return () => {
       window.removeEventListener('resize', onWindowResize)
+      offConnection()
+      offBytes()
+      offClaim()
       dataSub.dispose()
       resizeSub.dispose()
-      ws.close()
       term.dispose()
     }
-    // session is the only prop and a screen never changes it under a mounted
-    // Terminal (a new session gets a new route); everything else here is
-    // refs and setters, stable across renders.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session])
+    // A screen never swaps the socket under a mounted Terminal without a new
+    // mount; everything else here is refs and setters, stable across renders.
+  }, [socket])
 
   // The one place `disableStdin` is written after construction, so local echo
   // follows the claim exactly, not just the outgoing send above: without this
@@ -128,30 +100,15 @@ export function Terminal({ session }: { session: string }) {
     if (termRef.current) termRef.current.options.disableStdin = !claimed
   }, [claimed])
 
-  function claim() {
-    wsRef.current?.send(JSON.stringify({ t: 'claim' }))
-  }
-  function release() {
-    wsRef.current?.send(JSON.stringify({ t: 'release' }))
-  }
-  // The same frame and the same guard as `term.onData`, deliberately: a key bar
-  // on a second channel would need the claim gate written twice, and the two
-  // copies would drift.
-  function sendKey(bytes: string) {
-    const ws = wsRef.current
-    if (claimed && ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ t: 'keys', text: bytes }))
-    }
-  }
-
   return (
     // `Section`, not a hand-rolled eyebrow row: on a screen this block sits
     // between real Sections, so a private copy of their header markup is the
     // one that can drift.
     //
-    // `boxed={false}` because the children below are already drawn - the key
-    // bar and the black pane are their own objects, and a PanelCard around them
-    // would nest two containers at the same rung of the elevation ladder.
+    // `boxed={false}` because the black pane below is already its own object,
+    // and a PanelCard around it would nest two containers at the same rung of
+    // the elevation ladder. The key bar is not here: it lives in the screen's
+    // `ControlStrip`, under every tab, so the page has exactly one.
     //
     // Section owns no outer margin, and neither does this: the screen that
     // composes it owns the rhythm between its blocks, and a component carrying
@@ -166,7 +123,9 @@ export function Terminal({ session }: { session: string }) {
               <span className={toneText.good}>you have the keyboard</span>
               {/* "Release keyboard" and not "Release", so the two states of the
                   one control read as a pair rather than as two controls. */}
-              <Button size="sm" variant="outline" onClick={release}>Release keyboard</Button>
+              <Button size="sm" variant="outline" onClick={() => socket.release()}>
+                Release keyboard
+              </Button>
             </>
           ) : (
             <>
@@ -176,7 +135,12 @@ export function Terminal({ session }: { session: string }) {
               <span className={taken ? toneText.warn : 'text-muted-foreground'}>
                 {taken ? 'another viewer took the keyboard' : 'read only'}
               </span>
-              <Button size="sm" variant="outline" disabled={phase !== 'open'} onClick={claim}>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={phase !== 'open'}
+                onClick={() => socket.claim()}
+              >
                 Claim keyboard
               </Button>
             </>
@@ -190,45 +154,12 @@ export function Terminal({ session }: { session: string }) {
           drawn apart on purpose: connecting is a wait and is announced
           politely, a dead socket is a refusal and interrupts. */}
       {phase === 'connecting' && <Loading level="block" what="connecting" />}
-      {phase === 'disconnected' && (
-        <Notice tone="bad">disconnected - the session keeps going, this window does not</Notice>
+      {phase === 'closed' && (
+        <Notice tone="bad">disconnected - the session keeps going; this window is reconnecting</Notice>
       )}
-      {claimed && <TerminalKeys onKey={sendKey} />}
       {/* Still black - a terminal is black - but a rung of the elevation ladder
           rather than the only filled block on the screen. */}
       <div ref={containerRef} className="h-64 rounded-md border border-border bg-black p-1" />
     </Section>
   )
-}
-
-interface InFrame {
-  t: string
-  b64?: unknown
-  writer?: unknown
-  taken?: unknown
-}
-
-function parseFrame(raw: unknown): InFrame | null {
-  if (typeof raw !== 'string') return null
-  try {
-    const obj: unknown = JSON.parse(raw)
-    return obj && typeof obj === 'object' && typeof (obj as InFrame).t === 'string'
-      ? (obj as InFrame)
-      : null
-  } catch {
-    return null
-  }
-}
-
-/** Raw bytes, not a JS string of them: the daemon's pane bytes can be any
- *  encoding a build or a test happened to print, and `atob` alone would hand
- *  xterm a string where each character is one byte rather than one codepoint.
- *  `term.write` takes a `Uint8Array` and runs its own UTF-8 decoder over it -
- *  the same decode a real terminal does - so multi-byte output round-trips
- *  instead of coming out as mojibake. */
-function decodeBytes(b64: string): Uint8Array {
-  const binary = atob(b64)
-  const bytes = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-  return bytes
 }

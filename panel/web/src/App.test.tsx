@@ -39,9 +39,12 @@ describe('the navigation', () => {
 })
 
 describe('the routes', () => {
+  it('/ renders the Sessions screen', async () => {
+    open('/')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sessions' })).toBeInTheDocument()
+  })
+
   it.each([
-    ['/', 'Sessions', 'P4'],
-    ['/sessions/7', 'Session', 'P4'],
     ['/new', 'New session', 'P5'],
     ['/machines', 'Machines', 'P5'],
     ['/health', 'Health', 'P5'],

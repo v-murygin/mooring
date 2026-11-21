@@ -70,32 +70,18 @@ export const toneChip: Record<Tone, string> = {
   warn: 'border-st-warn/70 text-st-warn',
 }
 
-/** A shared vocabulary map: one function, so every screen that shows the same
- *  word paints it the same. The words below came with this copied file and are
- *  not this platform's session states; no screen calls it yet.
+/** The one word-to-tone map: a session state, the display state core reports
+ *  for a silent machine, and a report's or a command's outcome. One function,
+ *  so every screen that shows the same word paints it the same (DESIGN.md 2.4).
  *
- *  An unrecognised state falls to `idle` - the neutral tone - and every caller
- *  renders the state's own name beside it, so a state this map has never heard
- *  of still reads. */
-export function stateTone(state: string | null | undefined): Tone {
-  switch (state) {
-    case 'passed': case 'reported': return 'good'
-    case 'failed': return 'bad'
-    case 'unverified': return 'warn'
-    case 'overridden': return 'blocked'
-    case 'open': return 'running'
-    case 'superseded': return 'idle'
-    default: return 'idle'
-  }
-}
-
-/** StatusChip's eight words -> tone, plus the unknown. Like `stateTone`, the
- *  words came with the copied file; only StatusChip calls this. Anything not
- *  listed is `idle`: nothing is happening to it and nothing is wrong with it. */
-export function statusTone(status: string): Tone {
+ *  An unrecognised word falls to `idle` - the neutral tone - and every caller
+ *  renders the word itself beside it, so a state this map has never heard of
+ *  still reads. */
+export function statusTone(status: string | null | undefined): Tone {
   switch (status) {
-    case 'approved': case 'in_progress': return 'running'
-    case 'paused_quota': return 'warn'
+    case 'starting': case 'running': return 'running'
+    case 'needs_input': return 'blocked'
+    case 'unknown - machine offline': return 'warn'
     case 'done': return 'good'
     case 'failed': return 'bad'
     default: return 'idle'
