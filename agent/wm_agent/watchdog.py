@@ -300,14 +300,19 @@ class Watchdog:
         self._stale_checks = 0
         self._gone_since = None
 
+    def _commanded_start(self) -> str | None:
+        """Before an owner command starts the agent: clear a tripped fuse (or the agent
+        reads it and exits at once) and mark the coming start as commanded, so the fuse
+        does not count it. Returns the removed breadcrumb's text, if there was one."""
+        note = fuse.clear()
+        fuse.mark_commanded(self.wall())
+        return note
+
     def start(self) -> tuple[bool, str]:
         lines = []
-        breadcrumb = fuse.crashloop_path()
-        # Before the agent starts, or it reads the fuse and exits at once.
-        if breadcrumb.exists():
-            lines.append("removed agent.crashloop: "
-                         + _tail(breadcrumb.read_text(errors="replace"), 300))
-            breadcrumb.unlink()
+        note = self._commanded_start()
+        if note is not None:
+            lines.append("removed agent.crashloop: " + _tail(note, 300))
         rc, out = self.run(["launchctl", "enable", self._service()])
         ok = rc == 0
         lines.append(f"enable: rc={rc} {out.strip()}")
@@ -336,11 +341,9 @@ class Watchdog:
         return ok, "\n".join(lines)
 
     def restart(self) -> tuple[bool, str]:
-        if fuse.crashloop_path().exists():
-            return False, ("agent.crashloop is present - a restart would exit at once; "
-                           "Start clears it")
         if self.run(["launchctl", "print", self._service()])[0] != 0:
             return False, "the agent is not loaded - use Start"
+        self._commanded_start()
         rc, out = self.run(["launchctl", "kickstart", "-k", self._service()])
         self._owner_restarted()
         return rc == 0, f"kickstart -k: rc={rc} {out.strip()}"
@@ -388,9 +391,11 @@ class Watchdog:
         # it; a job the owner disabled is left down. A loaded one is kicked onto the new code.
         agent = self.probe()
         if agent["enabled"] and not agent["loaded"]:
+            self._commanded_start()
             brc, bout = self.run(["launchctl", "bootstrap", self._domain(), str(self._plist())])
             detail += f"\nthe agent was left unloaded; bootstrap: rc={brc} {bout.strip()}"
         elif agent["loaded"]:
+            self._commanded_start()
             krc, kout = self.run(["launchctl", "kickstart", "-k", self._service()])
             detail += f"\nkickstart -k: rc={krc} {kout.strip()}"
         self._owner_restarted()

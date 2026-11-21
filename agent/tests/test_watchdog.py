@@ -574,17 +574,15 @@ def test_restart_kicks_with_kill(wd, launchd, core):
     assert _result(core, 5)[0]["status"] == "done"
 
 
-def test_restart_refuses_while_the_fuse_is_blown(wd, launchd, core):
-    """A kick would start an agent that reads the fuse and exits at once; Start is the
-    command that clears it, and the answer says so."""
+def test_restart_clears_a_blown_fuse_and_marks_the_start_commanded(wd, launchd, core):
     fuse.crashloop_path().parent.mkdir(parents=True, exist_ok=True)
     fuse.crashloop_path().write_text("5 starts")
     core.commands.append({"id": 6, "command": "restart"})
     wd.run_pass()
-    assert launchd.kicks() == []
-    result = _result(core, 6)[0]
-    assert result["status"] == "failed"
-    assert "start" in result["detail"].lower()
+    assert launchd.kicks() == [["launchctl", "kickstart", "-k", SERVICE]]
+    assert not fuse.crashloop_path().exists()
+    assert fuse.commanded_path().exists()
+    assert _result(core, 6)[0]["status"] == "done"
 
 
 def test_an_unknown_command_fails_rather_than_guessing(wd, core):
@@ -901,3 +899,23 @@ def test_main_without_credentials_watches_locally(monkeypatch):
     monkeypatch.setattr(watchdog, "Watchdog", Recorder)
     assert watchdog.main([]) == 0
     assert built == [None]
+
+
+def test_a_start_command_on_a_tripped_fuse_lets_the_agent_start(wd, launchd, core):
+    for i in range(fuse.MAX_STARTS + 1):
+        fuse.record_start(1000.0 + i)
+    assert fuse.crashloop_path().exists()
+    core.commands.append({"id": 20, "command": "start"})
+    wd.run_pass()
+    assert not fuse.crashloop_path().exists()
+    assert fuse.record_start(wd.wall()) is True      # the agent's own start is allowed
+    assert not fuse.crashloop_path().exists()
+
+
+def test_six_commanded_restarts_in_ten_minutes_never_trip_the_fuse(wd, launchd, core, clock):
+    for n in range(6):
+        core.commands.append({"id": 30 + n, "command": "restart"})
+        wd.run_pass()
+        assert fuse.record_start(wd.wall()) is True   # what the restarted agent asks
+        clock.advance(60)
+    assert not fuse.crashloop_path().exists()
