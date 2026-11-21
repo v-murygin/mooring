@@ -3,10 +3,13 @@ publicly, never mounted on the public app.
 
 One route, Telegram's way to type into a session: `POST
 /internal/sessions/<id>/input` with the Telegram bearer. It answers `{reason}`
-bodies, which telegram branches on. Request bodies are never logged.
+bodies, which telegram branches on: the relay's outcomes, 401/400, and 502
+`core_unreachable` / `panel_misconfigured` when the session lookup in core fails
+(nothing was typed). Request bodies are never logged.
 """
 import hmac
 import json
+import time
 
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
@@ -14,8 +17,13 @@ from fastapi.responses import JSONResponse
 
 from wm_panel import config, relay, upstream
 
-# How long the route waits for the agent's ack before answering offline.
+# The most the route gives the relay (the send and the agent's ack) after the
+# session lookup.
 ACK_TIMEOUT_SECONDS = 10.0
+# The whole route answers within this, below `PanelInput`'s 15 s, so Telegram
+# always hears the panel's own answer: a slow core lookup (2 s connect + 5 s read
+# at most) leaves the relay only what remains.
+ROUTE_DEADLINE_SECONDS = 13.0
 
 internal_app = FastAPI(debug=False, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -67,6 +75,7 @@ def _input(body) -> dict | None:
 
 @internal_app.post("/internal/sessions/{session_id}/input")
 async def session_input(session_id: str, request: Request):
+    started = time.monotonic()
     if not _authorized(request):
         return _reason(401, "unauthorized")
     try:
@@ -93,8 +102,9 @@ async def session_input(session_id: str, request: Request):
     if session.get("origin") == "external" or not session.get("tmux_name"):
         return _reason(404, "not_typable")
 
+    left = ROUTE_DEADLINE_SECONDS - (time.monotonic() - started)
     outcome = await relay.route_input(session_id, session["machine_id"],
-                                      timeout=ACK_TIMEOUT_SECONDS, **wanted)
+                                      timeout=min(ACK_TIMEOUT_SECONDS, left), **wanted)
     if outcome == "sent":
         return JSONResponse({"sent": True})
     return _reason(_STATUS[outcome], outcome)

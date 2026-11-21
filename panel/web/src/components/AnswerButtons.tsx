@@ -6,26 +6,29 @@ import { Field } from '@/components/Field'
 import { Notice } from '@/components/Notice'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import type { SessionSocket } from '@/lib/sessionSocket'
+import type { ClaimState, SessionSocket } from '@/lib/sessionSocket'
 
 const NOT_OPEN = 'This question is no longer open'
 const CHANGED = 'The dialog on screen changed - answer in the terminal'
-const NOT_SENT = 'Not sent - claim the keyboard and press again'
+const NOT_SENT = 'Not sent - press again'
 const TEXT_NOT_SENT = 'The text was not sent - type it in the terminal'
-const NOT_REOPENED = 'Not sent, and the question could not be reopened - answer in the terminal'
+const NOT_REOPENED = 'Not sent, and the question is gone - answer in the terminal'
+const OTHER_TAB = 'Another tab is typing'
 
 type Note = { tone: 'bad' | 'warn' | 'idle'; text: string }
 
 /** The same buttons as Telegram for the session's one open dialog (spec 12).
  *
- *  A press consumes the question in core first - the compare-and-set that
- *  makes a double tap or a press losing to Telegram "no longer open" - and
- *  only then types core's keys, as ONE acked frame carrying `expect`: the agent
- *  types them only while that label is on screen, because a Claude Code update
- *  or a dialog variant could otherwise make the digit answer a different option
- *  than the label pressed. When the keys cannot be delivered the question is
- *  reopened in core, so it is still answerable: the dialog is still open on the
- *  Mac.
+ *  A press takes the writer claim first, when it is free: a press that could
+ *  not type its keys would still consume the question. While another tab holds
+ *  the claim the buttons are off. Then it consumes the question in core - the
+ *  compare-and-set that makes a double tap or a press losing to Telegram "no
+ *  longer open" - and only then types core's keys, as ONE acked frame carrying
+ *  `expect`: the agent types them only while that label is on screen, because a
+ *  Claude Code update or a dialog variant could otherwise make the digit answer
+ *  a different option than the label pressed. When the keys cannot be delivered
+ *  the question is reopened in core, so it is still answerable: the dialog is
+ *  still open on the Mac.
  *
  *  "Other..." asks for the text first; its keys only select the free-text
  *  option, and the text and Enter follow as two plain frames only after the
@@ -45,6 +48,7 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
   const [otherOpen, setOtherOpen] = useState(false)
   const [otherText, setOtherText] = useState('')
   const [online, setOnline] = useState(true)
+  const [claim, setClaim] = useState<ClaimState>({ writer: false, taken: false })
   const otherId = useId()
 
   // A new question starts clean; the outcome of the last one stays on screen
@@ -58,7 +62,10 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
     setOtherText('')
   }
 
-  useEffect(() => socket.onAgent(setOnline), [socket])
+  useEffect(() => {
+    const offs = [socket.onAgent(setOnline), socket.onClaim(setClaim)]
+    return () => { for (const off of offs) off() }
+  }, [socket])
 
   async function deliver(choice: string, label: string, text?: string) {
     if (inFlight.current || !marker) return
@@ -68,6 +75,9 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
     const { id, generation } = session
     const markerId = marker.id
     try {
+      // Refused: another tab holds the keyboard, and the claim state now says
+      // so beside the disabled buttons. Nothing was consumed.
+      if (!(await socket.claim())) return
       let reply: { keys: string; expect: string }
       try {
         reply = await answer(id, {
@@ -92,12 +102,16 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
         }
         return
       }
+      // `reopened: false`: the session moved on, so there is nothing to press
+      // again - the dialog may still be open on the Mac.
+      let reopened = false
       try {
-        await reopenAnswer(id, markerId, generation)
-        setNote({ tone: 'warn', text: result === 'dialog_changed' ? CHANGED : NOT_SENT })
+        reopened = (await reopenAnswer(id, markerId, generation)).reopened === true
       } catch {
-        setNote({ tone: 'bad', text: NOT_REOPENED })
+        reopened = false
       }
+      if (reopened) setNote({ tone: 'warn', text: result === 'dialog_changed' ? CHANGED : NOT_SENT })
+      else setNote({ tone: 'bad', text: NOT_REOPENED })
     } finally {
       inFlight.current = false
       setBusy(false)
@@ -106,7 +120,7 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
   }
 
   if (offer.buttons.length === 0 && !note) return null
-  const disabled = busy || !online
+  const disabled = busy || !online || claim.taken
 
   return (
     <div className="space-y-3">
@@ -127,6 +141,9 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
             </Button>
           ))}
         </div>
+      )}
+      {claim.taken && offer.buttons.length > 0 && (
+        <p className="text-meta text-muted-foreground">{OTHER_TAB}</p>
       )}
       {otherOpen && offer.buttons.length > 0 && (
         <form

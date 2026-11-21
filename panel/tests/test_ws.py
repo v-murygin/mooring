@@ -6,6 +6,7 @@ all of them share a single event loop - the shape the deployed panel runs in
 session its own portal thread, a concurrency model that does not exist in
 production.
 """
+import asyncio
 import json
 import threading
 import time
@@ -194,6 +195,25 @@ def test_session_socket_needs_access(core, client, monkeypatch):
     assert core.calls == []
 
 
+def test_session_socket_verifies_access_off_the_event_loop(core, client, monkeypatch):
+    """A key refetch inside the verification is a blocking HTTP call of up to 5 s;
+    on the loop it would freeze the relay, every agent socket and the input route."""
+    on_loop = []
+
+    def verify(websocket):
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return False
+
+    monkeypatch.setattr(access, "verify_websocket", verify)
+    core.session("1")
+    assert refused_with(1008, lambda: session_socket(client, "1"))
+    assert on_loop == [False]
+
+
 def test_session_socket_refuses_an_unknown_session_or_a_bad_id(core, client, allowed):
     for bad in ("0", "-1", "cs-1", "01", "1%0A"):
         assert refused_with(1008, lambda bad=bad: session_socket(client, bad)), bad
@@ -217,10 +237,11 @@ def test_external_sessions_get_no_terminal_stream(core, client, allowed):
         with session_socket(client, "1") as external:
             assert open_streams(external, terminal=True, chat=True) == {
                 "t": "agent", "online": True}
-            assert claim(external) is True
+            # No terminal stream, no keyboard.
+            assert claim(external) is False
             external.send_text(json.dumps({"t": "keys", "text": "ls\r"}))
             external.send_text(json.dumps({"t": "resize", "cols": 80, "rows": 24}))
-            assert claim(external) is True          # the frames above were handled
+            assert claim(external) is False         # the frames above were handled
             [v] = relay.registry.viewers["1"]
             assert v.streams == frozenset({"chat"})
             with session_socket(client, "2") as platform:

@@ -13,6 +13,8 @@ class FakeWebSocket {
   static readonly CLOSED = 3
   readyState = 0
   sent: Record<string, unknown>[] = []
+  /** The relay's answer to a claim: granted, or held by another tab. */
+  claimReply = true
   onopen: (() => void) | null = null
   onclose: (() => void) | null = null
   onerror: (() => void) | null = null
@@ -22,6 +24,10 @@ class FakeWebSocket {
     const frame = JSON.parse(data)
     this.sent.push(frame)
     if (frame.t === 'keys') log.push('frame')
+    if (frame.t === 'claim') {
+      log.push('claim')
+      setTimeout(() => this.push({ t: 'claim', writer: this.claimReply }), 0)
+    }
   }
   close() { this.readyState = 3; this.onclose?.() }
   open() { this.readyState = 1; this.onopen?.() }
@@ -54,6 +60,7 @@ function detail(): SessionDetail {
 
 type Reply = { status: number; body: unknown }
 let answerReply: Reply
+let reopenReply: unknown
 const fetchMock = vi.fn()
 
 function bodyOf(call: unknown[]) {
@@ -65,8 +72,9 @@ const keysSent = (ws: FakeWebSocket) => ws.sent.filter((f) => f.t === 'keys')
 beforeEach(() => {
   log.length = 0
   answerReply = { status: 200, body: { keys: '\x1b[B\r', expect: 'Blue' } }
+  reopenReply = { reopened: true }
   fetchMock.mockReset().mockImplementation(async (url: string) => {
-    if (url.endsWith('/reopen')) return new Response(JSON.stringify({ reopened: true }))
+    if (url.endsWith('/reopen')) return new Response(JSON.stringify(reopenReply))
     log.push('answer')
     return new Response(JSON.stringify(answerReply.body), { status: answerReply.status })
   })
@@ -80,10 +88,11 @@ afterEach(() => {
   FakeWebSocket.instances = []
 })
 
-function setup({ claimed = true } = {}) {
+function setup({ claimed = true, claimReply = true } = {}) {
   const onAnswered = vi.fn()
   const socket = openSessionSocket('42', { terminal: true, chat: false })
   const ws = FakeWebSocket.instances[0]
+  ws.claimReply = claimReply
   ws.open()
   if (claimed) ws.push({ t: 'claim', writer: true })
   render(<AnswerButtons socket={socket} detail={detail()} onAnswered={onAnswered} />)
@@ -104,7 +113,7 @@ describe('AnswerButtons', () => {
     expect(keysSent(ws)).toEqual([
       { t: 'keys', text: '\x1b[B\r', expect: 'Blue', ack: expect.any(String) },
     ])
-    expect(log).toEqual(['answer', 'frame'])
+    expect(log).toEqual(['claim', 'answer', 'frame'])
     ws.push({ t: 'ack', ack: frame.ack, ok: true })
     expect(await screen.findByText('Blue - sent')).toBeInTheDocument()
     expect(onAnswered).toHaveBeenCalled()
@@ -152,15 +161,56 @@ describe('AnswerButtons', () => {
     ])
   })
 
-  it('a send without the claim reopens the question', async () => {
+  it('a press takes the free keyboard before it consumes the question', async () => {
     const { ws } = setup({ claimed: false })
     fireEvent.click(screen.getByRole('button', { name: 'Red' }))
-    expect(await screen.findByText('Not sent - claim the keyboard and press again'))
-      .toBeInTheDocument()
+    const frame = await lastKeysFrame(ws)
+    expect(log).toEqual(['claim', 'answer', 'frame'])
+    ws.push({ t: 'ack', ack: frame.ack, ok: true })
+    expect(await screen.findByText('Red - sent')).toBeInTheDocument()
+  })
+
+  it('while another tab types the buttons are off and nothing is consumed', async () => {
+    const { ws } = setup({ claimed: false, claimReply: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Red' }))
+    expect(await screen.findByText('Another tab is typing')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Blue' })).toBeDisabled())
+    expect(calls('/answers')).toHaveLength(0)
     expect(keysSent(ws)).toHaveLength(0)
+
+    // The keyboard comes back to this tab: the buttons are live again.
+    ws.push({ t: 'claim', writer: true })
+    expect(screen.getByRole('button', { name: 'Blue' })).toBeEnabled()
+    expect(screen.queryByText('Another tab is typing')).toBeNull()
+  })
+
+  it('a tab whose keyboard was taken shows the buttons off', () => {
+    const { ws } = setup()
+    ws.push({ t: 'claim', writer: false, taken: true })
+    expect(screen.getByRole('button', { name: 'Red' })).toBeDisabled()
+    expect(screen.getByText('Another tab is typing')).toBeInTheDocument()
+  })
+
+  it('an unconfirmed send reopens the question to press again', async () => {
+    const { ws } = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Red' }))
+    const frame = await lastKeysFrame(ws)
+    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'offline' })
+    expect(await screen.findByText('Not sent - press again')).toBeInTheDocument()
     expect(calls('/reopen')).toHaveLength(1)
     expect(calls('/reopen')[0][0]).toBe('/_api/sessions/42/answers/7/reopen')
     expect(bodyOf(calls('/reopen')[0])).toEqual({ generation: 3 })
+  })
+
+  it('a question core could not reopen is gone, not to be pressed again', async () => {
+    reopenReply = { reopened: false }
+    const { ws } = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Red' }))
+    const frame = await lastKeysFrame(ws)
+    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'offline' })
+    expect(await screen.findByText('Not sent, and the question is gone - answer in the terminal'))
+      .toBeInTheDocument()
+    expect(screen.queryByText('Not sent - press again')).toBeNull()
   })
 
   it('a changed dialog is not typed and reopens the question', async () => {

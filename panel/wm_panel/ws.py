@@ -56,7 +56,8 @@ async def agent_socket(ws: WebSocket) -> None:
 
 @router.websocket("/ws/session/{session_id}")
 async def session_socket(ws: WebSocket, session_id: str) -> None:
-    if not access.verify_websocket(ws):
+    # A key refetch is a blocking HTTP call: off the loop, as in the HTTP middleware.
+    if not await run_in_threadpool(access.verify_websocket, ws):
         await ws.close(code=POLICY)
         return
     if not relay.is_session_id(session_id):

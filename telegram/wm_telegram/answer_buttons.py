@@ -37,7 +37,7 @@ ANSWER_BOX_OPEN = "Not sent: the answer box is open - finish in the panel"
 OTHER = "other"
 
 # Results after which the dialog still waits for this answer: the owner may press again.
-_RETRYABLE = frozenset({"panel_typing", "offline", "unreachable"})
+_RETRYABLE = frozenset({"panel_typing", "offline", "unreachable", "core_unreachable"})
 _NOT_SENT_SUFFIX = " - not sent"
 _CUT = " ... (cut)"
 # What a Telegram call raises (tgapi): HTTPError and URLError are OSErrors, a garbled answer

@@ -19,6 +19,7 @@ from wm_panel import relay
 def fresh_registry(monkeypatch):
     """A registry per test: a leaked claim or ack would couple the tests."""
     monkeypatch.setattr(relay, "registry", relay.Registry())
+    monkeypatch.setattr(relay, "_route_locks", {})
 
 
 class FakeWs:
@@ -170,13 +171,13 @@ def test_keys_without_the_writer_claim_are_dropped():
 
         assert await claim(wt) is True
         # The frame names another session; the relay rebuilds it from the socket's own.
-        wt.push({"t": "keys", "text": "a", "session": "99", "enter": True, "guard": "prompt"})
+        wt.push({"t": "keys", "text": "a", "session": "99"})
         await settle()
         assert a.frames("keys") == [{"t": "keys", "session": "1", "text": "a"}]
 
         wt.push({"t": "release"})
         await settle()
-        assert await claim(wc) is True
+        assert await claim(wc) is False       # no terminal stream, no keyboard
         wc.push({"t": "keys", "text": "b"})
         wc.push({"t": "resize", "cols": 80, "rows": 24})
         await settle()
@@ -261,9 +262,10 @@ def test_a_viewer_answer_press_carries_expect_and_gets_its_own_ack():
                                     "reason": "dialog_changed"}]
         assert other.frames("ack") == []
 
-        # `expect` and `ack` only together, and bounded.
+        # `expect` only with `ack` and never with `enter` or `guard`, and bounded.
         w.push({"t": "keys", "text": "1", "expect": "Yes"})
-        w.push({"t": "keys", "text": "1", "ack": "b9"})
+        w.push({"t": "keys", "text": "1", "expect": "Yes", "enter": True, "ack": "b9"})
+        w.push({"t": "keys", "text": "1", "expect": "Yes", "guard": "prompt", "ack": "b9"})
         w.push({"t": "keys", "text": "1", "expect": "Y" * 201, "ack": "b9"})
         w.push({"t": "keys", "text": "1", "expect": "Yes", "ack": "b" * 65})
         await settle()
@@ -278,6 +280,89 @@ def test_a_viewer_answer_press_carries_expect_and_gets_its_own_ack():
         assert w.frames("ack")[-1] == {"t": "ack", "ack": "b2", "ok": False,
                                        "reason": "offline"}
         assert other.frames("ack") == []
+
+    asyncio.run(body())
+
+
+def test_a_viewer_message_is_one_guarded_frame_and_its_refusal_comes_back():
+    """The message box: text and Enter in ONE frame the agent refuses while a dialog
+    is open, so Enter can never confirm a dialog's highlighted default."""
+    async def body():
+        w, _ = await viewer("1", 1)
+        a = await agent(1, acker(ok=False, reason="dialog_open"))
+        assert await claim(w) is True
+
+        w.push({"t": "keys", "text": "hello", "enter": True, "guard": "prompt", "ack": "m1"})
+        await settle()
+        [frame] = a.frames("keys")
+        assert HEX_ID.match(frame.pop("ack"))
+        assert frame == {"t": "keys", "session": "1", "text": "hello", "enter": True,
+                         "guard": "prompt"}
+        assert w.frames("ack") == [{"t": "ack", "ack": "m1", "ok": False,
+                                    "reason": "dialog_open"}]
+
+        a.on_send = acker()
+        w.push({"t": "keys", "text": "hello", "enter": True, "guard": "prompt", "ack": "m2"})
+        await settle()
+        assert w.frames("ack")[-1] == {"t": "ack", "ack": "m2", "ok": True}
+
+        # A guard without an ack would refuse unheard; other values are not taken.
+        for bad in ({"guard": "prompt"}, {"guard": "none", "ack": "m3"},
+                    {"enter": "yes", "ack": "m3"}, {"enter": False, "ack": "m3"},
+                    {"ack": 7}):
+            w.push({"t": "keys", "text": "x", **bad})
+        await settle()
+        assert len(a.frames("keys")) == 2
+
+    asyncio.run(body())
+
+
+def test_a_viewer_ack_the_agent_never_sends_is_forgotten(monkeypatch):
+    monkeypatch.setattr(relay, "VIEWER_ACK_SECONDS", 0.05)
+
+    async def body():
+        w, _ = await viewer("1", 1)
+        a = await agent(1)                     # never acks
+        assert await claim(w) is True
+        w.push({"t": "keys", "text": "1", "expect": "Yes", "ack": "b1"})
+        await settle()
+        [frame] = a.frames("keys")
+        assert relay.registry._viewer_acks
+        await asyncio.sleep(0.1)
+        assert relay.registry._viewer_acks == {}
+        # A late ack reaches nobody.
+        a.push({"t": "ack", "ack": frame["ack"], "ok": True})
+        await settle()
+        assert w.frames("ack") == []
+
+    asyncio.run(body())
+
+
+def test_route_calls_on_one_session_run_one_after_the_other():
+    async def body():
+        a = await agent(1, acker(delay=0.1))
+        first = asyncio.create_task(relay.route_input("1", 1, text="one"))
+        second = asyncio.create_task(relay.route_input("1", 1, text="two"))
+        assert await asyncio.gather(first, second) == ["sent", "sent"]
+        assert [f["text"] for f in a.frames("keys")] == ["one", "two"]
+        assert relay._route_locks == {}
+
+        # The wait for the earlier call counts against the later call's budget.
+        a.clear()
+        first = asyncio.create_task(relay.route_input("1", 1, text="one"))
+        second = asyncio.create_task(relay.route_input("1", 1, text="two", timeout=0.05))
+        assert await asyncio.gather(first, second) == ["sent", "offline"]
+        assert [f["text"] for f in a.frames("keys")] == ["one"]
+        assert relay._route_locks == {}
+
+    asyncio.run(body())
+
+
+def test_a_spent_budget_types_nothing():
+    async def body():
+        a = await agent(1, acker())
+        assert await relay.route_input("1", 1, text="hi", timeout=0) == "offline"
+        assert a.frames("keys") == []
 
     asyncio.run(body())
 
@@ -352,6 +437,33 @@ def test_an_agent_reconnect_re_attaches_terminal_viewers_and_tells_them_online()
     asyncio.run(body())
 
 
+def test_a_stale_agent_socket_ending_leaves_the_live_one_alone():
+    """Newest agent per machine wins: the half-open socket it replaced ends later and
+    must neither unregister the live one, nor tell viewers the Mac went offline, nor
+    answer the live socket's pending acks."""
+    async def body():
+        w, _ = await viewer("1", 1)
+        old = await agent(1)
+        new = await agent(1, acker(delay=0.1))
+        w.clear()
+        route = asyncio.create_task(relay.route_input("1", 1, text="hi"))
+        await settle()
+        assert len(new.frames("keys")) == 1
+        old.hang_up()
+        await settle()
+        assert relay.registry.agents[1] is new
+        assert relay.registry.detach_agent(1, old) is False
+        assert await route == "sent"
+        assert w.frames("agent") == []
+
+        new.hang_up()
+        await settle()
+        assert not relay.registry.has_agent(1)
+        assert w.frames("agent") == [{"t": "agent", "online": False}]
+
+    asyncio.run(body())
+
+
 # --- one keyboard (ported) ---------------------------------------------------
 
 def test_only_one_viewer_holds_the_keyboard():
@@ -360,6 +472,16 @@ def test_only_one_viewer_holds_the_keyboard():
         b, _ = await viewer("1", 1)
         assert await claim(a) is True
         assert await claim(b) is False
+
+    asyncio.run(body())
+
+
+def test_a_viewer_without_the_terminal_stream_never_holds_the_keyboard():
+    async def body():
+        chat, _ = await viewer("1", 1, ("chat",))
+        await agent(1, acker())
+        assert await claim(chat) is False
+        assert await relay.route_input("1", 1, text="hi") == "sent"
 
     asyncio.run(body())
 

@@ -32,7 +32,7 @@ Frames are JSON text.
                              "guard", "expect"]}
                             {"t": "resize", "session": ..., "cols": ..., "rows": ...}
   browser -> relay:         {"t": "claim"} / {"t": "release"}
-                            {"t": "keys", "text": ...[, "expect": ..., "ack": ...]}
+                            {"t": "keys", "text": ...[, "ack", "expect" | "enter", "guard"]}
                             {"t": "resize", "cols": ..., "rows": ...}
   relay -> browser:         {"t": "claim", "writer": bool[, "taken": true]}
                             {"t": "agent", "online": bool}
@@ -97,6 +97,11 @@ MAX_KEYS_CHARS = 8192
 # the browser's own id for the ack it waits for.
 MAX_EXPECT_CHARS = 200
 MAX_BROWSER_ACK_CHARS = 64
+
+# How long a viewer's acked frame waits for the agent's ack. The browser gives up
+# after the same time; an ack lost on the agent's side must not keep the entry
+# until the tab closes.
+VIEWER_ACK_SECONDS = 10.0
 
 OFFLINE = {"ok": False, "reason": "offline"}
 
@@ -201,7 +206,9 @@ class Registry:
         with self._lock:
             return machine_id in self.agents
 
-    async def send_to_agent(self, machine_id: int, frame: str) -> bool:
+    async def send_to_agent(self, machine_id: int, frame: str,
+                            timeout: float | None = None) -> bool:
+        """`timeout` (default SEND_TIMEOUT_SECONDS) is the most this send may take."""
         with self._lock:
             agent = self.agents.get(machine_id)
         if agent is None:
@@ -210,7 +217,8 @@ class Registry:
             # against whatever is on screen by then.
             return False
         try:
-            await asyncio.wait_for(agent.send_text(frame), SEND_TIMEOUT_SECONDS)
+            await asyncio.wait_for(agent.send_text(frame),
+                                   SEND_TIMEOUT_SECONDS if timeout is None else timeout)
             return True
         except Exception:  # noqa: BLE001 - any send failure drops the peer
             self.detach_agent(machine_id, agent)
@@ -230,8 +238,15 @@ class Registry:
 
     def expect_viewer_ack(self, machine_id: int, ack_id: str, viewer: Viewer,
                           browser_ack: str) -> None:
+        key = (machine_id, ack_id)
         with self._lock:
-            self._viewer_acks[(machine_id, ack_id)] = (viewer, browser_ack)
+            self._viewer_acks[key] = (viewer, browser_ack)
+        asyncio.get_running_loop().call_later(VIEWER_ACK_SECONDS, self._forget_viewer_ack, key)
+
+    def _forget_viewer_ack(self, key: tuple[int, str]) -> None:
+        # The browser has settled "not sent" by now; nothing is sent to it.
+        with self._lock:
+            self._viewer_acks.pop(key, None)
 
     def resolve_ack(self, machine_id: int, ack_id: str, frame: dict) -> None:
         """The agent's answer to an acked frame, keyed by the machine it came from.
@@ -494,6 +509,11 @@ async def _handle_viewer_frame(viewer: Viewer, raw: str) -> None:
     kind = frame.get("t")
 
     if kind == "claim":
+        if "terminal" not in viewer.streams:
+            # Keys and resizes need the terminal stream, so a keyboard held here
+            # could type nothing and would only keep the input route out.
+            await registry.send_to_viewer(viewer, json.dumps({"t": "claim", "writer": False}))
+            return
         granted, displaced = registry.claim_writer(viewer.session_id, viewer)
         await registry.send_to_viewer(viewer, json.dumps({"t": "claim", "writer": granted}))
         if displaced is not None:
@@ -522,8 +542,7 @@ async def _handle_viewer_frame(viewer: Viewer, raw: str) -> None:
         return
 
     # Rebuilt, never forwarded: what the browser contributes is the payload,
-    # not the shape. `session` comes from the URL this socket was opened on, and
-    # no `guard` or `enter` is ever taken from a browser frame.
+    # not the shape. `session` comes from the URL this socket was opened on.
     if kind == "resize":
         cols, rows = frame.get("cols"), frame.get("rows")
         if not _dimension(cols) or not _dimension(rows):
@@ -537,24 +556,53 @@ async def _handle_viewer_frame(viewer: Viewer, raw: str) -> None:
         # See MAX_KEYS_CHARS: an oversized frame is a frame the agent's own
         # client would close the channel over. Dropped at the door.
         return
-    out = {"t": "keys", "session": viewer.session_id, "text": text}
-    if "expect" not in frame and "ack" not in frame:
+    out = _browser_keys(viewer.session_id, text, frame)
+    if out is None:
+        return
+    browser_ack = frame.get("ack")
+    if browser_ack is None:
         await registry.send_to_agent(viewer.machine_id, json.dumps(out))
         return
 
-    # An answer-button press: `expect` and `ack` together or not at all.
-    expect, browser_ack = frame.get("expect"), frame.get("ack")
-    if not (isinstance(expect, str) and len(expect) <= MAX_EXPECT_CHARS
-            and isinstance(browser_ack, str) and len(browser_ack) <= MAX_BROWSER_ACK_CHARS):
-        return
     # The relay's own id on the agent's socket, never the browser's: a browser
     # must not be able to resolve a route's future by guessing its id.
     ack_id = uuid.uuid4().hex
-    out.update(expect=expect, ack=ack_id)
+    out["ack"] = ack_id
     registry.expect_viewer_ack(viewer.machine_id, ack_id, viewer, browser_ack)
     if not await registry.send_to_agent(viewer.machine_id, json.dumps(out)):
         # Not sent: answered offline now (a no-op if a detach already did).
         registry.resolve_ack(viewer.machine_id, ack_id, OFFLINE)
+
+
+def _browser_keys(session_id: str, text: str, frame: dict) -> dict | None:
+    """The agent's keys frame rebuilt from a browser's; None for a shape not taken.
+
+    Plain keys are `{text}`. `ack` asks for the agent's answer, and two acked
+    shapes carry more: an answer-button press adds `expect` (the label the agent
+    checks is on screen), and the message box adds `enter: true, guard: "prompt"`
+    (text and Enter in one frame, refused while a dialog is open, because Enter
+    would confirm the dialog's highlighted default). `expect` and `guard` need
+    `ack`, so a refusal always reaches the viewer that sent them.
+    """
+    out = {"t": "keys", "session": session_id, "text": text}
+    ack, expect = frame.get("ack"), frame.get("expect")
+    enter, guard = frame.get("enter"), frame.get("guard")
+    if ack is not None and not (isinstance(ack, str) and len(ack) <= MAX_BROWSER_ACK_CHARS):
+        return None
+    if expect is not None:
+        if (ack is None or enter is not None or guard is not None
+                or not isinstance(expect, str) or len(expect) > MAX_EXPECT_CHARS):
+            return None
+        out["expect"] = expect
+    if enter is not None:
+        if enter is not True:
+            return None
+        out["enter"] = True
+    if guard is not None:
+        if guard != "prompt" or ack is None:
+            return None
+        out["guard"] = "prompt"
+    return out
 
 
 def _dimension(value) -> bool:
@@ -562,6 +610,12 @@ def _dimension(value) -> bool:
     # not reach a tmux geometry argument as 1.
     return isinstance(value, int) and value is not True and value is not False \
         and 1 <= value <= MAX_TERMINAL_DIMENSION
+
+
+# Route calls on one session run one at a time: a second call waits for the first
+# instead of meeting its writer claim and answering `panel_typing`. Session id ->
+# [lock, calls holding or waiting for it]; the entry goes with its last call.
+_route_locks: dict[str, list] = {}
 
 
 async def route_input(session_id: str, machine_id: int, *, text: str | None = None,
@@ -578,10 +632,31 @@ async def route_input(session_id: str, machine_id: int, *, text: str | None = No
     The route takes the writer claim like a viewer, so it never types over a
     person typing in the panel, and gives it back in `finally`. "sent" only on the
     agent's ack; a timeout or a lost agent is "offline", also when the keys were
-    typed and only the ack was lost.
+    typed and only the ack was lost. `timeout` bounds the whole call: the wait for
+    an earlier call on the session, the send and the ack share it.
     """
+    deadline = time.monotonic() + timeout
     if not registry.has_agent(machine_id):
         return "offline"
+    entry = _route_locks.setdefault(session_id, [asyncio.Lock(), 0])
+    entry[1] += 1
+    try:
+        try:
+            await asyncio.wait_for(entry[0].acquire(), timeout)
+        except TimeoutError:
+            return "offline"
+        try:
+            return await _route(session_id, machine_id, deadline, text, keys, expect, enter)
+        finally:
+            entry[0].release()
+    finally:
+        entry[1] -= 1
+        if entry[1] == 0:
+            del _route_locks[session_id]
+
+
+async def _route(session_id: str, machine_id: int, deadline: float, text: str | None,
+                 keys: str | None, expect: str | None, enter: bool) -> str:
     viewer = Viewer(None, session_id, machine_id, frozenset({"terminal"}),
                     f"route-{next(_route_seq)}")
     granted, displaced = registry.claim_writer(session_id, viewer)
@@ -601,11 +676,15 @@ async def route_input(session_id: str, machine_id: int, *, text: str | None = No
                 frame["expect"] = expect
             elif enter:
                 frame["enter"] = True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return "offline"
         future = registry.expect_ack(machine_id, ack_id)
-        if not await registry.send_to_agent(machine_id, json.dumps(frame)):
+        if not await registry.send_to_agent(machine_id, json.dumps(frame),
+                                            timeout=min(SEND_TIMEOUT_SECONDS, remaining)):
             return "offline"
         try:
-            answer = await asyncio.wait_for(future, timeout)
+            answer = await asyncio.wait_for(future, max(0.0, deadline - time.monotonic()))
         except TimeoutError:
             return "offline"
         if answer.get("ok") is True:

@@ -165,7 +165,8 @@ def install(app: FastAPI) -> None:
 def verify_websocket(ws: WebSocket) -> bool:
     """The assertion AND the panel's own Origin. A websocket handshake is not
     subject to the same-origin policy, so any page may open one cross-origin with
-    the Access cookie attached. The caller closes with 1008 before `accept()`."""
+    the Access cookie attached. The caller closes with 1008 before `accept()`.
+    It can block on a key refetch, so the caller runs it in the threadpool."""
     verifier = _verifier
     if verifier is None:
         return False

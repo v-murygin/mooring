@@ -6,7 +6,8 @@ exception: "sent" only after the panel says the agent acked the keys.
 
 The panel's answers: 200 -> sent; 409 -> the body's `reason` (panel_typing,
 dialog_open, dialog_changed); 503 -> offline (the Mac's socket is down or never
-acked); 404 -> not_typable. Anything else - a connection error, a timeout, another
+acked); 404 -> not_typable; 502 `core_unreachable` -> core_unreachable (the panel could
+not look the session up in core, so nothing was typed). Anything else - a connection error, a timeout, another
 status, a body that does not parse - is "unreachable": the panel itself did not answer
 usefully, which is never the same as the Mac being offline.
 
@@ -74,6 +75,8 @@ class PanelInput:
                 return "offline"
             if err.code == 404:
                 return "not_typable"
+            if err.code == 502 and _reason_of(err) == "core_unreachable":
+                return "core_unreachable"
             return "unreachable"
         except (urllib.error.URLError, TimeoutError, OSError, ValueError,
                 http.client.HTTPException):

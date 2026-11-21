@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import type { SessionDetail } from '@/api/sessions'
 import { openSessionSocket } from '@/lib/sessionSocket'
@@ -37,7 +37,8 @@ function detail(over: Partial<SessionDetail['session']> = {}, answer = { buttons
   }
 }
 
-const keysSent = (ws: FakeWebSocket) => ws.sent.filter((f) => (f as { t: string }).t === 'keys')
+const keysSent = (ws: FakeWebSocket) =>
+  ws.sent.filter((f) => (f as { t: string }).t === 'keys') as Record<string, unknown>[]
 
 beforeEach(() => vi.stubGlobal('WebSocket', FakeWebSocket))
 afterEach(() => {
@@ -55,7 +56,7 @@ function setup(d = detail()) {
 }
 
 describe('ControlStrip', () => {
-  it('ControlStrip sends text then Enter as keys', () => {
+  it('ControlStrip sends text and Enter as one guarded frame', async () => {
     const { ws } = setup()
     expect(screen.queryByLabelText('Message')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Claim keyboard' }))
@@ -64,8 +65,13 @@ describe('ControlStrip', () => {
 
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'ls -la;' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(keysSent(ws)).toEqual([{ t: 'keys', text: 'ls -la;' }, { t: 'keys', text: '\r' }])
-    expect(screen.getByLabelText('Message')).toHaveValue('')
+    expect(keysSent(ws)).toEqual([
+      { t: 'keys', text: 'ls -la;', enter: true, guard: 'prompt', ack: expect.any(String) },
+    ])
+    // Cleared only once the agent acked it.
+    expect(screen.getByLabelText('Message')).toHaveValue('ls -la;')
+    ws.push({ t: 'ack', ack: keysSent(ws)[0].ack, ok: true })
+    await waitFor(() => expect(screen.getByLabelText('Message')).toHaveValue(''))
 
     for (const digit of ['1', '2', '3']) {
       fireEvent.click(screen.getByRole('button', { name: digit }))
@@ -116,12 +122,55 @@ describe('ControlStrip', () => {
     expect(screen.getByRole('button', { name: 'Yes' })).toBeInTheDocument()
   })
 
-  it('shows the reason for a dialog it cannot answer', () => {
+  it('says to answer in the terminal where core says the panel', () => {
     setup(detail(
       { state: 'needs_input', display_state: 'needs_input', needs_input_kind: 'question',
         markers: [{ id: 7, kind: 'question', multi: true }] },
       { buttons: [], reason: 'Answer in the panel' },
     ))
-    expect(screen.getByText('Answer in the panel')).toBeInTheDocument()
+    expect(screen.getByText('Answer in the terminal')).toBeInTheDocument()
+    expect(screen.queryByText('Answer in the panel')).toBeNull()
+  })
+
+  it.each(['permission', 'question', 'elicitation', 'notify', 'startup', 'quota'])(
+    'turns the message box off while a %s dialog is open', (kind) => {
+      const { ws } = setup(detail(
+        { state: 'needs_input', display_state: 'needs_input', needs_input_kind: kind,
+          markers: [{ id: 7, kind, text: 'Run ls?' }] },
+        { buttons: [], reason: 'Answer in the panel' },
+      ))
+      ws.push({ t: 'claim', writer: true })
+      expect(screen.getByLabelText('Message')).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+      expect(screen.getByText('Off while a dialog is open - typing here would answer it'))
+        .toBeInTheDocument()
+      // The quick keys stay: they are how a startup or usage-limit menu is answered.
+      expect(screen.getByRole('button', { name: '1' })).toBeEnabled()
+    })
+
+  it('a wm ask question is typed into', () => {
+    const { ws } = setup(detail(
+      { state: 'needs_input', display_state: 'needs_input', needs_input_kind: 'ask',
+        markers: [{ id: 7, kind: 'ask', text: 'Which branch?' }] },
+    ))
+    ws.push({ t: 'claim', writer: true })
+    expect(screen.getByLabelText('Message')).toBeEnabled()
+  })
+
+  it('shows the agent refusing a message because a dialog opened', async () => {
+    const { ws } = setup()
+    ws.push({ t: 'claim', writer: true })
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'yes' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    ws.push({ t: 'ack', ack: keysSent(ws)[0].ack, ok: false, reason: 'dialog_open' })
+    expect(await screen.findByText(
+      'Not sent - a dialog is open. Answer it with the buttons or in the terminal'))
+      .toBeInTheDocument()
+    expect(screen.getByLabelText('Message')).toHaveValue('yes')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    ws.push({ t: 'ack', ack: keysSent(ws)[1].ack, ok: false, reason: 'offline' })
+    expect(await screen.findByText('Not confirmed - check the terminal before sending again'))
+      .toBeInTheDocument()
   })
 })

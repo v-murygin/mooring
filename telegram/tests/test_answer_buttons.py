@@ -311,6 +311,15 @@ def test_a_press_while_the_panel_types_edits_to_not_sent(ctx, core, panel, tg):
     assert core.session["state"] == "needs_input"
 
 
+def test_a_press_the_panel_could_not_look_up_in_core_says_core_and_keeps_the_buttons(
+        ctx, core, panel, tg):
+    panel.script = [(502, {"reason": "core_unreachable"})]
+    press(ctx, PERMISSION, "allow")
+    assert card_texts(tg) == [f"{CARD_TEXT}\n\nNot sent: core is unreachable"]
+    assert len(core.reopen_posts()) == 1
+    assert final_markup(tg) == keyboard(PERMISSION)
+
+
 def test_a_press_while_the_mac_is_offline_reopens_the_question(ctx, core, panel, tg):
     panel.script = [(503, {"reason": "offline"})]
     press(ctx, PERMISSION, "always")

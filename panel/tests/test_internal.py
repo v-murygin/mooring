@@ -122,6 +122,33 @@ def test_input_route_maps_each_outcome_to_its_status(core, agent, client, monkey
     assert len(agent.sent) == sent
 
 
+def test_the_route_answers_within_its_deadline(core, agent, client, monkeypatch):
+    """One deadline from the route's entry: what the core lookup spent is gone from the
+    relay's budget, so Telegram's 15 s client always hears the panel's own answer."""
+    assert internal.ROUTE_DEADLINE_SECONDS < 15.0
+    budgets = []
+    real = relay.route_input
+
+    async def spy(*args, timeout, **kwargs):
+        budgets.append(timeout)
+        return await real(*args, timeout=timeout, **kwargs)
+
+    monkeypatch.setattr(relay, "route_input", spy)
+    monkeypatch.setattr(internal, "ROUTE_DEADLINE_SECONDS", 5.0)
+    assert post(client, {"text": "hi"}).status_code == 200
+    assert 4.0 < budgets[-1] <= 5.0
+    monkeypatch.setattr(internal, "ROUTE_DEADLINE_SECONDS", 50.0)
+    assert post(client, {"text": "hi"}).status_code == 200
+    assert budgets[-1] == internal.ACK_TIMEOUT_SECONDS
+
+    # A lookup that spent the whole budget types nothing.
+    sent = len(agent.sent)
+    monkeypatch.setattr(internal, "ROUTE_DEADLINE_SECONDS", 0.0)
+    r = post(client, {"text": "hi"})
+    assert (r.status_code, r.json()) == (503, {"reason": "offline"})
+    assert len(agent.sent) == sent
+
+
 def test_input_route_answers_offline_with_no_agent(core, client):
     r = post(client, {"text": "hi"})
     assert (r.status_code, r.json()) == (503, {"reason": "offline"})

@@ -1,9 +1,11 @@
+import asyncio
 import re
 from pathlib import Path
 
+import uvicorn
 from fastapi.testclient import TestClient
 
-from wm_panel import access, internal, main
+from wm_panel import access, config, internal, main
 
 ROOT = Path(__file__).resolve().parents[1]
 _PARAM = re.compile(r"(:\w+|\{[^}]+\})")
@@ -70,3 +72,23 @@ def test_spa_routes_match_app_tsx():
 
 def test_the_internal_app_is_its_own_app():
     assert internal.internal_app is not main.app
+
+
+def test_both_listeners_run_on_one_event_loop(monkeypatch):
+    """The relay's ack futures and its agent sockets live on the loop that serves
+    them, so the internal route must run on the SAME loop as the public app: on two
+    loops a route's `set_result` and `send_text` cross threads and complete only by
+    the accident of uvicorn's 0.1 s tick. Whatever shape the launcher takes, every
+    server it starts is recorded here, with the loop it serves on."""
+    served = []
+
+    async def serve(self, sockets=None):
+        served.append((self.config.app, self.config.port, asyncio.get_running_loop()))
+
+    monkeypatch.setattr(uvicorn.Server, "serve", serve)
+    main.main()
+    assert sorted((port, app is internal.internal_app) for app, port, _ in served) == sorted(
+        [(config.PANEL_PORT, False), (config.INTERNAL_PORT, True)])
+    assert {id(app) for app, _, _ in served} == {id(main.app), id(internal.internal_app)}
+    loops = {id(loop) for _, _, loop in served}
+    assert len(loops) == 1, "the public and internal listeners run on different event loops"

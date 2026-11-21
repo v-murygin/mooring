@@ -247,6 +247,7 @@ def test_outcome_text_covers_every_result():
     assert outcome_text("dialog_changed", 42, "Mac") == (
         "The dialog on screen changed - answer in the panel")
     assert outcome_text("unreachable", 42, "Mac") == "Panel unreachable - not sent"
+    assert outcome_text("core_unreachable", 42, "Mac") == "Core is unreachable - not sent"
 
 
 # --- the panel input client ---
@@ -265,6 +266,8 @@ def client(panel):
     (409, "not json", "unreachable"),
     (503, {"reason": "offline"}, "offline"),
     (404, {"reason": "not_typable"}, "not_typable"),
+    (502, {"reason": "core_unreachable"}, "core_unreachable"),
+    (502, {"reason": "panel_misconfigured"}, "unreachable"),
     (401, {"reason": "unauthorized"}, "unreachable"),
     (400, {"reason": "bad_request"}, "unreachable"),
     (500, "<html>boom</html>", "unreachable"),

@@ -6,7 +6,8 @@ Knobs, so a reviewer or V1 runs this on their own resources:
 - `WM_TEST_DSN` (default `postgresql://postgres:test@127.0.0.1:56129/postgres`);
   unreachable is an ERROR, never a skip;
 - `WM_IT_CORE_PORT` (default 58129), the core subprocess's port;
-- `WM_IT_TMUX_SOCKET` (default `wm-test-a9`), the tmux socket (`wm-test-*` only).
+- `WM_IT_TMUX_SOCKET` (required, no default), the tmux socket (`wm-test-*` only), so
+  no run lands on another lane's server.
 
 Core runs with CORE's interpreter (`<repo>/core/.venv/bin/python`), never this one:
 the agent's venv has no psycopg. Every SQL here goes through that interpreter too.
@@ -39,7 +40,7 @@ INTEGRATION_DIR = Path(__file__).resolve().parent
 
 DSN = os.environ.get("WM_TEST_DSN", "postgresql://postgres:test@127.0.0.1:56129/postgres")
 CORE_PORT = int(os.environ.get("WM_IT_CORE_PORT", "58129"))
-TMUX_SOCKET = os.environ.get("WM_IT_TMUX_SOCKET", "wm-test-a9")
+TMUX_SOCKET = os.environ.get("WM_IT_TMUX_SOCKET", "")
 PANEL_TOKEN = "it-panel-token"
 TELEGRAM_TOKEN = "it-telegram-token"
 WM = Path(sys.executable).parent / "wm"
@@ -48,7 +49,7 @@ IT_TIMINGS = Timings(heartbeat=1, panes=0.5, claim_wait=2, claim_timeout=5, ack_
                      alive=0.5)
 # Every long-lived thread a Daemon starts; an agent counts as stopped once none is alive.
 DAEMON_THREADS = ("wm-claim", "wm-heartbeat", "wm-panes", "wm-alive", "wm-forwarder",
-                  "wm-external", "wm-channel", "wm-agent-channel")
+                  "wm-external", "wm-channel", "wm-agent-channel", "wm-terminal")
 
 _SQL = """
 import json, os, sys
@@ -214,6 +215,8 @@ def paired(owner, core_server) -> Paired:
 
 @pytest.fixture
 def real_tmux(monkeypatch) -> str:
+    if not TMUX_SOCKET:
+        pytest.fail("WM_IT_TMUX_SOCKET is not set: name this run's own tmux socket")
     monkeypatch.setenv("WM_TEST_TMUX_SOCKET", TMUX_SOCKET)
     name = realtmux.use_real_tmux(monkeypatch)
     # A server left by a run that died would hand the old environment to new panes.

@@ -186,6 +186,11 @@ a word not listed here adds its row; a word with no row is `idle`.
 | session `needs_input` | `blocked` | it is waiting on you - the one state the page exists to surface |
 | session `idle` | `idle` | nothing is happening and nothing is wrong |
 | session `ended` | `idle` | over; a failure says so in its own word beside it |
+| session `unknown - machine offline` | `warn` | core has not heard from the machine, so the state is not known |
+| machine `online` | `good` | its agent is heard from |
+| machine `offline` | `warn` | its sessions cannot be reached until it is back |
+| report or command `done` | `good` | it finished and said so |
+| report `failed` | `bad` | the session said it did not get there |
 | command `failed` | `bad` | the request did not happen |
 | `Age` past `warnAfterMin` | `warn` | a "running" that has not moved is not progress |
 | `Age` null | `idle` | |
@@ -195,8 +200,11 @@ a word not listed here adds its row; a word with no row is `idle`.
 | Banner `unreachable` / `misconfigured` | `bad` | |
 | Banner `stale` | `warn` | |
 | Terminal `you have the keyboard` | `good` | |
-| Terminal `another viewer took the keyboard` | `warn` | |
+| Terminal `another viewer took the keyboard` | `warn` | also when this tab's claim was refused: someone else has it |
 | Terminal `disconnected` | `bad` | |
+| Controls `Mac offline` | `warn` | the agent's socket is down; nothing can be typed |
+| Controls notes `Not sent - press again`, `Not confirmed ...`, a dialog refusal | `warn` | it can still be done, here or in the terminal |
+| Controls note `the question is gone` | `bad` | this press cannot be repeated; the owner must look at the terminal |
 | `EnabledMark` on / off | none | a switch that is on has not passed anything |
 
 ### 2.5 `src/lib/tone.ts` - the only place a colour class is written
@@ -277,7 +285,7 @@ own component where 3.2 has one, and the primitive only where it does not.
 | `spinner.tsx` | NO | for the same reason, and it would be the only continuous motion in the app, on a polling screen, decorating the least important moment. `Loading` renders the word |
 | `empty.tsx` | NO | `EmptyState` replaces it - shadcn's `Empty` sets `border-dashed` with no border width, so it draws no border at all, and its `md:p-12` is a landing page |
 | `progress.tsx` | NO | nothing measures a percentage |
-| `tabs.tsx` | NO | no screen has tabs |
+| `tabs.tsx` | YES | the Session screen's tabs (`routes/Session.tsx`); the Terminal tab is `forceMount`ed, because xterm attaches to its container on mount |
 | `dropdown-menu.tsx` | NO | nothing has a menu |
 | `scroll-area.tsx` | NO | native overflow is correct on a phone |
 | `item.tsx` | NO | v4-authored; `PanelCard` plus the key/value grid in 4.6 cover its cases |
@@ -851,9 +859,12 @@ raises the numeric keyboard. Cancel is `ghost`.
 
 ### `Terminal.tsx` and `TerminalKeys.tsx`
 
-One tmux pane, live, over one socket for the component's mounted lifetime -
-opened on mount, closed on unmount, never retried. A silent reconnect loop
-would turn a dead channel back into something that LOOKS like a quiet session.
+One tmux pane, live, over the Session screen's one socket
+(`lib/sessionSocket.ts`), which the screen opens on mount and closes on unmount.
+The socket reconnects with backoff, and never silently: from the first drop
+until a retry opens, the Terminal shows `disconnected`, because a dead channel
+must never look like a quiet session. A reconnect holds no writer claim until
+the owner claims again.
 
 - The header is a `Section` eyebrow with a right-aligned status cluster:
   `you have the keyboard` in `toneText.good`, `another viewer took the
@@ -870,6 +881,27 @@ would turn a dead channel back into something that LOOKS like a quiet session.
   collapsing primitive: xterm attaches to it on mount.
 - `TerminalKeys` is a row of `Button size="sm" variant="outline"` with an
   `aria-label` each, through the same claim check as typed keys.
+
+### `ControlStrip.tsx` and `AnswerButtons.tsx`
+
+The controls under every tab of a platform or local session, on the same socket
+and the same writer claim as the Terminal.
+
+- The message box sends the text and Enter as ONE acked frame with
+  `guard: "prompt"`: the agent refuses it while a dialog is open, because Enter
+  would confirm the dialog's highlighted default. The box is off, with its
+  reason under it, while core says the session waits on a dialog or a menu
+  (`permission`, `question`, `elicitation`, `notify`, `startup`, `quota` - the
+  kinds a Telegram reply is refused for); the quick keys stay, since they answer
+  the startup and usage-limit menus. An agent refusal is shown as a note and the
+  text stays in the box.
+- core's "Answer in the panel" is shown as "Answer in the terminal": inside the
+  panel, the panel points nowhere.
+- An answer press takes the writer claim first when it is free, so a press that
+  cannot type never consumes the question. While another tab holds the claim
+  the buttons are off with "Another tab is typing". A press whose keys did not
+  arrive reopens the question ("press again"); when core could not reopen it,
+  the note says the question is gone and points to the terminal.
 
 ---
 

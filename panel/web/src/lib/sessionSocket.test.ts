@@ -127,6 +127,62 @@ describe('openSessionSocket', () => {
     socket.close()
   })
 
+  it('sendMessage is one guarded frame and reports a dialog the agent saw', async () => {
+    const socket = openSessionSocket('42', { terminal: true, chat: false })
+    const ws = last()
+    ws.open()
+    await expect(socket.sendMessage('hi')).resolves.toBe('not_sent')
+    expect(ws.sent).toHaveLength(1)
+
+    ws.push({ t: 'claim', writer: true })
+    const refused = socket.sendMessage('hi; there')
+    const frame = ws.sent.at(-1) as { ack: string }
+    expect(frame).toEqual(
+      { t: 'keys', text: 'hi; there', enter: true, guard: 'prompt', ack: expect.any(String) })
+    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'dialog_open' })
+    await expect(refused).resolves.toBe('dialog_open')
+
+    const ok = socket.sendMessage('hi')
+    ws.push({ t: 'ack', ack: (ws.sent.at(-1) as { ack: string }).ack, ok: true })
+    await expect(ok).resolves.toBe('sent')
+    socket.close()
+  })
+
+  it('claim resolves from the relay and a refused claim means another viewer has it', async () => {
+    const socket = openSessionSocket('42', { terminal: true, chat: false })
+    const claims: { writer: boolean; taken: boolean }[] = []
+    socket.onClaim((c) => claims.push(c))
+    const ws = last()
+    await expect(socket.claim()).resolves.toBe(false)     // not open: nothing sent
+    ws.open()
+
+    const refused = socket.claim()
+    expect(ws.sent.at(-1)).toEqual({ t: 'claim' })
+    ws.push({ t: 'claim', writer: false })
+    await expect(refused).resolves.toBe(false)
+    expect(claims.at(-1)).toEqual({ writer: false, taken: true })
+
+    const granted = socket.claim()
+    // A `taken` notice answers no request; the claim waits for its own answer.
+    ws.push({ t: 'claim', writer: false, taken: true })
+    ws.push({ t: 'claim', writer: true })
+    await expect(granted).resolves.toBe(true)
+    expect(claims.at(-1)).toEqual({ writer: true, taken: false })
+
+    // The answer to a release is not a refusal.
+    socket.release()
+    ws.push({ t: 'claim', writer: false })
+    expect(claims.at(-1)).toEqual({ writer: false, taken: false })
+
+    const silent = socket.claim()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await expect(silent).resolves.toBe(false)
+    const dropped = socket.claim()
+    ws.drop()
+    await expect(dropped).resolves.toBe(false)
+    socket.close()
+  })
+
   it('two failed opens check Access', async () => {
     const socket = openSessionSocket('42', { terminal: false, chat: false })
     last().drop()

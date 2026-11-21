@@ -1,9 +1,14 @@
 import { fetchJson } from '@/api/client'
 import { sessionSocketUrl } from '@/api/sessions'
 
+/** `taken`: another viewer holds the keyboard - it took it from this tab, or the
+ *  relay refused this tab's claim because it is still typing. */
 export type ClaimState = { writer: boolean; taken: boolean }
 export type Connection = 'connecting' | 'open' | 'closed'
-export type AnswerSend = 'sent' | 'dialog_changed' | 'not_sent'
+/** The agent's answer to one acked keys frame. `dialog_open`: a dialog is open,
+ *  so guarded text was not typed; `not_sent`: refused, unanswered in 10 s, or the
+ *  socket was not open - the keys may or may not have arrived. */
+export type KeysResult = 'sent' | 'dialog_changed' | 'dialog_open' | 'not_sent'
 /** A `chat` frame as the relay sends it; H4 builds the view on it. */
 export type ChatFrame = { t: 'chat'; file: unknown; entries: unknown[] }
 
@@ -13,10 +18,15 @@ export interface SessionSocket {
   sendKeys(text: string): boolean
   /** One acked keys frame for an answer-button press: the agent types `keys`
    *  only while `expect` is on screen. */
-  sendAnswerKeys(keys: string, expect: string): Promise<AnswerSend>
+  sendAnswerKeys(keys: string, expect: string): Promise<KeysResult>
+  /** The message box: the text and Enter as ONE acked frame with
+   *  `guard: "prompt"`, which the agent refuses while a dialog is open - Enter
+   *  would confirm the dialog's highlighted default. */
+  sendMessage(text: string): Promise<KeysResult>
   /** Claim-gated like a keystroke: the pane is shared. */
   sendResize(cols: number, rows: number): boolean
-  claim(): void
+  /** Asks for the keyboard; true once the relay granted it to this connection. */
+  claim(): Promise<boolean>
   release(): void
   onClaim(cb: (s: ClaimState) => void): () => void
   onAgent(cb: (online: boolean) => void): () => void
@@ -69,7 +79,10 @@ export function openSessionSocket(
   const connL: Listeners<Connection> = new Set()
   const chatL: Listeners<ChatFrame> = new Set()
   const reattachL: Listeners<void> = new Set()
-  const pending = new Map<string, { resolve: (v: AnswerSend) => void; timer: number }>()
+  const pending = new Map<string, { resolve: (v: KeysResult) => void; timer: number }>()
+  // The relay answers every claim and release with one claim frame, in order;
+  // each entry is the answer it waits for (`resolve` is gone once it timed out).
+  const claimReplies: Array<{ release: boolean; resolve?: (granted: boolean) => void }> = []
 
   let ws: WebSocket | null = null
   let claim: ClaimState = { writer: false, taken: false }
@@ -92,14 +105,27 @@ export function openSessionSocket(
   const isOpen = () => ws !== null && ws.readyState === WebSocket.OPEN
   const send = (frame: unknown) => ws?.send(JSON.stringify(frame))
 
-  function settle(ack: string, result: AnswerSend) {
+  function settle(ack: string, result: KeysResult) {
     const entry = pending.get(ack)
     if (!entry) return
     pending.delete(ack)
     window.clearTimeout(entry.timer)
     entry.resolve(result)
   }
-  const settleAll = () => { for (const ack of [...pending.keys()]) settle(ack, 'not_sent') }
+  const settleAll = () => {
+    for (const ack of [...pending.keys()]) settle(ack, 'not_sent')
+    for (const reply of claimReplies.splice(0)) reply.resolve?.(false)
+  }
+
+  function acked(frame: Record<string, unknown>): Promise<KeysResult> {
+    if (!claim.writer || !isOpen()) return Promise.resolve('not_sent')
+    const ack = crypto.randomUUID()
+    return new Promise<KeysResult>((resolve) => {
+      const timer = window.setTimeout(() => settle(ack, 'not_sent'), ACK_TIMEOUT_MS)
+      pending.set(ack, { resolve, timer })
+      send({ ...frame, ack })
+    })
+  }
 
   function onFrame(raw: unknown) {
     if (typeof raw !== 'string') return
@@ -115,11 +141,19 @@ export function openSessionSocket(
       case 'out':
         if (typeof frame.b64 === 'string') emit(terminal, decodeBytes(frame.b64))
         break
-      case 'claim':
+      case 'claim': {
         // The frame is the only truth about the claim: the relay can hand it to
-        // another viewer without this tab asking anything.
-        setClaim({ writer: frame.writer === true, taken: frame.writer !== true && frame.taken === true })
+        // another viewer without this tab asking anything. A `taken` notice
+        // answers no request; any other claim frame answers the oldest one.
+        const writer = frame.writer === true
+        const reply = frame.taken === true ? undefined : claimReplies.shift()
+        reply?.resolve?.(writer)
+        setClaim({
+          writer,
+          taken: !writer && (frame.taken === true || (reply !== undefined && !reply.release)),
+        })
         break
+      }
       case 'agent':
         agent = frame.online === true
         emit(agentL, agent)
@@ -127,7 +161,8 @@ export function openSessionSocket(
       case 'ack':
         if (typeof frame.ack === 'string') {
           settle(frame.ack, frame.ok === true ? 'sent'
-            : frame.reason === 'dialog_changed' ? 'dialog_changed' : 'not_sent')
+            : frame.reason === 'dialog_changed' ? 'dialog_changed'
+              : frame.reason === 'dialog_open' ? 'dialog_open' : 'not_sent')
         }
         break
       case 'chat':
@@ -180,22 +215,31 @@ export function openSessionSocket(
       send({ t: 'keys', text })
       return true
     },
-    sendAnswerKeys(keys, expect) {
-      if (!claim.writer || !isOpen()) return Promise.resolve('not_sent')
-      const ack = crypto.randomUUID()
-      return new Promise<AnswerSend>((resolve) => {
-        const timer = window.setTimeout(() => settle(ack, 'not_sent'), ACK_TIMEOUT_MS)
-        pending.set(ack, { resolve, timer })
-        send({ t: 'keys', text: keys, expect, ack })
-      })
-    },
+    sendAnswerKeys: (keys, expect) => acked({ t: 'keys', text: keys, expect }),
+    sendMessage: (text) => acked({ t: 'keys', text, enter: true, guard: 'prompt' }),
     sendResize(cols, rows) {
       if (!claim.writer || !isOpen()) return false
       send({ t: 'resize', cols, rows })
       return true
     },
-    claim() { if (isOpen()) send({ t: 'claim' }) },
-    release() { if (isOpen()) send({ t: 'release' }) },
+    claim() {
+      if (!isOpen()) return Promise.resolve(false)
+      return new Promise<boolean>((resolve) => {
+        const reply: (typeof claimReplies)[number] = { release: false, resolve }
+        claimReplies.push(reply)
+        window.setTimeout(() => {
+          if (!reply.resolve) return
+          reply.resolve = undefined
+          resolve(false)
+        }, ACK_TIMEOUT_MS)
+        send({ t: 'claim' })
+      })
+    },
+    release() {
+      if (!isOpen()) return
+      claimReplies.push({ release: true })
+      send({ t: 'release' })
+    },
     onClaim: (cb) => subscribe(claimL, cb, () => claim),
     onAgent: (cb) => subscribe(agentL, cb, () => agent),
     onConnection: (cb) => subscribe(connL, cb, () => connection),

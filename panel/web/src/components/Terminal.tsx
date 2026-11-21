@@ -139,7 +139,7 @@ export function Terminal({ socket }: { socket: SessionSocket }) {
                 size="sm"
                 variant="outline"
                 disabled={phase !== 'open'}
-                onClick={() => socket.claim()}
+                onClick={() => { void socket.claim() }}
               >
                 Claim keyboard
               </Button>

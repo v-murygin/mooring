@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from 'react'
 import type { SessionDetail } from '@/api/sessions'
 import { AnswerButtons } from '@/components/AnswerButtons'
 import { Field } from '@/components/Field'
+import { Notice } from '@/components/Notice'
 import { Section } from '@/components/Section'
 import { Well } from '@/components/Surface'
 import { TerminalKeys } from '@/components/TerminalKeys'
@@ -11,8 +12,20 @@ import { Textarea } from '@/components/ui/textarea'
 import type { ClaimState, Connection, SessionSocket } from '@/lib/sessionSocket'
 import { toneText } from '@/lib/tone'
 
-/** The kinds whose dialog text plus Enter would confirm a highlighted default. */
-const DIALOG_KINDS = ['permission', 'question', 'elicitation', 'notify']
+/** The waiting kinds the message box is off for, as a Telegram reply is refused
+ *  for them: a dialog whose highlighted default text plus Enter would confirm,
+ *  and the startup and usage-limit menus, which take Enter as a pick with no
+ *  spool marker behind them for the agent's guard to see. */
+const DIALOG_KINDS = ['permission', 'question', 'elicitation', 'notify', 'startup', 'quota']
+
+/** core writes its reason for Telegram; inside the panel "the panel" points
+ *  nowhere, and the terminal is right here. */
+const IN_PANEL = 'Answer in the panel'
+const IN_TERMINAL = 'Answer in the terminal'
+
+const DIALOG_HINT = 'Off while a dialog is open - typing here would answer it'
+const DIALOG_OPEN = 'Not sent - a dialog is open. Answer it with the buttons or in the terminal'
+const NOT_CONFIRMED = 'Not confirmed - check the terminal before sending again'
 
 /** The relay drops a keys frame longer than this (`relay.MAX_KEYS_CHARS`). */
 const MAX_TEXT = 8192
@@ -22,9 +35,10 @@ const MAX_TEXT = 8192
  *  keys frames on the screen's one socket, under the same writer claim as
  *  the terminal - so claiming here and claiming in the terminal are one act.
  *
- *  The message is two frames, the text and then `\r`: the TUI submits them
- *  with no gap, and a newline typed in the box stays a newline in Claude
- *  Code's input (spike row 20). */
+ *  The message is ONE acked frame, the text and then Enter, guarded: the agent
+ *  refuses it while a dialog is open, whose highlighted default Enter would
+ *  confirm, and the box is off while core says one is. A newline typed in the
+ *  box stays a newline in Claude Code's input (spike row 20). */
 export function ControlStrip({ socket, detail, onAnswered }: {
   socket: SessionSocket
   detail: SessionDetail
@@ -34,6 +48,8 @@ export function ControlStrip({ socket, detail, onAnswered }: {
   const [online, setOnline] = useState(true)
   const [connection, setConnection] = useState<Connection>('connecting')
   const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
   const messageId = useId()
 
   useEffect(() => {
@@ -46,11 +62,17 @@ export function ControlStrip({ socket, detail, onAnswered }: {
   const dialog = asking && DIALOG_KINDS.includes(session.needs_input_kind ?? '')
   const question = asking ? session.markers[0]?.text : null
   const offline = !online
+  const reason = answer.reason === IN_PANEL ? IN_TERMINAL : answer.reason
 
-  function send(e?: { preventDefault(): void }) {
+  async function send(e?: { preventDefault(): void }) {
     e?.preventDefault()
-    if (!text) return
-    if (socket.sendKeys(text) && socket.sendKeys('\r')) setText('')
+    if (!text || sending || dialog) return
+    setSending(true)
+    setNote(null)
+    const result = await socket.sendMessage(text)
+    setSending(false)
+    if (result === 'sent') setText('')
+    else setNote(result === 'dialog_open' ? DIALOG_OPEN : NOT_CONFIRMED)
   }
 
   return (
@@ -76,7 +98,7 @@ export function ControlStrip({ socket, detail, onAnswered }: {
                 size="sm"
                 variant="outline"
                 disabled={offline || connection !== 'open'}
-                onClick={() => socket.claim()}
+                onClick={() => { void socket.claim() }}
               >
                 Claim keyboard
               </Button>
@@ -90,28 +112,30 @@ export function ControlStrip({ socket, detail, onAnswered }: {
           <Well><p className="whitespace-pre-wrap break-words text-body">{question}</p></Well>
         )}
         <AnswerButtons socket={socket} detail={detail} onAnswered={onAnswered} />
-        {dialog && answer.buttons.length === 0 && answer.reason && (
-          <p className="text-body text-muted-foreground">{answer.reason}</p>
+        {dialog && answer.buttons.length === 0 && reason && (
+          <p className="text-body text-muted-foreground">{reason}</p>
         )}
         {claim.writer ? (
           <>
-            <form onSubmit={send} className="space-y-2">
+            <form onSubmit={(e) => { void send(e) }} className="space-y-2">
               <Field label="Message" htmlFor={messageId}>
                 <Textarea
                   id={messageId}
                   value={text}
                   rows={2}
                   maxLength={MAX_TEXT}
-                  disabled={offline}
+                  disabled={offline || dialog || sending}
                   onChange={(e) => setText(e.target.value)}
                   onKeyDown={(e) => {
                     // A plain Enter is a newline in the box, as it is in Claude
                     // Code's own input; Cmd or Ctrl with it sends.
-                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send(e)
+                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(e)
                   }}
                 />
               </Field>
-              <Button type="submit" disabled={offline || !text}>Send</Button>
+              {dialog && <p className="text-meta text-muted-foreground">{DIALOG_HINT}</p>}
+              <Button type="submit" disabled={offline || dialog || sending || !text}>Send</Button>
+              {note && <Notice tone="warn">{note}</Notice>}
             </form>
             <TerminalKeys onKey={(bytes) => { socket.sendKeys(bytes) }} disabled={offline} />
           </>

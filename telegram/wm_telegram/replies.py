@@ -34,6 +34,7 @@ _OUTCOMES = {
     "dialog_open": "A dialog is open - use the buttons above, or answer in the panel",
     "dialog_changed": "The dialog on screen changed - answer in the panel",
     "unreachable": "Panel unreachable - not sent",
+    "core_unreachable": "Core is unreachable - not sent",
 }
 
 
