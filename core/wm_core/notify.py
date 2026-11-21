@@ -66,15 +66,23 @@ def needs_input(
     view: SessionView, kind: str, detail: str, event_id: str, marker_id: int | None = None
 ) -> Notice:
     """`view` is the session after the event; the notice points at `marker_id`, or else at its
-    newest marker of `kind`."""
+    newest marker of `kind`. With one open marker the buttons offer, it carries their answer
+    buttons."""
+    # states imports this module, and answers imports states: both are read at call time
+    from wm_core import answers, states
+
     if marker_id is None:
         ids = [m.id for m in view.markers if m.kind == kind]
         marker_id = max(ids) if ids else None
     key = (key_generation(view.id, view.generation, "startup") if kind == "startup"
            else key_event(view.id, event_id))
+    session = {"origin": view.origin, "state": view.state,
+               "markers": states.markers_to_rows(view.markers)}
+    callbacks = (tuple(answers.callbacks_for(view.id, view.markers[0]))
+                 if answers.offer(session)["buttons"] else ())
     return Notice(
         kind="needs_input", title=f"{_label(view)} needs input", text=detail, dedupe_key=key,
-        silent=False, facts=_facts(view.machine_name), marker_id=marker_id,
+        silent=False, facts=_facts(view.machine_name), marker_id=marker_id, callbacks=callbacks,
     )
 
 

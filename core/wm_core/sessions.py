@@ -21,7 +21,7 @@ from datetime import datetime
 
 from psycopg.types.json import Jsonb
 
-from . import commands, http, machines, notify, states
+from . import answers, commands, http, machines, notify, states
 
 log = logging.getLogger("wm-core")
 
@@ -672,7 +672,7 @@ def _get_route(ctx):
     return 200, {
         "session": serialize_session(row, machine_row, ctx.now),
         "events": list(reversed(recent)),
-        "answer": None,
+        "answer": answers.offer(row),
     }
 
 

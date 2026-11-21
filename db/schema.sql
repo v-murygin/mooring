@@ -132,6 +132,15 @@ CREATE INDEX IF NOT EXISTS idx_notifications_undelivered
 CREATE INDEX IF NOT EXISTS idx_notifications_telegram_message
   ON notifications (telegram_message_id) WHERE telegram_message_id IS NOT NULL;
 
+-- An "Other..." force-reply prompt Telegram sent for a question: a reply to it types free text
+-- into that question's dialog.
+CREATE TABLE IF NOT EXISTS telegram_prompts (
+  telegram_message_id bigint PRIMARY KEY,
+  session_id          int NOT NULL REFERENCES sessions(id),
+  marker_id           int NOT NULL,
+  created_at          timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS watchdog_heartbeat (
   machine_id int PRIMARY KEY REFERENCES machines(id),
   at         timestamptz NOT NULL DEFAULT now(),

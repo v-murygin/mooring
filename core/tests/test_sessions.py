@@ -450,7 +450,7 @@ def test_silence_moves_nothing_and_offline_is_computed_at_read_time(conn):
     assert status == 200
     assert out["session"]["state"] == "running"
     assert out["session"]["display_state"] == "unknown - machine offline"
-    assert out["session"]["online"] is False and out["answer"] is None
+    assert out["session"]["online"] is False and out["answer"] == {"buttons": [], "reason": None}
     assert session_row(conn, sid)["state"] == "running"
     beat = {"agent_version": "0.1.0", "cswap_version": None, "pid": 1,
             "boot_time": boot.isoformat(), "roots": [], "sessions": None}
