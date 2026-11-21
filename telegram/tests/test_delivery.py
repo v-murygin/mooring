@@ -242,11 +242,37 @@ def test_transport_chat_wide_and_garbled_failures_are_not_refusals(err):
 def test_url_buttons_and_answer_buttons_render_as_one_inline_keyboard():
     kb = build_keyboard([{"text": "Open", "url": "https://h/sessions/3"}],
                         [{"text": "Allow", "data": "ans:3:1:0"},
-                         {"text": "Deny", "data": "ans:3:1:2"}])
+                         {"text": "Deny", "data": "ans:3:1:2"}], session_id=3)
     assert kb == {"inline_keyboard": [[{"text": "Allow", "callback_data": "ans:3:1:0"}],
                                       [{"text": "Deny", "callback_data": "ans:3:1:2"}],
-                                      [{"text": "Open", "url": "https://h/sessions/3"}]]}
+                                      [{"text": "Details", "callback_data": "sc:3"},
+                                       {"text": "Open", "url": "https://h/sessions/3"}]]}
     assert build_keyboard([], []) is None
+
+
+def test_a_session_row_gets_details_beside_open(fake_core, tg):
+    serve(fake_core, row(7, session_id=3, buttons=[{"text": "Open", "url": "https://h/sessions/3"}]))
+    run(fake_core, tg)
+    assert tg.sent()[0]["reply_markup"] == {"inline_keyboard": [
+        [{"text": "Details", "callback_data": "sc:3"},
+         {"text": "Open", "url": "https://h/sessions/3"}]]}
+
+
+def test_a_row_without_a_session_has_no_details(fake_core, tg):
+    serve(fake_core, row(7, session_id=None, buttons=[{"text": "Open", "url": "https://h/m/1"}]))
+    run(fake_core, tg)
+    assert tg.sent()[0]["reply_markup"] == {"inline_keyboard": [
+        [{"text": "Open", "url": "https://h/m/1"}]]}
+
+
+def test_a_refused_keyboard_falls_back_without_details(fake_core, tg):
+    serve(fake_core, row(7, session_id=3, buttons=[{"text": "Open", "url": "https://localhost/x"}]))
+    tg.fail_with = http_error(400, b'{"description":"BUTTON_URL_INVALID"}')
+    run(fake_core, tg)
+    first, second = tg.sent()
+    assert first["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "sc:3"
+    assert second["reply_markup"] is None
+    assert "Details" not in second["text"]
 
 
 def test_a_refused_button_url_is_resent_without_buttons(fake_core, tg):

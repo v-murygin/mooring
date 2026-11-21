@@ -34,6 +34,7 @@ import time
 import urllib.error
 from collections.abc import Sequence
 
+from . import nav
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
@@ -127,12 +128,19 @@ def build_message_text(title: str, text: str, facts: Sequence[str] = (),
     return out
 
 
-def build_keyboard(buttons: list[dict], callbacks: list[dict]) -> dict | None:
+def build_keyboard(buttons: list[dict], callbacks: list[dict],
+                   session_id: int | None = None) -> dict | None:
     """One inline keyboard: each callback `{text, data}` as its own row of one
-    callback_data button, first, then each URL button `{text, url}` as its own
-    row. None when the row carries neither."""
+    callback_data button, first, then ONE last row of the URL buttons `{text, url}`
+    behind `[Details]` (`sc:<session id>`) when the row has a `session_id`. A row
+    without one lists each URL button on its own row, as before. None when nothing."""
     rows = [[{"text": c["text"], "callback_data": c["data"]}] for c in callbacks]
-    rows.extend([{"text": b["text"], "url": b["url"]}] for b in buttons)
+    urls = [{"text": b["text"], "url": b["url"]} for b in buttons]
+    if (isinstance(session_id, int) and not isinstance(session_id, bool)
+            and 1 <= session_id <= nav.ID_MAX):
+        rows.append([{"text": "Details", "callback_data": nav.send_card(session_id)}] + urls)
+    else:
+        rows.extend([u] for u in urls)
     return {"inline_keyboard": rows} if rows else None
 
 
@@ -168,9 +176,9 @@ def deliver(core, tg, chat_id: int, row: dict) -> int | None:
         return message_id
 
     try:
-        return send(facts, build_keyboard(buttons, callbacks))
+        return send(facts, build_keyboard(buttons, callbacks, row.get("session_id")))
     except urllib.error.HTTPError as err:
-        if err.code != 400 or not (buttons or callbacks):
+        if err.code != 400 or build_keyboard(buttons, callbacks, row.get("session_id")) is None:
             raise
     facts.append("Note=Telegram refused this message's buttons, so their "
                  "links are listed instead.")

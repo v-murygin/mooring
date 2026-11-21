@@ -58,6 +58,7 @@ class FakeCore:
 
             do_GET = _handle
             do_POST = _handle
+            do_PUT = _handle
 
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self._httpd.server_address[1]}"
