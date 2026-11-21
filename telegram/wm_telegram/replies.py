@@ -1,15 +1,17 @@
 """replies.py - the owner's replies to session messages.
 
-A reply to a message core sent about a session types the reply's text into that
-session through the panel's input route. The checks run in a fixed order: the lookup
-(an unknown message is a new-session draft), an "Other..." prompt, an ended session, a
-read-only external one, an open dialog, a startup or usage-limit menu, and only then the
-panel. "Sent" is said only after the panel answered that the agent acked the keys.
+A reply to one of the bot's force-reply prompts is routed by the prompt itself and never
+looked up in core (`prompts.route_reply`). A reply to a message core sent about a session
+types the reply's text into that session through the panel's input route. The checks run
+in a fixed order: the lookup (an unknown message is a new-session draft), an "Other..."
+prompt, an ended session (offered a resume with this text), a read-only external one, an
+open dialog, a startup or usage-limit menu, and only then the panel. "Sent" is said only
+after the panel answered that the agent acked the keys.
 
 Every answer is a reply to the owner's message, in parse_mode HTML.
 """
 
-from . import answer_buttons, newsession
+from . import answer_buttons, nav, newsession, prompts, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
@@ -58,11 +60,22 @@ def _machine_name(ctx, session_id: int) -> str:
     return session.get("machine_name") or MACHINE_FALLBACK
 
 
+def ended_offer(s: int) -> tuple[str, dict]:
+    """What a reply to an ended session gets: resume with that very text, or the card."""
+    return f"cs-{s} has ended.", ui.keyboard([[
+        ui.button("Resume with this message", nav.resume_reply(s), style="primary"),
+        ui.button("Details", nav.send_card(s))]])
+
+
 def handle_reply(ctx, message: dict) -> None:
     text = message.get("text")
     if not text:
         return
     original = message["reply_to_message"]
+    prompt = prompts.parse(ctx, original)
+    if prompt is not None:  # core never recorded a prompt: its first line says what it is
+        prompts.route_reply(ctx, message, prompt)
+        return
 
     def answer(reply_text: str) -> None:
         ctx.tg.send_message(ctx.chat_id, reply_text, reply_to=message["message_id"])
@@ -84,8 +97,22 @@ def handle_reply(ctx, message: dict) -> None:
     if target.get("other_prompt"):
         answer_buttons.handle_other_reply(ctx, message, target)
         return
+    type_into(ctx, message, target)
+
+
+def type_into(ctx, message: dict, target: dict) -> None:
+    """Type the owner's reply into the session `target` describes (`session_id`, `origin`,
+    `state`, `needs_input_kind`), unless its state says a reply must not be typed there."""
+    text = message["text"]
+    original = message["reply_to_message"]
+
+    def answer(reply_text: str, markup: dict | None = None) -> None:
+        ctx.tg.send_message(ctx.chat_id, reply_text, reply_markup=markup,
+                            reply_to=message["message_id"])
+
+    session_id = target["session_id"]
     if target.get("state") == "ended":
-        answer("Session ended - Resume from the panel")
+        answer(*ended_offer(session_id))
         return
     if target.get("origin") == "external":
         answer("Read-only session - started outside the platform")
@@ -99,7 +126,6 @@ def handle_reply(ctx, message: dict) -> None:
         answer(OPEN_TERMINAL)
         return
 
-    session_id = target["session_id"]
     result = ctx.panel.send_text(session_id, text)
     if result == "dialog_open":  # the agent saw a dialog core did not know of yet
         answer(dialog_answer)

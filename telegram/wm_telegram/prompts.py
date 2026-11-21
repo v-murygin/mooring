@@ -4,12 +4,22 @@ A prompt is a bot message with a force-reply markup, sent as a reply to whatever
 it. Its first line is its whole state - no core record, no memory - so a reply to it is
 routed by reading that line back. Only the bot's own message is a prompt: the owner's text
 that happens to read "cs-42 · type a message" is not.
+
+A reply to a prompt: `type` goes through the same checks as a reply to a session notice,
+`resume` resumes the ended session with the text, `tag` asks the machine's watchdog to
+update the agent to that tag, `new` is a new-session draft. `rr:<s>` (the button under
+"cs-<s> has ended.") resumes with the owner's text that message replies to.
+
+A resume needs a model, effort and permission mode; a session started outside the platform
+or by `wm run` has none stored (core refuses such a body), so it is not posted: the owner is
+pointed to the session card, whose Resume asks for the model.
 """
 
 import re
 from collections import namedtuple
 
-from . import nav
+from . import actions, nav, newsession, replies, ui
+from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
 PURPOSES = ("type", "resume", "tag", "new")
@@ -66,11 +76,114 @@ def parse(ctx, replied: dict) -> Prompt | None:
     return None
 
 
+# What a resume needs and a session without its own stored settings lacks.
+_RESUME_SETTINGS = ("model", "effort", "permission_mode")
+TOO_OLD = "This message is too old - send the text again"
+ALREADY_SENT = "Already sent"
+NOT_A_TAG = "Not a tag - send one like v0.2.1"
+# core's own rule for an update tag (watchdog.TAG_RE)
+_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+", re.ASCII)
+
+
+def _session(ctx, s: int, not_done: str) -> tuple[dict | None, str]:
+    """The session row of `s`, or None and what the owner reads instead (plain)."""
+    try:
+        return ctx.core.call("GET", f"/api/sessions/{s}").get("session") or {}, ""
+    except CoreDown:
+        return None, f"Core is unreachable - {not_done}"
+    except CoreRefused as err:
+        if err.status == 404:
+            return None, f"cs-{s} not found - {not_done}"
+        if err.status >= 500:
+            return None, f"Core is unreachable - {not_done}"
+        return None, ui.short(err.detail, ui.TOAST_CHARS)
+
+
+def _needs_a_model(session: dict) -> bool:
+    """An ended row with no settings of its own; a live one is refused by core as running."""
+    return session.get("state") == "ended" and not all(
+        session.get(key) for key in _RESUME_SETTINGS)
+
+
+def _details(s: int) -> dict:
+    return ui.keyboard([[ui.button("Details", nav.send_card(s))]])
+
+
+def _model_first(s: int) -> tuple[str, dict]:
+    """For a row with no model of its own: the card's Resume asks for one."""
+    return (f"cs-{s} needs a model first - press Resume on its card",
+            ui.keyboard([[ui.button("Session card", nav.card(s, nav.back_home()))]]))
+
+
+def _type(ctx, message: dict, s: int) -> None:
+    session, why = _session(ctx, s, "not sent")
+    if session is None:
+        ctx.tg.send_message(ctx.chat_id, esc(why), reply_to=message["message_id"])
+        return
+    replies.type_into(ctx, message, {
+        "session_id": s, "origin": session.get("origin"), "state": session.get("state"),
+        "needs_input_kind": session.get("needs_input_kind")})
+
+
+def _resume(ctx, message: dict, s: int) -> None:
+    def answer(text: str, markup: dict | None = None) -> None:
+        ctx.tg.send_message(ctx.chat_id, text, reply_markup=markup,
+                            reply_to=message["message_id"])
+
+    session, why = _session(ctx, s, "not resumed")
+    if session is None:
+        answer(esc(why))
+    elif _needs_a_model(session):
+        answer(*_model_first(s))
+    else:
+        ok, text = actions.resume(ctx, s, message["text"])
+        answer(f"Resume sent - cs-{s}" if ok else esc(text))
+
+
+def _tag(ctx, message: dict, mid: int, line: str) -> None:
+    tag = message["text"].strip()
+    if not _TAG.fullmatch(tag):
+        ctx.tg.send_message(ctx.chat_id, NOT_A_TAG, reply_to=message["message_id"])
+        return
+    machine = line.rsplit(f" (m{mid}) · update agent to tag", 1)[0]
+    ok, text = actions.watchdog(ctx, mid, "update", tag)
+    reply = f"Update to {esc(tag)} sent to {esc(machine)}" if ok else esc(text)
+    ctx.tg.send_message(ctx.chat_id, reply, reply_to=message["message_id"])
+
+
 def route_reply(ctx, message: dict, prompt: Prompt) -> None:
-    """The owner's reply to a prompt (T2 builds the routing)."""
-    ctx.tg.send_message(ctx.chat_id, "Not built yet", reply_to=message["message_id"])
+    """The owner's reply to a prompt (`message["text"]` is set; core never saw the prompt)."""
+    if prompt.purpose == "type":
+        _type(ctx, message, prompt.target)
+    elif prompt.purpose == "resume":
+        _resume(ctx, message, prompt.target)
+    elif prompt.purpose == "tag":
+        line = (message["reply_to_message"].get("text") or "").split("\n", 1)[0]
+        _tag(ctx, message, prompt.target, line)
+    else:
+        newsession.handle_draft(ctx, message)
 
 
 def handle(ctx, callback: dict, route) -> None:
-    """`rr:<s>` - Resume with this message (T2 builds it)."""
-    ctx.tg.answer_callback(callback["id"], "Not built yet")
+    """`rr:<s>` - Resume with this message: the owner's text the pressed message replies to."""
+    s = route.args["s"]
+    pressed = callback["message"]
+    text = (pressed.get("reply_to_message") or {}).get("text")
+    if not text:
+        ctx.tg.answer_callback(callback["id"], TOO_OLD)
+        return
+    if not ui.once("rr", ctx.chat_id, pressed["message_id"]):
+        ctx.tg.answer_callback(callback["id"], ALREADY_SENT)
+        return
+    session, why = _session(ctx, s, "not resumed")
+    if session is None:
+        ok = False
+    elif _needs_a_model(session):
+        ui.show(ctx, callback, *_model_first(s))
+        return
+    else:
+        ok, why = actions.resume(ctx, s, text)
+    if ok:
+        ui.show(ctx, callback, f"Resume sent - cs-{s}", _details(s))
+    else:  # the guard is spent: the card's own Resume buttons are the way to try again
+        ui.show(ctx, callback, f"cs-{s} has ended - not resumed", _details(s), toast=why)

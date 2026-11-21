@@ -153,9 +153,36 @@ def test_reply_for_external_and_ended_sessions(ctx, core, panel, tg):
     core.lookup(556, session_id=43, origin="external", state="running")
     handle_reply(ctx, reply(to=555))
     handle_reply(ctx, reply(to=556))
-    assert answers(tg) == ["Session ended - Resume from the panel",
+    assert answers(tg) == ["cs-42 has ended.",
                            "Read-only session - started outside the platform"]
+    assert tg.sent()[0]["reply_markup"] == {"inline_keyboard": [[
+        {"text": "Resume with this message", "callback_data": "rr:42", "style": "primary"},
+        {"text": "Details", "callback_data": "sc:42"}]]}
+    assert tg.sent()[1]["reply_markup"] is None
+    assert all(kw["reply_to"] == 7 for kw in tg.sent())
     assert panel.calls == []
+
+
+BOT = 7000001
+
+
+@pytest.mark.parametrize("line, purpose", [
+    ("cs-42 · type a message", "type"), ("cs-42 · resume with a message", "resume"),
+    ("Mac Studio (m3) · update agent to tag", "tag"), ("New session · send the prompt", "new")])
+def test_a_prompt_is_never_looked_up_in_core(core, panel, tg, seen, monkeypatch, line, purpose):
+    # core never recorded a prompt: looking it up would 404 and turn every reply into a draft
+    routed = []
+    monkeypatch.setattr("wm_telegram.prompts.route_reply",
+                        lambda ctx, message, prompt: routed.append((message["message_id"],
+                                                                     prompt)))
+    ctx = BotContext(core=Core(core.url, TOKEN, timeout=2), tg=tg, chat_id=OWNER,
+                     panel=PanelInput(panel.url, TOKEN, timeout=2),
+                     panel_url="https://panel.example", bot_id=BOT)
+    message = reply(to=555)
+    message["reply_to_message"].update({"from": {"id": BOT, "is_bot": True}, "text": line})
+    handle_reply(ctx, message)
+    assert [(message_id, prompt.purpose) for message_id, prompt in routed] == [(7, purpose)]
+    assert core.calls == [] and panel.calls == [] and tg.sent() == [] and seen == []
 
 
 def test_a_non_reply_message_starts_a_draft(ctx, core, panel, tg, seen):

@@ -1,9 +1,14 @@
-"""Force-reply prompts: their exact first lines, placeholders and the parser."""
+"""Force-reply prompts: their exact first lines, placeholders and the parser; where a reply
+to each one goes; and Resume with this message under a reply to an ended session."""
 
 import pytest
+import worlds
+from fake_panel import FakePanel
 
-from wm_telegram import prompts
+from wm_telegram import bot, newsession, prompts, replies
 from wm_telegram.bot import BotContext
+from wm_telegram.core import Core
+from wm_telegram.panel_input import PanelInput
 
 OWNER = 42
 BOT = 7000001
@@ -81,3 +86,234 @@ def test_parse_ignores_other_bot_messages(ctx, text):
 def test_without_a_bot_id_nothing_is_a_prompt(tg):
     blind = BotContext(core=None, tg=tg, chat_id=OWNER, panel=None, panel_url="")
     assert prompts.parse(blind, {"from": {"id": 0}, "text": "cs-42 · type a message"}) is None
+
+
+# --- the replies to a prompt, and Resume with this message ---
+
+TOKEN = "telegram-token-for-tests"
+
+
+@pytest.fixture
+def panel():
+    fake = FakePanel().start()
+    try:
+        yield fake
+    finally:
+        fake.stop()
+
+
+@pytest.fixture
+def live(fake_core, panel, tg):
+    return BotContext(core=Core(fake_core.url, TOKEN, timeout=2), tg=tg, chat_id=OWNER,
+                      panel=PanelInput(panel.url, TOKEN, timeout=2),
+                      panel_url="https://panel.example", bot_id=BOT)
+
+
+MACHINES = [worlds.machine(1, "Mac Studio")]
+
+
+def world(fake_core, *sessions, posts=None):
+    """Serve `sessions` on machine 1; `posts` maps a POST path to its (status, body)."""
+    posts = {} if posts is None else posts
+
+    def extra(method, path, body):
+        return posts.get(path, (200, {})) if method == "POST" else None
+
+    worlds.serve(fake_core, MACHINES, list(sessions), extra=extra)
+
+
+def prompt_reply(line, text="go on"):
+    """The owner's message 7, a reply to the bot's prompt 555 whose first line is `line`."""
+    return {"message_id": 7, "chat": {"id": OWNER}, "from": {"id": OWNER}, "text": text,
+            "reply_to_message": {"message_id": 555, "chat": {"id": OWNER},
+                                 "from": {"id": BOT, "is_bot": True}, "text": line,
+                                 "reply_markup": {"force_reply": True}}}
+
+
+def press(data, owners_text="carry on"):
+    """A press on message 300, the offer the bot sent as a reply to the owner's message 7."""
+    offer = {"message_id": 300, "chat": {"id": OWNER}, "text": "cs-42 has ended."}
+    if owners_text is not None:
+        offer["reply_to_message"] = {"message_id": 7, "chat": {"id": OWNER},
+                                     "from": {"id": OWNER}, "text": owners_text}
+    return {"update_id": 3, "callback_query": {"id": "cb1", "data": data,
+                                               "from": {"id": OWNER}, "message": offer}}
+
+
+def posts(fake_core):
+    return [(path, body) for method, path, body in fake_core.calls if method == "POST"]
+
+
+def replies_of(tg):
+    return [(kw["text"], kw["reply_markup"], kw["reply_to"]) for kw in tg.sent()]
+
+
+DETAILS = {"inline_keyboard": [[{"text": "Details", "callback_data": "sc:42"}]]}
+
+
+def test_a_reply_to_a_type_prompt_is_typed_like_a_notice_reply(live, fake_core, panel, tg):
+    world(fake_core, worlds.session(42, 1, state="idle"),
+          worlds.session(43, 1, state="ended"),
+          worlds.session(44, 1, state="running", origin="external"))
+    replies.handle_reply(live, prompt_reply("cs-42 · type a message", "go on"))
+    replies.handle_reply(live, prompt_reply("cs-43 · type a message"))
+    replies.handle_reply(live, prompt_reply("cs-44 · type a message"))
+    replies.handle_reply(live, prompt_reply("cs-45 · type a message"))
+    assert panel.calls == [("POST", "/internal/sessions/42/input", {"text": "go on"})]
+    assert replies_of(tg) == [
+        ("Sent to cs-42", None, 7),
+        ("cs-43 has ended.", replies.ended_offer(43)[1], 7),
+        ("Read-only session - started outside the platform", None, 7),
+        ("cs-45 not found - not sent", None, 7)]
+    # the prompt itself is never looked up: only the session is read
+    assert not any("/api/telegram/messages" in path for _, path, _ in fake_core.calls)
+
+    fake_core.stop()
+    replies.handle_reply(live, prompt_reply("cs-42 · type a message"))
+    assert tg.sent()[-1]["text"] == "Core is unreachable - not sent"
+    assert len(panel.calls) == 1
+
+
+@pytest.mark.parametrize("kind", sorted(replies.DIALOG_KINDS | replies.TERMINAL_KINDS))
+def test_a_type_prompt_for_a_dialog_or_terminal_kind_is_refused_like_a_notice_reply(
+        live, fake_core, panel, tg, kind):
+    world(fake_core, worlds.session(42, 1, state="needs_input", kind=kind))
+    replies.handle_reply(live, prompt_reply("cs-42 · type a message"))
+    # a prompt carries no answer buttons, so a dialog is answered in the panel
+    expected = (replies.ANSWER_IN_PANEL if kind in replies.DIALOG_KINDS
+                else replies.OPEN_TERMINAL)
+    assert replies_of(tg) == [(expected, None, 7)]
+    assert panel.calls == []
+
+
+def test_a_reply_to_a_resume_prompt_resumes_with_the_text(live, fake_core, panel, tg):
+    world(fake_core, worlds.session(42, 1, state="ended"))
+    replies.handle_reply(live, prompt_reply("cs-42 · resume with a message", "a\nb; $(x)"))
+    assert posts(fake_core) == [("/api/sessions/42/resume", {"message": "a\nb; $(x)"})]
+    assert replies_of(tg) == [("Resume sent - cs-42", None, 7)]
+    assert panel.calls == []
+
+
+def test_a_resume_core_refuses_is_said(live, fake_core, tg):
+    world(fake_core, worlds.session(42, 1, state="ended"),
+          posts={"/api/sessions/42/resume": (409, {"detail": "The session is <still> running"})})
+    replies.handle_reply(live, prompt_reply("cs-42 · resume with a message"))
+    replies.handle_reply(live, prompt_reply("cs-9 · resume with a message"))
+    assert replies_of(tg) == [("The session is &lt;still&gt; running", None, 7),
+                              ("cs-9 not found - not resumed", None, 7)]
+    assert len(posts(fake_core)) == 1
+
+    fake_core.stop()
+    replies.handle_reply(live, prompt_reply("cs-42 · resume with a message"))
+    assert tg.sent()[-1]["text"] == "Core is unreachable - not resumed"
+
+
+def test_a_reply_to_a_tag_prompt_posts_update_with_the_tag(live, fake_core, tg):
+    world(fake_core)
+    replies.handle_reply(live, prompt_reply("Mac<Studio> (m3) · update agent to tag",
+                                            " v0.2.1\n"))
+    assert posts(fake_core) == [("/api/machines/3/watchdog/commands",
+                                 {"command": "update", "tag": "v0.2.1"})]
+    assert replies_of(tg) == [("Update to v0.2.1 sent to Mac&lt;Studio&gt;", None, 7)]
+
+
+def test_a_refused_tag_says_cores_reason(live, fake_core, tg):
+    world(fake_core, posts={"/api/machines/3/watchdog/commands": (
+        409, {"detail": "Mac Studio has no <watchdog>"})})
+    replies.handle_reply(live, prompt_reply("Mac Studio (m3) · update agent to tag", "v0.2.1"))
+    assert posts(fake_core) == [("/api/machines/3/watchdog/commands",
+                                 {"command": "update", "tag": "v0.2.1"})]
+    assert replies_of(tg) == [("Mac Studio has no &lt;watchdog&gt;", None, 7)]
+
+    fake_core.stop()
+    replies.handle_reply(live, prompt_reply("Mac Studio (m3) · update agent to tag", "v0.2.1"))
+    assert tg.sent()[-1]["text"] == "Core is unreachable - not sent"
+
+
+@pytest.mark.parametrize("text", ["latest", "0.2.1", "v0.2", "v0.2.1-rc1", "v0.2.1 v0.2.2",
+                                  "v٠.2.1"])
+def test_a_reply_that_is_not_a_tag_is_refused_without_a_post(live, fake_core, tg, text):
+    # core's own rule (vX.Y.Z): nothing is posted for anything else
+    replies.handle_reply(live, prompt_reply("Mac Studio (m3) · update agent to tag", text))
+    assert fake_core.calls == []
+    assert replies_of(tg) == [(prompts.NOT_A_TAG, None, 7)]
+
+
+def test_a_reply_to_the_new_prompt_is_a_draft(live, fake_core, tg, monkeypatch):
+    drafts = []
+    monkeypatch.setattr(newsession, "handle_draft",
+                        lambda ctx, message: drafts.append(message["text"]))
+    replies.handle_reply(live, prompt_reply("New session · send the prompt", "fix the login"))
+    assert drafts == ["fix the login"]
+    assert fake_core.calls == [] and tg.calls == []
+
+
+def test_resume_with_this_message_resumes_once(live, fake_core, tg):
+    world(fake_core, worlds.session(42, 1, state="ended"))
+    bot.handle_update(live, press("rr:42"))
+    bot.handle_update(live, press("rr:42"))  # a double tap
+    assert posts(fake_core) == [("/api/sessions/42/resume", {"message": "carry on"})]
+    assert tg.calls == [
+        ("edit_message", {"chat_id": OWNER, "message_id": 300, "text": "Resume sent - cs-42",
+                          "reply_markup": DETAILS}),
+        ("answer_callback", {"callback_id": "cb1", "text": None}),
+        ("answer_callback", {"callback_id": "cb1", "text": "Already sent"})]
+
+
+def test_resume_with_this_message_says_cores_refusal(live, fake_core, tg):
+    world(fake_core, worlds.session(42, 1, state="ended"),
+          posts={"/api/sessions/42/resume": (409, {"detail": "The session is still running"})})
+    bot.handle_update(live, press("rr:42"))
+    assert tg.calls == [
+        ("edit_message", {"chat_id": OWNER, "message_id": 300,
+                          "text": "cs-42 has ended - not resumed", "reply_markup": DETAILS}),
+        ("answer_callback", {"callback_id": "cb1", "text": "The session is still running"})]
+
+    fake_core.stop()
+    another = press("rr:42")
+    another["callback_query"]["message"]["message_id"] = 301  # an offer not pressed before
+    bot.handle_update(live, another)
+    assert tg.calls[-1] == ("answer_callback", {
+        "callback_id": "cb1", "text": "Core is unreachable - not resumed"})
+
+
+def test_resume_with_this_message_without_the_text_says_too_old(live, fake_core, tg):
+    bot.handle_update(live, press("rr:42", owners_text=None))
+    bot.handle_update(live, press("rr:42", owners_text=""))
+    assert fake_core.calls == []
+    assert tg.calls == [("answer_callback", {"callback_id": "cb1", "text": prompts.TOO_OLD})] * 2
+
+
+MODEL_FIRST = ("cs-42 needs a model first - press Resume on its card",
+               {"inline_keyboard": [[{"text": "Session card", "callback_data": "s:42:h"}]]})
+
+
+@pytest.mark.parametrize("origin", ["external", "local"])
+def test_a_resume_of_a_row_without_its_own_settings_points_to_the_card(live, fake_core, tg,
+                                                                       origin):
+    # an external or `wm run` row stores no model, effort or mode: core refuses a bare resume,
+    # and the card's Resume is where the model is asked
+    world(fake_core, worlds.session(42, 1, state="ended", origin=origin, model=None,
+                                    effort=None, permission_mode=None))
+    replies.handle_reply(live, prompt_reply("cs-42 · resume with a message"))
+    bot.handle_update(live, press("rr:42"))
+    assert posts(fake_core) == []
+    text, markup = MODEL_FIRST
+    assert tg.calls == [
+        ("send_message", {"chat_id": OWNER, "text": text, "reply_markup": markup,
+                          "parse_mode": "HTML", "silent": False, "reply_to": 7,
+                          "force_reply": False, "link_preview": True,
+                          "force_reply_placeholder": None}),
+        ("edit_message", {"chat_id": OWNER, "message_id": 300, "text": text,
+                          "reply_markup": markup}),
+        ("answer_callback", {"callback_id": "cb1", "text": None})]
+
+
+def test_a_live_row_without_settings_is_posted_and_cores_reason_said(live, fake_core, tg):
+    # core refuses a running session's resume before it looks at the settings
+    world(fake_core, worlds.session(42, 1, state="running", origin="external", model=None,
+                                    effort=None, permission_mode=None),
+          posts={"/api/sessions/42/resume": (409, {"detail": "The session is still running"})})
+    replies.handle_reply(live, prompt_reply("cs-42 · resume with a message"))
+    assert posts(fake_core) == [("/api/sessions/42/resume", {"message": "go on"})]
+    assert replies_of(tg) == [("The session is still running", None, 7)]
