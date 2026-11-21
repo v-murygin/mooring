@@ -1,0 +1,193 @@
+/// <reference types="node" />
+import { describe, expect, it } from 'vitest'
+import { readFileSync, readdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { buildConversation, conversationTitle, type ChatFrameEntry, type ConversationItem, type FileDescriptor } from './model'
+import { entriesFromJsonl } from './__fixtures__/load'
+
+// jsdom replaces the global `URL`, and node:fs refuses its objects: read through a path.
+const here = (relative: string) => fileURLToPath(new URL(relative, import.meta.url).href)
+const MAIN = { main: 's1' } as const
+const fixture = (name: string) =>
+  entriesFromJsonl(readFileSync(here(`./__fixtures__/${name}`), 'utf8'), MAIN)
+
+/** Synthetic entries for one file, offsets laid end to end. */
+function lines(file: FileDescriptor, objects: unknown[], from = 0): ChatFrameEntry[] {
+  let start = from
+  return objects.map((o) => {
+    const line = JSON.stringify(o)
+    const entry = { file, start, end: start + line.length + 1, line }
+    start = entry.end
+    return entry
+  })
+}
+
+const tools = (items: ConversationItem[]) =>
+  items.flatMap((i) => (i.kind === 'assistant' ? i.blocks : [])).flatMap((b) => (b.type === 'tool' ? [b.call] : []))
+
+describe('entriesFromJsonl', () => {
+  it('keeps an unterminated last line with true byte offsets', () => {
+    const text = readFileSync(here('./__fixtures__/duplicate-assistant-response.jsonl'), 'utf8')
+    const entries = entriesFromJsonl(text, MAIN)
+    expect(text.endsWith('\n')).toBe(false)
+    expect(entries).toHaveLength(5)
+    expect(entries[4].end).toBe(new TextEncoder().encode(text).length)
+    expect(entries.slice(1).every((e, i) => e.start === entries[i].end)).toBe(true)
+  })
+})
+
+describe('buildConversation', () => {
+  it('merges assistant blocks sharing message.id', () => {
+    const items = buildConversation(fixture('duplicate-assistant-response.jsonl'), { debug: false })
+    const assistant = items.filter((i) => i.kind === 'assistant')
+    expect(assistant).toHaveLength(2)
+    expect(JSON.stringify(assistant[0])).toContain('lol')
+    expect(JSON.stringify(assistant[0]).match(/lol/g)).toHaveLength(1)
+  })
+
+  it('pairs a late tool_result', () => {
+    const all = fixture('1-continue-run-ls-tool.jsonl')
+    const resultAt = all.findIndex((e) => e.line.includes('"tool_result"'))
+    const before = buildConversation(all.slice(0, resultAt), { debug: false })
+    const after = buildConversation(all, { debug: false })
+    const call = (items: typeof before) =>
+      items.flatMap((i) => (i.kind === 'assistant' ? i.blocks : [])).find((b) => b.type === 'tool')
+    expect(call(before)).toMatchObject({ call: { name: 'LS', status: 'running' } })
+    expect(call(after)).toMatchObject({ call: { name: 'LS', status: 'done' } })
+  })
+
+  it('an unknown entry and block type render collapsed', () => {
+    const entries: ChatFrameEntry[] = [
+      { file: MAIN, start: 0, end: 40, line: '{"type":"brand-new","uuid":"x1"}' },
+      { file: MAIN, start: 40, end: 200, line: JSON.stringify({ type: 'assistant', uuid: 'x2',
+        message: { id: 'm1', role: 'assistant', content: [{ type: 'mystery', payload: 1 }] } }) },
+    ]
+    const items = buildConversation(entries, { debug: false })
+    expect(items[0]).toMatchObject({ kind: 'raw', reason: 'unknown' })
+    expect(items[1]).toMatchObject({ kind: 'assistant', blocks: [{ type: 'unknown' }] })
+  })
+
+  it('replay then live append does not duplicate', () => {
+    const all = fixture('task_sdk.jsonl')
+    const replayed = [...all.slice(0, 6), ...all.slice(4)]     // overlap by (file, start)
+    const copied = all.map((e, i) => (i === 7 ? { ...e, start: e.start + 100000, end: e.end + 100000 } : e))
+    expect(buildConversation(replayed, { debug: false })).toEqual(buildConversation(all, { debug: false }))
+    expect(buildConversation([...all, copied[7]], { debug: false })).toEqual(buildConversation(all, { debug: false }))  // same uuid
+  })
+
+  it('groups subagent files under the parent card', () => {
+    const main = fixture('task_sdk.jsonl')
+    const taskId = tools(buildConversation(main, { debug: false })).find((c) => c.name === 'Task')!.id
+    const sub = (toolUseId: string): ChatFrameEntry[] =>
+      lines({ subagent: 'a1', tool_use_id: toolUseId, agent_type: 'general-purpose' }, [
+        { type: 'user', uuid: 'sa-1', isSidechain: true, message: { role: 'user', content: 'Search the web' } },
+        { type: 'assistant', uuid: 'sa-2', isSidechain: true,
+          message: { id: 'sm1', role: 'assistant', content: [{ type: 'text', text: 'Searching' }] } },
+        { type: 'assistant', uuid: 'sa-3', isSidechain: true,
+          message: { id: 'sm1', role: 'assistant', content: [{ type: 'text', text: 'Found three items' }] } },
+      ])
+
+    const grouped = buildConversation([...main, ...sub(taskId)], { debug: false })
+    const task = tools(grouped).find((c) => c.id === taskId)!
+    expect(task.children.map((c) => c.kind)).toEqual(['user', 'assistant'])
+    expect(grouped.some((i) => i.kind === 'subagent')).toBe(false)
+    expect(grouped).toHaveLength(buildConversation(main, { debug: false }).length)
+
+    const orphan = buildConversation([...main, ...sub('toolu_elsewhere')], { debug: false })
+    const subagents = orphan.filter((i) => i.kind === 'subagent')
+    expect(subagents).toHaveLength(1)
+    expect(subagents[0]).toMatchObject({ agentType: 'general-purpose' })
+    expect(subagents[0].kind === 'subagent' && subagents[0].children).toHaveLength(2)
+    expect(tools(orphan).find((c) => c.id === taskId)!.children).toEqual([])
+  })
+
+  it('a malformed line renders as unparsed', () => {
+    const entries: ChatFrameEntry[] = [
+      { file: MAIN, start: 0, end: 30, line: '{"unparsed":"{\\"type\\":\\"us"}' },
+      { file: MAIN, start: 30, end: 39, line: 'not json' },
+    ]
+    const items = buildConversation(entries, { debug: false })
+    expect(items).toMatchObject([
+      { kind: 'raw', reason: 'unparsed' },
+      { kind: 'raw', reason: 'unparsed', raw: 'not json' },
+    ])
+  })
+
+  it('hidden types appear only in debug', () => {
+    const entries = lines(MAIN, [
+      { type: 'queue-operation', operation: 'enqueue', content: 'later', sessionId: 's1', timestamp: '2026-11-20T00:00:00Z' },
+      { type: 'user', uuid: 'm1', isMeta: true, message: { role: 'user', content: '<system-reminder>x</system-reminder>' } },
+      { type: 'api-request', id: 'r1', sessionId: 's1' },
+      { type: 'user', uuid: 'u1', message: { role: 'user', content: 'hello' } },
+    ])
+    expect(buildConversation(entries, { debug: false })).toMatchObject([{ kind: 'user', text: 'hello' }])
+    const debug = buildConversation(entries, { debug: true })
+    expect(debug).toMatchObject([
+      { kind: 'raw', reason: 'hidden', raw: { type: 'queue-operation' } },
+      { kind: 'raw', reason: 'hidden', raw: { type: 'user', isMeta: true } },
+      { kind: 'raw', reason: 'hidden', raw: { type: 'api-request' } },
+      { kind: 'user', text: 'hello' },
+    ])
+  })
+
+  it('dividers and the compaction summary', () => {
+    const entries = lines(MAIN, [
+      { type: 'system', subtype: 'turn_duration', uuid: 'd1', durationMs: 3046 },
+      { type: 'system', subtype: 'compact_boundary', uuid: 'd2', content: 'Conversation compacted', level: 'info' },
+      { type: 'user', uuid: 'c1', isCompactSummary: true, isVisibleInTranscriptOnly: true,
+        message: { role: 'user', content: 'This session is being continued from a previous conversation.' } },
+      { type: 'system', subtype: 'local_command', uuid: 'd3', content: '<local-command-stdout></local-command-stdout>',
+        level: 'info', commandRun: { command: 'clear', args: '' } },
+      { type: 'system', subtype: 'informational', uuid: 'd4', level: 'warning',
+        content: "Claude can't use thinking from another organization" },
+    ])
+    expect(buildConversation(entries, { debug: false })).toMatchObject([
+      { kind: 'divider', label: 'Turn took 3.0s' },
+      { kind: 'divider', label: 'Conversation compacted' },
+      { kind: 'summary', text: 'This session is being continued from a previous conversation.' },
+      { kind: 'divider', label: '/clear' },
+      { kind: 'divider', label: "Warning: Claude can't use thinking from another organization" },
+    ])
+  })
+
+  it('conversationTitle returns the latest ai-title', () => {
+    const entries = lines(MAIN, [
+      { type: 'ai-title', aiTitle: 'First guess', sessionId: 's1' },
+      { type: 'user', uuid: 'u1', message: { role: 'user', content: 'hi' } },
+      { type: 'ai-title', aiTitle: 'Better title', sessionId: 's1' },
+    ])
+    expect(conversationTitle(entries)).toBe('Better title')
+    const named = [...entries, ...lines(MAIN, [{ type: 'custom-title', customTitle: 'Mine', sessionId: 's1' }], 1000)]
+    expect(conversationTitle(named)).toBe('Mine')
+    expect(conversationTitle(fixture('duplicate-assistant-response.jsonl'))).toBeNull()
+  })
+
+  it('a truncated tool result keeps its length', () => {
+    const entries = lines(MAIN, [
+      { type: 'assistant', uuid: 'a1',
+        message: { id: 'm1', role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cat big' } }] } },
+      { type: 'user', uuid: 'r1', message: { role: 'user', content: [
+        { type: 'tool_result', tool_use_id: 't1', content: 'x'.repeat(32768), truncated: true, length: 51200 }] } },
+    ])
+    const [call] = tools(buildConversation(entries, { debug: false }))
+    expect(call).toMatchObject({ name: 'Bash', summary: 'cat big', status: 'done', truncated: true })
+    expect(call.result).toMatchObject({ output: { length: 51200 } })
+  })
+
+  it('spike fixtures build without throwing', () => {
+    const dir = here('./__fixtures__/')
+    const names = readdirSync(dir).filter((n: string) => n.startsWith('spike-') && n.endsWith('.jsonl'))
+    expect(names.length).toBeGreaterThan(0)
+    for (const name of names) {
+      const entries = fixture(name)
+      const notJson = entries.filter((e) => { try { JSON.parse(e.line); return false } catch { return true } })
+      for (const debug of [false, true]) {
+        const items = buildConversation(entries, { debug })
+        const raws = items.filter((i) => i.kind === 'raw')
+        expect(raws.filter((i) => i.reason === 'unparsed'), name).toHaveLength(notJson.length)
+        // Every line a current Claude Code writes is a type the schemas know.
+        expect(raws.filter((i) => i.reason === 'unknown').map((i) => JSON.stringify(i.raw).slice(0, 200)), name).toEqual([])
+      }
+    }
+  })
+})

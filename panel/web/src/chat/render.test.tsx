@@ -1,0 +1,91 @@
+/// <reference types="node" />
+import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { render, screen, within } from '@testing-library/react'
+import { buildConversation, type ConversationItem } from './model'
+import { entriesFromJsonl } from './__fixtures__/load'
+import { ConversationItemView } from './render/ConversationItemView'
+import { Markdown } from './render/Markdown'
+
+// jsdom replaces the global `URL`, and node:fs refuses its objects: read through a path.
+const here = (relative: string) => fileURLToPath(new URL(relative, import.meta.url).href)
+const MAIN = { main: 's1' } as const
+const fixture = (name: string) =>
+  entriesFromJsonl(readFileSync(here(`./__fixtures__/${name}`), 'utf8'), MAIN)
+
+const renderItems = (items: ConversationItem[]) =>
+  render(<div>{items.map((item) => <ConversationItemView key={item.key} item={item} />)}</div>)
+
+describe('ConversationItemView', () => {
+  it('renders Happy fixtures without an error row', () => {
+    const prompts: Record<string, RegExp> = {
+      'task_sdk.jsonl': /^Show me a sample of using Task tool/,
+      '1-continue-run-ls-tool.jsonl': /^say lol$/,
+      'duplicate-assistant-response.jsonl': /^Say lol$/,
+    }
+    for (const [name, prompt] of Object.entries(prompts)) {
+      const { container, unmount } = renderItems(buildConversation(fixture(name), { debug: true }))
+      expect(container.textContent).not.toMatch(/x-error|failed to parse/i)
+      expect(screen.getAllByText(prompt)).toHaveLength(1)
+      unmount()
+    }
+  })
+
+  it('a raw item is a closed details element', () => {
+    const { container } = renderItems([{ kind: 'raw', key: 'r', reason: 'unknown', raw: { type: 'brand-new', n: 1 } }])
+    const details = container.querySelector('details')
+    expect(details).not.toBeNull()
+    expect(details!.hasAttribute('open')).toBe(false)
+    expect(within(details!.querySelector('summary')!).getByText(/brand-new/)).toBeInTheDocument()
+  })
+
+  it('a tool call is a one-liner with its key argument', () => {
+    const items = buildConversation(fixture('1-continue-run-ls-tool.jsonl'), { debug: false })
+    const withCall = items.find((i) => i.kind === 'assistant' && i.blocks.some((b) => b.type === 'tool'))!
+    const { container } = renderItems([withCall])
+    const card = container.querySelector('details')!
+    expect(card.hasAttribute('open')).toBe(false)
+    const summary = within(card.querySelector('summary')!)
+    expect(summary.getByText('LS')).toBeInTheDocument()
+    expect(summary.getByText('/Users/kirilldubovitskiy/projects/happy/handy-cli/notes/test-project')).toBeInTheDocument()
+  })
+
+  it('Markdown renders a GFM table and a highlighted code block', () => {
+    const text = '| a | b |\n|---|---|\n| 1 | 2 |\n\n```ts\nconst x: number = 1\n```\n\n[site](https://example.com)'
+    const { container } = render(<Markdown text={text} />)
+    expect(container.querySelector('table')).not.toBeNull()
+    const code = container.querySelector('code.language-ts')
+    expect(code).not.toBeNull()
+    expect(code!.querySelector('span.token')).not.toBeNull()
+    const link = screen.getByRole('link', { name: 'site' })
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noreferrer')
+  })
+
+  it('Markdown renders no raw HTML', () => {
+    const { container } = render(<Markdown text={'<b>bold</b> <img src="x" onerror="alert(1)">'} />)
+    expect(container.querySelector('b')).toBeNull()
+    expect(container.querySelector('img')).toBeNull()
+  })
+
+  it('a running tool call says running', () => {
+    const all = fixture('1-continue-run-ls-tool.jsonl')
+    const resultAt = all.findIndex((e) => e.line.includes('"tool_result"'))
+    const items = buildConversation(all.slice(0, resultAt), { debug: false })
+    renderItems(items)
+    expect(screen.getByText('running')).toBeInTheDocument()
+  })
+
+  it('a truncated result says truncated with its size', () => {
+    const item: ConversationItem = {
+      kind: 'assistant', key: 'a', blocks: [{ type: 'tool', call: {
+        id: 't1', name: 'Bash', summary: 'cat big', input: { command: 'cat big' }, status: 'done', truncated: true,
+        result: { output: { type: 'tool_result', tool_use_id: 't1', content: 'x', truncated: true, length: 51200 } },
+        children: [],
+      } }],
+    }
+    renderItems([item])
+    expect(screen.getByText('truncated (51200 characters)')).toBeInTheDocument()
+  })
+})
