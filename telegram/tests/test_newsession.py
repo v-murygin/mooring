@@ -1,11 +1,13 @@
 """The new-session short form: draft -> machine -> account -> folder -> model -> confirm."""
 
 import pytest
+from fake_panel import FakePanel
 
-from wm_telegram import newsession
+from wm_telegram import nav, newsession
 from wm_telegram.bot import BotContext
 from wm_telegram.core import Core, CoreDown
 from wm_telegram.newsession import MODELS, NsState, decode_ns, encode_ns, folder_hash
+from wm_telegram.panel_input import PanelInput
 
 OWNER = 42
 DRAFT = "fix the <login> bug & more"
@@ -83,13 +85,15 @@ def test_form_steps_and_defaults(ctx, tg, world):
     assert card(tg)["reply_to"] == 5
     assert [b["text"] for b in buttons(card(tg)["reply_markup"])] == ["Studio", "MacBook"]
     tap(ctx, tg, "MacBook")
-    assert [b["text"] for b in buttons(card(tg)["reply_markup"])] == ["Keep #3", "#4"]
+    assert [b["text"] for b in buttons(card(tg)["reply_markup"])] == [
+        "Keep #3", "#4", "Continue a past dialog"]
     tap(ctx, tg, "Keep #3")
     folder_buttons = buttons(card(tg)["reply_markup"])
-    assert [b["text"] for b in folder_buttons] == ["x", "a b", "y", "Other folder"]
+    assert [b["text"] for b in folder_buttons] == [
+        "x", "a b", "y", "Other folder", "Continue a past dialog"]
     for path in FOLDERS:
         assert path in card(tg)["text"]
-    other = folder_buttons[-1]["url"]
+    other = folder_buttons[-2]["url"]
     assert other.startswith("https://panel.example/new?prompt=fix%20the") and "&machine=2" in other
     tap(ctx, tg, "a b")
     assert [b["text"] for b in buttons(card(tg)["reply_markup"])] == [
@@ -106,14 +110,14 @@ def test_form_steps_and_defaults(ctx, tg, world):
                             "title": None}]
     final = card(tg)
     assert final["text"] == "Started cs-9 on MacBook"
-    assert buttons(final["reply_markup"]) == [
-        {"text": "Open", "url": "https://panel.example/sessions/9"}]
+    assert [b["text"] for b in buttons(final["reply_markup"])] == ["Type", "Details", "Open"]
 
 
 def test_single_online_machine_skips_the_step(ctx, tg, world):
     world.machines = [machine(1, "Studio", online=False), machine(2, "MacBook")]
     newsession.handle_draft(ctx, draft_message())
-    assert [b["text"] for b in buttons(card(tg)["reply_markup"])] == ["Keep #3", "#4"]
+    assert [b["text"] for b in buttons(card(tg)["reply_markup"])] == [
+        "Keep #3", "#4", "Continue a past dialog"]
     assert ":m2:" in buttons(card(tg)["reply_markup"])[0]["callback_data"]
 
 
@@ -144,7 +148,21 @@ def test_callback_data_stays_under_64_bytes():
             data = encode_ns(state, step)
             assert len(data.encode()) < 64
             assert decode_ns(data) == (state, step)
+            past = NsState(2147483647, None, None, model, history="0123456789")
+            data = encode_ns(past, step)
+            assert len(data.encode()) < 64
+            assert decode_ns(data) == (past, step)
+    for page in (0, 99):
+        listing = NsState(2147483647, None, None, None, page=page)
+        data = encode_ns(listing, "")
+        assert len(data.encode()) < 64
+        assert decode_ns(data) == (listing, "")
     assert encode_ns(NsState(2, 3, 4, "o", "1a2b3c"), "go") == "ns:m2:a3:p4.1a2b3c:o:go"
+    assert encode_ns(NsState(1, None, None, "o", history="0123456789abcdef"[:10]), "go") == (
+        "ns:m1:h0123456789:o:go")
+    assert encode_ns(NsState(1, None, None, None, page=3), "") == "ns:m1:l3:"
+    # "h" alone is still the Haiku model, not a history token
+    assert decode_ns("ns:m1:p0.1a2b3c:h:go") == (NsState(1, None, 0, "h", "1a2b3c"), "go")
 
 
 def test_folder_is_re_asked_when_the_recent_list_moved(ctx, tg, world):
@@ -184,7 +202,15 @@ def test_an_expired_draft_answers_too_old(ctx, tg, world):
 
 def test_decode_refuses_garbage(ctx, tg):
     for bad in ["", "ns", "ns:", "xx:m2:", "ns:mx:", "ns:m2:z:", "ns:m2:p4:", "ns:m2:p4.zzzzzz:",
-                "ns:m2:a3:m2:", "ns:m2:o:a3:", "ns:m0:", "ns:m99999999999:", "ns:a3:"]:
+                "ns:m2:a3:m2:", "ns:m2:o:a3:", "ns:m0:", "ns:m99999999999:", "ns:a3:",
+                # a past dialog never carries an account or a folder, and its hash is 10 hex
+                "ns:m2:a3:h0123456789:", "ns:m2:p4.1a2b3c:h0123456789:",
+                "ns:m2:h0123456789:a3:", "ns:m2:h0123456789:p4.1a2b3c:",
+                "ns:m2:hzz:", "ns:m2:h012345678:", "ns:m2:h0123456789a:", "ns:m2:hABCDEF0123:",
+                "ns:m2:h0123456789:h0123456789:", "ns:h0123456789:",
+                # the list page stands alone after the machine
+                "ns:m2:l0:go", "ns:m2:l0:o:", "ns:m2:a3:l0:", "ns:m2:l100:", "ns:m2:lx:",
+                "ns:m2:l0:h0123456789:", "ns:m2:h0123456789:l0:", "ns:l0:"]:
         with pytest.raises(ValueError):
             decode_ns(bad)
     press(ctx, "ns:garbage")
@@ -260,3 +286,154 @@ def test_core_down_on_the_start_post_says_it_may_have_started(ctx, tg, world, mo
     assert card(tg)["text"] == "May not have started - check /sessions"
     press(ctx, confirm["Start"], cb_id="again")
     assert len(world.posts) == 1 and answers(tg)[-1] == "Already started"
+
+
+# --- continue a past dialog ---
+
+PAST = [{"claude_session_id": f"{n:08d}-2222-4000-8000-000000000000",
+         "cwd": None if n == 2 else f"/Users/o/past{n}", "title": f"past <{n}>",
+         "last_at": None} for n in (1, 2, 3)]
+
+
+@pytest.fixture
+def panel():
+    fake = FakePanel().start()
+    fake.items = list(PAST)
+    fake.router = lambda method, path, body: (200, {"items": fake.items})
+    try:
+        yield fake
+    finally:
+        fake.stop()
+
+
+@pytest.fixture
+def past_ctx(world, panel, tg):
+    return BotContext(core=Core(world.url, "tok"), tg=tg, chat_id=OWNER,
+                      panel=PanelInput(panel.url, "tg-token", timeout=2),
+                      panel_url="https://panel.example")
+
+
+def _to_past_list(ctx, tg):
+    newsession.handle_draft(ctx, draft_message())
+    tap(ctx, tg, "MacBook")
+    tap(ctx, tg, "Continue a past dialog")
+
+
+def test_continue_a_past_dialog_lists_history_then_starts_with_the_draft(past_ctx, tg, world,
+                                                                        panel):
+    ctx = past_ctx
+    newsession.handle_draft(ctx, draft_message())
+    tap(ctx, tg, "MacBook")
+    tap(ctx, tg, "Keep #3")  # the folder step offers it too
+    assert buttons(card(tg)["reply_markup"])[-1] == {
+        "text": "Continue a past dialog", "callback_data": "ns:m2:l0:"}
+    before = len(tg.calls)
+    tap(ctx, tg, "Continue a past dialog")
+    calls = tg.calls[before:]
+    assert calls[0][0] == "answer_callback"
+    assert calls[1][1]["text"] == "Loading history from MacBook..."
+    assert [path for _, path, _ in panel.calls] == ["/internal/machines/2/history"]
+    listing = card(tg)
+    # only conversations with a folder can be continued
+    assert listing["text"].split("\n") == [
+        "MacBook: continue which past dialog? 1-2 of 2",
+        "1. past &lt;1&gt; · past1 · -", "2. past &lt;3&gt; · past3 · -"]
+    first = nav.history_hash(PAST[0]["claude_session_id"])
+    assert [(b["text"], b["callback_data"]) for b in buttons(listing["reply_markup"])] == [
+        ("past <1>", f"ns:m2:h{first}:"),
+        ("past <3>", f"ns:m2:h{nav.history_hash(PAST[2]['claude_session_id'])}:"),
+        ("Back", "ns:m2:")]
+    tap(ctx, tg, "past <1>")  # account and folder are skipped: straight to the model
+    assert card(tg)["text"] == "MacBook: which model?"
+    tap(ctx, tg, "Fable")
+    confirm = card(tg)
+    assert confirm["text"].split("\n") == [
+        "Machine: MacBook", "Continues: past &lt;1&gt;", "Folder: /Users/o/past1",
+        "Model: Fable", "effort high, mode auto", "The draft is sent as the first message."]
+    assert [(b["text"], b["callback_data"]) for b in buttons(confirm["reply_markup"])] == [
+        ("Start", f"ns:m2:h{first}:f:go"), ("Cancel", f"ns:m2:h{first}:f:x")]
+    assert world.posts == []
+    tap(ctx, tg, "Start")
+    assert world.posts == [{"machine_id": 2, "cwd": "/Users/o/past1", "model": "fable",
+                            "effort": "high", "permission_mode": "auto", "prompt": DRAFT,
+                            "title": None, "resume_from": PAST[0]["claude_session_id"]}]
+    assert card(tg)["text"] == "Started cs-9 on MacBook - continuing past &lt;1&gt;"
+
+
+def test_the_past_dialog_list_pages_by_eight(past_ctx, tg, panel):
+    panel.items = [{**PAST[0], "claude_session_id": f"{n:08d}-3333-4000-8000-000000000000",
+                    "title": f"t{n}"} for n in range(10)]
+    _to_past_list(past_ctx, tg)
+    assert card(tg)["text"].startswith("MacBook: continue which past dialog? 1-8 of 10")
+    pager = card(tg)["reply_markup"]["inline_keyboard"][-2]
+    assert [b["callback_data"] for b in pager] == ["nop", "nop", "ns:m2:l1:"]
+    tap(past_ctx, tg, "Next >")
+    assert card(tg)["text"].split("\n")[:2] == [
+        "MacBook: continue which past dialog? 9-10 of 10", "9. t8 · past1 · -"]
+
+
+def test_past_dialog_start_re_resolves_and_re_asks_when_the_item_moved(past_ctx, tg, world,
+                                                                     panel):
+    ctx = past_ctx
+    _to_past_list(ctx, tg)
+    tap(ctx, tg, "past <1>")
+    tap(ctx, tg, "Opus")
+    panel.items = [PAST[2]]  # the conversation dropped out of the Mac's list
+    tap(ctx, tg, "Start")
+    assert world.posts == []
+    assert card(tg)["text"].split("\n")[:2] == [
+        "That conversation is no longer in the list - pick again",
+        "MacBook: continue which past dialog? 1-1 of 1"]
+    # the card is not stuck: picking again starts the one still listed
+    tap(ctx, tg, "past <3>")
+    tap(ctx, tg, "Opus")
+    tap(ctx, tg, "Start")
+    assert [p["resume_from"] for p in world.posts] == [PAST[2]["claude_session_id"]]
+
+
+def test_past_dialog_start_refuses_a_conversation_that_runs(past_ctx, tg, world, panel):
+    ctx = past_ctx
+    _to_past_list(ctx, tg)
+    tap(ctx, tg, "past <1>")
+    tap(ctx, tg, "Opus")
+    inner = world.router
+
+    def router(method, path, body):
+        if method == "GET" and path.startswith("/api/sessions?view=active&machine_id=2"):
+            return 200, {"sessions": [{"id": 77, "claude_session_id":
+                                       PAST[0]["claude_session_id"]}]}
+        return inner(method, path, body)
+
+    world.router = router
+    tap(ctx, tg, "Start")
+    assert world.posts == []
+    assert card(tg)["text"] == "Not started: that conversation is running as cs-77"
+    assert buttons(card(tg)["reply_markup"]) == [{"text": "Details", "callback_data": "s:77:h"}]
+
+
+def test_a_past_dialog_list_the_mac_does_not_answer_offers_retry(past_ctx, tg, panel, world):
+    panel.router = lambda method, path, body: (503, {"reason": "offline"})
+    _to_past_list(past_ctx, tg)
+    assert card(tg)["text"] == "MacBook is offline - no history"
+    assert [(b["text"], b["callback_data"]) for b in buttons(card(tg)["reply_markup"])] == [
+        ("Retry", "ns:m2:l0:"), ("Back", "ns:m2:")]
+    panel.router = lambda method, path, body: (200, {"items": PAST})
+    tap(past_ctx, tg, "Retry")
+    tap(past_ctx, tg, "past <1>")
+    tap(past_ctx, tg, "Opus")
+    panel.router = lambda method, path, body: (504, {"reason": "timeout"})
+    tap(past_ctx, tg, "Start")
+    assert world.posts == []
+    assert card(tg)["text"] == "Not started: MacBook did not answer in 10 s"
+    panel.router = lambda method, path, body: (200, {"items": PAST})
+    tap(past_ctx, tg, "Start")  # nothing was posted, so Start works again
+    assert len(world.posts) == 1
+
+
+def test_the_started_card_offers_type_details_and_open(ctx, tg, world):
+    confirm = _to_confirm(ctx, tg)
+    press(ctx, confirm["Start"])
+    assert card(tg)["reply_markup"] == {"inline_keyboard": [[
+        {"text": "Type", "callback_data": "tp:9"},
+        {"text": "Details", "callback_data": "s:9:h"},
+        {"text": "Open", "url": "https://panel.example/sessions/9"}]]}

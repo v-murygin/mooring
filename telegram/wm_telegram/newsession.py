@@ -5,6 +5,12 @@ machine -> account -> folder -> model -> confirm. Every button carries the whole
 state so far in its callback_data (under 64 bytes), so the bot keeps no per-card
 memory except the double-tap guard `_started`. The draft text is read back from
 the card's `reply_to_message`.
+
+"Continue a past dialog" (on the account and folder steps) lists the machine's history
+(`l<page>`); picking one (`h<hash>`) replaces account and folder - the folder is the
+conversation's own, the account stays the active one - and the draft becomes the first
+message of the resumed conversation. The list lives on the Mac, so those steps show a
+loading line first and Start reads it again.
 """
 
 import hashlib
@@ -12,6 +18,7 @@ import re
 import urllib.parse
 from dataclasses import dataclass, replace
 
+from . import history, nav, ui
 from .core import CoreDown, CoreRefused
 from .lists import switch_warning
 from .tgapi import esc
@@ -36,6 +43,8 @@ class NsState:
     folder: int | None
     model: str | None
     folder_hash: str | None = None
+    history: str | None = None  # the past dialog's `nav.history_hash`
+    page: int | None = None  # the page of the past-dialog list being shown
 
 
 def folder_hash(path: str) -> str:
@@ -50,6 +59,10 @@ def encode_ns(state: NsState, step: str) -> str:
         parts.append(f"a{state.account}")
     if state.folder is not None:
         parts.append(f"p{state.folder}.{state.folder_hash}")
+    if state.history is not None:
+        parts.append(f"h{state.history}")
+    if state.page is not None:
+        parts.append(f"l{state.page}")
     if state.model is not None:
         parts.append(state.model)
     parts.append(step)
@@ -59,6 +72,8 @@ def encode_ns(state: NsState, step: str) -> str:
 
 
 _FOLDER_TOKEN = re.compile(r"p(\d{1,3})\.([0-9a-f]{6})")
+_HISTORY_TOKEN = re.compile(r"h([0-9a-f]{10})")
+_PAGE_TOKEN = re.compile(r"l(\d{1,2})", re.ASCII)
 
 
 def decode_ns(data: str) -> tuple[NsState, str]:
@@ -67,8 +82,10 @@ def decode_ns(data: str) -> tuple[NsState, str]:
     if len(tokens) < 2 or tokens[0] != "ns" or tokens[-1] not in ("", "go", "x"):
         raise ValueError("not a new-session button")
     step = tokens[-1]
-    machine = account = folder = model = fhash = None
-    stage = 0  # the order is fixed: m, a, p, model
+    machine = account = folder = model = fhash = past = page = None
+    # The order is fixed: m, then either a then p or h, then model. `l` (the past-dialog
+    # list) stands alone after m.
+    stage = 0
     for token in tokens[1:-1]:
         if token[:1] == "m" and stage < 1:
             machine, stage = _int(token[1:]), 1
@@ -81,11 +98,21 @@ def decode_ns(data: str) -> tuple[NsState, str]:
             folder, fhash, stage = int(found.group(1)), found.group(2), 3
         elif token in _MODEL_BY_CODE and stage < 4:
             model, stage = token, 4
+        elif token[:1] == "h" and stage == 1:
+            found = _HISTORY_TOKEN.fullmatch(token)
+            if not found:
+                raise ValueError("bad history token")
+            past, stage = found.group(1), 3
+        elif token[:1] == "l" and stage == 1 and step == "":
+            found = _PAGE_TOKEN.fullmatch(token)
+            if not found:
+                raise ValueError("bad page token")
+            page, stage = int(found.group(1)), 5
         else:
             raise ValueError("bad or repeated token")
     if machine is None:
         raise ValueError("no machine")
-    return NsState(machine, account, folder, model, fhash), step
+    return NsState(machine, account, folder, model, fhash, past, page), step
 
 
 def _int(text: str) -> int:
@@ -132,6 +159,8 @@ def _card(ctx, machines: list[dict], state: NsState, draft: str) -> tuple[str, d
     if mach is None:
         return "That machine is not online - nothing started", None
     name = esc(mach["name"])
+    if state.history is not None:  # a past dialog was picked: its folder, the active account
+        return _models(name, state)
     numbers = _account_numbers(mach)
     active = _active(mach)
     if state.account is None and len(numbers) >= 2:
@@ -142,6 +171,7 @@ def _card(ctx, machines: list[dict], state: NsState, draft: str) -> tuple[str, d
         others = mach.get("non_ended_sessions") or 0
         if others:
             text += "\n" + switch_warning(mach["name"], None, others)
+        rows.append(_past_row(mach["id"]))
         return text, {"inline_keyboard": rows}
     folders = (mach.get("recent_folders") or [])[:_FOLDERS_SHOWN]
     if state.folder is None:
@@ -150,13 +180,11 @@ def _card(ctx, machines: list[dict], state: NsState, draft: str) -> tuple[str, d
                       replace(state, folder=i, folder_hash=folder_hash(path)), "")}]
                 for i, path in enumerate(folders)]
         rows.append([{"text": "Other folder", "url": _other_folder_url(ctx, draft, mach["id"])}])
+        rows.append(_past_row(mach["id"]))
         listing = "\n".join(f"{i + 1}. {esc(p)}" for i, p in enumerate(folders))
         return f"{name}: which folder?" + (f"\n{listing}" if listing else ""), {"inline_keyboard": rows}
     if state.model is None:
-        rows = [[{"text": label + (" (default)" if code == "o" else ""),
-                  "callback_data": encode_ns(replace(state, model=code), "")}]
-                for code, _, label in MODELS]
-        return f"{name}: which model?", {"inline_keyboard": rows}
+        return _models(name, state)
     path = folders[state.folder] if state.folder < len(folders) else "?"
     account = state.account if state.account is not None else active
     lines = [f"Machine: {name}", f"Account: #{account}" if account is not None else "Account: current",
@@ -165,10 +193,78 @@ def _card(ctx, machines: list[dict], state: NsState, draft: str) -> tuple[str, d
     if state.account is not None and state.account != active:
         lines.append(switch_warning(mach["name"], state.account,
                                     mach.get("non_ended_sessions") or 0))
-    keyboard = {"inline_keyboard": [[
+    return "\n".join(lines), _confirm_keyboard(state)
+
+
+def _models(name: str, state: NsState) -> tuple[str, dict]:
+    rows = [[{"text": label + (" (default)" if code == "o" else ""),
+              "callback_data": encode_ns(replace(state, model=code), "")}]
+            for code, _, label in MODELS]
+    return f"{name}: which model?", {"inline_keyboard": rows}
+
+
+def _past_row(machine_id: int) -> list[dict]:
+    return [{"text": "Continue a past dialog",
+             "callback_data": encode_ns(NsState(machine_id, None, None, None, page=0), "")}]
+
+
+def _past_list(name: str, machine_id: int, items: list, page: int) -> tuple[str, dict]:
+    """The past dialogs that can be continued (those with a folder), a page of them."""
+    usable = [i for i in items if i.get("cwd")]
+    shown, page, pages = history.pages_of(usable, page)
+    if not usable:
+        lines = [f"{name}: no past dialog with a folder to continue."]
+    else:
+        first = page * history.PAGE + 1
+        last = first + len(shown) - 1
+        lines = [f"{name}: continue which past dialog? {first}-{last} of {len(usable)}"]
+    rows = []
+    for n, item in enumerate(shown, page * history.PAGE + 1):
+        lines.append(f"{n}. {esc(ui.short(history.title(item), 60))} · "
+                     f"{esc(ui.short(history.folder(item), 60))} · {ui.age(item.get('last_at'))}")
+        rows.append([{"text": ui.short(history.title(item), 32), "callback_data": encode_ns(
+            NsState(machine_id, None, None, None,
+                    history=nav.history_hash(item["claude_session_id"])), "")}])
+    if pages > 1:
+        rows.append(ui.pager(
+            lambda p: encode_ns(NsState(machine_id, None, None, None, page=p), ""), page, pages))
+    rows.append([{"text": "Back", "callback_data": encode_ns(
+        NsState(machine_id, None, None, None), "")}])
+    return "\n".join(lines), {"inline_keyboard": rows}
+
+
+def _past_confirm(name: str, state: NsState, item: dict) -> tuple[str, dict]:
+    lines = [f"Machine: {name}", f"Continues: {esc(ui.short(history.title(item), 60))}",
+             f"Folder: {esc(item['cwd'])}",
+             f"Model: {esc(_MODEL_BY_CODE[state.model].capitalize())}",
+             "effort high, mode auto", "The draft is sent as the first message."]
+    return "\n".join(lines), _confirm_keyboard(state)
+
+
+def _confirm_keyboard(state: NsState) -> dict:
+    return {"inline_keyboard": [[
         {"text": "Start", "callback_data": encode_ns(state, "go")},
         {"text": "Cancel", "callback_data": encode_ns(state, "x")}]]}
-    return "\n".join(lines), keyboard
+
+
+def _past_card(ctx, message_id: int, mach: dict, state: NsState) -> tuple[str, dict | None]:
+    """The past-dialog list, or the confirm of the picked one: both read the Mac's history,
+    so the card shows a loading line first."""
+    name = esc(mach["name"])
+    ctx.tg.edit_message(ctx.chat_id, message_id, history.LOADING.format(name))
+    result, items = history.fetch(ctx, mach["id"])
+    if result != "ok":
+        return history.failure_text(result, mach["name"]), {"inline_keyboard": [[
+            {"text": "Retry", "callback_data": encode_ns(state, "")},
+            {"text": "Back", "callback_data": encode_ns(NsState(mach["id"], None, None, None),
+                                                        "")}]]}
+    if state.page is not None:
+        return _past_list(name, mach["id"], items, state.page)
+    item = history.find(items, state.history)
+    if item is None or not item.get("cwd"):
+        text, markup = _past_list(name, mach["id"], items, 0)
+        return f"{history.VANISHED} - pick again\n{text}", markup
+    return _past_confirm(name, state, item)
 
 
 def _machines(ctx) -> list[dict]:
@@ -231,13 +327,19 @@ def handle_ns_callback(ctx, callback) -> None:
     except (CoreDown, CoreRefused):
         tg.edit_message(ctx.chat_id, card["message_id"], "Core is unreachable - nothing started")
         return
-    text, markup = _card(ctx, machines, state, draft)
+    mach = next((m for m in machines if m["id"] == state.machine and m.get("online")), None)
+    past = state.page is not None or (state.history is not None and state.model is not None)
+    if past and mach is not None:
+        text, markup = _past_card(ctx, card["message_id"], mach, state)
+    else:
+        text, markup = _card(ctx, machines, state, draft)
     tg.edit_message(ctx.chat_id, card["message_id"], text, reply_markup=markup)
 
 
 def _start(ctx, key, state: NsState, draft: str) -> None:
     tg, message_id = ctx.tg, key[1]
-    if state.folder is None or state.model is None or state.folder_hash is None:
+    past = state.history is not None
+    if state.model is None or (not past and (state.folder is None or state.folder_hash is None)):
         tg.edit_message(ctx.chat_id, message_id, "Not started: the form is incomplete")
         return
     try:
@@ -251,6 +353,9 @@ def _start(ctx, key, state: NsState, draft: str) -> None:
     mach = next((m for m in machines if m["id"] == state.machine and m.get("online")), None)
     if mach is None:
         tg.edit_message(ctx.chat_id, message_id, "Not started: that machine is not online")
+        return
+    if past:
+        _start_past(ctx, key, mach, state, draft)
         return
     folders = (mach.get("recent_folders") or [])[:_FOLDERS_SHOWN]
     if state.folder >= len(folders) or folder_hash(folders[state.folder]) != state.folder_hash:
@@ -266,6 +371,49 @@ def _start(ctx, key, state: NsState, draft: str) -> None:
             "permission_mode": "auto", "prompt": draft, "title": None}
     if state.account is not None and state.account != _active(mach):
         body["switch_to"] = state.account
+    _post(ctx, message_id, mach, body)
+
+
+def _start_past(ctx, key, mach: dict, state: NsState, draft: str) -> None:
+    """Start of a past dialog: read the history again and find the conversation by its hash
+    (the list may have moved since the card was drawn), then POST with `resume_from`."""
+    tg, message_id = ctx.tg, key[1]
+    result, items = history.fetch(ctx, mach["id"])
+    if result != "ok":
+        _started.discard(key)  # nothing was posted: the card's Start must work again
+        tg.edit_message(ctx.chat_id, message_id,
+                        f"Not started: {history.failure_text(result, mach['name'])}",
+                        reply_markup=_confirm_keyboard(state))
+        return
+    item = history.find(items, state.history)
+    if item is None or not item.get("cwd"):
+        _started.discard(key)
+        text, markup = _past_list(esc(mach["name"]), mach["id"], items, 0)
+        tg.edit_message(ctx.chat_id, message_id, f"{history.VANISHED} - pick again\n{text}",
+                        reply_markup=markup)
+        return
+    try:
+        running = history.running_as(history.live_sessions(ctx, mach["id"]),
+                                     item["claude_session_id"])
+    except (CoreDown, CoreRefused):
+        tg.edit_message(ctx.chat_id, message_id, "Not started: core is unreachable")
+        return
+    if running is not None:  # a second Claude on one conversation would fork it
+        tg.edit_message(ctx.chat_id, message_id,
+                        f"Not started: that conversation is running as cs-{running['id']}",
+                        reply_markup={"inline_keyboard": [[{
+                            "text": "Details",
+                            "callback_data": nav.card(running["id"], nav.back_home())}]]})
+        return
+    body = {"machine_id": mach["id"], "cwd": item["cwd"], "model": _MODEL_BY_CODE[state.model],
+            "effort": "high", "permission_mode": "auto", "prompt": draft, "title": None,
+            "resume_from": item["claude_session_id"]}
+    _post(ctx, message_id, mach, body,
+          f" - continuing {esc(ui.short(history.title(item), 60))}")
+
+
+def _post(ctx, message_id: int, mach: dict, body: dict, suffix: str = "") -> None:
+    tg = ctx.tg
     try:
         created = ctx.core.call("POST", "/api/sessions", body)
     except CoreRefused as err:
@@ -275,7 +423,6 @@ def _start(ctx, key, state: NsState, draft: str) -> None:
         tg.edit_message(ctx.chat_id, message_id, "May not have started - check /sessions")
         return
     session_id = created["session_id"]
-    tg.edit_message(
-        ctx.chat_id, message_id, f"Started cs-{session_id} on {esc(mach['name'])}",
-        reply_markup={"inline_keyboard": [[
-            {"text": "Open", "url": f"{ctx.panel_url.rstrip('/')}/sessions/{session_id}"}]]})
+    tg.edit_message(ctx.chat_id, message_id,
+                    f"Started cs-{session_id} on {esc(mach['name'])}{suffix}",
+                    reply_markup=history.started_markup(ctx, session_id))
