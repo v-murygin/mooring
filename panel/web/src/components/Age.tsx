@@ -1,4 +1,4 @@
-import { durationLabel } from '@/lib/age'
+import { durationLabel, secondsLabel } from '@/lib/age'
 import { cn } from '@/lib/utils'
 import { toneText } from '@/lib/tone'
 
@@ -18,13 +18,22 @@ import { toneText } from '@/lib/tone'
  *  `num` (sans, tabular figures) so a column of durations lines up; a duration
  *  is a number, not a machine value, so it is not mono. The "Xh Ym" shape stays:
  *  Intl.RelativeTimeFormat would say "2 hours ago" where the reader is counting
- *  minutes against a threshold. */
-export function Age({ iso, warnAfterMin }: { iso: string | null; warnAfterMin?: number }) {
+ *  minutes against a threshold.
+ *
+ *  `seconds` counts whole seconds under a minute, for a heartbeat: a machine
+ *  beats every few seconds, so a minutes-only reading says "0m" for every
+ *  healthy one. */
+export function Age({ iso, warnAfterMin, seconds = false }: {
+  iso: string | null
+  warnAfterMin?: number
+  seconds?: boolean
+}) {
   // A missing timestamp is a placeholder, not a fact - the one thing the subtle
   // token exists for.
   if (!iso) return <span className="text-subtle">-</span>
-  const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 60000))
-  const label = durationLabel(minutes)
+  const elapsed = Math.max(0, (Date.now() - Date.parse(iso)) / 1000)
+  const minutes = Math.floor(elapsed / 60)
+  const label = seconds ? secondsLabel(Math.floor(elapsed)) : durationLabel(minutes)
   const warn = warnAfterMin !== undefined && minutes >= warnAfterMin
   return (
     <time dateTime={iso} className={cn('num', warn ? toneText.warn : 'text-muted-foreground')}>

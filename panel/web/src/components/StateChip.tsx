@@ -23,17 +23,13 @@ import { toneChip, type Tone } from '@/lib/tone'
  *  span over a `bg-surface` shell, so the text-on-tint pair is the one DESIGN.md
  *  2.2 measured (over surface, >= 4.85:1 dark) wherever the chip lands. Composited
  *  straight onto `--raised` (a sheet, a dialog, the dock) the dark /15 tint
- *  measures 4.32:1 for bad, and onto a well it is thinner still.
- *
- *  `glyph` is the old text mark, kept only while Health and Machines still pass
- *  one; it goes once they pass `icon`. */
+ *  measures 4.32:1 for bad, and onto a well it is thinner still. */
 export function StateChip({
-  label, tone, icon: Icon, glyph, motion, hollow, 'data-state': state,
+  label, tone, icon: Icon, motion, hollow, 'data-state': state,
 }: {
   label: string
   tone: Tone
   icon?: LucideIcon
-  glyph?: string
   motion?: LampMotion
   hollow?: boolean
   'data-state'?: string
@@ -48,8 +44,6 @@ export function StateChip({
       >
         {Icon ? (
           <Icon aria-hidden="true" strokeWidth={1.75} className="size-3.5 shrink-0" />
-        ) : glyph ? (
-          <span aria-hidden="true">{glyph}</span>
         ) : (
           <Lamp tone={tone} motion={motion} hollow={hollow} />
         )}

@@ -122,6 +122,29 @@ describe('ControlStrip', () => {
     expect(screen.getByRole('button', { name: 'Yes' })).toBeInTheDocument()
   })
 
+  it('keeps the live region to the question, so a note under the buttons is announced once', () => {
+    // A live region is there before the question, so the question is
+    // announced when it lands.
+    setup()
+    const before = document.querySelector('[aria-live="polite"]')
+    expect(before).not.toBeNull()
+    expect(before).toBeEmptyDOMElement()
+    cleanup()
+    FakeWebSocket.instances = []
+
+    setup(detail(
+      { state: 'needs_input', display_state: 'needs_input', needs_input_kind: 'permission',
+        markers: [{ id: 7, kind: 'permission', text: 'Run ls?' }] },
+      { buttons: [{ choice: 'allow', label: 'Yes' }], reason: null },
+    ))
+    const live = document.querySelector('[aria-live="polite"]')!
+    expect(live).toHaveTextContent('Needs your answer')
+    expect(live).toHaveTextContent('Run ls?')
+    // The buttons' notes are Notices with their own role: inside a polite
+    // region they would be read twice.
+    expect(live.contains(screen.getByRole('button', { name: 'Yes' }))).toBe(false)
+  })
+
   it('says to answer in the terminal where core says the panel', () => {
     setup(detail(
       { state: 'needs_input', display_state: 'needs_input', needs_input_kind: 'question',

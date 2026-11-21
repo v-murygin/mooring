@@ -74,7 +74,7 @@ export function Health() {
                         ? <StateChip label="online" tone="good" icon={Wifi} />
                         : <StateChip label="offline" tone="warn" icon={WifiOff} />}
                       <span className="ml-auto text-meta text-muted-foreground">
-                        last heartbeat <Age iso={m.last_seen_at} />
+                        last heartbeat <Age iso={m.last_seen_at} seconds />
                       </span>
                     </li>
                   ))}

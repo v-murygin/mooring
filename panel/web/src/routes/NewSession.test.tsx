@@ -113,6 +113,15 @@ describe('NewSession', () => {
     expect(order.at(-1)).toHaveTextContent('Start session')
   })
 
+  it('has a way back to Sessions, because a phone hides the tab bar here', async () => {
+    // A standalone PWA has no browser back: without this link the screen
+    // is a dead end under 768.
+    stub()
+    renderAt('/new')
+    expect(await screen.findByRole('heading', { level: 1, name: 'New session' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Sessions' })).toHaveAttribute('href', '/')
+  })
+
   it('Browse opens the folder picker in a sheet on a phone', async () => {
     const fetchMock = vi.fn().mockImplementation(async (url: string) =>
       url === '/_api/machines' ? reply({ machines })

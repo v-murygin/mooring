@@ -87,7 +87,7 @@ function MachineCard({ machine, refresh }: { machine: Machine; refresh: () => vo
           ? <StateChip label="online" tone="good" icon={Wifi} />
           : <StateChip label="offline" tone="warn" icon={WifiOff} />}
         <span className="ml-auto text-caption text-muted-foreground">
-          heartbeat <Age iso={machine.last_seen_at} />
+          heartbeat <Age iso={machine.last_seen_at} seconds />
         </span>
       </div>
 
@@ -165,10 +165,11 @@ export function Machines() {
   return (
     <PageShell width="wide">
       <div className="flex flex-col gap-6">
-        <PageHeader title="Machines">
-          {/* With no machines the empty state carries the one Add machine button. */}
-          {!(data && data.length === 0) && <AddMachine onAdded={refresh} />}
-        </PageHeader>
+        {/* With no machines the empty state carries the one Add machine button. */}
+        <PageHeader
+          title="Machines"
+          actions={data && data.length === 0 ? undefined : <AddMachine onAdded={refresh} />}
+        />
         {error && <Banner kind={data ? 'stale' : kind} />}
         {!error && stale && data && <Banner kind="stale" />}
         {!data && !error && <Loading what="Loading machines" level="rows" count={2} />}

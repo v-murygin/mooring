@@ -63,7 +63,7 @@ export function ReportView({ session, compact = false }: {
         <p className="text-body text-muted-foreground">No summary.</p>
       )}
       {short && (clipped || list.length > 0) && (
-        <Button variant="ghost" size="sm" className="self-start" onClick={() => setExpanded(true)}>
+        <Button variant="ghost" size="sm" className="-ml-3 self-start" onClick={() => setExpanded(true)}>
           Show all
         </Button>
       )}

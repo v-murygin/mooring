@@ -32,6 +32,16 @@ describe('Age', () => {
     expect(screen.getByText('-').className).toContain('text-subtle')
   })
 
+  it('counts seconds under a minute for a heartbeat, and minutes above', () => {
+    // A machine beats every few seconds: minutes alone would say "0m" for
+    // every healthy beat.
+    const { unmount } = render(<Age iso={new Date(Date.now() - 6000).toISOString()} seconds />)
+    expect(screen.getByText('6s').tagName).toBe('TIME')
+    unmount()
+    render(<Age iso={minutesAgo(3)} seconds />)
+    expect(screen.getByText('3m')).toBeInTheDocument()
+  })
+
   it('lines up in a column', () => {
     render(<Age iso={minutesAgo(3)} />)
     // Tabular sans, not mono: a duration is a number (spec 2.2).

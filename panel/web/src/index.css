@@ -184,6 +184,15 @@
     html { overscroll-behavior: none; }
   }
 
+  /* Under 768 the document is the scroller, and its bottom edge is covered:
+     by the tab bar on a root screen (56px), by the sticky Start bar on New
+     session (61px), each plus `pb-safe`'s max(inset, 8px). 64px plus the
+     inset clears the taller one, so focusing a control (Tab, the iOS form
+     arrows) scrolls it clear of the bar rather than under it. */
+  @media (max-width: 767px) {
+    html { scroll-padding-bottom: calc(4rem + max(env(safe-area-inset-bottom), 8px)); }
+  }
+
   /* The panel is a tool. Colour and opacity, nothing else, and only this fast.
      `transition-property` is named rather than left alone on purpose: its
      initial value is `all`, so a bare `transition-duration` here would have

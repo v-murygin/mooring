@@ -179,9 +179,13 @@ function SessionFrame({ id }: { id: string }) {
             setTab(next)
             writeTab(next)
           }}
-          className="flex min-h-0 min-w-0 flex-col [grid-area:main]"
+          className="grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] [grid-area:main]"
         >
-          <div className="px-4 py-2 md:px-6">
+          {/* ONE row for the tabs and the chat's toolbar (count, Debug): the
+              Chat panel starts in the tabs' row, and ChatView's toolbar is
+              the same height and keeps its items on the right, so the two
+              share the line. The Terminal panel starts under it. */}
+          <div className="relative z-10 col-start-1 row-start-1 self-start justify-self-start px-4 py-2 md:px-6">
             <TabsList>
               <TabsTrigger value="chat">Chat</TabsTrigger>
               {live && <TabsTrigger value="terminal">Terminal</TabsTrigger>}
@@ -193,24 +197,29 @@ function SessionFrame({ id }: { id: string }) {
           <TabsContent
             value="chat"
             forceMount
-            className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden"
+            className="col-start-1 row-span-2 row-start-1 mt-0 min-h-0 data-[state=inactive]:hidden"
           >
             <ChatView socket={socket} origin={session.origin} onTitle={setChatTitle} />
           </TabsContent>
           {live && (
+            // The dock carries the claim, so the pane does not repeat
+            // it. Clipped, so a pane that cannot shrink further never draws
+            // under the dock.
             <TabsContent
               value="terminal"
               forceMount
-              className="mt-0 min-h-0 flex-1 px-4 pb-3 data-[state=inactive]:hidden md:px-6"
+              className="col-start-1 row-start-2 mt-0 min-h-0 overflow-hidden px-4 pb-3 data-[state=inactive]:hidden md:px-6"
             >
-              <Terminal socket={socket} />
+              <Terminal socket={socket} claimStrip={false} />
             </TabsContent>
           )}
         </Tabs>
       )}
       {socket && live && (
         <div className={dock}>
-          <div className="mx-auto w-full max-w-3xl">
+          {/* ControlStrip pads itself by 12px; this brings its content onto
+              the header's and the tabs' 16 / 24px line. */}
+          <div className="mx-auto w-full max-w-3xl px-1 md:px-3">
             <ControlStrip socket={socket} detail={data} onAnswered={changed} />
           </div>
         </div>

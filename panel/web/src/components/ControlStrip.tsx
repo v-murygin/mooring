@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUp, Keyboard, KeyboardOff, WifiOff } from 'lucide-react'
 
 import type { SessionDetail } from '@/api/sessions'
@@ -97,7 +97,9 @@ function Question({ text }: { text: string }) {
         {text}
       </p>
       {long && !all && (
-        <Button size="sm" variant="link" className="h-auto self-start px-0" onClick={() => setAll(true)}>
+        // Ghost with its padding pulled back: the word sits on the text's
+        // edge and the target stays 44px under a finger.
+        <Button size="sm" variant="ghost" className="-ml-3 self-start" onClick={() => setAll(true)}>
           Show all
         </Button>
       )}
@@ -132,6 +134,7 @@ export function ControlStrip({ socket, detail, onAnswered }: {
   const messageId = useId()
   const headingId = useId()
   const hintId = useId()
+  const box = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
     const offs = [socket.onClaim(setClaim), socket.onAgent(setOnline), socket.onConnection(setConnection)]
@@ -148,6 +151,18 @@ export function ControlStrip({ socket, detail, onAnswered }: {
   // One row per typed line, from the text alone; the dialog hint is long
   // enough to wrap on a phone, so it gets two.
   const rows = Math.min(MAX_ROWS, Math.max(dialog && !text ? 2 : 1, text.split('\n').length))
+
+  // A long line WRAPS into more rows than it has newlines, which the count
+  // above cannot see: after layout, grow the box to what it holds. The
+  // `max-h` on the box (MAX_ROWS lines of 1.5rem plus its padding) caps it,
+  // and past that it scrolls.
+  // jsdom lays nothing out (scrollHeight 0), so there the rows stand.
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    el.style.height = ''
+    if (el.scrollHeight > el.clientHeight) el.style.height = `${el.scrollHeight}px`
+  }, [text, rows, claim.writer])
 
   async function send(e?: { preventDefault(): void }) {
     e?.preventDefault()
@@ -171,29 +186,35 @@ export function ControlStrip({ socket, detail, onAnswered }: {
         onClaim={() => { void socket.claim() }}
         onRelease={() => socket.release()}
       />
-      {/* The attention card. The live region is there before the question
-          is, so a new question is announced once when it lands; it stays
-          mounted after the answer too, because AnswerButtons keeps its "sent"
-          or "no longer open" note readable across the refetch that ends the
-          wait. Empty, it takes its gap back with `empty:-mb-2`. The tint is
+      {/* The attention card. It stays mounted after the answer, because
+          AnswerButtons keeps its "sent" or "no longer open" note readable
+          across the refetch that ends the wait. When nothing in it shows, it
+          takes its gap back (`-mb-2` while no child has content). The tint is
           the `/10` that measures 4.94:1 for the signal text over `--raised`
-          (DESIGN.md 2.2), not a chip's `/15`. */}
+          (DESIGN.md 2.2), not a chip's `/15`.
+
+          The live region is the heading and the question only, and it is
+          there before the question is, so a new question is announced once
+          when it lands. The answer buttons sit outside it: their notes are
+          `Notice`s with their own status / alert role, and inside a polite
+          region a note would be announced twice. */}
       <div
-        aria-live="polite"
         className={cn(
-          'empty:-mb-2',
+          '[&:not(:has(>:not(:empty)))]:-mb-2',
           asking && cn('flex flex-col gap-3 rounded-lg bg-st-blocked/10 p-3', toneRail.blocked),
         )}
       >
-        {asking && (
-          <>
-            <h2 id={headingId} className={cn('flex items-center gap-2 text-meta font-semibold', toneText.blocked)}>
-              <Lamp tone="blocked" motion="ping" />
-              Needs your answer
-            </h2>
-            {question && <Question key={marker?.id} text={question} />}
-          </>
-        )}
+        <div aria-live="polite" className={cn(asking && 'flex flex-col gap-3')}>
+          {asking && (
+            <>
+              <h2 id={headingId} className={cn('flex items-center gap-2 text-meta font-semibold', toneText.blocked)}>
+                <Lamp tone="blocked" motion="ping" />
+                Needs your answer
+              </h2>
+              {question && <Question key={marker?.id} text={question} />}
+            </>
+          )}
+        </div>
         <AnswerButtons socket={socket} detail={detail} onAnswered={onAnswered} />
         {dialog && answer.buttons.length === 0 && reason && (
           <p className="text-body text-muted-foreground">{reason}</p>
@@ -211,6 +232,7 @@ export function ControlStrip({ socket, detail, onAnswered }: {
               )}
             >
               <Textarea
+                ref={box}
                 id={messageId}
                 value={text}
                 rows={rows}
@@ -218,7 +240,7 @@ export function ControlStrip({ socket, detail, onAnswered }: {
                 placeholder={dialog ? DIALOG_HINT : 'Message'}
                 aria-describedby={dialog ? hintId : undefined}
                 disabled={offline || dialog || sending}
-                className="min-h-0 flex-1 resize-none border-0 bg-transparent px-2 py-1.5 focus-visible:ring-0 focus-visible:ring-offset-0 disabled:opacity-100"
+                className="max-h-[9.75rem] min-h-0 flex-1 resize-none border-0 bg-transparent px-2 py-1.5 focus-visible:ring-0 focus-visible:ring-offset-0 disabled:opacity-100"
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => {
                   // A plain Enter is a newline in the box, as it is in Claude

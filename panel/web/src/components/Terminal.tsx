@@ -55,8 +55,12 @@ const THEME: ITheme = {
  *  reconnect that looked like nothing would turn a dead channel back into
  *  something that LOOKS like a quiet session, which is the one reading the
  *  notice below must never allow.
+ *
+ *  `claimStrip={false}` leaves the claim line out where the screen already
+ *  shows the same control: the Session's dock carries it under both tabs, and
+ *  two "Claim keyboard" buttons for one act read as two different claims.
  */
-export function Terminal({ socket }: { socket: SessionSocket }) {
+export function Terminal({ socket, claimStrip = true }: { socket: SessionSocket; claimStrip?: boolean }) {
   const headingId = useId()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const termRef = useRef<XTerm | null>(null)
@@ -192,13 +196,15 @@ export function Terminal({ socket }: { socket: SessionSocket }) {
           the reason when the claim was taken, because the keystrokes this tab
           sent after losing it went nowhere: "read only" alone reads as a state
           it chose. */}
-      <KeyboardClaim
-        writer={claimed}
-        taken={taken}
-        canClaim={phase === 'open'}
-        onClaim={() => { void socket.claim() }}
-        onRelease={() => socket.release()}
-      />
+      {claimStrip && (
+        <KeyboardClaim
+          writer={claimed}
+          taken={taken}
+          canClaim={phase === 'open'}
+          onClaim={() => { void socket.claim() }}
+          onRelease={() => socket.release()}
+        />
+      )}
       {/* A blank black rectangle looks identical whether the session is quiet or
           the socket is gone - this is the one place that difference is on
           screen at all, so it stays visible even while claimed. The two are
@@ -213,8 +219,10 @@ export function Terminal({ socket }: { socket: SessionSocket }) {
           no height to give; xterm's container is laid over the frame's
           padding box, because a percentage height inside a box sized only by
           `min-height` resolves to nothing. The container is never unmounted:
-          xterm attached to it on mount. */}
-      <div className="relative min-h-40 flex-1 rounded-lg border border-border bg-terminal md:min-h-64">
+          xterm attached to it on mount. The phone floor is low on purpose:
+          with a question and the composer up, the dock leaves the tab a few
+          lines, and a taller floor would run the pane under the dock. */}
+      <div className="relative min-h-20 flex-1 rounded-lg border border-border bg-terminal md:min-h-64">
         <div ref={containerRef} className="absolute inset-2" />
       </div>
     </section>

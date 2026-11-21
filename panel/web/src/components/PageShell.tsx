@@ -31,14 +31,19 @@ import { cn } from '@/lib/utils'
  *
  *  Emitted exactly ONCE per route, and never by a screen composed inside
  *  another one: a shell in both places nests the padding inside itself for a
- *  visibly narrower, double-padded body. */
-export function PageShell({ width = 'narrow', children }: {
+ *  visibly narrower, double-padded body.
+ *
+ *  `underBar`: the screen starts with an `AppBar`, which already clears the
+ *  status bar, so the body's top is a plain gap rather than the inset again. */
+export function PageShell({ width = 'narrow', underBar = false, children }: {
   width?: 'narrow' | 'wide'
+  underBar?: boolean
   children: React.ReactNode
 }) {
   return (
     <div className={cn(
-      'w-full px-4 pb-6 pt-[max(env(safe-area-inset-top),1rem)] md:px-6 md:pb-8 md:pt-[max(env(safe-area-inset-top),1.5rem)] xl:px-8',
+      'w-full px-4 pb-6 md:px-6 md:pb-8 xl:px-8',
+      underBar ? 'pt-4 md:pt-6' : 'pt-[max(env(safe-area-inset-top),1rem)] md:pt-[max(env(safe-area-inset-top),1.5rem)]',
       width === 'wide' ? 'max-w-6xl' : 'max-w-2xl',
     )}>
       {children}

@@ -212,8 +212,10 @@ raw state value stays on the element as `data-state`.
 Never on buttons, links, focus rings, syntax colours, the wordmark's text or
 emphasis of any other kind. A screen that wants emphasis for anything else
 uses weight or size. No row tint in magenta: a tint on several rows turns the
-list magenta. The brand mark's lamp is the only magenta without that meaning -
-it is literally the lamp.
+list magenta. The brand mark's lamp on the rail is the only magenta without
+that meaning - it is literally the lamp. The agent mark in the chat gutter is
+the tile and chevron WITHOUT the lamp: it repeats on every turn, and magenta
+in the conversation means only "waiting on you".
 
 ### 2.7 No raw palette class
 
@@ -270,9 +272,7 @@ utility (tabular-nums). Every `.machine` value carries `translate="no"`.
 | `display` | 1.75 / 2.125rem | 700 | -0.02em | phone large title on root screens |
 
 Weights are baked into the keys that name one; 400 is left to inherit so a
-size class never undoes a `font-semibold` parent. `eyebrow` is a temporary
-alias of `caption` until `grep -rn "text-eyebrow" src` is empty, then it is
-removed. `text-lg`, `text-2xl` and up are not on the scale and are not used.
+size class never undoes a `font-semibold` parent. `text-lg`, `text-2xl` and up are not on the scale and are not used.
 
 Rules:
 
@@ -510,11 +510,13 @@ place with core's order kept inside each group. An empty group is not drawn.
   apart.
 - Focus `focus-visible:ring-2 ring-ring ring-offset-2`, never removed; sticky
   bars never cover the focused element (`scroll-padding-bottom` on the
-  scroller).
+  scroller - on a phone that is the document, `html` in index.css).
 - Landmarks: one `nav[aria-label=Primary]`, `main#main` (focus on route
   change), the inspector `aside[aria-label="Session details"]`, the dock a
   `section[aria-labelledby]`.
-- The attention card is `aria-live="polite"`.
+- The attention card's heading and question are `aria-live="polite"`; its
+  answer buttons sit outside the region, because their notes are `Notice`s
+  with their own role and would be announced twice inside it.
 - Zoom: no `maximum-scale`. `lang="en"`.
 
 ---

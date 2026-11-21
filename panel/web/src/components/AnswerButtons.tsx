@@ -136,7 +136,7 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
               variant="outline"
               disabled={disabled}
               aria-expanded={button.choice === 'other' ? otherOpen : undefined}
-              className="h-auto min-h-12 justify-start gap-3 whitespace-normal bg-surface px-3 py-2 text-left md:min-h-10"
+              className="h-auto min-h-12 justify-start gap-3 whitespace-normal bg-surface px-3 py-2 text-left md:min-h-10 md:coarse:min-h-11"
               onClick={() => {
                 if (button.choice === 'other') setOtherOpen(true)
                 else void deliver(button.choice, button.label)

@@ -233,8 +233,13 @@ export function ChatView({ socket, origin, onTitle }: {
 
   const notices = origin === 'external' || connection === 'closed' || refused
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="mx-auto flex w-full max-w-[720px] shrink-0 items-center justify-between gap-2 px-4 py-2">
+    <div className="flex h-full min-h-0 flex-col [container-type:inline-size]">
+      {/* On the right, and as tall as the Session's tab list (py-3 around a
+          small toggle = py-2 around the list), because the Session lays the
+          tabs over this row's left end. Where the two do not fit side by side
+          - 22rem, so it follows the text size: a 320px phone, or a larger
+          Dynamic Type step - the row drops under the tabs by their height. */}
+      <div className="mx-auto flex w-full max-w-[720px] shrink-0 items-center justify-end gap-3 px-4 py-3 md:px-6 [@container(max-width:22rem)]:mt-14 [@container(max-width:22rem)]:coarse:mt-[4.25rem]">
         <span className="text-caption text-muted-foreground">
           {!online ? <span className={toneText.warn}>Mac offline</span>
             : <><span className="num">{items.length}</span> {items.length === 1 ? 'item' : 'items'}</>}
@@ -244,7 +249,7 @@ export function ChatView({ socket, origin, onTitle }: {
         </Toggle>
       </div>
       {notices && (
-        <div className="mx-auto flex w-full max-w-[720px] shrink-0 flex-col gap-2 px-4 pb-2">
+        <div className="mx-auto flex w-full max-w-[720px] shrink-0 flex-col gap-2 px-4 pb-2 md:px-6">
           {origin === 'external' && (
             <Notice tone="idle">
               Started outside the platform - read-only. Use <code className="machine" translate="no">wm run</code> or Resume in platform to type here.
@@ -277,7 +282,7 @@ export function ChatView({ socket, origin, onTitle }: {
           className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           {items.length === 0 ? (
-            <div className="mx-auto w-full max-w-[720px] px-4 py-6">
+            <div className="mx-auto w-full max-w-[720px] px-4 py-6 md:px-6">
               <EmptyState icon={online ? MessagesSquare : WifiOff}>
                 {online ? 'No conversation yet' : 'Mac offline - the conversation shows when it is back'}
               </EmptyState>
@@ -290,7 +295,7 @@ export function ChatView({ socket, origin, onTitle }: {
                   data-index={row.index}
                   ref={virtualizer.measureElement}
                   className={cn(
-                    'absolute left-0 top-0 w-full min-w-0 px-4',
+                    'absolute left-0 top-0 w-full min-w-0 px-4 md:px-6',
                     row.index === 0 && 'pt-2',
                     row.index === items.length - 1 && 'pb-6',
                   )}

@@ -12,7 +12,7 @@ import { FolderPicker } from '@/components/FolderPicker'
 import { Lamp } from '@/components/Lamp'
 import { Loading } from '@/components/Loading'
 import { Notice } from '@/components/Notice'
-import { PageHeader, PageShell } from '@/components/PageShell'
+import { AppBar, PageShell } from '@/components/PageShell'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -167,110 +167,114 @@ export function NewSession() {
 
   const kind = loadError instanceof ApiError && loadError.status === 503 ? 'misconfigured' : 'unreachable'
   const folders = machine?.recent_folders ?? []
+  // A detail route: under 768 the tab bar is hidden here, so the AppBar's
+  // back chevron is the way out (a standalone PWA has no browser back).
   return (
-    <PageShell>
-      <div className="flex flex-col gap-6">
-        <PageHeader title="New session" />
-        {loadError && !machines && <Banner kind={kind} />}
-        {!machines && !loadError && <Loading what="Loading machines" level="rows" count={3} />}
-        {machines && (
-          <form onSubmit={submit} className="flex flex-col gap-5">
-            <Field label="Prompt" htmlFor="ns-prompt">
-              <div className="flex flex-col rounded-xl border border-input bg-surface focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-background">
-                <Textarea id="ns-prompt" rows={5} value={prompt} placeholder="What should Claude do?"
-                  className="resize-none rounded-xl border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"
-                  onChange={(e) => setPrompt(e.target.value)} />
-                <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
-                  <Choice label="Model" id="ns-model" value={options.model} values={MODELS}
-                    onChange={(model) => setOptions({ ...options, model })} />
-                  <Choice label="Effort" id="ns-effort" value={options.effort} values={EFFORTS}
-                    onChange={(effort) => setOptions({ ...options, effort })} />
-                  <Choice label="Permission mode" id="ns-mode" value={options.permission_mode} values={MODES}
-                    onChange={(permission_mode) => setOptions({ ...options, permission_mode })} />
+    <>
+      <AppBar back={{ to: '/', label: 'Sessions' }} title="New session" />
+      <PageShell underBar>
+        <div className="flex flex-col gap-6">
+          {loadError && !machines && <Banner kind={kind} />}
+          {!machines && !loadError && <Loading what="Loading machines" level="rows" count={3} />}
+          {machines && (
+            <form onSubmit={submit} className="flex flex-col gap-5">
+              <Field label="Prompt" htmlFor="ns-prompt">
+                <div className="flex flex-col rounded-xl border border-input bg-surface focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-background">
+                  <Textarea id="ns-prompt" rows={5} value={prompt} placeholder="What should Claude do?"
+                    className="resize-none rounded-xl border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"
+                    onChange={(e) => setPrompt(e.target.value)} />
+                  <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
+                    <Choice label="Model" id="ns-model" value={options.model} values={MODELS}
+                      onChange={(model) => setOptions({ ...options, model })} />
+                    <Choice label="Effort" id="ns-effort" value={options.effort} values={EFFORTS}
+                      onChange={(effort) => setOptions({ ...options, effort })} />
+                    <Choice label="Permission mode" id="ns-mode" value={options.permission_mode} values={MODES}
+                      onChange={(permission_mode) => setOptions({ ...options, permission_mode })} />
+                  </div>
                 </div>
-              </div>
-            </Field>
+              </Field>
 
-            <Field label="Machine" htmlFor="ns-machine">
-              <Select value={machine ? String(machine.id) : ''} disabled={fixed}
-                onValueChange={(v) => pickMachine(Number(v))}>
-                <SelectTrigger id="ns-machine" aria-label="Machine" className="w-fit max-w-full self-start rounded-full">
-                  <SelectValue placeholder="Choose a machine" />
-                </SelectTrigger>
-                <SelectContent>
-                  {ordered.map((m) => (
-                    <SelectItem key={m.id} value={String(m.id)} disabled={!m.online}>
-                      <span className="inline-flex items-center gap-2">
-                        <Lamp tone={m.online ? 'good' : 'warn'} hollow={!m.online} />
-                        {m.online ? m.name : `${m.name} - offline`}
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+              <Field label="Machine" htmlFor="ns-machine">
+                <Select value={machine ? String(machine.id) : ''} disabled={fixed}
+                  onValueChange={(v) => pickMachine(Number(v))}>
+                  <SelectTrigger id="ns-machine" aria-label="Machine" className="w-fit max-w-full self-start rounded-full">
+                    <SelectValue placeholder="Choose a machine" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ordered.map((m) => (
+                      <SelectItem key={m.id} value={String(m.id)} disabled={!m.online}>
+                        <span className="inline-flex items-center gap-2">
+                          <Lamp tone={m.online ? 'good' : 'warn'} hollow={!m.online} />
+                          {m.online ? m.name : `${m.name} - offline`}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
 
-            {machine && (
-              <AccountSelect machine={machine} value={account} onChange={setAccount} />
-            )}
+              {machine && (
+                <AccountSelect machine={machine} value={account} onChange={setAccount} />
+              )}
 
-            {machine && (
-              <div className="flex flex-col gap-2">
-                <span className="text-meta font-medium text-muted-foreground">Folder</span>
-                {fixed ? (
-                  <p className="machine break-all text-body" translate="no">{cwd}</p>
-                ) : (
-                  <>
-                    {folders.length > 0 && (
-                      <div className="flex flex-col gap-2">
-                        {folders.map((folder) => (
-                          <FolderRow key={folder} folder={folder} pressed={cwd === folder}
-                            onPick={() => { setCwd(folder); setBrowsing(false) }} />
-                        ))}
-                      </div>
-                    )}
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button type="button" variant="outline" onClick={() => setBrowsing((open) => !open)}>
-                        <FolderSearch aria-hidden="true" strokeWidth={1.75} />
-                        Browse
-                      </Button>
-                      {cwd && !folders.includes(cwd) && (
-                        <span className="machine min-w-0 break-all text-body" translate="no">{cwd}</span>
+              {machine && (
+                <div className="flex flex-col gap-2">
+                  <span className="text-meta font-medium text-muted-foreground">Folder</span>
+                  {fixed ? (
+                    <p className="machine break-all text-body" translate="no">{cwd}</p>
+                  ) : (
+                    <>
+                      {folders.length > 0 && (
+                        <div className="flex flex-col gap-2">
+                          {folders.map((folder) => (
+                            <FolderRow key={folder} folder={folder} pressed={cwd === folder}
+                              onPick={() => { setCwd(folder); setBrowsing(false) }} />
+                          ))}
+                        </div>
                       )}
-                    </div>
-                    {/* A sheet on a phone, an inline panel from 768 up. */}
-                    {browsing && wide && (
-                      <div className="rounded-lg border border-border bg-surface p-3">
-                        <FolderPicker machineId={machine.id} start="~/Development"
-                          onPick={(path) => { setCwd(path); setBrowsing(false) }} />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button type="button" variant="outline" onClick={() => setBrowsing((open) => !open)}>
+                          <FolderSearch aria-hidden="true" strokeWidth={1.75} />
+                          Browse
+                        </Button>
+                        {cwd && !folders.includes(cwd) && (
+                          <span className="machine min-w-0 break-all text-body" translate="no">{cwd}</span>
+                        )}
                       </div>
-                    )}
-                    <Sheet open={browsing && !wide} onOpenChange={setBrowsing}>
-                      <SheetContent aria-describedby={undefined}>
-                        <SheetHeader><SheetTitle>Choose a folder</SheetTitle></SheetHeader>
-                        <FolderPicker machineId={machine.id} start="~/Development"
-                          onPick={(path) => { setCwd(path); setBrowsing(false) }} />
-                      </SheetContent>
-                    </Sheet>
-                  </>
-                )}
+                      {/* A sheet on a phone, an inline panel from 768 up. */}
+                      {browsing && wide && (
+                        <div className="rounded-lg border border-border bg-surface p-3">
+                          <FolderPicker machineId={machine.id} start="~/Development"
+                            onPick={(path) => { setCwd(path); setBrowsing(false) }} />
+                        </div>
+                      )}
+                      <Sheet open={browsing && !wide} onOpenChange={setBrowsing}>
+                        <SheetContent aria-describedby={undefined}>
+                          <SheetHeader><SheetTitle>Choose a folder</SheetTitle></SheetHeader>
+                          <FolderPicker machineId={machine.id} start="~/Development"
+                            onPick={(path) => { setCwd(path); setBrowsing(false) }} />
+                        </SheetContent>
+                      </Sheet>
+                    </>
+                  )}
+                </div>
+              )}
+
+              <Field label="Title (optional)" htmlFor="ns-title">
+                <Input id="ns-title" value={title} autoComplete="off" onChange={(e) => setTitle(e.target.value)} />
+              </Field>
+
+              {refusal && <Notice>{refusal}</Notice>}
+              <div className="sticky bottom-0 z-10 -mx-4 border-t border-border bg-background/90 px-4 pb-safe pt-3 backdrop-blur-xl md:static md:mx-0 md:border-0 md:bg-transparent md:p-0 md:backdrop-blur-none">
+                <Button type="submit" size="lg" className="w-full md:w-auto" disabled={busy || !machine || !cwd}>
+                  {busy && <LoaderCircle aria-hidden="true" strokeWidth={1.75} className="animate-spin" />}
+                  {busy ? 'Starting…' : 'Start session'}
+                </Button>
               </div>
-            )}
-
-            <Field label="Title (optional)" htmlFor="ns-title">
-              <Input id="ns-title" value={title} autoComplete="off" onChange={(e) => setTitle(e.target.value)} />
-            </Field>
-
-            {refusal && <Notice>{refusal}</Notice>}
-            <div className="sticky bottom-0 z-10 -mx-4 border-t border-border bg-background/90 px-4 pb-safe pt-3 backdrop-blur-xl md:static md:mx-0 md:border-0 md:bg-transparent md:p-0 md:backdrop-blur-none">
-              <Button type="submit" size="lg" className="w-full md:w-auto" disabled={busy || !machine || !cwd}>
-                {busy && <LoaderCircle aria-hidden="true" strokeWidth={1.75} className="animate-spin" />}
-                {busy ? 'Starting…' : 'Start session'}
-              </Button>
-            </div>
-          </form>
-        )}
-      </div>
-    </PageShell>
+            </form>
+          )}
+        </div>
+      </PageShell>
+    </>
   )
 }

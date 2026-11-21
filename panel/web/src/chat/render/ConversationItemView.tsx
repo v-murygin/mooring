@@ -47,10 +47,10 @@ function groupBlocks(blocks: AssistantBlock[]): Group[] {
 const assistantBlocks = (item: ConversationItem | undefined): AssistantBlock[] =>
   item?.kind === 'assistant' ? visibleBlocks(item.blocks) : []
 
-/** The agent's mark in the gutter of a turn's first item: the brand mark at
- *  20px - the tile, its prompt chevron and the lamp (icon.svg, scaled). The
- *  lamp is the one magenta that does not mean "waiting on you" (DESIGN.md,
- *  brand mark). */
+/** The agent's mark in the gutter of a turn's first item: the brand mark's
+ *  tile and prompt chevron at 20px, WITHOUT its lamp. The mark repeats on
+ *  every turn, and magenta in the conversation means only "waiting on you"
+ *  (the owner's ruling); the full mark with its lamp stays on the rail. */
 function AgentMark({ className }: { className: string }) {
   return (
     <svg aria-hidden="true" viewBox="0 0 512 512" className={cn('absolute left-0 size-5', className)}>
@@ -63,7 +63,6 @@ function AgentMark({ className }: { className: string }) {
         strokeLinejoin="round"
         className="stroke-foreground"
       />
-      <circle cx="353" cy="323" r="44" className="fill-st-blocked" />
     </svg>
   )
 }

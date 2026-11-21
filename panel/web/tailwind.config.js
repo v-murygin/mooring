@@ -39,9 +39,6 @@ export default {
         lead: ['1.0625rem', { lineHeight: '1.5rem', fontWeight: '600' }],                        // 17
         title: ['1.375rem', { lineHeight: '1.75rem', letterSpacing: '-0.01em', fontWeight: '650' }], // 22
         display: ['1.75rem', { lineHeight: '2.125rem', letterSpacing: '-0.02em', fontWeight: '700' }], // 28
-        // The old 12px key, kept as `caption` until no screen uses it any more
-        // (`grep -rn "text-eyebrow" src` empty) - then it goes.
-        eyebrow: ['0.75rem', { lineHeight: '1rem', letterSpacing: '0.01em', fontWeight: '500' }],
       },
       colors: {
         // EVERY entry carries `/ <alpha-value>`. The file used to not, so an

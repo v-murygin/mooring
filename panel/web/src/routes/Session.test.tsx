@@ -230,6 +230,17 @@ describe('Session', () => {
     expect(chat.compareDocumentPosition(controls) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('has one keyboard claim: the dock carries it and the terminal pane does not repeat it', async () => {
+    // Two "Claim keyboard" buttons for one act read as two different claims.
+    current = detail()
+    stubWidth(false)
+    renderSession()
+    expect(await screen.findByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true')
+    const claims = await screen.findAllByRole('button', { name: 'Claim keyboard' })
+    expect(claims).toHaveLength(1)
+    expect(screen.getByRole('tabpanel', { name: 'Terminal' }).contains(claims[0])).toBe(false)
+  })
+
   it('an untitled session takes its title from the chat', async () => {
     current = detail({ title: null })
     renderSession()

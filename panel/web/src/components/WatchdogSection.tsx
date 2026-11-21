@@ -66,7 +66,7 @@ export function WatchdogSection({ machine }: { machine: Pick<Machine, 'id' | 'na
             <dt className="text-muted-foreground">Last beat</dt>
             <dd className="flex items-center gap-2">
               <Lamp tone={beat ? (stale ? 'warn' : 'good') : 'idle'} hollow={!beat} />
-              {beat ? <Age iso={beat.at} warnAfterMin={2} /> : 'never'}
+              {beat ? <Age iso={beat.at} warnAfterMin={2} seconds /> : 'never'}
             </dd>
             <dt className="text-muted-foreground">Version</dt>
             <dd className="machine">{beat ? beat.version : '-'}</dd>
@@ -82,15 +82,17 @@ export function WatchdogSection({ machine }: { machine: Pick<Machine, 'id' | 'na
             </Button>
           ))}
         </div>
-        <form className="flex flex-wrap items-end gap-2"
-          onSubmit={(e) => { e.preventDefault(); if (tagOk && !busy) void send('update', tag.trim()) }}>
-          <div className="min-w-32 flex-1">
-            <Field label="Tag" htmlFor={`wd-tag-${machine.id}`} hint="A release tag, e.g. v0.2.0">
-              <Input id={`wd-tag-${machine.id}`} className="machine" value={tag} autoComplete="off"
+        {/* Update sits on the input's own line, and the hint goes under both:
+            beside a field with a hint, a bottom-aligned button lines up with
+            the hint, not with the box it acts on. */}
+        <form onSubmit={(e) => { e.preventDefault(); if (tagOk && !busy) void send('update', tag.trim()) }}>
+          <Field label="Tag" htmlFor={`wd-tag-${machine.id}`} hint="A release tag, e.g. v0.2.0">
+            <div className="flex items-center gap-2">
+              <Input id={`wd-tag-${machine.id}`} className="machine min-w-0 flex-1" value={tag} autoComplete="off"
                 autoCapitalize="off" spellCheck={false} onChange={(e) => setTag(e.target.value)} />
-            </Field>
-          </div>
-          <Button type="submit" variant="soft" disabled={!tagOk || busy}>Update</Button>
+              <Button type="submit" variant="soft" className="shrink-0" disabled={!tagOk || busy}>Update</Button>
+            </div>
+          </Field>
         </form>
         {outcome && <Notice tone="idle">{outcome}</Notice>}
         {failed && <Notice>{failed}</Notice>}
