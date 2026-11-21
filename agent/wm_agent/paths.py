@@ -19,6 +19,11 @@ def spool_dir() -> Path:
     return state_dir() / "spool"
 
 
+def attachments_dir(session_id: int) -> Path:
+    """Where a session's uploaded attachments go; not created here."""
+    return state_dir() / "attachments" / f"cs-{session_id}"
+
+
 def alive_path() -> Path:
     return state_dir() / "agent.alive"
 

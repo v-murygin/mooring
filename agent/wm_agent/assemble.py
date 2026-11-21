@@ -40,6 +40,7 @@ TERMINAL_BOUND_SECONDS = 30.0
 CHAT_BOUND_SECONDS = 90.0
 TERMINAL_FRAMES = ("keys", "resize", "attach")
 CHAT_FRAMES = ("chat-attach", "chat-detach", "history-list")
+QUERY_FRAMES = ("query",)
 LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_BACKUPS = 3
 NOT_PAIRED = "not paired - run wm pair"
@@ -106,6 +107,7 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
     from wm_agent.external import ExternalTracker
     from wm_agent.forwarder import Forwarder
     from wm_agent.http import CoreClient
+    from wm_agent.queries import Queries
     from wm_agent.session_map import SessionMap
     from wm_agent.terminal import TerminalService
 
@@ -124,6 +126,9 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
     chat = ChatService(channel, session_map, external)
     for kind in CHAT_FRAMES:
         channel.handle(kind, chat.on_frame)
+    queries = Queries(channel, config)
+    for kind in QUERY_FRAMES:
+        channel.handle(kind, queries.on_frame)
     channel.on_open(chat.on_connect)
     components = Components(
         client, handlers, tmux.list_panes, session_map, forwarder, external,
