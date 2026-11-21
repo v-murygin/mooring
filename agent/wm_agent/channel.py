@@ -34,6 +34,8 @@ bytes travel encoded and are decoded once, in the terminal that renders them.
   up   (this daemon -> panel -> viewers): {"t": "out", "session": ..., "b64": ...}
   up   (this daemon -> panel -> ONE viewer): the same, plus "viewer": <id>
   up   (this daemon -> panel):            {"t": "ack", ...} and other control frames
+  up   (this daemon -> panel -> ONE viewer): {"t": "chat", ...} and {"t": "history", ...},
+                                          through `send_reliable`, which never drops
   down (viewer -> panel -> this daemon):  {"t": "keys", "session": ..., "text": ...}
                                           {"t": "resize", "session": ..., "cols": ..., "rows": ...}
   down (panel -> this daemon):            {"t": "attach", "session": ..., "viewer": <id>}
@@ -126,6 +128,11 @@ TOKEN_HEADER = "X-WM-Machine-Token"
 # receive timeout is the batch interval, and every backoff sleep is cut into steps
 # of at most this.
 PROGRESS_STEP_SECONDS = 5.0
+
+# How many reliable frames may wait for the socket. Small, because the producer blocks
+# when it is full: that is how a transcript tailer reads more slowly instead of losing
+# entries.
+CHAT_QUEUE_MAX_FRAMES = 4
 
 
 def encode_out(session, data, viewer=None):
@@ -224,9 +231,10 @@ class Channel:
     """The daemon's end of the panel socket: frames up, commands down.
 
     Everything public here is safe to call from any thread and none of it
-    blocks: `send_frame` and `send_control` append under a lock, `handle` and
-    `on_progress` assign, `start` and `stop` move a thread. The socket is touched only by `_run` and what it
-    calls.
+    blocks except `send_reliable`, which may wait up to its own timeout: `send_frame`
+    and `send_control` append under a lock, `handle`, `on_progress` and `on_open`
+    assign, `start` and `stop` move a thread. The socket is touched only by `_run` and
+    what it calls.
     """
 
     def __init__(self, url, token, connect=None, interval=FRAME_INTERVAL_SECONDS,
@@ -255,6 +263,12 @@ class Channel:
         # accounting: what is lost is a scrollback the viewer can get by
         # reattaching, never a byte of the record.
         self._direct = collections.deque()
+        # Already-encoded frames that must not be lost (chat, history): never dropped and
+        # never elided. A full queue blocks `send_reliable` instead; cleared on every new
+        # connection, whose `on_open` function makes the producer start again.
+        self._reliable = collections.deque()
+        self._reliable_room = threading.Condition(self._lock)
+        self._open_fn = None
         # session -> bytes the bound cost it, until the next frame says so.
         self._dropped = {}
         self._handlers = {}
@@ -327,6 +341,35 @@ class Channel:
             while len(self._direct) >= self.queue_limit:
                 self._direct.popleft()
             self._direct.append(text)
+
+    def send_reliable(self, frame, timeout):
+        """Queue one encoded frame that must arrive whole: True once it is taken.
+
+        THE ONE CALL HERE THAT BLOCKS, and only its caller: while CHAT_QUEUE_MAX_FRAMES
+        frames wait, it waits up to `timeout` seconds for room. False when the timeout
+        passes or no socket is open - the frame was not taken and the caller still holds
+        it. A frame taken before a connection dropped is lost with that connection; the
+        `on_open` function is how the producer learns it must start again.
+        """
+        if not self.url:
+            return False
+        deadline = time.monotonic() + timeout
+        with self._reliable_room:
+            while True:
+                if not self._open.is_set():
+                    return False
+                if len(self._reliable) < CHAT_QUEUE_MAX_FRAMES:
+                    self._reliable.append(frame)
+                    return True
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return False
+                self._reliable_room.wait(left)
+
+    def on_open(self, fn):
+        """Register the function this class's own thread calls on every new connection,
+        after the reliable queue is cleared; a second registration replaces the first."""
+        self._open_fn = fn
 
     def handle(self, kind, fn):
         """Register the function for down frames whose `t` is `kind`; a second
@@ -412,6 +455,8 @@ class Channel:
                 self._note_failure(error)
             finally:
                 self._open.clear()
+                with self._reliable_room:
+                    self._reliable_room.notify_all()
                 _close_quietly(conn)
             if time.monotonic() - opened >= HEALTHY_SECONDS:
                 # That was a working window, not a flap: start the ladder again
@@ -468,13 +513,23 @@ class Channel:
             self._deliver(raw)
 
     def _flush(self, conn):
-        # The replays first, so a viewer that attached during this tick gets the
+        # Reliable frames first: their producer is blocked until there is room.
+        for frame in self._reliable_batch():
+            conn.send(frame)
+        # The replays next, so a viewer that attached during this tick gets the
         # tail BEFORE the live bytes that follow it, rather than reading history
         # spliced in after the present.
         for frame in self._direct_batch():
             conn.send(frame)
         for session, data in self._batch():
             conn.send(encode_out(session, data))
+
+    def _reliable_batch(self):
+        with self._reliable_room:
+            frames = list(self._reliable)
+            self._reliable.clear()
+            self._reliable_room.notify_all()
+        return frames
 
     def _direct_batch(self):
         with self._lock:
@@ -558,6 +613,8 @@ class Channel:
         self._failures += 1
 
     def _note_open(self):
+        with self._reliable_room:
+            self._reliable.clear()
         self._open.set()
         self._handler_failed = False
         if self._failures:
@@ -566,6 +623,12 @@ class Channel:
         else:
             log.info("panel channel attached to %s", self.url)
         self._failures = 0
+        fn = self._open_fn
+        if fn is not None:
+            try:
+                fn()
+            except _SWALLOWED:
+                log.exception("the channel's open function raised")
 
 
 def _close_quietly(conn):

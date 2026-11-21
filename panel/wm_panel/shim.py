@@ -13,7 +13,7 @@ from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
-from wm_panel import config, upstream
+from wm_panel import config, relay, upstream
 
 log = logging.getLogger("wm-panel")
 
@@ -191,6 +191,18 @@ async def watchdog_command(machine_id: int, command: str, request: Request):
     return await _proxy(
         "POST", f"/api/machines/{machine_id}/watchdog/commands", {"command": command, **sent}
     )
+
+
+@router.get("/machines/{machine_id}/history")
+async def machine_history(machine_id: int):
+    # The timeout is read here, at call time, so it is the module's current value.
+    try:
+        items = await relay.request_history(machine_id, timeout=relay.HISTORY_TIMEOUT_SECONDS)
+    except relay.HistoryUnavailable as exc:
+        if exc.reason == "offline":
+            return JSONResponse({"detail": "machine offline"}, status_code=503)
+        return JSONResponse({"detail": "machine unreachable"}, status_code=504)
+    return JSONResponse({"items": items})
 
 
 @router.get("/health")

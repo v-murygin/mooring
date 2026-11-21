@@ -33,10 +33,13 @@ log = logging.getLogger("wm.assemble")
 # empty map turns every platform session's events into external ones.
 PANES_RETRY_SECONDS = 1.0
 PANES_WAIT_SECONDS = 30.0
-# How long the channel's loop and the terminal stream may each go without progress.
+# How long the channel's loop, the terminal stream and the chat loop may each go
+# without progress.
 CHANNEL_BOUND_SECONDS = 90.0
 TERMINAL_BOUND_SECONDS = 30.0
+CHAT_BOUND_SECONDS = 90.0
 TERMINAL_FRAMES = ("keys", "resize", "attach")
+CHAT_FRAMES = ("chat-attach", "chat-detach", "history-list")
 LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_BACKUPS = 3
 NOT_PAIRED = "not paired - run wm pair"
@@ -96,6 +99,7 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
     from wm_agent import folders, startup, tmux
     from wm_agent.attribution import Attributor
     from wm_agent.channel import Channel
+    from wm_agent.chat import ChatService
     from wm_agent.commands import CommandContext, make_handlers
     from wm_agent.cswap import Cswap, heartbeat_accounts
     from wm_agent.daemon import Components, Daemon, ExtraThread, Timings
@@ -117,6 +121,10 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
     terminal = TerminalService(channel, session_map)
     for kind in TERMINAL_FRAMES:
         channel.handle(kind, terminal.on_frame)
+    chat = ChatService(channel, session_map, external)
+    for kind in CHAT_FRAMES:
+        channel.handle(kind, chat.on_frame)
+    channel.on_open(chat.on_connect)
     components = Components(
         client, handlers, tmux.list_panes, session_map, forwarder, external,
         lambda now: startup.check(session_map, now),
@@ -124,7 +132,8 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
         lambda: folders.recent_folders(config.roots),
         cswap.version, config,
         [ExtraThread("channel", CHANNEL_BOUND_SECONDS, run_channel(channel)),
-         ExtraThread("terminal", TERMINAL_BOUND_SECONDS, terminal.stream_panes)],
+         ExtraThread("terminal", TERMINAL_BOUND_SECONDS, terminal.stream_panes),
+         ExtraThread("chat", CHAT_BOUND_SECONDS, chat.run)],
     )
     return Daemon(components, timings=timings or Timings())
 

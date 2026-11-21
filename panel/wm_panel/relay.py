@@ -2,9 +2,10 @@
 
 Each paired machine's agent connects OUT to this panel (`/ws/agent`) and each
 browser connects to one session's socket (`/ws/session/<id>`). Nothing here
-talks to tmux, to Postgres or to core: this module moves frames between sockets
-and remembers, for as long as they are open, who is attached, who holds the
-keyboard and which acks are still awaited.
+talks to tmux or to Postgres, and core is read only for a chat attach's session
+row: this module moves frames between sockets and remembers, for as long as they
+are open, who is attached, who holds the keyboard and which acks and history
+answers are still awaited.
 
 **Machines never cross.** An agent's connection is resolved to one machine id
 when it opens (`ws.py`), and every frame it sends is routed by THAT id, never by
@@ -18,25 +19,35 @@ are per-connection and vanish on restart, and nothing reads them as truth. The
 agent reconnects, the viewers reconnect, tmux never noticed. Losing this table
 costs a reconnect, not a fact.
 
-**The channel is a window, never a control path.** A frame that cannot be
-delivered is dropped, never queued and never retried. Nothing in the agent's
-loop may block on this socket, so nothing here may push back on it. The one
-answer anyone waits for is an ack, and it is bounded by a timeout.
+**The channel is a window, never a control path.** A terminal frame that cannot
+be delivered is dropped, never queued and never retried. Nothing in the agent's
+loop may block on this socket, so nothing here may push back on it. The answers
+anyone waits for are an ack and a history list, each bounded by a timeout.
+
+**Chat frames are never dropped silently.** A chat frame (or a `chat-reattach`)
+that cannot be sent closes that viewer's socket with 1013, so the browser
+reconnects and resumes from its own `since`.
 
 Frames are JSON text.
   up   (agent -> viewers):  {"t": "out", "session": ..., "b64": ...[, "viewer": <id>]}
   up   (agent -> ONE viewer): {"t": "chat", "session": ..., "viewer": <id>, ...}
   up   (agent -> relay):    {"t": "ack", "ack": <id>, "ok": bool[, "reason": ...]}
+                            {"t": "history", "viewer": <id>, "items": [...]}
   down (relay -> agent):    {"t": "attach", "session": ..., "viewer": <id>}
+                            {"t": "chat-attach", "session", "viewer", "since", "cwd",
+                             "claude_session_id"} / {"t": "chat-detach", "session", "viewer"}
+                            {"t": "history-list", "viewer": <id>}
                             {"t": "keys", "session": ..., "text": ...[, "ack", "enter",
                              "guard", "expect"]}
                             {"t": "resize", "session": ..., "cols": ..., "rows": ...}
   browser -> relay:         {"t": "claim"} / {"t": "release"}
                             {"t": "keys", "text": ...[, "ack", "expect" | "enter", "guard"]}
                             {"t": "resize", "cols": ..., "rows": ...}
+                            {"t": "chat-resume", "since": null | {<key>: <offset>}}
   relay -> browser:         {"t": "claim", "writer": bool[, "taken": true]}
                             {"t": "agent", "online": bool}
                             {"t": "ack", "ack": <the browser's id>, "ok": bool[, "reason"]}
+                            {"t": "chat", ...} verbatim / {"t": "chat-reattach"}
 
 `attach` exists because of the one thing only this side knows: a viewer has
 just opened a socket onto a session that may have been silent for ten minutes,
@@ -45,9 +56,11 @@ died. The agent keeps a bounded tail of every session it is streaming and
 replays it when this frame arrives, addressed to the `viewer` id it names.
 
 Frame contents are never logged. Terminal output is whatever the session printed,
-which includes anything a build or a test happened to echo.
+which includes anything a build or a test happened to echo; chat frames and history
+items carry transcript text.
 """
 import asyncio
+import contextlib
 import itertools
 import json
 import logging
@@ -55,6 +68,11 @@ import re
 import threading
 import time
 import uuid
+from typing import Literal
+
+from fastapi.concurrency import run_in_threadpool
+
+from wm_panel import upstream
 
 log = logging.getLogger("wm-panel.relay")
 
@@ -104,6 +122,26 @@ MAX_BROWSER_ACK_CHARS = 64
 VIEWER_ACK_SECONDS = 10.0
 
 OFFLINE = {"ok": False, "reason": "offline"}
+
+# The close code that tells a chat browser to reconnect and resume with its `since`.
+RESUME_CLOSE = 1013
+
+# A `chat-resume`'s `since`: at most this many keys of at most this many characters.
+MAX_SINCE_KEYS = 64
+MAX_SINCE_KEY_CHARS = 128
+
+# How long `request_history` waits for the agent's answer, and the most items kept.
+HISTORY_TIMEOUT_SECONDS = 10.0
+HISTORY_MAX_ITEMS = 50
+HISTORY_KEYS = ("claude_session_id", "cwd", "title", "last_at")
+
+
+class HistoryUnavailable(Exception):
+    """No history from the machine: `offline` (no agent) or `timeout` (no answer)."""
+
+    def __init__(self, reason: Literal["offline", "timeout"]):
+        super().__init__(reason)
+        self.reason = reason
 
 # An agent ack's `reason` -> what `route_input` answers. Any other refusal is
 # "offline": the keys did not provably arrive.
@@ -159,6 +197,7 @@ class Registry:
         self._writers: dict[str, tuple[Viewer, float]] = {}  # session id -> (holder, activity)
         self._acks: dict[tuple[int, str], asyncio.Future] = {}
         self._viewer_acks: dict[tuple[int, str], tuple[Viewer, str]] = {}
+        self._history: dict[tuple[int, str], asyncio.Future] = {}
         self._viewer_seq = 0
         self._tasks: set[asyncio.Task] = set()
 
@@ -191,10 +230,13 @@ class Registry:
             futures = [self._acks.pop(k) for k in [k for k in self._acks if k[0] == machine_id]]
             presses = [self._viewer_acks.pop(k)
                        for k in [k for k in self._viewer_acks if k[0] == machine_id]]
+            futures += [self._history.pop(k)
+                        for k in [k for k in self._history if k[0] == machine_id]]
             watching = self._viewers_of_machine_locked(machine_id)
         log.info("agent channel detached for machine %s", machine_id)
         for future in futures:
             if not future.done():
+                # A history request reads OFFLINE as "offline" too.
                 future.set_result(OFFLINE)
         sends = [(v, _ack_frame(browser_ack, OFFLINE)) for v, browser_ack in presses]
         sends += [(v, json.dumps({"t": "agent", "online": False})) for v in watching]
@@ -265,6 +307,25 @@ class Registry:
             viewer, browser_ack = press
             self._spawn(self._send_each([(viewer, _ack_frame(browser_ack, frame))]))
 
+    # --- history -------------------------------------------------------------
+
+    def expect_history(self, machine_id: int, viewer_id: str) -> asyncio.Future:
+        future = asyncio.get_running_loop().create_future()
+        with self._lock:
+            self._history[(machine_id, viewer_id)] = future
+        return future
+
+    def forget_history(self, machine_id: int, viewer_id: str) -> None:
+        with self._lock:
+            self._history.pop((machine_id, viewer_id), None)
+
+    def resolve_history(self, machine_id: int, viewer_id: str, items: list[dict]) -> None:
+        """The agent's history answer, keyed by the machine it came from."""
+        with self._lock:
+            future = self._history.pop((machine_id, viewer_id), None)
+        if future is not None and not future.done():
+            future.set_result(items)
+
     # --- the browser side ----------------------------------------------------
 
     def attach_viewer(self, ws, session_id: str, machine_id: int,
@@ -294,6 +355,11 @@ class Registry:
             return [v for v in self._viewers_of_machine_locked(machine_id)
                     if "terminal" in v.streams]
 
+    def chat_viewers(self, machine_id: int) -> list[Viewer]:
+        with self._lock:
+            return [v for v in self._viewers_of_machine_locked(machine_id)
+                    if "chat" in v.streams]
+
     def viewers_of_machine(self, machine_id: int) -> list[Viewer]:
         with self._lock:
             return self._viewers_of_machine_locked(machine_id)
@@ -321,12 +387,34 @@ class Registry:
 
     async def relay_chat(self, machine_id: int, session_id: str, viewer_id: str,
                          raw: str) -> None:
-        """A chat frame to the ONE viewer it names, if that viewer reads chat."""
+        """A chat frame to the ONE viewer it names, if that viewer reads chat. Verbatim,
+        and never dropped silently: a failed send closes that viewer (`send_chat`)."""
         with self._lock:
             targets = [v for v in self.viewers.get(session_id, ())
                        if v.machine_id == machine_id and "chat" in v.streams
                        and v.viewer_id == viewer_id]
-        await self._send_each([(v, raw) for v in targets])
+        for v in targets:
+            await self.send_chat(v, raw)
+
+    async def send_chat(self, viewer: Viewer, frame: str) -> None:
+        """A chat-stream frame to one viewer. A send that fails or times out closes the
+        viewer with RESUME_CLOSE: its browser reconnects and resumes with its `since`,
+        so the frame lost here is read again."""
+        if viewer.ws is None:
+            return
+        try:
+            await asyncio.wait_for(viewer.ws.send_text(frame), SEND_TIMEOUT_SECONDS)
+        except Exception:  # noqa: BLE001 - any send failure closes the peer
+            await self.close_for_resume(viewer)
+
+    async def close_for_resume(self, viewer: Viewer) -> None:
+        """Close a chat viewer with RESUME_CLOSE, and tell the agent now: its read loop
+        sends `chat-detach` again when it ends, which the agent ignores."""
+        self.detach_viewer(viewer)
+        # A socket that will not close is already gone.
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(viewer.ws.close(code=RESUME_CLOSE), SEND_TIMEOUT_SECONDS)
+        await self.send_to_agent(viewer.machine_id, _chat_detach(viewer))
 
     async def send_to_viewer(self, viewer: Viewer, frame: str) -> None:
         await self._send_each([(viewer, frame)])
@@ -456,6 +544,11 @@ async def serve_agent(ws, machine_id: int) -> None:
         for v in registry.terminal_viewers(machine_id):
             await registry.send_to_agent(machine_id, json.dumps(
                 {"t": "attach", "session": v.session_id, "viewer": v.viewer_id}))
+        # The agent's attachments died with its last connection: each chat viewer
+        # attaches again with its own `since`.
+        reattach = json.dumps({"t": "chat-reattach"})
+        for v in registry.chat_viewers(machine_id):
+            await registry.send_chat(v, reattach)
         async for raw in _text_frames(ws):
             frame = _parse(raw)
             if frame is None:
@@ -473,6 +566,11 @@ async def serve_agent(ws, machine_id: int) -> None:
                 ack_id = frame.get("ack")
                 if isinstance(ack_id, str):
                     registry.resolve_ack(machine_id, ack_id, frame)
+            elif kind == "history":
+                viewer_id = frame.get("viewer")
+                if isinstance(viewer_id, str):
+                    registry.resolve_history(machine_id, viewer_id,
+                                             _history_items(frame.get("items")))
             # Anything else is dropped silently.
     finally:
         registry.detach_agent(machine_id, ws)
@@ -500,6 +598,8 @@ async def serve_viewer(ws, viewer: Viewer) -> None:
             await _handle_viewer_frame(viewer, raw)
     finally:
         registry.detach_viewer(viewer)
+        if "chat" in viewer.streams:
+            await registry.send_to_agent(viewer.machine_id, _chat_detach(viewer))
 
 
 async def _handle_viewer_frame(viewer: Viewer, raw: str) -> None:
@@ -531,7 +631,12 @@ async def _handle_viewer_frame(viewer: Viewer, raw: str) -> None:
         await registry.send_to_viewer(viewer, json.dumps({"t": "claim", "writer": False}))
         return
 
-    # `chat-resume` and unknown kinds are dropped here.
+    if kind == "chat-resume":
+        if "chat" in viewer.streams and "since" in frame and _is_since(frame["since"]):
+            await _chat_attach(viewer, frame["since"])
+        return
+
+    # Unknown kinds are dropped here.
     if kind not in ("keys", "resize"):
         return
 
@@ -572,6 +677,70 @@ async def _handle_viewer_frame(viewer: Viewer, raw: str) -> None:
     if not await registry.send_to_agent(viewer.machine_id, json.dumps(out)):
         # Not sent: answered offline now (a no-op if a detach already did).
         registry.resolve_ack(viewer.machine_id, ack_id, OFFLINE)
+
+
+def _chat_detach(viewer: Viewer) -> str:
+    return json.dumps({"t": "chat-detach", "session": viewer.session_id,
+                       "viewer": viewer.viewer_id})
+
+
+def _is_since(since) -> bool:
+    if since is None:
+        return True
+    return (isinstance(since, dict) and len(since) <= MAX_SINCE_KEYS
+            and all(len(key) <= MAX_SINCE_KEY_CHARS and type(offset) is int and offset >= 0
+                    for key, offset in since.items()))
+
+
+async def _chat_attach(viewer: Viewer, since: dict | None) -> None:
+    """A browser's `chat-resume` as the agent's `chat-attach`, with the session's cwd and
+    latest `claude_session_id` read from core NOW: a `/clear`, a resume or a fork since
+    the socket opened changes the id. A failed read closes the viewer, which resumes on
+    reconnect. Reading is not typing: no writer claim."""
+    try:
+        status, body = await run_in_threadpool(
+            upstream.call, "GET", f"/api/sessions/{viewer.session_id}")
+    except (upstream.UpstreamDown, upstream.UpstreamMisconfigured):
+        status, body = None, None
+    session = body.get("session") if isinstance(body, dict) else None
+    if status != 200 or not isinstance(session, dict):
+        await registry.close_for_resume(viewer)
+        return
+    await registry.send_to_agent(viewer.machine_id, json.dumps({
+        "t": "chat-attach", "session": viewer.session_id, "viewer": viewer.viewer_id,
+        "since": since, "cwd": session.get("cwd"),
+        "claude_session_id": session.get("claude_session_id")}))
+
+
+def _history_items(items) -> list[dict]:
+    """At most HISTORY_MAX_ITEMS items, each rebuilt with the four keys only."""
+    if not isinstance(items, list):
+        return []
+    return [{key: item.get(key) for key in HISTORY_KEYS}
+            for item in items if isinstance(item, dict)][:HISTORY_MAX_ITEMS]
+
+
+async def request_history(machine_id: int, timeout: float = HISTORY_TIMEOUT_SECONDS) -> list[dict]:
+    """The machine's past conversations from its agent, or `HistoryUnavailable`."""
+    deadline = time.monotonic() + timeout
+    if not registry.has_agent(machine_id):
+        raise HistoryUnavailable("offline")
+    viewer_id = uuid.uuid4().hex
+    future = registry.expect_history(machine_id, viewer_id)
+    try:
+        if not await registry.send_to_agent(
+                machine_id, json.dumps({"t": "history-list", "viewer": viewer_id}),
+                timeout=min(SEND_TIMEOUT_SECONDS, timeout)):
+            raise HistoryUnavailable("offline")
+        try:
+            items = await asyncio.wait_for(future, max(0.0, deadline - time.monotonic()))
+        except TimeoutError:
+            raise HistoryUnavailable("timeout") from None
+    finally:
+        registry.forget_history(machine_id, viewer_id)
+    if not isinstance(items, list):
+        raise HistoryUnavailable("offline")    # the agent went away while asked
+    return items
 
 
 def _browser_keys(session_id: str, text: str, frame: dict) -> dict | None:
