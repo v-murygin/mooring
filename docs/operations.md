@@ -1,0 +1,115 @@
+# Operations
+
+How to run the agent on a Mac and what to do when it misbehaves. The apps, domain and environment variables of the server side are in [deploy.md](deploy.md); this page does not repeat them.
+
+## Install on a Mac
+
+1. In the panel, Machines > Add machine: name the Mac and create a pairing code (valid 10 minutes, shown once). The dialog shows three lines to copy: the install source, the pair command and the watchdog command.
+2. Install the agent with uv, using the install source the dialog shows (it is the panel's `WM_AGENT_INSTALL`, a pinned release tag of this repo):
+
+   ```bash
+   uv tool install <WM_AGENT_INSTALL>
+   ```
+
+3. Pair, once per machine. The code is single-use:
+
+   ```bash
+   wm pair <code> --server https://agents.murygin.app
+   ```
+
+   The credentials land in `~/.config/workflow-murygin/credentials.json`.
+4. Install the hooks and the LaunchAgents:
+
+   ```bash
+   wm install [--watchdog] [--alias]
+   ```
+
+   `wm install` needs `wm` on PATH and a paired machine. It writes:
+   - the fast-path hook script `~/.local/state/workflow-murygin/bin/wm-hook-fast`;
+   - the hook entries in `~/.claude/settings.json` (thirteen: `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `PermissionDenied`, `PostToolUse`, `PostToolUseFailure`, `Elicitation`, `ElicitationResult`, `Notification`, `Stop`, `StopFailure`, `SessionEnd`, and `PreToolUse` for `AskUserQuestion`), merged without touching any hook of yours or any key outside `hooks`; before the first write it saves the old file as `settings.json.wm-backup-<UTC time>` next to it;
+   - the agent LaunchAgent `com.murygin.workflow-murygin.agent` in `~/Library/LaunchAgents/`, loaded in the `gui/<uid>` domain;
+   - with `--watchdog`, a second LaunchAgent `com.murygin.workflow-murygin.watchdog`, and a note to core that this machine has a watchdog (the panel then shows the Watchdog section for it);
+   - with `--alias`, the line `alias claude='wm run'` in `~/.zshrc`.
+
+   Re-running `wm install` is safe: our hook entries are replaced in place, and a job you stopped from the panel stays stopped.
+
+## cswap, first use at the console
+
+If the Mac uses cswap for several accounts, do this once while sitting at the Mac, before relying on the panel's account switch. The Keychain access prompt appears only on the console, never over SSH or from a background job, so the first call from the launchd context would block unanswered.
+
+```bash
+cswap list --json
+cswap switch <number>
+```
+
+Run `cswap list --json` from a Terminal started from the login session, answer the prompt with Always Allow, then run one `cswap switch` by hand to the account that is already active (or back and forth once). After that the agent's own calls (each limited to 30 s) pass without a prompt. A cswap switch changes the account of every claude on the Mac.
+
+## Update
+
+Machines > the machine's Watchdog section > Tag, then Update. The tag is a release tag in the form `vX.Y.Z` (anything else is refused). The watchdog runs `uv tool install` from the same source the agent was installed from, restarts the agent, reports the result and re-executes itself as the new code. Update needs the watchdog: a machine installed without `--watchdog` is updated by running `uv tool install` again by hand and then `wm install`.
+
+## The watchdog
+
+The Watchdog section of a machine shows its last beat, version and last command, and has:
+
+- **Start** - enables the agent job and starts it, and removes `agent.crashloop` if the fuse had stopped it.
+- **Stop** - disables the job and boots it out; the agent stays stopped until Start (also across `wm install`).
+- **Restart** - `launchctl kickstart -k` of the agent. Refused while `agent.crashloop` exists (use Start) or when the job is not loaded.
+- **Update** - see above.
+
+Independently of the panel, the watchdog restarts an agent whose alive file has gone stale or whose heartbeat core reports as too old, within a restart budget; when the budget is spent it gives up and says so.
+
+## Remove machine
+
+Machines > Remove > Remove machine. Core drops the machine's token; its sessions stay in the list. On the Mac, run `launchctl bootout gui/$(id -u)/com.murygin.workflow-murygin.agent` (and the same for `.watchdog`) and delete the plists in `~/Library/LaunchAgents/` to stop the jobs; the hook entries in `~/.claude/settings.json` do nothing without a paired agent, and the backups `settings.json.wm-backup-*` stay.
+
+## Where things live
+
+| Path | What |
+|---|---|
+| `~/.config/workflow-murygin/` | `credentials.json` (the machine token), `config.toml` |
+| `~/.local/state/workflow-murygin/agent.alive` | touched by the agent only while every one of its loops makes progress |
+| `~/.local/state/workflow-murygin/spool/` | hook records and report files waiting for the forwarder |
+| `~/.local/state/workflow-murygin/offsets.json` | the forwarder's read offsets |
+| `~/.local/state/workflow-murygin/agent.log` | the agent log (rotating); never holds prompts, pane bytes or transcript text |
+| `~/.local/state/workflow-murygin/agent.crashloop` | present when the crash-loop fuse stopped the agent |
+| `~/.local/state/workflow-murygin/bin/wm-hook-fast` | the fast-path hook script |
+| `~/Library/LaunchAgents/com.murygin.workflow-murygin.*.plist` | the two LaunchAgents |
+
+The tmux server of the platform sessions runs on its own socket `wm`.
+
+## Inside a session
+
+- Attach to a platform session in a terminal: `tmux -L wm attach -t cs-<id>` (the id is the session id the panel shows). Detach with the tmux prefix and `d`; do not exit the pane.
+- `wm run [claude arguments]` - start claude through the agent so it is tracked as a platform session of this Mac and attached in your terminal. When the agent is not running or the Mac is not paired it starts the real `claude` directly and says so. With `--alias` the plain `claude` command does this.
+- `wm ask <text>` - from inside a session, ask the owner a question: it arrives as a needs-input message (up to 4000 characters).
+- `wm report --status done|failed --summary-file <file> [--attach <json file>...]` - from inside a session, file the session's one report (summary and JSON attachments; each file up to 64 KB, the whole report under 800 KB).
+- `wm meta key=value...` - from inside a session, attach short labels to it (keys `[a-z][a-z0-9_]{0,31}`, values up to 200 characters).
+
+`wm ask`, `wm report` and `wm meta` find their session by walking up to the nearest claude process and fail with a message when run outside one.
+
+## Chat and History
+
+A session's page has a Chat tab and, for sessions started here, a Terminal tab. On a phone the Chat tab opens first; the last tab chosen is remembered in the browser. A session started outside the platform (plain `claude` without `wm run`) is read-only: Chat only, no controls; use `wm run` or Resume in platform to type into it.
+
+Each machine card has a History tab: the machine's recent conversations (title, folder, last activity), read live from the Mac and never stored on the server. Continue opens the New session form with the machine and folder fixed and the conversation to resume.
+
+## Troubleshooting
+
+**Machine offline.** The panel calls a machine offline when its last heartbeat is older than 60 s. On the Mac:
+
+```bash
+launchctl print gui/$(id -u)/com.murygin.workflow-murygin.agent
+ls -l ~/.local/state/workflow-murygin/agent.alive
+tail -n 50 ~/.local/state/workflow-murygin/agent.log
+```
+
+If the job is not loaded, run `wm install` (or Start from the Watchdog section). If the alive file is older than a minute while the job is loaded, the agent is stuck: Restart from the panel, or `launchctl kickstart -k gui/$(id -u)/com.murygin.workflow-murygin.agent`. If `agent.crashloop` exists, read it, fix the cause, then Start. A Mac that is asleep, shut down or showing the FileVault login screen runs no LaunchAgent (they are per-user, in the GUI domain): log in once after a reboot of an unattended Mac. Silence never marks a session failed; its state is shown as unknown while the machine is offline.
+
+**"The machine did not answer in 15 s" or HTTP 504 "machine unreachable" on a folder browse.** The request reached core but the agent did not pick it up in time: the machine is asleep, offline or its agent is stuck. Check as above, then try again. The same 504 on the History tab reads "Machine did not answer - try again"; 503 reads "Machine offline".
+
+**"Panel is typing - not sent" (Telegram).** A reply was not typed into the session because the panel's terminal holds the writer claim (someone is typing there). Finish or release it in the panel, or wait for the claim to lapse after 60 s idle, then reply again.
+
+**A chat that stops updating.** Reload the page: the session page re-attaches and replays what it missed. If the Mac was offline, the chat catches up when it returns.
+
+**Telegram says "not sent" with another reason.** "<machine> is offline - not sent" and "Panel unreachable - not sent" are what they say; check the machine as above or the panel app in Coolify.
