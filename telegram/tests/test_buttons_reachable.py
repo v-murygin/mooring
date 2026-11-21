@@ -10,6 +10,8 @@ buttons are walked as soon as a command or press reaches it, and
 rendered nowhere.
 """
 
+import urllib.parse
+
 import pytest
 import worlds
 from conftest import FakeTelegram
@@ -100,6 +102,10 @@ class Walk:
         def extra(method, path, body):
             if path == "/api/telegram/settings":
                 return 200, SETTINGS
+            if path.startswith("/api/sessions?view=archived"):  # worlds knows no such view
+                query = dict(urllib.parse.parse_qsl(path.split("?", 1)[1]))
+                return worlds._list({**query, "view": "all"}, self.machines,
+                                    [r for r in self.sessions if r.get("archived_at")])
             return None
 
         worlds.serve(self.core, self.machines, self.sessions,
@@ -146,6 +152,13 @@ class Walk:
             for scope in (0, *(m["id"] for m in self.machines)):
                 self.press(nav.sessions(f, scope, 0))
             self.press(nav.sessions(f, 0, 1))
+        ended = [r for r in self.sessions if r["state"] == "ended"]
+        for row in ended:  # the archived list needs an archived row; its card offers Unarchive
+            row["archived_at"] = worlds.iso_ago(60)
+        self.press(nav.sessions("x", 0, 0))
+        for row in ended:
+            self.press(nav.card(row["id"], nav.back_list("x", 0, 0)))
+            row.pop("archived_at")
         for q in range(4):
             self.press(nav.settings_quiet(q))
         for kind in nav.KINDS:

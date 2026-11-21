@@ -22,6 +22,8 @@ def encoded(s=7, mid=3, b="h", f="n", m=0, p=2, h="abcdef0123", c="r", n=1, k="d
         (nav.stop(s, b), "sx", {"s": s, "b": b, "confirm": False}),
         (nav.stop(s, b, confirm=True), "sxc", {"s": s, "b": b, "confirm": True}),
         (nav.resume_now(s, b), "rn", {"s": s, "b": b}),
+        (nav.archive(s, b), "sa", {"s": s, "b": b}),
+        (nav.unarchive(s, b), "su", {"s": s, "b": b}),
         (nav.resume_prompt(s), "rp", {"s": s}),
         (nav.type_prompt(s), "tp", {"s": s}),
         (nav.resume_reply(s), "rr", {"s": s}),
@@ -83,7 +85,7 @@ def test_every_encoder_stays_under_64_bytes_at_the_largest_ids():
     # arity
     "s:1", "s:1:h:2", "sl:a:0", "sl:a:0:0:0", "sx:1", "rn:1", "hm:1", "hi:1:0123456789",
     # filters, pages, hashes, codes
-    "sl:x:0:0", "sl:A:0:0", "sl:a:0:100", "hm:1:123", "hi:1:012345678:0", "hi:1:0123456789a:0",
+    "sl:z:0:0", "sl:A:0:0", "sl:a:0:100", "hm:1:123", "hi:1:012345678:0", "hi:1:0123456789a:0",
     "hi:1:ABCDEF0123:0", "hg:1:g123456789", "wd:1:x", "wdc:1:", "wd:1:rr",
     "cf:q:4", "cf:q:", "cf:k:z", "cf:k:", "cf:x:1", "cf:q:1:2",
     # the resume model step: one known code or none
@@ -140,3 +142,13 @@ def test_history_hash_is_ten_hex():
     assert len(h) == 10 and set(h) <= set("0123456789abcdef")
     assert nav.history_hash("another") != h
     assert nav.parse(nav.history_go(1, h)).args["h"] == h
+
+
+def test_new_callbacks_under_64_bytes():
+    longest_back = nav.back_list("x", BIG, 99)
+    for data in (nav.archive(BIG, longest_back), nav.unarchive(BIG, longest_back),
+                 nav.sessions("x", BIG, 99)):
+        assert len(data.encode()) < nav.MAX_BYTES
+    assert nav.parse(nav.archive(BIG, longest_back)) == nav.Route(
+        "sa", {"s": BIG, "b": longest_back})
+    assert nav.FILTERS == "anriex"

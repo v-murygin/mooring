@@ -17,8 +17,8 @@ from collections import namedtuple
 
 MAX_BYTES = 64
 ID_MAX = 2**31 - 1
-# List filters: active, needs input, running (+ starting), idle, ended.
-FILTERS = "anrie"
+# List filters: active, needs input, running (+ starting), idle, ended, archived.
+FILTERS = "anriex"
 # Notification kind codes of the Settings screen.
 KINDS = {"n": "needs_input", "f": "failed", "r": "report", "p": "paused", "d": "machine_down",
          "b": "machine_back", "x": "restarted", "c": "command_not_done", "w": "watchdog"}
@@ -46,6 +46,8 @@ _GRAMMAR = {prefix: re.compile(pattern, re.ASCII) for prefix, pattern in {
     "sx": rf"sx:(?P<s>{_ID}):(?P<b>{_BACK})",
     "sxc": rf"sxc:(?P<s>{_ID}):(?P<b>{_BACK})",
     "rn": rf"rn:(?P<s>{_ID}):(?P<b>{_BACK})(?::(?P<model>[{''.join(MODELS)}]))?",
+    "sa": rf"sa:(?P<s>{_ID}):(?P<b>{_BACK})",
+    "su": rf"su:(?P<s>{_ID}):(?P<b>{_BACK})",
     "rp": rf"rp:(?P<s>{_ID})",
     "tp": rf"tp:(?P<s>{_ID})",
     "rr": rf"rr:(?P<s>{_ID})",
@@ -131,6 +133,14 @@ def stop(s: int, b: str, confirm: bool = False) -> str:
 def resume_now(s: int, b: str, model: str | None = None) -> str:
     """`model` is a code of MODELS, for a session with no model of its own."""
     return _out(f"rn:{s}:{b}" + (f":{model}" if model else ""))
+
+
+def archive(s: int, b: str) -> str:
+    return _out(f"sa:{s}:{b}")
+
+
+def unarchive(s: int, b: str) -> str:
+    return _out(f"su:{s}:{b}")
 
 
 def resume_prompt(s: int) -> str:

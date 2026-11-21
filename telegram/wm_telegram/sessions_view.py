@@ -1,6 +1,6 @@
 """sessions_view.py - the Sessions list and the Session card.
 
-Prefixes: `sl s sc sx sxc rn rp tp`. Every press re-reads core and re-renders, so an old
+Prefixes: `sl s sc sx sxc rn rp tp sa su`. Every press re-reads core and re-renders, so an old
 screen is never wrong for long; a page past the end is clamped. A card carries its back
 token, so Back lands on the list page it came from. Stop and Resume post once per session
 generation and card message (`ui.once`); core re-validates every action. Resume of a session
@@ -36,12 +36,17 @@ FILTERS = {
     "i": ("Idle", "Idle", "No idle sessions."),
     "a": ("Active", "Active", "No active sessions."),
     "e": ("Ended", "Ended", "No ended sessions."),
+    "x": ("Archived", "Archived", "No archived sessions."),
 }
+# `x` is reached from the Ended list's footer, not from the filter row.
+_ROW_FILTERS = "nriae"
 # The core query of a filter; running and the display-state filters are narrowed here.
 _QUERY = {"n": "view=active&state=needs_input", "r": "view=active",
-          "i": "view=active&state=idle", "a": "view=active", "e": "view=ended"}
+          "i": "view=active&state=idle", "a": "view=active", "e": "view=ended",
+          "x": "view=archived"}
 # The display states a filter keeps (None = every row core answered).
-_KEEP = {"n": {"needs_input"}, "r": {"running", "starting"}, "i": {"idle"}, "a": None, "e": None}
+_KEEP = {"n": {"needs_input"}, "r": {"running", "starting"}, "i": {"idle"}, "a": None, "e": None,
+         "x": None}
 # The order of `a`: needs input, running/starting, idle, then offline-unknown.
 _GROUP = {"needs_input": 0, "running": 1, "starting": 1, "idle": 2}
 _MACHINES_PER_ROW = 4
@@ -140,13 +145,15 @@ def render_list(ctx, f: str, m: int, p: int) -> tuple[str, dict]:
     for row in shown:
         lines += [esc(ui.short(_name(row), 60)), _row_line(row)]
     back = nav.back_list(f, m, p)
-    keyboard = [[ui.button(_selected(button, code == f), nav.sessions(code, m, 0))
-                 for code, (_, button, _) in FILTERS.items()]]
+    keyboard = [[ui.button(_selected(FILTERS[code][1], code == f), nav.sessions(code, m, 0))
+                 for code in _ROW_FILTERS]]
     keyboard += _machine_rows(f, m, machines)
     keyboard += [[ui.button(ui.short(_name(row), 32), nav.card(row["id"], back))]
                  for row in shown]
     if pages > 1:
         keyboard.append(ui.pager(lambda page: nav.sessions(f, m, page), p, pages))
+    if f == "e":
+        keyboard.append([ui.button("Archived", nav.sessions("x", m, 0))])
     keyboard.append([ui.button("Home", nav.home())])
     return "\n".join(lines), ui.keyboard(keyboard)
 
@@ -177,6 +184,7 @@ def _card_text(row: dict, answer: dict) -> str:
     lines = [
         f"<b>{esc(ui.short(_name(row), 60))}</b>",
         _state_line(row),
+        *(["Archived"] if row.get("archived_at") else []),
         " · ".join(esc(part) for part in where),
         f"<code>{esc(ui.short(row.get('cwd'), CWD_CHARS))}</code>",
         (f"Active {ui.age(row.get('last_activity_at'))} ago · started "
@@ -208,11 +216,13 @@ def _row_one(row: dict, answer: dict, b: str) -> list[list]:
     s = row["id"]
     stop = ui.button("Stop", nav.stop(s, b))
     if row.get("state") == "ended":
+        keep = (ui.button("Unarchive", nav.unarchive(s, b)) if row.get("archived_at")
+                else ui.button("Archive", nav.archive(s, b)))
         if row.get("origin") == "external":
             return [[ui.button("Resume in platform", nav.resume_now(s, b)),
-                     ui.button("with message", nav.resume_prompt(s))]]
+                     ui.button("with message", nav.resume_prompt(s)), keep]]
         return [[ui.button("Resume", nav.resume_now(s, b)),
-                 ui.button("Resume with message", nav.resume_prompt(s))]]
+                 ui.button("Resume with message", nav.resume_prompt(s)), keep]]
     if row.get("origin") == "external":
         return []
     if row.get("state") == "needs_input":
@@ -385,6 +395,36 @@ def _act(ctx, callback: dict, route, action: str) -> None:
     ui.show(ctx, callback, text, markup, toast=toast)
 
 
+def _archive(ctx, callback: dict, route) -> None:
+    """`sa` / `su`: archive an ended session, or bring it back; post once per card message,
+    then re-render from core. The opposite action's guard is released, so the card can be
+    archived again after an Unarchive."""
+    s, b = route.args["s"], route.args["b"]
+    undo = route.prefix == "su"
+    action, opposite = ("unarchive", "archive") if undo else ("archive", "unarchive")
+    try:
+        body = _detail(ctx, s)
+    except CoreDown:
+        ui.show(ctx, callback, *ui.core_down(nav.card(s, b)))
+        return
+    except CoreRefused as err:
+        ui.show(ctx, callback, *ui.refused(err.detail, nav.card(s, b)))
+        return
+    if body is None:
+        ui.show(ctx, callback, *_missing(s, b))
+        return
+    row = body["session"]
+    if not _guarded(ctx, callback, action, row):
+        ctx.tg.answer_callback(callback["id"], ALREADY_SENT)
+        return
+    ok, toast = actions.archive(ctx, s, undo=undo)
+    if ok:
+        _release(ctx, callback, opposite, row)
+    else:
+        _release(ctx, callback, action, row)
+    ui.show(ctx, callback, *render_card(ctx, s, b), toast=toast)
+
+
 def _prompt(ctx, callback: dict, purpose: str, s: int) -> None:
     """`tp` / `rp`: a force-reply prompt as a reply to the card."""
     try:
@@ -405,6 +445,8 @@ def handle(ctx, callback: dict, route) -> None:
         _act(ctx, callback, route, "stop")
     elif route.prefix == "rn":
         _act(ctx, callback, route, "resume")
+    elif route.prefix in ("sa", "su"):
+        _archive(ctx, callback, route)
     elif route.prefix == "tp":
         _prompt(ctx, callback, "type", args["s"])
     elif route.prefix == "rp":

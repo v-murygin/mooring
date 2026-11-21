@@ -24,6 +24,13 @@ def stop(ctx, s: int) -> tuple[bool, str]:
     return _post(ctx, f"/api/sessions/{s}/stop", {}, "Stop sent", "not stopped")
 
 
+def archive(ctx, s: int, undo: bool = False) -> tuple[bool, str]:
+    """Hide an ended session from the lists, or bring it back (`undo`)."""
+    if undo:
+        return _post(ctx, f"/api/sessions/{s}/unarchive", {}, "Unarchived", "not unarchived")
+    return _post(ctx, f"/api/sessions/{s}/archive", {}, "Archived", "not archived")
+
+
 def resume(ctx, s: int, message: str | None = None,
            model: str | None = None) -> tuple[bool, str]:
     """`model` for a session with none of its own (external, `wm run`): core refuses such a

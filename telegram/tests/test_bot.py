@@ -204,6 +204,8 @@ SCREEN_PRESSES = [
     (nav.resume_now(42, "h"), "sessions"),
     (nav.resume_prompt(42), "sessions"),
     (nav.type_prompt(42), "sessions"),
+    (nav.archive(42, "lx.0.0"), "sessions"),
+    (nav.unarchive(42, "le.1.0"), "sessions"),
     (nav.machines(), "machines"),
     (nav.machine(1), "machines"),
     (nav.watchdog(1, "r"), "machines"),

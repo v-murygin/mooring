@@ -8,6 +8,9 @@ a force-reply prompt, whose reply is routed by `prompts`.
 flow in `lists` ends on.
 """
 
+import time
+from datetime import UTC, datetime
+
 from . import actions, nav, prompts, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
@@ -15,6 +18,12 @@ from .tgapi import esc
 NAME_TEXT = 60
 NAME_BUTTON = 32
 ACCOUNT_TEXT = 40
+FRESH_BEAT_SECONDS = 90  # a watchdog beat younger than this means the watchdog is alive
+OFFLINE_HELP = (
+    "1. Asleep or lid closed? Wake it. Sessions keep their state and show again.",
+    "2. Restarted? After a reboot the agent starts only after you log in at the Mac (FileVault).",
+)
+WATCHDOG_ALIVE = "Watchdog alive - Restart below"
 
 
 def _noun(count: int, word: str) -> str:
@@ -126,20 +135,34 @@ def _last_command(status: dict) -> str | None:
     return text if since == "-" else f"{text} {since} ago"
 
 
-def _watchdog_block(ctx, machine: dict) -> str:
+def _fresh(beat: dict | None) -> bool:
+    """True when the watchdog's last beat is under FRESH_BEAT_SECONDS old."""
+    if not beat or not beat.get("at"):
+        return False
+    try:
+        then = datetime.fromisoformat(beat["at"])
+    except (TypeError, ValueError):
+        return False
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=UTC)
+    return 0 <= time.time() - then.timestamp() < FRESH_BEAT_SECONDS
+
+
+def _watchdog_block(ctx, machine: dict) -> tuple[str, bool]:
+    """The watchdog line, and whether its beat is fresh."""
     if not machine.get("has_watchdog"):
-        return "No agent watchdog installed"
+        return "No agent watchdog installed", False
     try:
         status = ctx.core.call("GET", f"/api/machines/{machine['id']}/watchdog")
     except CoreRefused:
-        return "<b>Agent watchdog</b> status unavailable"
+        return "<b>Agent watchdog</b> status unavailable", False
     beat = status.get("heartbeat")
     parts = ["no heartbeat"] if not beat else [
         f"beat {ui.age(beat.get('at'))} ago", esc(beat.get("version") or "-")]
     last = _last_command(status)
     if last:
         parts.append(f"last: {esc(last)}")
-    return "<b>Agent watchdog</b> " + " · ".join(parts)
+    return "<b>Agent watchdog</b> " + " · ".join(parts), _fresh(beat)
 
 
 def _auto(machine: dict) -> str:
@@ -183,7 +206,7 @@ def render_card(ctx, mid: int, note: str | None = None) -> tuple[str, dict]:
             return _gone()
         sessions = ctx.core.call(
             "GET", f"/api/sessions?view=active&machine_id={mid}").get("sessions") or []
-        watchdog = _watchdog_block(ctx, machine)
+        watchdog, alive = _watchdog_block(ctx, machine)
     except (CoreDown, CoreRefused) as err:
         return _failed(err, retry)
     text = "\n".join([
@@ -194,6 +217,8 @@ def render_card(ctx, mid: int, note: str | None = None) -> tuple[str, dict]:
         _sessions_block(machine, sessions),
         watchdog,
     ])
+    if not machine.get("online"):
+        text += "\n" + "\n".join(OFFLINE_HELP + ((WATCHDOG_ALIVE,) if alive else ()))
     return (f"{note}\n" if note else "") + text, _buttons(machine)
 
 

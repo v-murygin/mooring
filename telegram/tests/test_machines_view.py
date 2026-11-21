@@ -290,3 +290,43 @@ def test_callback_data_stays_under_64_bytes_at_the_largest_ids(ctx, core, tg):
     data = data_of(last_edit(tg)["reply_markup"])
     assert f"sw:{nav.ID_MAX}:9999" in data
     assert all(len(d.encode()) < 64 for d in data)
+
+
+HELP_1 = "1. Asleep or lid closed? Wake it. Sessions keep their state and show again."
+HELP_2 = ("2. Restarted? After a reboot the agent starts only after you log in at the Mac "
+          "(FileVault).")
+
+
+def _beat(seconds):
+    return {"heartbeat": {"at": worlds.iso_ago(seconds), "age_seconds": seconds,
+                          "version": "0.2.1", "pid": 5, "state": "ok"},
+            "commands": [], "events": []}
+
+
+def test_offline_machine_card_shows_help_lines(ctx, core, tg):
+    # no watchdog: lines 1 and 2 only
+    watchdog_world(core, [worlds.machine(1, "Mac Studio", online=False)])
+    bot.handle_update(ctx, press("m:1"))
+    assert last_edit(tg)["text"].endswith(
+        f"No agent watchdog installed\n{HELP_1}\n{HELP_2}")
+    # a fresh watchdog beat adds the Restart hint
+    watchdog_world(core, [worlds.machine(1, "Mac Studio", online=False, has_watchdog=True)],
+                   status=_beat(20))
+    bot.handle_update(ctx, press("m:1"))
+    text = last_edit(tg)["text"]
+    assert text.endswith(f"{HELP_1}\n{HELP_2}\nWatchdog alive - Restart below")
+    assert "wd:1:r" in data_of(last_edit(tg)["reply_markup"])
+    # a stale beat, no beat, or an unreadable status: no hint
+    for status in (_beat(300), {"heartbeat": None, "commands": [], "events": []}):
+        watchdog_world(core, [worlds.machine(1, "Mac Studio", online=False, has_watchdog=True)],
+                       status=status)
+        bot.handle_update(ctx, press("m:1"))
+        text = last_edit(tg)["text"]
+        assert text.endswith(f"{HELP_1}\n{HELP_2}") and "Watchdog alive" not in text
+
+
+def test_online_card_has_no_help(ctx, core, tg):
+    watchdog_world(core, [worlds.machine(1, "Mac Studio", has_watchdog=True)], status=_beat(20))
+    bot.handle_update(ctx, press("m:1"))
+    text = last_edit(tg)["text"]
+    assert "Asleep or lid closed" not in text and "Watchdog alive" not in text

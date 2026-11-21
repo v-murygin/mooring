@@ -1,6 +1,8 @@
 """The Sessions list and the Session card: filters, machines, pages, the card by state, and
 the Stop / Resume / Type / Resume-with-message presses."""
 
+import urllib.parse
+
 import pytest
 import worlds
 
@@ -187,7 +189,7 @@ def test_pages_of_eight_and_a_page_past_the_end_is_clamped(ctx, tg, fake_core):
 @pytest.mark.parametrize("f, title, empty", [
     ("n", "Needs input", "No sessions need input."), ("r", "Running", "No running sessions."),
     ("i", "Idle", "No idle sessions."), ("a", "Active", "No active sessions."),
-    ("e", "Ended", "No ended sessions."),
+    ("e", "Ended", "No ended sessions.")
 ])
 def test_empty_filters_say_so(ctx, tg, fake_core, f, title, empty):
     worlds.serve(fake_core, [STUDIO], [])
@@ -195,7 +197,11 @@ def test_empty_filters_say_so(ctx, tg, fake_core, f, title, empty):
     assert tg.calls == [
         ("edit_message", {"chat_id": OWNER, "message_id": 9,
                           "text": f"<b>{title}</b> · all machines\n\n{empty}",
-                          "reply_markup": {"inline_keyboard": [filter_row(f), HOME_ROW]}}),
+                          "reply_markup": {"inline_keyboard": [
+                              filter_row(f),
+                              *([[{"text": "Archived", "callback_data": "sl:x:0:0"}]]
+                                if f == "e" else []),
+                              HOME_ROW]}}),
         ("answer_callback", {"callback_id": "cb1", "text": None}),
     ]
 
@@ -242,9 +248,9 @@ CASES = {
     "quota": ("needs_input", "quota", {"last_error": "usage_limit"}, STUDIO, {},
               "Needs input - usage limit", ["Last error: usage limit", NOTE], [["sx:42:h"]]),
     "ended": ("ended", None, {}, STUDIO, {}, "Ended - exited 10m ago", [],
-              [["rn:42:h", "rp:42"]]),
+              [["rn:42:h", "rp:42", "sa:42:h"]]),
     "crashed": ("ended", None, {"end_reason": "crashed", "exit_status": 1}, STUDIO, {},
-                "Ended - crashed (exit 1) 10m ago", [], [["rn:42:h", "rp:42"]]),
+                "Ended - crashed (exit 1) 10m ago", [], [["rn:42:h", "rp:42", "sa:42:h"]]),
     "external running": ("running", None, EXTERNAL, STUDIO, {"reason": "Answer in the terminal"},
                          "Running", ["Started outside the platform - read-only"], []),
     "external needs input": ("needs_input", "permission", EXTERNAL, STUDIO,
@@ -252,7 +258,8 @@ CASES = {
                              "Needs input - permission request",
                              ["Started outside the platform - read-only"], []),
     "external ended": ("ended", None, EXTERNAL, STUDIO, {}, "Ended - exited 10m ago",
-                       ["Started outside the platform - read-only"], [["rn:42:h", "rp:42"]]),
+                       ["Started outside the platform - read-only"],
+                       [["rn:42:h", "rp:42", "sa:42:h"]]),
     "offline": ("running", None, {}, AIR, {},
                 "MacBook Air is offline - state unknown", [], TYPE_STOP),
 }
@@ -296,8 +303,8 @@ def test_card_row_one_by_state(ctx, tg, fake_core, case):
 
 def test_card_row_one_labels(ctx, tg, fake_core):
     for case, labels in [("running", ["Type", "Stop"]), ("ask", ["Reply", "Stop"]),
-                         ("ended", ["Resume", "Resume with message"]),
-                         ("external ended", ["Resume in platform", "with message"]),
+                         ("ended", ["Resume", "Resume with message", "Archive"]),
+                         ("external ended", ["Resume in platform", "with message", "Archive"]),
                          ("permission", ["Yes"])]:
         tg.calls.clear()
         _card_world(fake_core, case)
@@ -578,3 +585,140 @@ def test_hostile_titles_and_paths_are_escaped(ctx, tg, fake_core):
     # a button label is plain text, never HTML; the machine filter cell is cut to 12
     machine_cell = edits(tg)[0]["reply_markup"]["inline_keyboard"][1][1]
     assert machine_cell == {"text": "<i>M&M</i>", "callback_data": "sl:e:1:0"}
+
+
+# --- archive -----------------------------------------------------------------------------------
+
+
+def _archive_world(fake_core, rows, refuse=None):
+    """Core's archive rules over `rows`: view=ended and view=all leave archived rows out,
+    view=archived lists only them, and archive / unarchive flip `archived_at`."""
+    machines = [STUDIO, AIR]
+
+    def extra(method, path, body):
+        parsed = urllib.parse.urlsplit(path)
+        if method == "POST":
+            _head, _, verb = parsed.path.rpartition("/")
+            if refuse is not None and parsed.path in refuse:
+                return 409, {"detail": refuse[parsed.path]}
+            row = next(r for r in rows if parsed.path.startswith(f"/api/sessions/{r['id']}/"))
+            row["archived_at"] = worlds.iso_ago(1) if verb == "archive" else None
+            return 200, {"session": row}
+        if parsed.path == "/api/sessions":
+            query = dict(urllib.parse.parse_qsl(parsed.query))
+            archived = [r for r in rows if r.get("archived_at")]
+            if query.get("view") == "archived":
+                return worlds._list({**query, "view": "all"}, machines, archived)
+            if query.get("view") in ("ended", "all"):
+                return worlds._list(query, machines, [r for r in rows if r not in archived])
+        return None
+    worlds.serve(fake_core, machines, rows, extra=extra)
+
+
+def test_ended_card_has_archive_button(ctx, tg, fake_core):
+    _archive_world(fake_core, [worlds.session(42, 1, state="ended", title="fix flaky tests")])
+    bot.handle_update(ctx, press("s:42:le.0.0"))
+    row_one = edits(tg)[0]["reply_markup"]["inline_keyboard"][0]
+    assert [(c["text"], c["callback_data"]) for c in row_one] == [
+        ("Resume", "rn:42:le.0.0"), ("Resume with message", "rp:42"),
+        ("Archive", "sa:42:le.0.0")]
+
+
+def test_live_card_has_no_archive(ctx, tg, fake_core):
+    live = [worlds.session(40, 1, state="running"), worlds.session(41, 1, state="idle"),
+            worlds.session(43, 1, state="needs_input", kind="ask")]
+    _archive_world(fake_core, live)
+    for row in live:
+        tg.calls.clear()
+        bot.handle_update(ctx, press(f"s:{row['id']}:h"))
+        data = [d for r in data_rows(edits(tg)[0]["reply_markup"]) for d in r]
+        assert not [d for d in data if d and d[:3] in ("sa:", "su:")]
+    assert "Archived" not in edits(tg)[0]["text"]
+
+
+def test_archive_posts_once_and_rerenders_with_unarchive(ctx, tg, fake_core):
+    row = worlds.session(42, 1, state="ended", title="fix flaky tests")
+    _archive_world(fake_core, [row])
+    bot.handle_update(ctx, press("sa:42:le.0.0"))
+    assert posts(fake_core) == [("/api/sessions/42/archive", {})]
+    assert names(tg) == ["edit_message", "answer_callback"]
+    edit = edits(tg)[0]
+    assert edit["text"].splitlines()[:3] == ["<b>cs-42 fix flaky tests</b>",
+                                             "Ended - exited 10m ago", "Archived"]
+    assert [(c["text"], c["callback_data"]) for c in edit["reply_markup"]["inline_keyboard"][0]
+            ][-1] == ("Unarchive", "su:42:le.0.0")
+    assert answers(tg) == ["Archived"]
+    # a double tap on the same message posts nothing more
+    bot.handle_update(ctx, press("sa:42:le.0.0", cb_id="cb2"))
+    assert len(posts(fake_core)) == 1 and answers(tg)[-1] == "Already sent"
+
+
+def test_unarchive_rerenders_with_archive(ctx, tg, fake_core):
+    row = worlds.session(42, 1, state="ended", title="fix flaky tests",
+                         archived_at=worlds.iso_ago(30))
+    _archive_world(fake_core, [row])
+    bot.handle_update(ctx, press("su:42:lx.0.0"))
+    assert posts(fake_core) == [("/api/sessions/42/unarchive", {})]
+    edit = edits(tg)[0]
+    assert "Archived" not in edit["text"].splitlines()
+    assert edit["reply_markup"]["inline_keyboard"][0][-1] == {
+        "text": "Archive", "callback_data": "sa:42:lx.0.0"}
+    assert answers(tg) == ["Unarchived"]
+    # the same card can be archived again after an Unarchive
+    bot.handle_update(ctx, press("sa:42:lx.0.0", cb_id="cb2"))
+    assert answers(tg)[-1] == "Archived" and len(posts(fake_core)) == 2
+
+
+def test_archive_refused_shows_core_detail_and_may_be_retried(ctx, tg, fake_core):
+    _archive_world(fake_core, [worlds.session(42, 1, state="ended")],
+                   refuse={"/api/sessions/42/archive": "A running session cannot be archived"})
+    bot.handle_update(ctx, press("sa:42:h"))
+    assert answers(tg) == ["A running session cannot be archived"]
+    bot.handle_update(ctx, press("sa:42:h", cb_id="cb2"))
+    assert len(posts(fake_core)) == 2  # the guard was released: nothing was archived
+
+
+def test_archived_filter_lists_view_archived(ctx, tg, fake_core):
+    rows = [worlds.session(42, 1, state="ended", title="old one", archived_at=worlds.iso_ago(9)),
+            worlds.session(43, 1, state="ended", title="still listed")]
+    _archive_world(fake_core, rows)
+    bot.handle_update(ctx, press("sl:x:0:0"))
+    assert [p for m, p, _ in fake_core.calls if p.startswith("/api/sessions")] == [
+        "/api/sessions?view=archived"]
+    edit = edits(tg)[0]
+    assert edit["text"].startswith("<b>Archived</b> · all machines · 1-1 of 1\n\ncs-42 old one\n")
+    keyboard = data_rows(edit["reply_markup"])
+    assert keyboard[0] == ["sl:n:0:0", "sl:r:0:0", "sl:i:0:0", "sl:a:0:0", "sl:e:0:0"]
+    assert ["s:42:lx.0.0"] in keyboard and "sl:x:1:0" in keyboard[1]
+    # the machine scope reaches core
+    bot.handle_update(ctx, press("sl:x:1:0", cb_id="cb2"))
+    assert fake_core.calls[-1][1] == "/api/sessions?view=archived&machine_id=1"
+
+
+def test_ended_list_footer_has_archived(ctx, tg, fake_core):
+    _archive_world(fake_core, [worlds.session(43, 1, state="ended", title="still listed")])
+    bot.handle_update(ctx, press("sl:e:1:0"))
+    keyboard = edits(tg)[0]["reply_markup"]["inline_keyboard"]
+    assert keyboard[-2:] == [[{"text": "Archived", "callback_data": "sl:x:1:0"}], HOME_ROW]
+    # only the Ended list carries it
+    bot.handle_update(ctx, press("sl:a:0:0", cb_id="cb2"))
+    assert "sl:x:0:0" not in [d for r in data_rows(edits(tg)[-1]["reply_markup"]) for d in r]
+
+
+def test_archived_empty_text(ctx, tg, fake_core):
+    _archive_world(fake_core, [worlds.session(43, 1, state="ended")])
+    bot.handle_update(ctx, press("sl:x:0:0"))
+    assert edits(tg)[0]["text"] == "<b>Archived</b> · all machines\n\nNo archived sessions."
+    assert data_rows(edits(tg)[0]["reply_markup"])[-1] == ["h"]
+
+
+def test_card_back_returns_to_archived_list(ctx, tg, fake_core):
+    rows = [worlds.session(42, 1, state="ended", archived_at=worlds.iso_ago(9))]
+    _archive_world(fake_core, rows)
+    bot.handle_update(ctx, press("sl:x:0:0"))
+    card_data = next(d for r in data_rows(edits(tg)[0]["reply_markup"]) for d in r
+                     if d.startswith("s:"))
+    bot.handle_update(ctx, press(card_data, cb_id="cb2"))
+    back = [c for r in edits(tg)[1]["reply_markup"]["inline_keyboard"] for c in r
+            if c["text"] == "Back"]
+    assert back == [{"text": "Back", "callback_data": "sl:x:0:0"}]
