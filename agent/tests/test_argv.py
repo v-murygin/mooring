@@ -150,3 +150,60 @@ def test_validate_takes_a_resume_message_and_a_local_start(tmp_path):
     assert argv_mod.validate(local, config)["extra_args"] == ["--model", "opus", "-x"]
     refused(argv_mod.validate, {**local, "extra_args": ["ok", 3]}, config)
     refused(argv_mod.validate, {**local, "extra_args": "-x"}, config)
+
+
+NEW = "5d6a2f60-3c1e-4b8a-9d7e-1f2a3b4c5d6e"
+DIR = "/state/attachments/cs-5"
+
+
+def test_fork_argv_keeps_new_id_with_fork_session():
+    # spike S5: claude [prompt] --resume <src> --fork-session --session-id <new> [-n title]
+    # --model --effort --permission-mode --add-dir
+    argv = argv_mod.fork_argv(prompt="try b", source_id=SID, claude_session_id=NEW,
+                              title="T (fork)", model="opus", effort="medium",
+                              permission_mode="manual", add_dirs=[DIR])
+    assert argv == ["claude", "try b", "--resume", SID, "--fork-session", "--session-id", NEW,
+                    "-n", "T (fork)", "--model", "opus", "--effort", "medium",
+                    "--permission-mode", "manual", "--add-dir", DIR]
+    bare = argv_mod.fork_argv(prompt=None, source_id=SID, claude_session_id=NEW, title=None,
+                              model="opus", effort="low", permission_mode="bypassPermissions")
+    assert bare[:6] == ["claude", "--resume", SID, "--fork-session", "--session-id", NEW]
+    assert bare[-1] == "--allow-dangerously-skip-permissions" and "-n" not in bare
+
+
+def test_every_argv_carries_add_dir():
+    common = {"model": "opus", "effort": "high", "permission_mode": "bypassPermissions",
+              "add_dirs": [DIR]}
+    built = [
+        argv_mod.start_argv(prompt="p", title="T", claude_session_id=SID, **common),
+        argv_mod.resume_argv(message="m", claude_session_id=SID, title="T", **common),
+        argv_mod.fork_argv(prompt="p", source_id=SID, claude_session_id=NEW, title="T",
+                           **common),
+        argv_mod.local_argv(["--continue"], [DIR]),
+    ]
+    for argv in built:
+        # `--add-dir` takes several values, so nothing follows its folder
+        assert argv[-2:] == ["--add-dir", DIR] and argv.count("--add-dir") == 1
+    assert argv_mod.local_argv(["--model", "opus", "--", "-x"], [DIR]) == \
+        ["claude", "--model", "opus", "--add-dir", DIR, "--", "-x"]
+    assert "--add-dir" not in argv_mod.start_argv(prompt="p", title=None, claude_session_id=SID,
+                                                  model="opus", effort="low",
+                                                  permission_mode="plan")
+
+
+def test_validate_fork_from_uuid(tmp_path):
+    config = _config(tmp_path)
+    ok = argv_mod.validate(_start(tmp_path, fork_from=SID.upper(), worktree=True), config)
+    assert ok["fork_from"] == SID and ok["worktree"] is True
+    assert argv_mod.validate(_start(tmp_path, fork_from=None), config)["fork_from"] is None
+    assert refused(argv_mod.validate, _start(tmp_path, fork_from="nope"), config) == \
+        "fork_from is not a UUID"
+    for bad in ("yes", 1, None):
+        assert refused(argv_mod.validate, _start(tmp_path, worktree=bad), config) == \
+            "worktree is not true or false"
+
+
+def test_validate_refuses_fork_with_resume_from(tmp_path):
+    reason = refused(argv_mod.validate, _start(tmp_path, fork_from=SID, resume_from=NEW),
+                     _config(tmp_path))
+    assert reason == "fork_from cannot be combined with resume_from"

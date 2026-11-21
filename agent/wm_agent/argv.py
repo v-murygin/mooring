@@ -78,11 +78,18 @@ def check_text(text: str | None) -> None:
         raise Refused("is a claude subcommand")
 
 
-def _options(model: str, effort: str, permission_mode: str) -> list[str]:
+def _options(model: str, effort: str, permission_mode: str,
+             add_dirs: Sequence[str] = ()) -> list[str]:
+    """The model, effort and mode, then one `--add-dir <d>` per folder. `--add-dir` takes
+    several values, so it comes last: an item after it would be read as one more folder."""
     options = ["--model", model, "--effort", effort, "--permission-mode", permission_mode]
     if permission_mode == "bypassPermissions":
         options.append("--allow-dangerously-skip-permissions")
-    return options
+    return options + _add_dirs(add_dirs)
+
+
+def _add_dirs(add_dirs: Sequence[str]) -> list[str]:
+    return [item for folder in add_dirs for item in ("--add-dir", str(folder))]
 
 
 def _positional(text: str | None, rest: list[str]) -> list[str]:
@@ -96,25 +103,41 @@ def _positional(text: str | None, rest: list[str]) -> list[str]:
 
 
 def start_argv(*, prompt: str | None, title: str | None, claude_session_id: str, model: str,
-               effort: str, permission_mode: str) -> list[str]:
+               effort: str, permission_mode: str, add_dirs: Sequence[str] = ()) -> list[str]:
     named = ["-n", title] if title else []
     return _positional(prompt, [*named, "--session-id", claude_session_id,
-                                *_options(model, effort, permission_mode)])
+                                *_options(model, effort, permission_mode, add_dirs)])
 
 
 def resume_argv(*, message: str | None, claude_session_id: str, model: str, effort: str,
-                permission_mode: str, title: str | None = None) -> list[str]:
+                permission_mode: str, title: str | None = None,
+                add_dirs: Sequence[str] = ()) -> list[str]:
     """`claude [message] --resume <id> ...`: keeps `<id>`. No `--session-id` (with
     `--resume` it exits 1 unless `--fork-session` is also given, which would
     start a new id) and no `--fork-session`."""
     named = ["-n", title] if title else []
     return _positional(message, ["--resume", claude_session_id, *named,
-                                 *_options(model, effort, permission_mode)])
+                                 *_options(model, effort, permission_mode, add_dirs)])
 
 
-def local_argv(extra_args: Sequence[str]) -> list[str]:
-    """`wm run`'s argv: the owner typed these args at the Mac."""
-    return ["claude", *extra_args]
+def fork_argv(*, prompt: str | None, source_id: str, claude_session_id: str, title: str | None,
+              model: str, effort: str, permission_mode: str,
+              add_dirs: Sequence[str] = ()) -> list[str]:
+    """`claude [prompt] --resume <source> --fork-session --session-id <new> ...` (order as
+    spike S5 ran it): a copy of the source conversation under the new id; the source's
+    file is not touched, so it may be running."""
+    named = ["-n", title] if title else []
+    return _positional(prompt, ["--resume", source_id, "--fork-session",
+                                "--session-id", claude_session_id, *named,
+                                *_options(model, effort, permission_mode, add_dirs)])
+
+
+def local_argv(extra_args: Sequence[str], add_dirs: Sequence[str] = ()) -> list[str]:
+    """`wm run`'s argv: the owner typed these args at the Mac. The folders go at the end,
+    or before a `--` the owner typed, after which every item is a prompt."""
+    extra = list(extra_args)
+    cut = extra.index("--") if "--" in extra else len(extra)
+    return ["claude", *extra[:cut], *_add_dirs(add_dirs), *extra[cut:]]
 
 
 def _int(args: dict, key: str, *, minimum: int | None = None) -> int:
@@ -159,6 +182,12 @@ def validate(args: dict, config: AgentConfig) -> dict:
     out["claude_session_id"] = _uuid(args, "claude_session_id")
     if args.get("resume_from") is not None:
         out["resume_from"] = _uuid(args, "resume_from")
+    if args.get("fork_from") is not None:
+        if args.get("resume_from") is not None:
+            raise Refused("fork_from cannot be combined with resume_from")
+        out["fork_from"] = _uuid(args, "fork_from")
+    if "worktree" in args and type(args["worktree"]) is not bool:
+        raise Refused("worktree is not true or false")
     if "switch_to" in args and args["switch_to"] is not None:
         out["switch_to"] = _int(args, "switch_to")
     for key in ("prompt", "message", "title"):

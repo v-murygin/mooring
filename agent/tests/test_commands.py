@@ -1,4 +1,4 @@
-"""The five command handlers. Session tests run a real tmux on this lane's socket
+"""The six command handlers. Session tests run a real tmux on this lane's socket
 with a fake `claude` (in `$HOME/.local/bin`, which the launch spec's PATH names
 first) and a fake `cswap` that append to ONE log, so their order is visible."""
 import json
@@ -12,8 +12,9 @@ from uuid import uuid4
 import pytest
 
 from tests.realtmux import read_log, use_real_tmux, wait_for
+from tests.test_gitinfo import commit_all, git, make_repo
 from wm_agent import pane as pane_mod
-from wm_agent import tmux
+from wm_agent import paths, tmux, worktrees
 from wm_agent.claude_paths import project_dir_for
 from wm_agent.commands import CommandContext, make_handlers
 from wm_agent.config import DEFAULT_MODELS, AgentConfig
@@ -27,7 +28,8 @@ import json, os, sys, time
 record = {{"name": "claude", "argv": [os.path.basename(sys.argv[0]), *sys.argv[1:]],
           "pid": os.getpid(), "cwd": os.getcwd(),
           "env": {{k: os.environ.get(k) for k in ("WM_SESSION_ID", "WM_SPOOL", "PATH",
-                                                  "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}}}}
+                                                  "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT",
+                                                  "CLAUDE_CODE_ENABLE_TODO_TOOLS")}}}}
 with open({log!r}, "a") as log:
     log.write(json.dumps(record) + "\\n")
 time.sleep(60)
@@ -182,7 +184,8 @@ def test_a_local_start_runs_the_owner_args(lab):
             "claude_session_id": str(uuid4()), "prompt": None, "extra_args": ["--continue"]}
     res = make_handlers(ctx)["start"](args)
     assert res.status == "done"
-    assert lab.claude_records()[0]["argv"] == ["claude", "--continue"]
+    assert lab.claude_records()[0]["argv"] == ["claude", "--continue", "--add-dir",
+                                               str(paths.attachments_dir(12))]
     assert ctx.session_map.get(12).origin == "local" and not ctx.session_map.get(12).prompted
 
 
@@ -436,4 +439,249 @@ def test_switch_account_and_list_dir_results(lab, monkeypatch):
 def test_handler_keys():
     ctx = CommandContext(config=AgentConfig((Path("/"),), DEFAULT_MODELS, ()),
                          session_map=SessionMap(), cswap=Cswap(), spool_dir=Path("/s"))
-    assert set(make_handlers(ctx)) == {"start", "stop", "resume", "switch_account", "list_dir"}
+    assert set(make_handlers(ctx)) == {"start", "stop", "resume", "switch_account", "list_dir",
+                                       "worktree_remove"}
+
+
+def _option(argv: list[str], flag: str) -> str:
+    return argv[argv.index(flag) + 1]
+
+
+def test_attachments_dir_created_0700_before_start(lab, monkeypatch):
+    ctx = lab.ctx_with()
+    seen = []
+    real = tmux.new_session
+
+    def new_session(session_id, cwd, argv, env, generation):
+        folder = paths.attachments_dir(session_id)
+        seen.append((folder.is_dir(), stat.S_IMODE(folder.stat().st_mode), argv))
+        return real(session_id, cwd, argv, env, generation)
+
+    monkeypatch.setattr(tmux, "new_session", new_session)
+    h = make_handlers(ctx)
+    claude_id = str(uuid4())
+    assert h["start"](lab.start_args(session_id=9, claude_session_id=claude_id)).status == "done"
+    folder = str(paths.attachments_dir(9))
+    assert seen[0][:2] == (True, 0o700) and seen[0][2][-2:] == ["--add-dir", folder]
+    assert stat.S_IMODE(paths.attachments_dir(9).parent.stat().st_mode) == 0o700
+    assert _option(lab.claude_records()[0]["argv"], "--add-dir") == folder
+
+    os.kill(pane(9).pane_pid, signal.SIGTERM)
+    wait_for(lambda: pane(9) and pane(9).dead)
+    _transcript(lab.work, claude_id)
+    assert h["resume"](resume_args(claude_id, cwd=str(lab.work))).status == "done"
+    assert _option(lab.claude_records(2)[1]["argv"], "--add-dir") == folder
+
+
+def test_attachments_folder_through_a_link_refuses_the_start(lab):
+    ctx = lab.ctx_with()
+    target = lab.work / "elsewhere"
+    target.mkdir()
+    paths.attachments_dir(9).parent.mkdir(parents=True)
+    paths.attachments_dir(9).symlink_to(target)
+    res = make_handlers(ctx)["start"](lab.start_args(session_id=9))
+    assert res.status == "failed" and res.detail.startswith("attachments folder: ")
+    assert not tmux.has_session("cs-9")
+
+
+def test_start_fork_requires_transcript(lab):
+    h = make_handlers(lab.ctx_with())
+    res = h["start"](lab.start_args(fork_from=str(uuid4())))
+    assert res.status == "failed" and res.detail == "conversation not found in this folder"
+    res = h["start"](lab.start_args(fork_from="nope"))
+    assert res.status == "failed" and res.detail == "fork_from is not a UUID"
+    assert all(r["name"] != "claude" for r in read_log(lab.log))
+
+
+def test_start_fork_of_running_conversation_starts(lab):
+    ctx = lab.ctx_with()
+    source, new = str(uuid4()), str(uuid4())
+    _transcript(lab.work, source)
+    tmux.new_session(50, lab.work, ["claude", "x", "--resume", source],
+                     {"PATH": launchd_path_env()}, 0)
+    lab.claude_records()
+    res = make_handlers(ctx)["start"](lab.start_args(fork_from=source, claude_session_id=new,
+                                                     prompt="try b", title="T (fork)"))
+    assert res.status == "done" and res.data == {"pane_pid": res.data["pane_pid"]}
+    argv = lab.claude_records(2)[1]["argv"]
+    assert argv == ["claude", "try b", "--resume", source, "--fork-session", "--session-id",
+                    new, "-n", "T (fork)", "--model", "opus", "--effort", "high",
+                    "--permission-mode", "auto", "--add-dir", str(paths.attachments_dir(9))]
+    assert ctx.session_map.get(9).claude_session_id == new
+
+
+def _repo(lab) -> Path:
+    repo = make_repo(lab.work / "repo")
+    (repo / "sub").mkdir()
+    (repo / "sub" / "a.txt").write_text("a\n")
+    commit_all(repo)
+    return repo
+
+
+def test_start_worktree_reports_cwd_and_worktree(lab):
+    ctx = lab.ctx_with()
+    repo = _repo(lab)
+    head = git(repo, "rev-parse", "HEAD").strip()
+    res = make_handlers(ctx)["start"](lab.start_args(cwd=repo / "sub", worktree=True))
+    assert res.status == "done"
+    tree = repo / ".claude" / "worktrees" / "cs-9"
+    assert res.data["cwd"] == str(tree / "sub")
+    assert res.data["worktree"] == {"path": str(tree), "branch": "wm/cs-9", "repo": str(repo),
+                                    "base": head}
+    assert lab.claude_records()[0]["cwd"] == str(tree / "sub")
+    assert git(repo, "status", "--porcelain") == ""
+
+
+def test_start_fork_in_a_new_worktree_looks_up_the_source_folder(lab):
+    # The source transcript is under the source folder's project dir; claude starts in the
+    # new worktree and `--resume` finds it through the repository's worktree list (read from
+    # the CLI 2.1.330: own project dir, then each `git worktree list` entry, then a scan).
+    ctx = lab.ctx_with()
+    repo = _repo(lab)
+    source, new = str(uuid4()), str(uuid4())
+    _transcript(repo, source)
+    res = make_handlers(ctx)["start"](lab.start_args(cwd=repo, fork_from=source,
+                                                     claude_session_id=new, worktree=True))
+    assert res.status == "done"
+    tree = repo / ".claude" / "worktrees" / "cs-9"
+    record = lab.claude_records()[0]
+    assert record["cwd"] == str(tree) and res.data["cwd"] == str(tree)
+    assert record["argv"][1:6] == ["hi", "--resume", source, "--fork-session", "--session-id"]
+    assert _option(record["argv"], "--session-id") == new
+    assert not (project_dir_for(str(tree)) / f"{source}.jsonl").exists()
+
+
+def test_start_worktree_failure_discards(lab, monkeypatch):
+    ctx = lab.ctx_with()
+    repo = _repo(lab)
+
+    def refuse(*args, **kwargs):
+        raise TmuxRefused("server exited unexpectedly")
+
+    monkeypatch.setattr(tmux, "new_session", refuse)
+    res = make_handlers(ctx)["start"](lab.start_args(cwd=repo, worktree=True))
+    assert res.status == "failed" and res.detail == "server exited unexpectedly"
+    assert not (repo / ".claude" / "worktrees" / "cs-9").exists()
+    assert "wm/cs-9" not in git(repo, "branch", "--format=%(refname:short)").split()
+    assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+
+
+def test_start_worktree_outside_a_repo_is_refused(lab):
+    res = make_handlers(lab.ctx_with())["start"](lab.start_args(worktree=True))
+    assert res.status == "failed" and res.detail == "not a git repository"
+    assert not tmux.has_session("cs-9")
+
+
+def _removal(repo: Path, session_id: int = 9, **extra) -> dict:
+    return {"session_id": session_id, "repo": str(repo),
+            "path": str(repo / ".claude" / "worktrees" / f"cs-{session_id}"), **extra}
+
+
+def test_worktree_remove_refuses_live_pane(lab):
+    ctx = lab.ctx_with()
+    repo = _repo(lab)
+    h = make_handlers(ctx)
+    assert h["start"](lab.start_args(cwd=repo, worktree=True)).status == "done"
+    lab.claude_records()
+    res = h["worktree_remove"](_removal(repo))
+    assert res.status == "failed" and res.detail == "session is running"
+    assert (repo / ".claude" / "worktrees" / "cs-9").is_dir()
+
+
+def test_worktree_remove_done(lab):
+    ctx = lab.ctx_with()
+    repo = _repo(lab)
+    info = worktrees.create(repo, 9)
+    h = make_handlers(ctx)
+    for bad, detail in (({"path": str(info.path / "sub")}, "path is not this session's worktree"),
+                        ({"repo": "/etc"}, "repo cwd is outside the roots"),
+                        ({"session_id": "9"}, "session_id is not a valid int")):
+        res = h["worktree_remove"]({**_removal(repo), **bad})
+        assert res.status == "failed" and res.detail == detail
+    (info.path / "notes.txt").write_text("n\n")
+    res = h["worktree_remove"](_removal(repo))
+    assert res.status == "failed" and "contains modified or untracked files" in res.detail
+    assert res.data is None
+    (info.path / "notes.txt").unlink()
+    res = h["worktree_remove"](_removal(repo))
+    assert res.status == "done" and res.detail == "removed" and not info.path.exists()
+    assert "wm/cs-9" in git(repo, "branch", "--format=%(refname:short)").split()
+    assert h["worktree_remove"](_removal(repo)).status == "done"      # already gone
+
+
+def test_worktree_remove_auto_keeps_changes(lab):
+    # owner decision D3: an automatic removal refuses uncommitted work or new commits
+    ctx = lab.ctx_with()
+    repo = _repo(lab)
+    info = worktrees.create(repo, 9)
+    auto = _removal(repo, auto=True, branch="wm/cs-9", base=info.base)
+    h = make_handlers(ctx)
+    (info.path / "notes.txt").write_text("n\n")
+    res = h["worktree_remove"](auto)
+    assert res.status == "failed" and res.data == {"has_changes": True}
+    commit_all(info.path)
+    res = h["worktree_remove"](auto)
+    assert res.status == "failed" and res.data == {"has_changes": True}
+    assert res.detail == "its branch has 1 commit beyond its base"
+    res = h["worktree_remove"]({**auto, "branch": "main"})
+    assert res.status == "failed" and res.detail == "branch is not this session's"
+    assert info.path.is_dir()
+
+    clean = worktrees.create(repo, 10)
+    res = h["worktree_remove"](_removal(repo, 10, auto=True, branch="wm/cs-10",
+                                        base=clean.base))
+    assert res.status == "done" and not clean.path.exists()
+
+
+def test_every_start_resume_and_fork_enables_the_todo_tools(lab):
+    # spike S6: 5.x models load TaskCreate / TaskUpdate only with this variable
+    ctx = lab.ctx_with()
+    h = make_handlers(ctx)
+    source, claude_id = str(uuid4()), str(uuid4())
+    _transcript(lab.work, source)
+    assert h["start"](lab.start_args(session_id=9, claude_session_id=claude_id)).status == "done"
+    assert h["start"](lab.start_args(session_id=10, fork_from=source)).status == "done"
+    local = {"session_id": 11, "generation": 0, "origin": "local", "cwd": str(lab.work),
+             "claude_session_id": str(uuid4()), "extra_args": []}
+    assert h["start"](local).status == "done"
+    lab.claude_records(3)
+    os.kill(pane(9).pane_pid, signal.SIGTERM)
+    wait_for(lambda: pane(9) and pane(9).dead)
+    assert h["resume"](resume_args(claude_id, cwd=str(lab.work))).status == "done"
+    records = lab.claude_records(4)
+    assert [r["env"]["CLAUDE_CODE_ENABLE_TODO_TOOLS"] for r in records] == ["1"] * 4
+
+
+def _ignored_repo(lab) -> Path:
+    repo = _repo(lab)
+    (repo / ".gitignore").write_text(".env\nnode_modules/\n")
+    commit_all(repo)
+    return repo
+
+
+def test_worktree_remove_auto_keeps_ignored_work(lab):
+    repo = _ignored_repo(lab)
+    info = worktrees.create(repo, 9)
+    (info.path / ".env").write_text("KEY=1\n")
+    res = make_handlers(lab.ctx_with())["worktree_remove"](
+        _removal(repo, auto=True, branch="wm/cs-9", base=info.base))
+    assert res.status == "failed" and res.data == {"has_changes": True}
+    assert res.detail == "the worktree holds ignored files: .env"
+    assert (info.path / ".env").exists()
+
+
+def test_worktree_remove_by_the_owner_names_the_ignored_files_it_deletes(lab):
+    repo = _ignored_repo(lab)
+    info = worktrees.create(repo, 9)
+    h = make_handlers(lab.ctx_with())
+    (info.path / ".env").write_text("KEY=1\n")
+    (info.path / "node_modules").mkdir()
+    (info.path / "node_modules" / "i.js").write_text("x")
+    (info.path / "draft.txt").write_text("d\n")
+    res = h["worktree_remove"](_removal(repo))
+    assert res.status == "failed" and "contains modified or untracked files" in res.detail
+    assert res.detail.endswith("; it would also delete ignored files: .env")
+    (info.path / "draft.txt").unlink()
+    res = h["worktree_remove"](_removal(repo))
+    assert res.status == "done" and res.detail == "removed; deleted ignored files: .env"
+    assert not info.path.exists()
