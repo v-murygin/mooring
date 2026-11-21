@@ -1,13 +1,14 @@
 // Adapted from d-kimuson/claude-code-viewer@9367cf006be9965c954e6cd36526f2195dce67ea src/web/app/projects/[projectId]/sessions/[sessionId]/components/conversationList/AssistantConversationContent.tsx (MIT)
-import { Wrench } from "lucide-react";
+import { CircleX } from "lucide-react";
 import { type FC, type ReactNode, useState } from "react";
 import { Toggle } from "@/components/Toggle";
-import { toneRail, toneText } from "@/lib/tone";
+import { toneText } from "@/lib/tone";
 import { cn } from "@/lib/utils";
 import type { AssistantBlock, ConversationItem, ToolCall } from "../model";
 import { Markdown, CodeBlock } from "./Markdown";
 import { Fold, JsonBlock, RawJson } from "./RawJson";
 import { Thinking } from "./Thinking";
+import { toolIcon, toolLabel } from "./ToolIcon";
 import { ToolInputOneLine } from "./ToolInputOneLine";
 import { getToolVisualizer } from "./tools";
 import { codeMonoClass } from "./tools/constants";
@@ -32,6 +33,36 @@ const truncatedSize = (call: ToolCall): string => {
   return length === undefined ? "truncated" : `truncated (${length} characters)`;
 };
 
+/** "N steps": how much a subagent did, beside its row. */
+export const Steps: FC<{ count: number }> = ({ count }) => (
+  <span className="num shrink-0 text-caption text-muted-foreground">
+    {count} {count === 1 ? "step" : "steps"}
+  </span>
+);
+
+// The row's right side. Running is a turning ring in the running colour (a
+// still dot when motion is reduced) and the word for a screen reader; an error
+// is the icon and the word; a cut result says so with its size; done says
+// nothing at all.
+const ToolStatus: FC<{ call: ToolCall }> = ({ call }) => (
+  <>
+    {call.status === "running" && (
+      <span className={cn("flex shrink-0 items-center", toneText.running)}>
+        <span aria-hidden="true" className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:hidden" />
+        <span aria-hidden="true" className="hidden size-2 rounded-full bg-current motion-reduce:block" />
+        <span className="sr-only">running</span>
+      </span>
+    )}
+    {call.status === "error" && (
+      <span className={cn("flex shrink-0 items-center gap-1 text-meta font-medium", toneText.bad)}>
+        <CircleX aria-hidden="true" strokeWidth={1.75} className="size-3.5" />
+        error
+      </span>
+    )}
+    {call.truncated && <span className={cn("shrink-0 text-meta", toneText.warn)}>{truncatedSize(call)}</span>}
+  </>
+);
+
 const ToolUseContent: FC<{ call: ToolCall; renderItem: RenderItem }> = ({ call, renderItem }) => {
   const Visualizer = getToolVisualizer(call.name);
   const [viewMode, setViewMode] = useState<ToolUseViewMode>(Visualizer ? "visual" : "raw");
@@ -40,7 +71,7 @@ const ToolUseContent: FC<{ call: ToolCall; renderItem: RenderItem }> = ({ call, 
   const input = isRecord(call.input) ? call.input : {};
 
   // The visualizers hold no hooks, so each is called as a function: a null means
-  // it could not read this input, and the card falls back to raw.
+  // it could not read this input, and the row falls back to raw.
   const visualizerElement =
     Visualizer && viewMode === "visual"
       ? Visualizer({
@@ -54,28 +85,30 @@ const ToolUseContent: FC<{ call: ToolCall; renderItem: RenderItem }> = ({ call, 
   const effectiveMode =
     viewMode === "visual" && Visualizer && visualizerElement === null ? "raw" : viewMode;
 
-  const tone = call.status === "running" ? "running" : call.status === "error" ? "bad" : undefined;
-
   return (
     <Fold
-      className={cn("rounded-lg border border-border bg-surface px-3 py-2", tone && toneRail[tone])}
+      icon={toolIcon(call.name)}
       summary={
-        <span className="flex min-w-0 flex-1 items-center gap-2 text-meta">
-          <Wrench aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="machine shrink-0 font-medium">{call.name}</span>
-          <span className={cn(codeMonoClass, "min-w-0 flex-1 truncate text-muted-foreground")}>
+        <>
+          <span title={call.name} translate="no" className="shrink-0 text-meta font-semibold">
+            {toolLabel(call.name)}
+          </span>
+          <span translate="no" className={cn(codeMonoClass, "min-w-0 flex-1 truncate text-meta text-muted-foreground")}>
             {call.summary !== "" ? call.summary : <ToolInputOneLine input={input} />}
           </span>
-          {call.status === "running" && <span className={cn("shrink-0", toneText.running)}>running</span>}
-          {call.status === "error" && <span className={cn("shrink-0", toneText.bad)}>error</span>}
-          {call.truncated && <span className={cn("shrink-0", toneText.warn)}>{truncatedSize(call)}</span>}
-        </span>
+        </>
+      }
+      trailing={
+        <>
+          {call.children.length > 0 && <Steps count={call.children.length} />}
+          <ToolStatus call={call} />
+        </>
       }
     >
       {() => (
-        <div className="space-y-3">
+        <>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="machine min-w-0 break-all text-eyebrow text-muted-foreground">{call.id}</span>
+            <span translate="no" className="machine min-w-0 break-all text-caption text-muted-foreground">{call.id}</span>
             {Visualizer && (
               <span className="ml-auto">
                 <Toggle
@@ -93,13 +126,13 @@ const ToolUseContent: FC<{ call: ToolCall; renderItem: RenderItem }> = ({ call, 
 
           {effectiveMode === "raw" && (
             <>
-              <div className="space-y-1">
-                <div className="text-eyebrow font-medium text-muted-foreground">Input</div>
+              <div className="flex flex-col gap-1">
+                <div className="text-caption text-muted-foreground">Input</div>
                 <CodeBlock code={JSON.stringify(call.input, null, 2) ?? ""} language="json" />
               </div>
               {result && isRecord(result.output) && (
-                <div className="space-y-1">
-                  <div className="text-eyebrow font-medium text-muted-foreground">Result</div>
+                <div className="flex flex-col gap-1">
+                  <div className="text-caption text-muted-foreground">Result</div>
                   <JsonBlock value={result.output.content ?? null} />
                 </div>
               )}
@@ -107,16 +140,13 @@ const ToolUseContent: FC<{ call: ToolCall; renderItem: RenderItem }> = ({ call, 
           )}
 
           {call.children.length > 0 && (
-            <div className="space-y-3 border-l-2 border-border pl-3">
-              <div className="text-eyebrow font-medium uppercase tracking-wide text-muted-foreground">
-                Subagent
-              </div>
+            <div className="flex min-w-0 flex-col gap-2 border-l border-border-strong pl-3">
               {call.children.map((child) => (
                 <div key={child.key}>{renderItem(child)}</div>
               ))}
             </div>
           )}
-        </div>
+        </>
       )}
     </Fold>
   );

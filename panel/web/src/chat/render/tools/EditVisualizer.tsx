@@ -1,7 +1,9 @@
 // Adapted from d-kimuson/claude-code-viewer@9367cf006be9965c954e6cd36526f2195dce67ea src/web/app/projects/[projectId]/sessions/[sessionId]/components/conversationList/toolVisualizers/EditVisualizer.tsx (MIT)
+import { FilePen } from "lucide-react";
 import { z } from "zod";
-import { toneTint } from "@/lib/tone";
+import { toneText, toneTint } from "@/lib/tone";
 import { cn } from "@/lib/utils";
+import { Clamp } from "../RawJson";
 import { codeMonoClass } from "./constants";
 import { ToolResultStatusBanner } from "./ToolResultStatusBanner";
 import type { ToolVisualizerComponent } from "./types";
@@ -107,9 +109,26 @@ const TINT: Record<DiffLine["type"], string> = {
   deleted: toneTint.bad,
   unchanged: "",
 };
+const SIGN_TONE: Record<DiffLine["type"], string> = {
+  added: toneText.good,
+  deleted: toneText.bad,
+  unchanged: "",
+};
 
-// The diff is drawn without a fill of its own: a line tint sits on the card,
-// never on a well.
+/** A path cut in the middle: the folders give way first, so the file's own
+ *  name stays whole. The full path is the title. */
+export const MiddlePath = ({ path }: { path: string }) => {
+  const slash = path.lastIndexOf("/");
+  return (
+    <span title={path} translate="no" className={cn(codeMonoClass, "flex min-w-0 text-meta")}>
+      {slash > 0 && <span className="min-w-0 truncate text-muted-foreground">{path.slice(0, slash + 1)}</span>}
+      <span className="shrink-0">{path.slice(slash + 1)}</span>
+    </span>
+  );
+};
+
+// The diff is drawn without a fill of its own: a line tint sits on the page
+// or the card, never on a well.
 const renderDiff = (
   filename: string,
   patches: z.infer<typeof structuredPatchSchema>,
@@ -126,32 +145,39 @@ const renderDiff = (
   }
 
   return (
-    <div className="space-y-2">
+    <div className="flex min-w-0 flex-col gap-2">
       <div className="overflow-hidden rounded-md border border-border">
-        <div className={cn(codeMonoClass, "flex flex-wrap gap-x-3 border-b border-border px-2 py-1 text-meta")}>
-          <span className="min-w-0 break-all">{filename}</span>
-          <span className="tabular-nums text-muted-foreground">
-            +{linesAdded} -{linesDeleted}
+        <div className="flex min-h-9 items-center gap-2 border-b border-border px-3">
+          <FilePen aria-hidden="true" strokeWidth={1.75} className="size-3.5 shrink-0 text-muted-foreground" />
+          <MiddlePath path={filename} />
+          <span className="num ml-auto flex shrink-0 gap-2 text-meta font-medium">
+            <span className={toneText.good}>+{linesAdded}</span>
+            <span className={toneText.bad}>-{linesDeleted}</span>
           </span>
         </div>
-        <div className={cn(codeMonoClass, "max-h-96 overflow-auto text-meta")}>
-          {hunks.map((hunk) => (
-            <div key={`${hunk.oldStart}:${hunk.newStart}`} className="min-w-max">
-              {hunk.lines.map((line, index) => (
-                <div key={index} className={cn("flex whitespace-pre", TINT[line.type])}>
-                  <span className="w-10 shrink-0 select-none px-1 text-right tabular-nums text-muted-foreground">
-                    {line.newLineNumber ?? line.oldLineNumber}
-                  </span>
-                  <span aria-hidden="true" className="w-4 shrink-0 select-none text-center">
-                    {SIGN[line.type]}
-                  </span>
-                  {WORD[line.type] ? <span className="sr-only">{WORD[line.type]}: </span> : null}
-                  <span className="pr-2">{line.content}</span>
-                </div>
-              ))}
-            </div>
-          ))}
-        </div>
+        <Clamp max="max-h-[420px]">
+          <div className={cn(codeMonoClass, "overflow-x-auto py-1 text-meta")}>
+            {hunks.map((hunk) => (
+              <div key={`${hunk.oldStart}:${hunk.newStart}`} className="min-w-max">
+                {hunk.lines.map((line, index) => (
+                  <div key={index} className={cn("flex whitespace-pre", TINT[line.type])}>
+                    <span className="num w-9 shrink-0 select-none pr-1 text-right text-subtle">
+                      {line.oldLineNumber}
+                    </span>
+                    <span className="num w-9 shrink-0 select-none pr-1 text-right text-subtle">
+                      {line.newLineNumber}
+                    </span>
+                    <span aria-hidden="true" className={cn("w-5 shrink-0 select-none text-center", SIGN_TONE[line.type])}>
+                      {SIGN[line.type]}
+                    </span>
+                    {WORD[line.type] ? <span className="sr-only">{WORD[line.type]}: </span> : null}
+                    <span className="pr-3">{line.content}</span>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        </Clamp>
       </div>
       <ToolResultStatusBanner output={output} showSuccess />
     </div>
@@ -176,8 +202,8 @@ export const EditVisualizer: ToolVisualizerComponent = ({ input, output, toolUse
 
   // No diff data available - show loading state
   return (
-    <div className="space-y-2 rounded-md border border-border p-2">
-      <div className={cn(codeMonoClass, "break-all text-meta")}>{parsedInput.data.file_path}</div>
+    <div className="flex min-w-0 flex-col gap-2">
+      <MiddlePath path={parsedInput.data.file_path} />
       {toolUseResult === undefined && (
         <div className="text-meta text-muted-foreground">Applying edit...</div>
       )}

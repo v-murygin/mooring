@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { measureElement, useVirtualizer } from '@tanstack/react-virtual'
+import { ArrowDown, MessagesSquare, WifiOff } from 'lucide-react'
 
 import {
   buildConversation, conversationTitle, type ConversationItem, type FileDescriptor,
@@ -9,9 +10,11 @@ import { stripAnsi } from '@/chat/render/tools/constants'
 import { EmptyState } from '@/components/EmptyState'
 import { Notice } from '@/components/Notice'
 import { Toggle } from '@/components/Toggle'
+import { Button } from '@/components/ui/button'
 import { ChatStream } from '@/lib/chatStream'
 import type { ChatFrame, Connection, SessionSocket } from '@/lib/sessionSocket'
 import { toneText } from '@/lib/tone'
+import { cn } from '@/lib/utils'
 
 const DEBUG_KEY = 'wm.chat.debug'
 
@@ -142,7 +145,12 @@ function shown(items: ConversationItem[], debug: boolean): ConversationItem[] {
  *
  *  The list is virtualized - a long session is thousands of rows - with each
  *  row measured as drawn, and it scrolls inside its own box. It follows the
- *  end while the reader is at the end, and stays put once they scroll up. */
+ *  end while the reader is at the end, and stays put once they scroll up;
+ *  "Jump to latest" then takes them back to the end and follows again.
+ *
+ *  It fills the box it is given (the Session frame sizes it): the toolbar and
+ *  any notice sit at the top of a 720px column, and the conversation scrolls
+ *  in the rest. */
 export function ChatView({ socket, origin, onTitle }: {
   socket: SessionSocket
   origin: 'platform' | 'local' | 'external'
@@ -194,6 +202,9 @@ export function ChatView({ socket, origin, onTitle }: {
   const scroller = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   const lastTop = useRef(0)
+  // `pinned` as the screen shows it: the jump button is up while the reader
+  // has let go of the end.
+  const [away, setAway] = useState(false)
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scroller.current,
@@ -210,64 +221,104 @@ export function ChatView({ socket, origin, onTitle }: {
     lastTop.current = el.scrollTop
   }, [total, items.length])
 
+  const jumpToLatest = () => {
+    const el = scroller.current
+    if (!el) return
+    pinned.current = true
+    el.scrollTop = el.scrollHeight
+    lastTop.current = el.scrollTop
+    setAway(false)
+    el.focus({ preventScroll: true })
+  }
+
+  const notices = origin === 'external' || connection === 'closed' || refused
   return (
-    <div className="space-y-2">
-      {origin === 'external' && (
-        <Notice tone="idle">
-          Started outside the platform - read-only. Use <code className="machine">wm run</code> or Resume in platform to type here.
-        </Notice>
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-meta text-muted-foreground">
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="mx-auto flex w-full max-w-[720px] shrink-0 items-center justify-between gap-2 px-4 py-2">
+        <span className="text-caption text-muted-foreground">
           {!online ? <span className={toneText.warn}>Mac offline</span>
-            : <><span className="machine">{items.length}</span> {items.length === 1 ? 'item' : 'items'}</>}
+            : <><span className="num">{items.length}</span> {items.length === 1 ? 'item' : 'items'}</>}
         </span>
         <Toggle size="sm" pressed={debug} onToggle={() => { setDebug(!debug); writeDebug(!debug) }}>
           Debug
         </Toggle>
       </div>
-      {connection === 'closed' && (
-        <Notice tone="bad">disconnected - the session keeps going; this window is reconnecting</Notice>
+      {notices && (
+        <div className="mx-auto flex w-full max-w-[720px] shrink-0 flex-col gap-2 px-4 pb-2">
+          {origin === 'external' && (
+            <Notice tone="idle">
+              Started outside the platform - read-only. Use <code className="machine" translate="no">wm run</code> or Resume in platform to type here.
+            </Notice>
+          )}
+          {connection === 'closed' && (
+            <Notice tone="bad">disconnected - the session keeps going; this window is reconnecting</Notice>
+          )}
+          {refused && (
+            <Notice tone="bad">This window can no longer follow the conversation - reload the page</Notice>
+          )}
+        </div>
       )}
-      {refused && (
-        <Notice tone="bad">This window can no longer follow the conversation - reload the page</Notice>
-      )}
-      <div
-        ref={scroller}
-        role="region"
-        aria-label="Conversation"
-        // A scrolling box a keyboard can reach.
-        tabIndex={0}
-        onScroll={(e) => {
-          // Only the reader scrolling up lets go of the end: the jump to the
-          // end below, or rows growing under it, never does.
-          const el = e.currentTarget
-          if (el.scrollHeight - el.scrollTop - el.clientHeight < PINNED_SLACK) pinned.current = true
-          else if (el.scrollTop < lastTop.current) pinned.current = false
-          lastTop.current = el.scrollTop
-        }}
-        className="h-[70dvh] min-h-64 overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border border-border bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        {items.length === 0 ? (
-          <div className="p-3">
-            <EmptyState>
-              {online ? 'No conversation yet' : 'Mac offline - the conversation shows when it is back'}
-            </EmptyState>
-          </div>
-        ) : (
-          <div className="relative w-full" style={{ height: total }}>
-            {virtualizer.getVirtualItems().map((row) => (
-              <div
-                key={row.key}
-                data-index={row.index}
-                ref={virtualizer.measureElement}
-                className="absolute left-0 top-0 w-full min-w-0 px-3 py-2"
-                style={{ transform: `translateY(${row.start}px)` }}
-              >
-                <ConversationItemView item={items[row.index]} />
-              </div>
-            ))}
-          </div>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scroller}
+          role="region"
+          aria-label="Conversation"
+          // A scrolling box a keyboard can reach.
+          tabIndex={0}
+          onScroll={(e) => {
+            // Only the reader scrolling up lets go of the end: the jump to the
+            // end below, or rows growing under it, never does.
+            const el = e.currentTarget
+            if (el.scrollHeight - el.scrollTop - el.clientHeight < PINNED_SLACK) pinned.current = true
+            else if (el.scrollTop < lastTop.current) pinned.current = false
+            lastTop.current = el.scrollTop
+            setAway(!pinned.current)
+          }}
+          className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          {items.length === 0 ? (
+            <div className="mx-auto w-full max-w-[720px] px-4 py-6">
+              <EmptyState icon={online ? MessagesSquare : WifiOff}>
+                {online ? 'No conversation yet' : 'Mac offline - the conversation shows when it is back'}
+              </EmptyState>
+            </div>
+          ) : (
+            <div className="relative w-full" style={{ height: total }}>
+              {virtualizer.getVirtualItems().map((row) => (
+                <div
+                  key={row.key}
+                  data-index={row.index}
+                  ref={virtualizer.measureElement}
+                  className={cn(
+                    'absolute left-0 top-0 w-full min-w-0 px-4',
+                    row.index === 0 && 'pt-2',
+                    row.index === items.length - 1 && 'pb-6',
+                  )}
+                  style={{ transform: `translateY(${row.start}px)` }}
+                >
+                  <div className="mx-auto w-full min-w-0 max-w-[720px]">
+                    <ConversationItemView
+                      item={items[row.index]}
+                      prev={items[row.index - 1]}
+                      next={items[row.index + 1]}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        {away && items.length > 0 && (
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            aria-label="Jump to latest"
+            onClick={jumpToLatest}
+            className="absolute bottom-4 right-4 animate-fade-in rounded-full border-border bg-raised shadow-float hover:bg-well"
+          >
+            <ArrowDown aria-hidden="true" strokeWidth={1.75} className="!size-5" />
+          </Button>
         )}
       </div>
     </div>

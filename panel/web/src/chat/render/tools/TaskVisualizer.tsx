@@ -37,7 +37,7 @@ const TaskResultSection: FC<TaskResultSectionProps> = ({ output }) => {
       }
     >
       {() => (
-        <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-meta">{text}</pre>
+        <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words font-sans text-meta">{text}</pre>
       )}
     </Fold>
   );
@@ -54,11 +54,11 @@ export const TaskVisualizer: ToolVisualizerComponent = ({ input, output, toolUse
     parsedInput.data.description !== undefined && parsedInput.data.description !== "";
 
   return (
-    <div className="space-y-2 rounded-md border border-border p-2">
+    <div className="flex min-w-0 flex-col gap-2">
       {/* Header with metadata */}
       {(hasSubagentType || hasDescription) && (
         <div className="flex flex-wrap items-center gap-2 text-meta">
-          {hasSubagentType ? <span className="machine">{parsedInput.data.subagent_type}</span> : null}
+          {hasSubagentType ? <span className="machine" translate="no">{parsedInput.data.subagent_type}</span> : null}
           {hasDescription ? (
             <span className="min-w-0 break-words text-muted-foreground">{parsedInput.data.description}</span>
           ) : null}
@@ -66,11 +66,11 @@ export const TaskVisualizer: ToolVisualizerComponent = ({ input, output, toolUse
       )}
 
       {/* Prompt content */}
-      <pre className="whitespace-pre-wrap break-words font-sans text-meta">{parsedInput.data.prompt}</pre>
+      <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-well p-3 font-sans text-meta">{parsedInput.data.prompt}</pre>
 
       {/* Stats footer */}
       {parsedResult.success && parsedResult.data.totalDurationMs !== undefined && (
-        <div className="machine flex flex-wrap items-center gap-3 text-meta text-muted-foreground">
+        <div className="num flex flex-wrap items-center gap-3 text-meta text-muted-foreground">
           <span>{formatDuration(parsedResult.data.totalDurationMs)}</span>
           {parsedResult.data.totalTokens !== undefined && (
             <span>{parsedResult.data.totalTokens} tokens</span>

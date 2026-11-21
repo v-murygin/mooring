@@ -1,7 +1,9 @@
 // Adapted from d-kimuson/claude-code-viewer@9367cf006be9965c954e6cd36526f2195dce67ea src/web/app/projects/[projectId]/sessions/[sessionId]/components/conversationList/toolVisualizers/ReadVisualizer.tsx (MIT)
+import { type FC, useState } from "react";
 import { z } from "zod";
+import { Button } from "@/components/ui/button";
 import { CodeBlock } from "../Markdown";
-import { codeMonoClass } from "./constants";
+import { MiddlePath } from "./EditVisualizer";
 import type { ToolVisualizerComponent } from "./types";
 
 const inputSchema = z.looseObject({
@@ -67,6 +69,38 @@ const detectLanguage = (filePath: string): string | undefined => {
   return LANGUAGE_BY_EXTENSION[extension];
 };
 
+const SHOWN_LINES = 12;
+
+/** The file's first twelve lines, then "Show all". */
+const ReadBody: FC<{ path: string; startLine: number; code: string }> = ({ path, startLine, code }) => {
+  const [all, setAll] = useState(false);
+  const lines = code.split("\n");
+  const cut = !all && lines.length > SHOWN_LINES;
+  const endLine = startLine + lines.length - 1;
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <CodeBlock
+        code={cut ? lines.slice(0, SHOWN_LINES).join("\n") : code}
+        language={detectLanguage(path)}
+        startingLineNumber={startLine}
+        label={
+          <span className="flex min-w-0 items-center gap-2">
+            <MiddlePath path={path} />
+            <span className="num shrink-0">
+              lines {startLine}-{endLine}
+            </span>
+          </span>
+        }
+      />
+      {cut && (
+        <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setAll(true)}>
+          Show all
+        </Button>
+      )}
+    </div>
+  );
+};
+
 export const ReadVisualizer: ToolVisualizerComponent = ({ input, output }) => {
   const parsedInput = inputSchema.safeParse(input);
   if (!parsedInput.success) return null;
@@ -74,8 +108,8 @@ export const ReadVisualizer: ToolVisualizerComponent = ({ input, output }) => {
   const resultText = extractResultText(output);
   if (resultText === null) {
     return (
-      <div className="space-y-1 rounded-md border border-border p-2 text-meta">
-        <div className={`${codeMonoClass} break-all`}>{parsedInput.data.file_path}</div>
+      <div className="flex min-w-0 flex-col gap-1 text-meta">
+        <MiddlePath path={parsedInput.data.file_path} />
         {output === undefined && <div className="text-muted-foreground">Reading file...</div>}
       </div>
     );
@@ -84,14 +118,5 @@ export const ReadVisualizer: ToolVisualizerComponent = ({ input, output }) => {
   const parsed = parseCatNOutput(resultText);
   if (!parsed) return null;
 
-  return (
-    <div className="space-y-1">
-      <div className={`${codeMonoClass} break-all text-meta`}>{parsedInput.data.file_path}</div>
-      <CodeBlock
-        code={parsed.code}
-        language={detectLanguage(parsedInput.data.file_path)}
-        startingLineNumber={parsed.startLine}
-      />
-    </div>
-  );
+  return <ReadBody path={parsedInput.data.file_path} startLine={parsed.startLine} code={parsed.code} />;
 };

@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react'
 import type * as React from 'react'
+import { Check, Copy } from 'lucide-react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { PrismLight as SyntaxHighlighter } from 'react-syntax-highlighter'
@@ -13,6 +15,8 @@ import swift from 'react-syntax-highlighter/dist/esm/languages/prism/swift'
 import tsx from 'react-syntax-highlighter/dist/esm/languages/prism/tsx'
 import typescript from 'react-syntax-highlighter/dist/esm/languages/prism/typescript'
 import yaml from 'react-syntax-highlighter/dist/esm/languages/prism/yaml'
+
+import { Button } from '@/components/ui/button'
 
 /* The light build: only these grammars are bundled. A fence in any other
    language renders as plain monospace text. */
@@ -34,45 +38,114 @@ for (const [alias, grammar] of [
   SyntaxHighlighter.registerLanguage(alias, grammar)
 }
 
-/* The highlighter emits Prism's `token <kind>` classes instead of inline
-   colours, and this box styles them from the panel's own tokens - so a code
-   block follows the light and dark themes and adds no hue to the status scale:
-   emphasis is weight and the muted foreground, nothing else.
-   It scrolls inside its own box; the page never scrolls sideways. */
-const CODE_BOX =
-  'max-h-96 overflow-auto rounded-md border border-border bg-well p-2 font-mono text-meta ' +
-  '[&_.token.comment]:italic [&_.token.comment]:text-muted-foreground ' +
-  '[&_.token.prolog]:text-muted-foreground [&_.token.punctuation]:text-muted-foreground ' +
-  '[&_.token.keyword]:font-semibold [&_.token.builtin]:font-semibold ' +
-  '[&_.token.boolean]:font-semibold [&_.token.important]:font-semibold ' +
-  '[&_.token.deleted]:line-through [&_.token.inserted]:font-semibold'
+/* The syntax theme, written from the panel's tokens so a block follows the
+   light and dark themes: keywords in the running colour, strings in good,
+   numbers and constants in warn, comments subtle and italic, function names
+   in the foreground at 600, punctuation muted. Signal magenta is never a
+   syntax colour - it means "waiting on you" and nothing else - and neither is
+   `bad`, outside a diff's removed lines. */
+const hue = (token: string): React.CSSProperties => ({ color: `hsl(var(--${token}))` })
+const SYNTAX: Record<string, React.CSSProperties> = {
+  'pre[class*="language-"]': { margin: 0, background: 'transparent' },
+  'code[class*="language-"]': { fontFamily: 'inherit', background: 'transparent' },
+  comment: { ...hue('subtle-foreground'), fontStyle: 'italic' },
+  prolog: { ...hue('subtle-foreground'), fontStyle: 'italic' },
+  doctype: { ...hue('subtle-foreground'), fontStyle: 'italic' },
+  cdata: { ...hue('subtle-foreground'), fontStyle: 'italic' },
+  punctuation: hue('muted-foreground'),
+  operator: hue('muted-foreground'),
+  entity: hue('muted-foreground'),
+  url: hue('muted-foreground'),
+  keyword: hue('st-running'),
+  atrule: hue('st-running'),
+  tag: hue('st-running'),
+  string: hue('st-good'),
+  char: hue('st-good'),
+  'attr-value': hue('st-good'),
+  regex: hue('st-good'),
+  'template-string': hue('st-good'),
+  number: hue('st-warn'),
+  boolean: hue('st-warn'),
+  constant: hue('st-warn'),
+  symbol: hue('st-warn'),
+  function: { ...hue('foreground'), fontWeight: 600 },
+  'class-name': { ...hue('foreground'), fontWeight: 600 },
+  inserted: hue('st-good'),
+  deleted: hue('st-bad'),
+  important: { fontWeight: 600 },
+  bold: { fontWeight: 600 },
+  italic: { fontStyle: 'italic' },
+}
 
-/** A highlighted block of code. `language` is a fence name (`ts`, `python`,
- *  ...); an unknown one renders as plain text. */
-export function CodeBlock({ code, language, startingLineNumber }: {
+/** Line numbers repeat what the reader can count: subtle, never selected. */
+const LINE_NUMBER: React.CSSProperties = { ...hue('subtle-foreground'), minWidth: '2.5em', paddingRight: '1em' }
+
+/** The block's Copy key: 32px, 44px under a coarse pointer, and a tick for a
+ *  moment once the text is on the clipboard. A refused clipboard leaves the
+ *  key as it was. */
+function CopyCode({ code }: { code: string }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const id = window.setTimeout(() => setCopied(false), 1500)
+    return () => window.clearTimeout(id)
+  }, [copied])
+  const Icon = copied ? Check : Copy
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      aria-label={copied ? 'Copied' : 'Copy code'}
+      className="size-8 text-muted-foreground hover:bg-border hover:text-foreground coarse:size-11"
+      onClick={() => {
+        navigator.clipboard?.writeText(code).then(() => setCopied(true), () => {})
+      }}
+    >
+      <Icon aria-hidden="true" strokeWidth={1.75} />
+    </Button>
+  )
+}
+
+/** A highlighted block of code in a well, under a header with its `label` (a
+ *  fence's language, a file's path) and a Copy key. `language` is a fence name
+ *  (`ts`, `python`, ...); an unknown one renders as plain text. It scrolls
+ *  inside its own box; the page never scrolls sideways. */
+export function CodeBlock({ code, language, startingLineNumber, label }: {
   code: string
   language?: string
   startingLineNumber?: number
+  label?: React.ReactNode
 }) {
   return (
-    <SyntaxHighlighter
-      language={language}
-      useInlineStyles={false}
-      PreTag="div"
-      className={CODE_BOX}
-      showLineNumbers={startingLineNumber !== undefined}
-      startingLineNumber={startingLineNumber}
-    >
-      {code}
-    </SyntaxHighlighter>
+    <div className="min-w-0 overflow-hidden rounded-md bg-well">
+      <div className="flex min-h-8 items-center gap-2 pl-3 pr-1 coarse:min-h-11">
+        <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground">{label ?? language ?? 'text'}</span>
+        <CopyCode code={code} />
+      </div>
+      <SyntaxHighlighter
+        language={language}
+        style={SYNTAX}
+        PreTag="div"
+        className="max-h-96 overflow-auto px-3 pb-3 font-mono text-meta"
+        showLineNumbers={startingLineNumber !== undefined}
+        startingLineNumber={startingLineNumber}
+        lineNumberStyle={LINE_NUMBER}
+      >
+        {code}
+      </SyntaxHighlighter>
+    </div>
   )
 }
 
 /* Headings stop at h3: a screen has one h1, emitted by its PageHeader, and
-   prose from the transcript must not add another. */
+   prose from the transcript must not add another. Running text keeps a
+   68ch measure; code and tables take the whole column. */
+const PROSE = 'max-w-[68ch]'
+
 const heading = (size: string) =>
   function Heading({ children }: { children?: React.ReactNode }) {
-    return <h3 className={`${size} font-semibold`}>{children}</h3>
+    return <h3 className={`${PROSE} ${size} font-semibold text-balance`}>{children}</h3>
   }
 
 const components: Components = {
@@ -82,24 +155,29 @@ const components: Components = {
   h4: heading('text-body'),
   h5: heading('text-body'),
   h6: heading('text-body'),
-  p: ({ children }) => <p className="break-words">{children}</p>,
-  ul: ({ children }) => <ul className="list-disc space-y-1 pl-5">{children}</ul>,
-  ol: ({ children }) => <ol className="list-decimal space-y-1 pl-5">{children}</ol>,
+  p: ({ children }) => <p className={`${PROSE} break-words`}>{children}</p>,
+  ul: ({ children }) => <ul className={`${PROSE} list-disc space-y-1 pl-5`}>{children}</ul>,
+  ol: ({ children }) => <ol className={`${PROSE} list-decimal space-y-1 pl-5`}>{children}</ol>,
   blockquote: ({ children }) => (
-    <blockquote className="border-l-2 border-border-strong pl-3 text-muted-foreground">{children}</blockquote>
+    <blockquote className={`${PROSE} border-l-2 border-border-strong pl-3 text-muted-foreground`}>{children}</blockquote>
   ),
   a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noreferrer" className="break-words underline underline-offset-2">
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="break-words text-foreground underline decoration-border-strong underline-offset-2 hover:decoration-foreground"
+    >
       {children}
     </a>
   ),
   table: ({ children }) => (
-    <div className="overflow-x-auto">
+    <div className="min-w-0 overflow-x-auto rounded-md bg-well">
       <table className="w-full border-collapse text-meta">{children}</table>
     </div>
   ),
-  th: ({ children }) => <th className="border border-border px-2 py-1 text-left font-medium">{children}</th>,
-  td: ({ children }) => <td className="border border-border px-2 py-1 align-top">{children}</td>,
+  th: ({ children }) => <th className="border-b border-border px-3 py-1.5 text-left font-semibold">{children}</th>,
+  td: ({ children }) => <td className="border-b border-border px-3 py-1.5 align-top">{children}</td>,
   // A fenced block arrives as <pre><code class="language-x">; CodeBlock draws
   // its own box, so the outer <pre> is dropped.
   pre: ({ children }) => <>{children}</>,
@@ -109,7 +187,7 @@ const components: Components = {
     if (fence || text.includes('\n')) {
       return <CodeBlock code={text.replace(/\n$/, '')} language={fence?.[1]} />
     }
-    return <code className="rounded-sm bg-well px-1 font-mono text-meta">{children}</code>
+    return <code className="rounded-sm bg-well px-1 font-mono text-[0.875em]">{children}</code>
   },
 }
 
@@ -117,7 +195,7 @@ const components: Components = {
  *  the text is never rendered (react-markdown's default, and no rehype-raw). */
 export function Markdown({ text }: { text: string }) {
   return (
-    <div className="min-w-0 space-y-2 break-words text-body">
+    <div className="flex min-w-0 flex-col gap-3 break-words text-prose text-pretty">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
         {text}
       </ReactMarkdown>

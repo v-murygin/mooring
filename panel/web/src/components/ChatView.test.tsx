@@ -147,6 +147,39 @@ describe('ChatView', () => {
     expect(top).toBe(2200)
   })
 
+  it('jump to latest shows after scrolling up and re-pins on press', () => {
+    const { socket, push } = fakeSocket()
+    render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    const box = screen.getByRole('region', { name: 'Conversation' })
+    let height = 1000
+    let top = 0
+    Object.defineProperty(box, 'scrollHeight', { get: () => height })
+    Object.defineProperty(box, 'clientHeight', { get: () => 300 })
+    Object.defineProperty(box, 'scrollTop', { get: () => top, set: (v: number) => { top = v } })
+    const jump = () => screen.queryByRole('button', { name: 'Jump to latest' })
+
+    push([user('u1', 'one')])
+    expect(top).toBe(1000)
+    expect(jump()).toBeNull()
+
+    // The reader scrolls up: the button shows, and new lines leave the box be.
+    top = 200
+    fireEvent.scroll(box)
+    expect(jump()).not.toBeNull()
+    height = 1400
+    push([user('u2', 'two')])
+    expect(top).toBe(200)
+
+    // Pressed: at the end, the button gone, and following again.
+    fireEvent.click(jump()!)
+    expect(top).toBe(1400)
+    expect(jump()).toBeNull()
+    expect(document.activeElement).toBe(box)
+    height = 1800
+    push([user('u3', 'three')])
+    expect(top).toBe(1800)
+  })
+
   it('renders frames as conversation items', () => {
     const { socket, push, state, resumes } = fakeSocket()
     render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)

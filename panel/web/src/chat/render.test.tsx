@@ -88,4 +88,33 @@ describe('ConversationItemView', () => {
     renderItems([item])
     expect(screen.getByText('truncated (51200 characters)')).toBeInTheDocument()
   })
+
+  const call = (id: string, name: string): ConversationItem => ({
+    kind: 'assistant', key: `a-${id}`, blocks: [{ type: 'tool', call: {
+      id, name, summary: '', input: {}, status: 'done', truncated: false, result: null, children: [],
+    } }],
+  })
+
+  it('each known tool gets its icon and unknown tools get the wrench', () => {
+    const expected: Record<string, string> = {
+      Bash: 'square-terminal', Read: 'file-text', Edit: 'file-pen', Write: 'file-pen', MultiEdit: 'file-pen',
+      Grep: 'search', Glob: 'search', Task: 'bot', Agent: 'bot', TodoWrite: 'list-checks', WebFetch: 'globe',
+      WebSearch: 'globe', mcp__github__create_issue: 'plug', AskUserQuestion: 'message-circle-question-mark',
+      SomethingNew: 'wrench',
+    }
+    const names = Object.keys(expected)
+    const { container } = renderItems(names.map((name, i) => call(`t${i}`, name)))
+    const icons = [...container.querySelectorAll('summary [data-slot="row-icon"] svg')]
+    expect(icons).toHaveLength(names.length)
+    names.forEach((name, i) => {
+      expect(icons[i].classList.contains(`lucide-${expected[name]}`), name).toBe(true)
+    })
+  })
+
+  it('an MCP tool name is shortened with the full name in title', () => {
+    renderItems([call('t1', 'mcp__claude_ai_Claude_Docs__batch')])
+    const name = screen.getByText('claude_ai_Claude_Docs/batch')
+    expect(name).toHaveAttribute('title', 'mcp__claude_ai_Claude_Docs__batch')
+    expect(screen.queryByText('mcp__claude_ai_Claude_Docs__batch')).toBeNull()
+  })
 })

@@ -1,5 +1,5 @@
 // Adapted from d-kimuson/claude-code-viewer@9367cf006be9965c954e6cd36526f2195dce67ea src/web/app/projects/[projectId]/sessions/[sessionId]/components/conversationList/toolVisualizers/ToolResultStatusBanner.tsx (MIT)
-import { AlertCircleIcon, CheckCircle2Icon } from "lucide-react";
+import { CircleCheck, CircleX } from "lucide-react";
 import type { FC } from "react";
 import { toneText } from "@/lib/tone";
 import { cn } from "@/lib/utils";
@@ -15,7 +15,7 @@ type ToolResultStatusBannerProps = {
 
 const ErrorWord: FC = () => (
   <span className={cn("flex items-center gap-1 text-meta font-medium", toneText.bad)}>
-    <AlertCircleIcon aria-hidden="true" className="size-3.5 shrink-0" />
+    <CircleX aria-hidden="true" strokeWidth={1.75} className="size-3.5 shrink-0" />
     Error
   </span>
 );
@@ -46,7 +46,7 @@ export const ToolResultStatusBanner: FC<ToolResultStatusBannerProps> = ({
     }
 
     return (
-      <div className="space-y-1">
+      <div className="flex flex-col gap-1">
         <ErrorWord />
         <pre className="whitespace-pre-wrap break-words font-mono text-meta">{text}</pre>
       </div>
@@ -60,7 +60,7 @@ export const ToolResultStatusBanner: FC<ToolResultStatusBannerProps> = ({
   if (showSuccess) {
     return (
       <div className="flex items-start gap-1">
-        <CheckCircle2Icon aria-hidden="true" className={cn("mt-0.5 size-3.5 shrink-0", toneText.good)} />
+        <CircleCheck aria-hidden="true" strokeWidth={1.75} className={cn("mt-0.5 size-3.5 shrink-0", toneText.good)} />
         {text !== null ? (
           <pre className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words font-mono text-meta text-muted-foreground">
             {text}

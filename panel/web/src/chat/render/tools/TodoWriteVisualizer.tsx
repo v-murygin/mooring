@@ -1,5 +1,5 @@
 // Adapted from d-kimuson/claude-code-viewer@9367cf006be9965c954e6cd36526f2195dce67ea src/web/app/projects/[projectId]/sessions/[sessionId]/components/conversationList/toolVisualizers/TodoWriteVisualizer.tsx (MIT)
-import { CheckCircle2Icon, CircleDotIcon, CircleIcon, ListTodoIcon } from "lucide-react";
+import { Circle, CircleCheck, CircleDot, ListChecks } from "lucide-react";
 import type { FC } from "react";
 import { z } from "zod";
 import { toneText } from "@/lib/tone";
@@ -21,11 +21,11 @@ const STATUS_WORD = { completed: "done", in_progress: "in progress", pending: "t
 const TodoStatusIcon: FC<{ status: z.infer<typeof todoItemSchema>["status"] }> = ({ status }) => {
   switch (status) {
     case "completed":
-      return <CheckCircle2Icon aria-hidden="true" className={cn("size-3.5 flex-shrink-0", toneText.good)} />;
+      return <CircleCheck aria-hidden="true" strokeWidth={1.75} className={cn("mt-0.5 size-3.5 shrink-0", toneText.good)} />;
     case "in_progress":
-      return <CircleDotIcon aria-hidden="true" className={cn("size-3.5 flex-shrink-0", toneText.running)} />;
+      return <CircleDot aria-hidden="true" strokeWidth={1.75} className={cn("mt-0.5 size-3.5 shrink-0", toneText.running)} />;
     case "pending":
-      return <CircleIcon aria-hidden="true" className="size-3.5 flex-shrink-0 text-muted-foreground" />;
+      return <Circle aria-hidden="true" strokeWidth={1.75} className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />;
     default:
       status satisfies never;
       return null;
@@ -41,18 +41,18 @@ export const TodoWriteVisualizer: ToolVisualizerComponent = ({ input, output }) 
   const totalCount = todos.length;
 
   return (
-    <div className="space-y-2 rounded-md border border-border p-2">
+    <div className="flex min-w-0 flex-col gap-2">
       {/* Header */}
       <div className="flex items-center gap-2 text-meta text-muted-foreground">
-        <ListTodoIcon aria-hidden="true" className="size-3.5" />
+        <ListChecks aria-hidden="true" strokeWidth={1.75} className="size-3.5" />
         <span className="font-medium">Tasks</span>
-        <span className="machine ml-auto">
+        <span className="num ml-auto">
           {completedCount}/{totalCount}
         </span>
       </div>
 
       {/* Todo list */}
-      <ul className="max-h-48 space-y-1 overflow-y-auto">
+      <ul className="flex max-h-48 flex-col gap-1.5 overflow-y-auto">
         {todos.map((todo) => (
           <li
             key={`${todo.content}-${todo.status}`}
