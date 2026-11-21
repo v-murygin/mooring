@@ -5,15 +5,19 @@ command, once per card. The bot does not poll the command: when it expires, time
 fails, core's `command_not_done` notification arrives as its own message.
 
 Callback data: `sw:<machine id>:<account>` (ask), `swc:<machine id>:<account>`
-(confirm), `swx` (cancel) - at most 17 bytes for an int4 id, under Telegram's 64.
+(confirm), `swx:<machine id>` (cancel) - at most 17 bytes for an int4 id, under Telegram's 64.
+Cancel and a sent switch end on the Machine card; a bare `swx` (a card sent before the
+Machines screens) ends on the Machines list.
 """
 
 import re
 
+from . import machines_view, nav
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
 _SWITCH = re.compile(r"(swc?):(\d{1,10}):(\d{1,4})")
+_CANCEL = re.compile(r"swx(?::(\d{1,10}))?")
 
 # (chat_id, card message_id) of every card whose Switch was posted. The bot has a single
 # poller thread, so a plain set needs no lock.
@@ -43,18 +47,21 @@ def _switch(ctx, kind: str, machine_id: int, account: int) -> tuple[str, dict | 
         return switch_warning(machine["name"], account, machine.get("non_ended_sessions") or 0), {
             "inline_keyboard": [[
                 {"text": "Switch", "callback_data": f"swc:{machine_id}:{account}"},
-                {"text": "Cancel", "callback_data": "swx"}]]}
+                {"text": "Cancel", "callback_data": nav.switch_cancel(machine_id)}]]}
     try:
         ctx.core.call("POST", f"/api/machines/{machine_id}/switch-account", {"account": account})
     except CoreRefused as err:
         return f"Not switched: {esc(err.detail)}", None
-    return f"Switching {esc(machine['name'])} to #{account} - sent", None
+    return machines_view.render_card(ctx, machine_id, note=f"Switching to #{account} - sent")
 
 
 def handle_switch_callback(ctx, callback: dict) -> None:
     data = callback.get("data") or ""
     match = _SWITCH.fullmatch(data)
-    if data != "swx" and match is None:
+    cancel = _CANCEL.fullmatch(data)
+    found = match or cancel
+    machine_id = found[2] if match else found[1] if found else None
+    if found is None or (machine_id and not 1 <= int(machine_id) <= nav.ID_MAX):
         ctx.tg.answer_callback(callback["id"], "Unknown button")
         return
     if match is not None and match[1] == "swc":
@@ -64,8 +71,9 @@ def handle_switch_callback(ctx, callback: dict) -> None:
             return
         _switched.add(key)
     ctx.tg.answer_callback(callback["id"])
-    if data == "swx":
-        text, markup = "Cancelled", None
+    if cancel is not None:
+        text, markup = (machines_view.render_card(ctx, int(cancel[1])) if cancel[1]
+                        else machines_view.render_list(ctx))
     else:
         try:
             text, markup = _switch(ctx, match[1], int(match[2]), int(match[3]))

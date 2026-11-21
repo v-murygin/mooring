@@ -1,18 +1,279 @@
-"""machines_view.py - the Machines list and the Machine card. T4 builds them.
+"""machines_view.py - the Machines list, the Machine card and the agent watchdog controls.
 
-Prefixes: `ml m wd wdc wu`.
+Prefixes: `ml m wd wdc wu`. Every press re-reads core: nothing here keeps state. A watchdog
+command is asked first (`wd`) and posted once per card (`wdc`); Update asks for its tag with
+a force-reply prompt, whose reply is routed by `prompts`.
+
+`render_list` / `render_card` return `(text, markup)` and are also what the account Switch
+flow in `lists` ends on.
 """
+
+from . import actions, nav, prompts, ui
+from .core import CoreDown, CoreRefused
+from .tgapi import esc
+
+NAME_TEXT = 60
+NAME_BUTTON = 32
+ACCOUNT_TEXT = 40
+
+
+def _noun(count: int, word: str) -> str:
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
+def _machines(ctx) -> list[dict]:
+    return ctx.core.call("GET", "/api/machines").get("machines") or []
+
+
+def _failed(err, retry: str) -> tuple[str, dict]:
+    if isinstance(err, CoreDown):
+        return ui.core_down(retry)
+    return ui.refused(err.detail, retry)
+
+
+def _name(machine: dict) -> str:
+    return esc(ui.short(machine.get("name"), NAME_TEXT))
+
+
+def _gone() -> tuple[str, dict]:
+    return "Machine not found", ui.keyboard([[ui.button("Machines", nav.machines()),
+                                              ui.button("Home", nav.home())]])
+
+
+# --- the list ----------------------------------------------------------------------------------
+
+
+def _list_line(machine: dict) -> str:
+    if machine.get("online"):
+        state = "online"
+    else:
+        since = ui.age(machine.get("last_seen_at"))
+        state = "offline" if since == "-" else f"offline {since}"
+    parts = [f"<b>{_name(machine)}</b>", state]
+    active = (machine.get("accounts") or {}).get("active")
+    if active is not None:
+        parts.append(f"#{active}")
+    parts.append(_noun(machine.get("non_ended_sessions") or 0, "session"))
+    return " · ".join(parts)
+
+
+def render_list(ctx) -> tuple[str, dict]:
+    try:
+        machines = _machines(ctx)
+    except (CoreDown, CoreRefused) as err:
+        return _failed(err, nav.machines())
+    if not machines:
+        return "<b>Machines</b>\nNo machines yet", ui.keyboard([[ui.button("Home", nav.home())]])
+    rows = [[ui.button(ui.short(m.get("name"), NAME_BUTTON), nav.machine(m["id"]))]
+            for m in machines]
+    rows.append([ui.button("Home", nav.home())])
+    return "<b>Machines</b>\n" + "\n".join(_list_line(m) for m in machines), ui.keyboard(rows)
+
+
+# --- the card ----------------------------------------------------------------------------------
+
+
+def _pct(usage, window: str) -> str:
+    value = ((usage or {}).get(window) or {}).get("pct")
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return "-"
+    return f"{round(value)}%"
+
+
+def _account_line(account: dict) -> str:
+    label = account.get("alias") or account.get("email") or "-"
+    parts = [f"#{account.get('number')}", esc(ui.short(label, ACCOUNT_TEXT))]
+    if account.get("active"):
+        parts.append("active")
+    usage = account.get("usage")
+    parts += [f"5h {_pct(usage, 'fiveHour')}", f"7d {_pct(usage, 'sevenDay')}"]
+    return " · ".join(parts)
+
+
+def _accounts_block(machine: dict) -> str:
+    accounts = machine.get("accounts")
+    if not accounts:
+        return "<b>Accounts</b> no report yet"
+    lines = [_account_line(a) for a in accounts.get("accounts") or []]
+    return "\n".join(["<b>Accounts</b>"] + (lines or ["none"]))
+
+
+def _sessions_block(machine: dict, sessions: list[dict]) -> str:
+    if not sessions:
+        return "<b>Sessions</b> none active"
+    if not machine.get("online"):
+        return f"<b>Sessions</b> {len(sessions)} active, state unknown (offline)"
+    counts = {"needs input": 0, "running": 0, "idle": 0}
+    for row in sessions:
+        state = row.get("display_state")
+        if state == "needs_input":
+            counts["needs input"] += 1
+        elif state in ("running", "starting"):
+            counts["running"] += 1
+        elif state == "idle":
+            counts["idle"] += 1
+    shown = [f"{n} {label}" for label, n in counts.items() if n]
+    return "<b>Sessions</b> " + (" · ".join(shown) or f"{len(sessions)} active")
+
+
+def _last_command(status: dict) -> str | None:
+    commands = status.get("commands") or []
+    if not commands:
+        return None
+    last = commands[0]
+    text = f"{last.get('command')} {last.get('status')}"
+    since = ui.age(last.get("finished_at"))
+    return text if since == "-" else f"{text} {since} ago"
+
+
+def _watchdog_block(ctx, machine: dict) -> str:
+    if not machine.get("has_watchdog"):
+        return "No agent watchdog installed"
+    try:
+        status = ctx.core.call("GET", f"/api/machines/{machine['id']}/watchdog")
+    except CoreRefused:
+        return "<b>Agent watchdog</b> status unavailable"
+    beat = status.get("heartbeat")
+    parts = ["no heartbeat"] if not beat else [
+        f"beat {ui.age(beat.get('at'))} ago", esc(beat.get("version") or "-")]
+    last = _last_command(status)
+    if last:
+        parts.append(f"last: {esc(last)}")
+    return "<b>Agent watchdog</b> " + " · ".join(parts)
+
+
+def _auto(machine: dict) -> str:
+    auto = machine.get("cswap_auto")
+    return "cswap auto -" if auto is None else f"cswap auto {'on' if auto else 'off'}"
+
+
+def _head(machine: dict) -> str:
+    since = ui.age(machine.get("last_seen_at"))
+    seen = "never seen" if since == "-" else "seen now" if since == "now" else f"seen {since} ago"
+    state = "online" if machine.get("online") else "offline"
+    return f"<b>{_name(machine)}</b> · {state} · {seen}"
+
+
+def _buttons(machine: dict) -> dict | None:
+    mid = machine["id"]
+    rows = [[ui.button("Sessions here", nav.sessions("a", mid, 0)),
+             ui.button("History", nav.history(mid, 0))]]
+    accounts = machine.get("accounts") or {}
+    others = [a["number"] for a in accounts.get("accounts") or []
+              if not a.get("active") and isinstance(a.get("number"), int)]
+    switch = [ui.button(f"Switch to #{n}", f"sw:{mid}:{n}") for n in others]
+    rows += [switch[i:i + 2] for i in range(0, len(switch), 2)]
+    if machine.get("has_watchdog"):
+        online = bool(machine.get("online"))
+        rows.append([ui.button("Restart agent", nav.watchdog(mid, "r")),
+                     ui.button("Stop agent", nav.watchdog(mid, "t")) if online
+                     else ui.button("Start agent", nav.watchdog(mid, "s"))])
+        rows.append([ui.button("Update agent", nav.update_prompt(mid))])
+    rows.append([ui.button("Machines", nav.machines()), ui.button("Refresh", nav.machine(mid)),
+                 ui.button("Home", nav.home())])
+    return ui.keyboard(rows)
+
+
+def render_card(ctx, mid: int, note: str | None = None) -> tuple[str, dict]:
+    """The Machine card of `mid`; `note` (already HTML) is a first line above it."""
+    retry = nav.machine(mid)
+    try:
+        machine = next((m for m in _machines(ctx) if m.get("id") == mid), None)
+        if machine is None:
+            return _gone()
+        sessions = ctx.core.call(
+            "GET", f"/api/sessions?view=active&machine_id={mid}").get("sessions") or []
+        watchdog = _watchdog_block(ctx, machine)
+    except (CoreDown, CoreRefused) as err:
+        return _failed(err, retry)
+    text = "\n".join([
+        _head(machine),
+        (f"Agent {esc(machine.get('agent_version') or '-')} · "
+         f"cswap {esc(machine.get('cswap_version') or '-')} · {_auto(machine)}"),
+        _accounts_block(machine),
+        _sessions_block(machine, sessions),
+        watchdog,
+    ])
+    return (f"{note}\n" if note else "") + text, _buttons(machine)
+
+
+# --- entry points ------------------------------------------------------------------------------
 
 
 def open(ctx) -> None:
     """`/machines`: a fresh Machines list."""
-    ctx.tg.send_message(ctx.chat_id, "Not built yet")
+    text, markup = render_list(ctx)
+    ui.open_screen(ctx, text, markup)
 
 
 def open_card(ctx, mid: int) -> None:
     """`/start m<id>`: a fresh card of that machine."""
-    ctx.tg.send_message(ctx.chat_id, "Not built yet")
+    text, markup = render_card(ctx, mid)
+    ui.open_screen(ctx, text, markup)
+
+
+_ASK = {
+    "r": "Restart the agent on {}? Running sessions keep running in tmux.",
+    "t": "Stop the agent on {}? Sessions keep running but nothing reports until it starts again.",
+    "s": "Start the agent on {}?",
+}
+_VERB = {"r": "Restart", "t": "Stop", "s": "Start"}
+
+
+def _ask(ctx, callback: dict, mid: int, c: str) -> None:
+    try:
+        machine = next((m for m in _machines(ctx) if m.get("id") == mid), None)
+    except (CoreDown, CoreRefused) as err:
+        text, markup = _failed(err, nav.watchdog(mid, c))
+        ui.show(ctx, callback, text, markup)
+        return
+    if machine is None:
+        text, markup = _gone()
+        ui.show(ctx, callback, text, markup)
+        return
+    ui.show(ctx, callback, _ASK[c].format(f"<b>{_name(machine)}</b>"), ui.keyboard([[
+        ui.button(_VERB[c], nav.watchdog(mid, c, confirm=True)),
+        ui.button("Cancel", nav.machine(mid))]]))
+
+
+def _confirm(ctx, callback: dict, mid: int, c: str) -> None:
+    message_id = callback["message"]["message_id"]
+    if not ui.once(f"wdc:{c}", ctx.chat_id, message_id):
+        ctx.tg.answer_callback(callback["id"], "Already sent")
+        return
+    ok, toast = actions.watchdog(ctx, mid, nav.WATCHDOG[c])
+    if not ok:  # nothing was sent: the next try is a first press, not a double tap
+        ui._done.discard((f"wdc:{c}", ctx.chat_id, message_id))
+    text, markup = render_card(ctx, mid)
+    ui.show(ctx, callback, text, markup, toast=toast)
+
+
+def _update(ctx, callback: dict, mid: int) -> None:
+    try:
+        machine = next((m for m in _machines(ctx) if m.get("id") == mid), None)
+    except (CoreDown, CoreRefused) as err:
+        text, markup = _failed(err, nav.update_prompt(mid))
+        ui.show(ctx, callback, text, markup)
+        return
+    if machine is None:
+        ctx.tg.answer_callback(callback["id"], "Machine not found")
+        return
+    ctx.tg.answer_callback(callback["id"])
+    prompts.send(ctx, "tag", mid, reply_to=callback["message"]["message_id"],
+                 machine_name=machine.get("name"))
 
 
 def handle(ctx, callback: dict, route) -> None:
-    ctx.tg.answer_callback(callback["id"], "Not built yet")
+    args = route.args
+    if route.prefix == "ml":
+        text, markup = render_list(ctx)
+        ui.show(ctx, callback, text, markup)
+    elif route.prefix == "m":
+        text, markup = render_card(ctx, args["mid"])
+        ui.show(ctx, callback, text, markup)
+    elif route.prefix in ("wd", "wdc"):
+        (_confirm if args["confirm"] else _ask)(ctx, callback, args["mid"], args["c"])
+    elif route.prefix == "wu":
+        _update(ctx, callback, args["mid"])
+    else:
+        ctx.tg.answer_callback(callback["id"], "Unknown button")

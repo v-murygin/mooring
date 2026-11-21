@@ -1,0 +1,277 @@
+"""The Machines list, the Machine card and the agent watchdog controls."""
+
+import pytest
+import worlds
+from fake_core import FakeCore
+
+from wm_telegram import bot, machines_view, nav, prompts
+from wm_telegram.bot import BotContext
+from wm_telegram.core import Core
+
+OWNER = 42
+
+
+@pytest.fixture
+def core():
+    fake = FakeCore().start()
+    try:
+        yield fake
+    finally:
+        fake.stop()
+
+
+@pytest.fixture
+def ctx(core, tg):
+    return BotContext(core=Core(core.url, "token-for-tests", timeout=2), tg=tg, chat_id=OWNER,
+                      panel=None, panel_url="https://panel.example/", bot_id=777)
+
+
+def press(data, message_id=9):
+    return {"update_id": 2, "callback_query": {
+        "id": "cb1", "data": data, "from": {"id": OWNER},
+        "message": {"message_id": message_id, "chat": {"id": OWNER}}}}
+
+
+def last_edit(tg):
+    return [kw for name, kw in tg.calls if name == "edit_message"][-1]
+
+
+def answers(tg):
+    return [kw["text"] for name, kw in tg.calls if name == "answer_callback"]
+
+
+def data_of(markup):
+    return [b["callback_data"] for row in markup["inline_keyboard"] for b in row]
+
+
+def labels(markup):
+    return [[b["text"] for b in row] for row in markup["inline_keyboard"]]
+
+
+def posts(core):
+    return [(path, body) for method, path, body in core.calls if method == "POST"]
+
+
+def watchdog_world(core, machines, sessions=(), status=None, post=(201, {"created": True})):
+    status = status or {"heartbeat": {"at": worlds.iso_ago(20), "age_seconds": 20,
+                                      "version": "0.2.1", "pid": 5, "state": "ok"},
+                        "commands": [{"id": 1, "command": "restart", "status": "done",
+                                      "finished_at": worlds.iso_ago(3 * 3600)}], "events": []}
+
+    def extra(method, path, body):
+        if path.endswith("/watchdog") and method == "GET":
+            return 200, status
+        if path.endswith("/watchdog/commands") and method == "POST":
+            return post
+        return None
+    worlds.serve(core, list(machines), list(sessions), extra=extra)
+
+
+def test_machines_list_one_button_per_machine(ctx, core, tg):
+    studio = worlds.machine(1, "Mac <Studio>", accounts=(1, 2), active=2)
+    air = worlds.machine(2, "MacBook Air", online=False, accounts=None)
+    sessions = [worlds.session(1, 1), worlds.session(2, 1, state="idle"),
+                worlds.session(3, 2), worlds.session(4, 2, state="ended")]
+    worlds.serve(core, [studio, air], sessions)
+    bot.handle_update(ctx, press("ml"))
+    edit = last_edit(tg)
+    assert edit["text"] == ("<b>Machines</b>\n"
+                            "<b>Mac &lt;Studio&gt;</b> · online · #2 · 2 sessions\n"
+                            "<b>MacBook Air</b> · offline 2h · 1 session")
+    assert labels(edit["reply_markup"]) == [["Mac <Studio>"], ["MacBook Air"], ["Home"]]
+    assert data_of(edit["reply_markup"]) == ["m:1", "m:2", "h"]
+
+    # the command entry sends a new screen
+    machines_view.open(ctx)
+    assert tg.sent()[-1]["text"] == edit["text"]
+
+
+def test_machine_card_text(ctx, core, tg):
+    studio = worlds.machine(1, "Mac Studio", cswap_auto=False)
+    studio["accounts"]["accounts"] = [
+        worlds.account(1, email="a@x.com", five_hour=34.4, seven_day=12),
+        worlds.account(2, email="b@y.com", active=True, five_hour=80, seven_day=40)]
+    sessions = [worlds.session(1, 1, state="needs_input"), worlds.session(2, 1),
+                worlds.session(3, 1, state="starting"), worlds.session(4, 1, state="idle")]
+    worlds.serve(core, [studio], sessions)
+    bot.handle_update(ctx, press("m:1"))
+    assert last_edit(tg)["text"] == (
+        "<b>Mac Studio</b> · online · seen 12s ago\n"
+        "Agent 0.2.1 · cswap 0.29.0 · cswap auto off\n"
+        "<b>Accounts</b>\n"
+        "#1 · a@x.com · 5h 34% · 7d 12%\n"
+        "#2 · b@y.com · active · 5h 80% · 7d 40%\n"
+        "<b>Sessions</b> 1 needs input · 2 running · 1 idle\n"
+        "No agent watchdog installed")
+    assert answers(tg) == [None]
+
+    # offline: the sessions' state is unknown, the age is the last sighting
+    worlds.serve(core, [worlds.machine(1, "Mac Studio", online=False)], sessions)
+    bot.handle_update(ctx, press("m:1"))
+    text = last_edit(tg)["text"]
+    assert text.startswith("<b>Mac Studio</b> · offline · seen 2h ago\n")
+    assert "<b>Sessions</b> 4 active, state unknown (offline)" in text
+
+    # no accounts report, no sessions, usage missing, an alias beats the email
+    worlds.serve(core, [worlds.machine(1, "Mac Studio", accounts=None)], [])
+    bot.handle_update(ctx, press("m:1"))
+    text = last_edit(tg)["text"]
+    assert "<b>Accounts</b> no report yet" in text
+    assert "<b>Sessions</b> none active" in text and "cswap auto -" in text
+
+    aliased = worlds.machine(1, "Mac Studio")
+    aliased["accounts"]["accounts"][0]["alias"] = "<work>"
+    worlds.serve(core, [aliased], [])
+    bot.handle_update(ctx, press("m:1"))
+    text = last_edit(tg)["text"]
+    assert "#1 · &lt;work&gt; · 5h - · 7d -" in text
+
+    # a machine core does not list
+    bot.handle_update(ctx, press("m:9"))
+    edit = last_edit(tg)
+    assert edit["text"] == "Machine not found"
+    assert data_of(edit["reply_markup"]) == ["ml", "h"]
+
+
+def test_switch_buttons_skip_the_active_account(ctx, core, tg):
+    studio = worlds.machine(1, "Mac Studio", accounts=(1, 2, 3), active=2)
+    worlds.serve(core, [studio], [])
+    bot.handle_update(ctx, press("m:1"))
+    markup = last_edit(tg)["reply_markup"]
+    assert labels(markup)[1] == ["Switch to #1", "Switch to #3"]
+    assert data_of(markup)[2:4] == ["sw:1:1", "sw:1:3"]
+    assert "sw:1:2" not in data_of(markup)
+
+    worlds.serve(core, [worlds.machine(1, "Mac Studio", accounts=(1, 2, 3, 4, 5), active=1)], [])
+    bot.handle_update(ctx, press("m:1"))
+    assert [len(r) for r in labels(last_edit(tg)["reply_markup"])] == [2, 2, 2, 3]
+
+
+def test_watchdog_rows_only_with_a_watchdog(ctx, core, tg):
+    watchdog_world(core, [worlds.machine(1, "A", has_watchdog=True),
+                          worlds.machine(2, "B", has_watchdog=False)])
+    bot.handle_update(ctx, press("m:1"))
+    edit = last_edit(tg)
+    assert edit["text"].endswith(
+        "<b>Agent watchdog</b> beat 20s ago · 0.2.1 · last: restart done 3h ago")
+    assert {"wd:1:r", "wu:1"} <= set(data_of(edit["reply_markup"]))
+    assert labels(edit["reply_markup"])[0] == ["Sessions here", "History"]
+    assert data_of(edit["reply_markup"])[:2] == ["sl:a:1:0", "hm:1:0"]
+    assert labels(edit["reply_markup"])[-1] == ["Machines", "Refresh", "Home"]
+
+    bot.handle_update(ctx, press("m:2"))
+    edit = last_edit(tg)
+    assert edit["text"].endswith("No agent watchdog installed")
+    assert not [d for d in data_of(edit["reply_markup"]) if d.startswith(("wd", "wu"))]
+    # the status was read only for the machine that has a watchdog
+    assert [p for _, p, _ in core.calls if p.endswith("/watchdog")] == ["/api/machines/1/watchdog"]
+
+
+def test_watchdog_with_no_heartbeat_or_a_refused_read(ctx, core, tg):
+    watchdog_world(core, [worlds.machine(1, "A", has_watchdog=True)],
+                   status={"heartbeat": None, "commands": [], "events": []})
+    bot.handle_update(ctx, press("m:1"))
+    assert last_edit(tg)["text"].endswith("<b>Agent watchdog</b> no heartbeat")
+
+    worlds.serve(core, [worlds.machine(1, "A", has_watchdog=True)], [],
+                 extra=lambda m, p, b: (500, {"detail": "boom"}) if p.endswith("/watchdog")
+                 else None)
+    bot.handle_update(ctx, press("m:1"))
+    assert last_edit(tg)["text"].endswith("<b>Agent watchdog</b> status unavailable")
+
+
+def test_stop_or_start_agent_by_online_state(ctx, core, tg):
+    watchdog_world(core, [worlds.machine(1, "On", has_watchdog=True),
+                          worlds.machine(2, "Off", online=False, has_watchdog=True)])
+    bot.handle_update(ctx, press("m:1"))
+    online = data_of(last_edit(tg)["reply_markup"])
+    assert "wd:1:t" in online and "wd:1:s" not in online
+    bot.handle_update(ctx, press("m:2"))
+    offline = data_of(last_edit(tg)["reply_markup"])
+    assert "wd:2:s" in offline and "wd:2:t" not in offline
+
+
+@pytest.mark.parametrize("c, word, text", [
+    ("r", "Restart", ("Restart the agent on <b>Mac Studio</b>? Running sessions keep running "
+                      "in tmux.")),
+    ("t", "Stop", ("Stop the agent on <b>Mac Studio</b>? Sessions keep running but nothing "
+                   "reports until it starts again.")),
+    ("s", "Start", "Start the agent on <b>Mac Studio</b>?")])
+def test_watchdog_asks_before_it_posts(ctx, core, tg, c, word, text):
+    watchdog_world(core, [worlds.machine(1, "Mac Studio", has_watchdog=True)])
+    bot.handle_update(ctx, press(f"wd:1:{c}"))
+    edit = last_edit(tg)
+    assert edit["text"] == text
+    assert labels(edit["reply_markup"]) == [[word, "Cancel"]]
+    assert data_of(edit["reply_markup"]) == [f"wdc:1:{c}", "m:1"]
+    assert posts(core) == []
+
+
+def test_watchdog_confirm_then_one_post(ctx, core, tg):
+    watchdog_world(core, [worlds.machine(1, "Mac Studio", has_watchdog=True)])
+    bot.handle_update(ctx, press("wdc:1:r"))
+    bot.handle_update(ctx, press("wdc:1:r"))
+    assert posts(core) == [("/api/machines/1/watchdog/commands", {"command": "restart"})]
+    assert answers(tg) == ["Sent to the watchdog", "Already sent"]
+    edits = [kw for name, kw in tg.calls if name == "edit_message"]
+    assert len(edits) == 1 and edits[0]["text"].startswith("<b>Mac Studio</b> · online")
+
+    # Stop and Start map to their words; another card is another guard
+    bot.handle_update(ctx, press("wdc:1:t", message_id=10))
+    bot.handle_update(ctx, press("wdc:1:s", message_id=11))
+    assert [b["command"] for _, b in posts(core)] == ["restart", "stop", "start"]
+
+
+def test_a_watchdog_refusal_is_toasted(ctx, core, tg):
+    watchdog_world(core, [worlds.machine(1, "Mac Studio", has_watchdog=True)],
+                   post=(409, {"detail": "this machine has no watchdog"}))
+    bot.handle_update(ctx, press("wdc:1:r"))
+    assert answers(tg) == ["this machine has no watchdog"]
+    assert last_edit(tg)["text"].startswith("<b>Mac Studio</b>")  # the card is back
+    bot.handle_update(ctx, press("wdc:1:r"))  # a refused press is not a sent one
+    assert len(posts(core)) == 2 and answers(tg)[-1] == "this machine has no watchdog"
+
+
+def test_update_sends_the_tag_prompt(ctx, core, tg):
+    watchdog_world(core, [worlds.machine(1, "Mac <Studio>", has_watchdog=True)])
+    bot.handle_update(ctx, press("wu:1"))
+    sent = tg.sent()
+    assert len(sent) == 1
+    assert sent[0]["text"] == "Mac &lt;Studio&gt; (m1) · update agent to tag"
+    assert sent[0]["force_reply"] is True and sent[0]["reply_to"] == 9
+    assert sent[0]["force_reply_placeholder"] == "v0.2.1"
+    assert prompts.parse(ctx, {"from": {"id": 777}, "text": "Mac <Studio> (m1) · update agent "
+                                                            "to tag"}) == ("tag", 1)
+    assert answers(tg) == [None] and posts(core) == []
+
+    bot.handle_update(ctx, press("wu:8"))  # a machine core no longer lists
+    assert len(tg.sent()) == 1 and answers(tg)[-1] == "Machine not found"
+
+
+def test_core_down_on_the_card_offers_retry(ctx, core, tg):
+    core.stop()
+    bot.handle_update(ctx, press("m:1"))
+    edit = last_edit(tg)
+    assert edit["text"] == "Core is unreachable"
+    assert data_of(edit["reply_markup"]) == ["m:1", "h"]
+    bot.handle_update(ctx, press("ml"))
+    assert data_of(last_edit(tg)["reply_markup"]) == ["ml", "h"]
+    bot.handle_update(ctx, press("wd:1:r"))
+    assert data_of(last_edit(tg)["reply_markup"]) == ["wd:1:r", "h"]
+
+
+def test_a_refused_read_is_said(ctx, core, tg):
+    core.reply("GET", "/api/machines", 500, {"detail": "db <down>"})
+    bot.handle_update(ctx, press("m:1"))
+    edit = last_edit(tg)
+    assert edit["text"] == "Core refused: db &lt;down&gt;"
+    assert data_of(edit["reply_markup"]) == ["m:1", "h"]
+
+
+def test_callback_data_stays_under_64_bytes_at_the_largest_ids(ctx, core, tg):
+    big = worlds.machine(nav.ID_MAX, "M" * 80, accounts=(1, 9999), active=1, has_watchdog=True)
+    watchdog_world(core, [big])
+    bot.handle_update(ctx, press(f"m:{nav.ID_MAX}"))
+    data = data_of(last_edit(tg)["reply_markup"])
+    assert f"sw:{nav.ID_MAX}:9999" in data
+    assert all(len(d.encode()) < 64 for d in data)

@@ -72,25 +72,22 @@ def test_switch_asks_with_the_warning_then_switches_once(ctx, core, tg):
                             "sessions, including ones you started yourself.")
     assert edit["reply_markup"] == {"inline_keyboard": [[
         {"text": "Switch", "callback_data": "swc:1:3"},
-        {"text": "Cancel", "callback_data": "swx"}]]}
+        {"text": "Cancel", "callback_data": "swx:1"}]]}
 
     bot.handle_update(ctx, press("swc:1:3"))
     posts = [(path, body) for method, path, body in core.calls if method == "POST"]
     assert posts == [("/api/machines/1/switch-account", {"account": 3})]
     edit = [kw for name, kw in tg.calls if name == "edit_message"][-1]
-    assert edit["text"] == "Switching Mac Studio to #3 - sent"
-    assert edit["reply_markup"] is None
+    assert edit["text"].startswith("Switching to #3 - sent\n<b>Mac Studio</b> · online")
+    assert {"m:1", "ml", "h"} <= set(every_callback_data(edit["reply_markup"]))
 
     bot.handle_update(ctx, press("sw:3:2"))  # no other sessions: the short warning
     edit = [kw for name, kw in tg.calls if name == "edit_message"][-1]
     assert edit["text"] == "Switching Air to #2."
 
-    bot.handle_update(ctx, press("swx"))
-    edit = [kw for name, kw in tg.calls if name == "edit_message"][-1]
-    assert edit["text"] == "Cancelled" and edit["reply_markup"] is None
 
     # Every press is answered, so no button keeps spinning.
-    assert [kw["callback_id"] for name, kw in tg.calls if name == "answer_callback"] == ["cb1"] * 4
+    assert [kw["callback_id"] for name, kw in tg.calls if name == "answer_callback"] == ["cb1"] * 3
     assert len([1 for method, _, _ in core.calls if method == "POST"]) == 1
 
 
@@ -124,7 +121,7 @@ def test_switch_callback_data_stays_under_64_bytes(ctx, core, tg):
     bot.handle_update(ctx, press("sw:2147483647:99"))
     edit = [kw for name, kw in tg.calls if name == "edit_message"][-1]
     data = every_callback_data(edit["reply_markup"])
-    assert data == ["swc:2147483647:99", "swx"]
+    assert data == ["swc:2147483647:99", "swx:2147483647"]
     assert all(len(d.encode("utf-8")) < 64 for d in data)
 
 
@@ -137,4 +134,32 @@ def test_a_double_tap_on_switch_posts_once(ctx, core, tg):
     assert [kw["text"] for name, kw in tg.calls if name == "answer_callback"] == [
         None, "Already sent"]
     edits = [kw["text"] for name, kw in tg.calls if name == "edit_message"]
-    assert edits == ["Switching Mac Studio to #3 - sent"]
+    assert len(edits) == 1 and edits[0].startswith("Switching to #3 - sent\n")
+
+
+def test_cancel_returns_to_the_machine_card(ctx, core, tg):
+    core.reply("GET", "/api/machines", 200, {"machines": [STUDIO]})
+    core.reply("GET", "/api/sessions", 200, {"sessions": []})
+    bot.handle_update(ctx, press("swx:1"))
+    edit = [kw for name, kw in tg.calls if name == "edit_message"][-1]
+    assert edit["text"].startswith("<b>Mac Studio</b> · online")
+    assert "Cancelled" not in edit["text"]
+    assert "m:1" in every_callback_data(edit["reply_markup"])
+    assert not any(method == "POST" for method, _, _ in core.calls)
+    assert [kw["text"] for name, kw in tg.calls if name == "answer_callback"] == [None]
+
+
+def test_a_bare_swx_from_an_old_card_shows_the_machines_list(ctx, core, tg):
+    core.reply("GET", "/api/machines", 200, {"machines": [STUDIO, BOOK]})
+    bot.handle_update(ctx, press("swx"))
+    edit = [kw for name, kw in tg.calls if name == "edit_message"][-1]
+    assert edit["text"].startswith("<b>Machines</b>\n<b>Mac Studio</b>")
+    assert every_callback_data(edit["reply_markup"]) == ["m:1", "m:2", "h"]
+
+
+def test_an_out_of_range_cancel_is_refused(ctx, core, tg):
+    for data in ("swx:0", "swx:2147483648", "swx:", "swx:x"):
+        bot.handle_update(ctx, press(data))
+    assert core.calls == []
+    assert [kw["text"] for name, kw in tg.calls if name == "answer_callback"] == (
+        ["Unknown button"] * 4)
