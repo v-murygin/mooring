@@ -116,19 +116,6 @@ def test_a_non_text_message_and_an_edit_are_ignored(ctx, tg, handlers):
     assert handlers == [] and tg.calls == []
 
 
-# --- the stubs ---
-
-def test_every_stub_says_not_available_yet(ctx, tg):
-    msg = {"message_id": 5}
-    cb = {"id": "cb1"}
-    answer_buttons.handle_other_reply(ctx, msg, {})
-    answer_buttons.handle_answer_callback(ctx, cb)
-    assert [kw["text"] for kw in tg.sent()] == ["Not available yet"]
-    assert all(kw["reply_to"] == 5 for kw in tg.sent())
-    answers = [kw for name, kw in tg.calls if name == "answer_callback"]
-    assert answers == [{"callback_id": "cb1", "text": "Not available yet"}]
-
-
 # --- the poll loop ---
 
 def run_loop(ctx, log, passes=1):

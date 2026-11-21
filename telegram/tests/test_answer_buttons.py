@@ -1,0 +1,440 @@
+"""Answer buttons: compare-and-set presses, the keyboard off before typing, the "Other..." path
+and the reopen of an answer the panel could not deliver."""
+
+import copy
+import re
+
+import pytest
+from fake_core import FakeCore
+from fake_panel import FakePanel
+
+from wm_telegram import bot, newsession
+from wm_telegram.answer_buttons import parse_answer
+from wm_telegram.bot import BotContext
+from wm_telegram.core import Core
+from wm_telegram.panel_input import PanelInput
+
+OWNER = 42
+TOKEN = "telegram-token-for-tests"
+SID = 7
+CARD = 900
+NOT_OPEN = "This question is no longer open"
+CARD_TEXT = "cs-7 needs permission\nBash: ls -la"
+
+PERMISSION = {
+    "marker": {"id": 3, "kind": "permission", "tool_name": "Bash", "options": [],
+               "multi": False},
+    "buttons": [{"choice": "allow", "label": "Yes"},
+                {"choice": "always", "label": "Yes, always (option 2)"},
+                {"choice": "deny", "label": "No"}],
+    "keys": {"allow": ("1", "Yes"), "always": ("2", "Yes, and "), "deny": ("4", "No")},
+}
+QUESTION = {
+    "marker": {"id": 3, "kind": "question", "tool_name": "AskUserQuestion",
+               "options": ["Red", "Blue"], "multi": False},
+    "buttons": [{"choice": "0", "label": "Red"}, {"choice": "1", "label": "Blue"},
+                {"choice": "other", "label": "Other..."}],
+    "keys": {"0": ("1", "Red"), "1": ("2", "Blue"), "other": ("3", "Type something.")},
+}
+ENUM = {
+    "marker": {"id": 3, "kind": "elicitation", "tool_name": "enum",
+               "options": ["red", "green"], "multi": False},
+    "buttons": [{"choice": "0", "label": "red"}, {"choice": "1", "label": "green"}],
+    "keys": {"0": ("\x1b[C \x1b[B\r", "Decline"), "1": ("\x1b[C\x1b[B \x1b[B\r", "Decline")},
+}
+BOOLEAN = {
+    "marker": {"id": 3, "kind": "elicitation", "tool_name": "boolean",
+               "options": ["true", "false"], "multi": False},
+    "buttons": [{"choice": "0", "label": "Yes"}, {"choice": "1", "label": "No"}],
+    "keys": {"0": (" \x1b[B\r", "Decline"), "1": ("  \x1b[B\r", "Decline")},
+}
+
+_ANSWERS = re.compile(r"/api/sessions/(\d+)/answers$")
+_REOPEN = re.compile(r"/api/sessions/(\d+)/answers/(\d+)/reopen$")
+_SESSION = re.compile(r"/api/sessions/(\d+)$")
+_MESSAGE = re.compile(r"/api/telegram/messages/(\d+)$")
+
+
+class AnswerCore(FakeCore):
+    """core's answer routes over one session dict: one open marker, consumed once (the WHERE
+    of `answers.consume`), put back by reopen only while nothing moved since."""
+
+    def __init__(self):
+        super().__init__()
+        self.router = self.route
+        self.prompts = {}
+        self.frozen = None      # a GET snapshot: both presses of a double tap read it
+        self.reason = None
+        self.load(PERMISSION)
+
+    def load(self, dialog, state="needs_input", generation=2):
+        self.dialog = dialog
+        self.session = {"id": SID, "origin": "platform", "state": state,
+                        "generation": generation, "machine_name": "Mac Studio",
+                        "markers": [dict(dialog["marker"])] if state == "needs_input" else []}
+        self.consumed = None
+
+    def offer(self):
+        if self.reason is not None:
+            return {"buttons": [], "reason": self.reason}
+        if self.session["state"] != "needs_input" or len(self.session["markers"]) != 1:
+            return {"buttons": [], "reason": None}
+        return {"buttons": self.dialog["buttons"], "reason": None}
+
+    def snapshot(self):
+        return {"session": copy.deepcopy(self.session), "events": [], "answer": self.offer()}
+
+    def answer_posts(self):
+        return [body for method, path, body in self.calls
+                if method == "POST" and _ANSWERS.search(path)]
+
+    def reopen_posts(self):
+        return [(path, body) for method, path, body in self.calls
+                if method == "POST" and _REOPEN.search(path)]
+
+    def route(self, method, path, body):
+        if method == "GET" and _SESSION.search(path):
+            return 200, self.frozen or self.snapshot()
+        if method == "GET" and (m := _MESSAGE.search(path)):
+            prompt = self.prompts.get(int(m.group(1)))
+            if prompt is None:
+                return 404, {"detail": "not found"}
+            return 200, {"session_id": prompt["session_id"], "origin": "platform",
+                         "state": self.session["state"], "needs_input_kind": "question",
+                         "open_markers": len(self.session["markers"]),
+                         "other_prompt": {"marker_id": prompt["marker_id"]}}
+        if method == "POST" and path == "/api/telegram/prompts":
+            self.prompts[body["telegram_message_id"]] = body
+            return 201, {}
+        if method == "POST" and (m := _REOPEN.search(path)):
+            return 200, {"reopened": self._reopen(int(m.group(2)), body["generation"])}
+        if method == "POST" and _ANSWERS.search(path):
+            return self._consume(body)
+        return None
+
+    def _consume(self, body):
+        s = self.session
+        if (s["state"] != "needs_input" or s["generation"] != body["generation"]
+                or [m["id"] for m in s["markers"]] != [body["marker_id"]]
+                or body["choice"] not in self.dialog["keys"]):
+            return 409, {"detail": NOT_OPEN}
+        keys, expect = self.dialog["keys"][body["choice"]]
+        self.consumed = (s["markers"][0], body["generation"])
+        s["markers"], s["state"] = [], ("idle" if body["choice"] == "deny" else "running")
+        return 200, {"keys": keys, "expect": expect}
+
+    def _reopen(self, marker_id, generation):
+        if (self.consumed is None or self.consumed[0]["id"] != marker_id
+                or self.consumed[1] != generation or self.session["markers"]):
+            return False
+        self.session["markers"], self.session["state"] = [self.consumed[0]], "needs_input"
+        self.consumed = None
+        return True
+
+
+@pytest.fixture
+def core():
+    fake = AnswerCore().start()
+    try:
+        yield fake
+    finally:
+        fake.stop()
+
+
+@pytest.fixture
+def panel():
+    fake = FakePanel().start()
+    try:
+        yield fake
+    finally:
+        fake.stop()
+
+
+@pytest.fixture
+def ctx(core, panel, tg):
+    return BotContext(core=Core(core.url, TOKEN, timeout=2), tg=tg, chat_id=OWNER,
+                      panel=PanelInput(panel.url, TOKEN, timeout=2),
+                      panel_url="https://panel.example")
+
+
+@pytest.fixture
+def timeline(panel, tg):
+    """The Telegram calls made before each panel call, so order is asserted across fakes."""
+    seen = []
+
+    def record(method, path, body):
+        seen.append(list(tg.calls))
+
+    panel.router = record
+    return seen
+
+
+def keyboard(dialog, marker_id=3):
+    rows = [[{"text": b["label"], "callback_data": f"ans:{SID}:{marker_id}:{b['choice']}"}]
+            for b in dialog["buttons"]]
+    return {"inline_keyboard": rows + [[{"text": "Open", "url": f"https://panel.example/s/{SID}"}]]}
+
+
+def press(ctx, dialog, choice, marker_id=3, cb_id="cb1"):
+    bot.handle_update(ctx, {"update_id": 1, "callback_query": {
+        "id": cb_id, "data": f"ans:{SID}:{marker_id}:{choice}", "from": {"id": OWNER},
+        "message": {"message_id": CARD, "chat": {"id": OWNER}, "text": CARD_TEXT,
+                    "reply_markup": keyboard(dialog, marker_id)}}})
+
+
+def calls(tg, name):
+    return [kw for n, kw in tg.calls if n == name]
+
+
+def card_texts(tg):
+    return [kw["text"] for kw in calls(tg, "edit_message")]
+
+
+def final_markup(tg):
+    return calls(tg, "edit_reply_markup")[-1]["reply_markup"]
+
+
+def panel_bodies(panel):
+    return [body for _, _, body in panel.calls]
+
+
+def test_allow_allow_always_and_deny_send_their_mapped_keys_and_edit(ctx, core, panel, tg,
+                                                                     timeline):
+    for button in PERMISSION["buttons"]:
+        core.load(PERMISSION)
+        tg.calls.clear()
+        panel.calls.clear()
+        timeline.clear()
+        press(ctx, PERMISSION, button["choice"])
+        keys, expect = PERMISSION["keys"][button["choice"]]
+        assert panel_bodies(panel) == [{"keys": keys, "expect": expect}]
+        assert panel.calls[0][1] == f"/internal/sessions/{SID}/input"
+        # the keyboard is off before the keys go, and the card is edited only after them
+        before = timeline[0]
+        assert before[-1] == ("edit_reply_markup", {"chat_id": OWNER, "message_id": CARD,
+                                                    "reply_markup": None})
+        assert not any(name == "edit_message" for name, _ in before)
+        assert card_texts(tg) == [f"{CARD_TEXT}\n\n{button['label']} - sent"]
+        assert [kw["reply_markup"] for kw in calls(tg, "edit_reply_markup")] == [None]
+        assert [kw["callback_id"] for kw in calls(tg, "answer_callback")] == ["cb1"]
+        assert core.reopen_posts() == []
+        assert core.answer_posts()[-1] == {"marker_id": 3, "choice": button["choice"],
+                                           "generation": 2}
+
+
+def test_ask_user_question_buttons_plus_other_force_reply_reaches_the_free_text_option(
+        ctx, core, panel, tg):
+    core.load(QUESTION)
+    press(ctx, QUESTION, "0")
+    assert panel_bodies(panel) == [{"keys": "1", "expect": "Red"}]
+    assert card_texts(tg) == [f"{CARD_TEXT}\n\nRed - sent"]
+
+    core.load(QUESTION)
+    panel.calls.clear()
+    tg.calls.clear()
+    press(ctx, QUESTION, "other")
+    prompt = tg.sent()[-1]
+    assert prompt["text"] == "Type your answer"
+    assert prompt["force_reply"] is True and prompt["reply_to"] == CARD
+    prompt_id = 100  # FakeTelegram's first message id
+    assert core.prompts == {prompt_id: {"telegram_message_id": prompt_id, "session_id": SID,
+                                        "marker_id": 3}}
+    assert core.answer_posts()[-1]["choice"] == "0"  # nothing consumed for the "other" press
+    assert core.session["markers"] and panel.calls == []
+    assert calls(tg, "answer_callback")[-1]["callback_id"] == "cb1"
+
+    bot.handle_update(ctx, {"update_id": 2, "message": {
+        "message_id": 11, "chat": {"id": OWNER}, "text": "Green, please",
+        "reply_to_message": {"message_id": prompt_id, "chat": {"id": OWNER}}}})
+    assert core.answer_posts()[-1] == {"marker_id": 3, "choice": "other", "generation": 2,
+                                       "text": "Green, please"}
+    assert panel_bodies(panel) == [{"keys": "3", "expect": "Type something."},
+                                   {"keys": "Green, please", "enter": True}]
+    assert not any("text" in body for body in panel_bodies(panel))
+    assert tg.sent()[-1]["text"] == f"Sent to cs-{SID}"
+    assert tg.sent()[-1]["reply_to"] == 11
+
+
+def test_elicitation_enum_and_boolean_get_buttons_others_point_to_panel(ctx, core, panel, tg):
+    for dialog in (ENUM, BOOLEAN):
+        core.load(dialog)
+        panel.calls.clear()
+        press(ctx, dialog, "1")
+        assert panel_bodies(panel) == [dict(zip(("keys", "expect"), dialog["keys"]["1"]))]
+        assert card_texts(tg)[-1] == f"{CARD_TEXT}\n\n{dialog['buttons'][1]['label']} - sent"
+
+    core.load(ENUM)
+    core.reason = "Answer in the panel"
+    posts = len(core.answer_posts())
+    panel.calls.clear()
+    tg.calls.clear()
+    press(ctx, ENUM, "0")
+    assert calls(tg, "answer_callback") == [{"callback_id": "cb1",
+                                             "text": "Answer in the panel"}]
+    assert final_markup(tg) is None
+    assert len(core.answer_posts()) == posts and panel.calls == []
+    assert core.session["markers"]  # nothing consumed
+
+
+@pytest.mark.parametrize("case", ["marker_gone", "moved_on", "ended"])
+def test_a_stale_press_answers_no_longer_open(ctx, core, panel, tg, case):
+    if case == "marker_gone":  # a newer dialog in the same generation
+        core.session["markers"] = [{**PERMISSION["marker"], "id": 4}]
+    elif case == "moved_on":
+        core.load(PERMISSION, state="running")
+    else:
+        core.load(PERMISSION, state="ended")
+    press(ctx, PERMISSION, "allow")
+    assert calls(tg, "answer_callback") == [{"callback_id": "cb1", "text": NOT_OPEN}]
+    assert final_markup(tg) is None
+    assert panel.calls == [] and card_texts(tg) == []
+    if case == "marker_gone":
+        assert core.session["markers"][0]["id"] == 4  # the newer dialog is untouched
+
+
+def test_a_press_while_the_panel_types_edits_to_not_sent(ctx, core, panel, tg):
+    panel.script = [(409, {"reason": "panel_typing"})]
+    press(ctx, PERMISSION, "allow")
+    assert card_texts(tg) == [f"{CARD_TEXT}\n\nNot sent: panel is typing"]
+    assert core.reopen_posts() == [(f"/api/sessions/{SID}/answers/3/reopen",
+                                    {"generation": 2})]
+    assert [kw["reply_markup"] for kw in calls(tg, "edit_reply_markup")] == [
+        None, keyboard(PERMISSION)]
+    assert core.session["state"] == "needs_input"
+
+
+def test_a_press_while_the_mac_is_offline_reopens_the_question(ctx, core, panel, tg):
+    panel.script = [(503, {"reason": "offline"})]
+    press(ctx, PERMISSION, "always")
+    assert card_texts(tg) == [f"{CARD_TEXT}\n\nNot sent: Mac Studio is offline"]
+    assert len(core.reopen_posts()) == 1
+    after = ctx.core.call("GET", f"/api/sessions/{SID}")
+    assert after["session"]["state"] == "needs_input"
+    assert [m["id"] for m in after["session"]["markers"]] == [3]
+    assert after["answer"]["buttons"] == PERMISSION["buttons"]
+    assert final_markup(tg) == keyboard(PERMISSION)
+
+    panel.script = [(200, {"sent": True})]  # the owner presses again once the Mac is back
+    press(ctx, PERMISSION, "always", cb_id="cb2")
+    assert card_texts(tg)[-1] == f"{CARD_TEXT}\n\nYes, always (option 2) - sent"
+
+
+def test_a_changed_dialog_is_not_typed_and_points_to_the_panel(ctx, core, panel, tg):
+    panel.script = [(409, {"reason": "dialog_changed"})]
+    press(ctx, PERMISSION, "allow")
+    assert card_texts(tg) == [
+        f"{CARD_TEXT}\n\nNot sent: the dialog on screen changed - answer in the panel"]
+    assert [kw["reply_markup"] for kw in calls(tg, "edit_reply_markup")] == [None]
+    assert len(core.reopen_posts()) == 1
+
+
+def test_the_answer_keys_carry_the_expected_label(ctx, core, panel, tg):
+    press(ctx, PERMISSION, "always")
+    assert panel.calls == [("POST", f"/internal/sessions/{SID}/input",
+                            {"keys": "2", "expect": "Yes, and "})]
+    assert panel.headers[0]["Authorization"] == f"Bearer {TOKEN}"
+
+
+def test_a_double_tap_sends_keys_once(ctx, core, panel, tg):
+    core.frozen = core.snapshot()  # both presses read the session before either consumes
+    press(ctx, PERMISSION, "allow", cb_id="cb1")
+    press(ctx, PERMISSION, "allow", cb_id="cb2")
+    assert len(core.answer_posts()) == 2
+    assert len(panel.calls) == 1
+    assert calls(tg, "answer_callback")[-1] == {"callback_id": "cb2", "text": NOT_OPEN}
+    assert card_texts(tg) == [f"{CARD_TEXT}\n\nYes - sent"]
+
+
+def test_two_open_markers_answer_in_the_panel(ctx, core, panel, tg):
+    core.session["markers"].append({**PERMISSION["marker"], "id": 4})
+    core.reason = "Answer in the panel"
+    press(ctx, PERMISSION, "allow")
+    assert calls(tg, "answer_callback") == [{"callback_id": "cb1",
+                                             "text": "Answer in the panel"}]
+    assert final_markup(tg) is None
+    assert core.answer_posts() == [] and panel.calls == []
+
+
+def test_a_reply_to_other_is_not_a_draft(ctx, core, panel, tg, monkeypatch):
+    drafts = []
+    monkeypatch.setattr(newsession, "handle_draft", lambda ctx, message: drafts.append(message))
+    core.load(QUESTION)
+    press(ctx, QUESTION, "other")
+    prompt_id = 100  # FakeTelegram's first message id
+    bot.handle_update(ctx, {"update_id": 2, "message": {
+        "message_id": 12, "chat": {"id": OWNER}, "text": "a colour of my own",
+        "reply_to_message": {"message_id": prompt_id, "chat": {"id": OWNER}}}})
+    assert drafts == []
+    assert [body.get("keys") for body in panel_bodies(panel)] == ["3", "a colour of my own"]
+
+
+def test_a_failed_selection_reopens_and_types_no_text(ctx, core, panel, tg):
+    core.load(QUESTION)
+    press(ctx, QUESTION, "other")
+    panel.script = [(503, {"reason": "offline"})]
+    bot.handle_update(ctx, {"update_id": 2, "message": {
+        "message_id": 13, "chat": {"id": OWNER}, "text": "mine",
+        "reply_to_message": {"message_id": 100, "chat": {"id": OWNER}}}})
+    assert panel_bodies(panel) == [{"keys": "3", "expect": "Type something."}]
+    assert len(core.reopen_posts()) == 1 and core.session["markers"]
+    assert tg.sent()[-1]["text"] == "Mac Studio is offline - not sent"
+
+
+def test_a_reply_to_a_consumed_other_prompt_is_no_longer_open(ctx, core, panel, tg):
+    core.load(QUESTION)
+    press(ctx, QUESTION, "other")
+    press(ctx, QUESTION, "0", cb_id="cb2")  # answered by a button meanwhile
+    panel.calls.clear()
+    bot.handle_update(ctx, {"update_id": 2, "message": {
+        "message_id": 14, "chat": {"id": OWNER}, "text": "late",
+        "reply_to_message": {"message_id": 100, "chat": {"id": OWNER}}}})
+    assert panel.calls == []
+    assert tg.sent()[-1]["text"] == NOT_OPEN
+
+
+@pytest.mark.parametrize("data", [
+    "ans:", "ans:7", "ans:7:3", "ans:7:3:", "ans:x:3:allow", "ans:7:y:allow",
+    "ans:-7:3:allow", "ans:7:3:al low", "ans:7:3:allow:extra", "ans:7:3:<b>",
+])
+def test_garbage_callback_data_is_answered_and_ignored(ctx, core, panel, tg, data):
+    with pytest.raises(ValueError):
+        parse_answer(data)
+    bot.handle_update(ctx, {"update_id": 1, "callback_query": {
+        "id": "cb1", "data": data, "from": {"id": OWNER},
+        "message": {"message_id": CARD, "chat": {"id": OWNER}, "text": CARD_TEXT}}})
+    assert [name for name, _ in tg.calls] == ["answer_callback"]
+    assert core.calls == [] and panel.calls == []
+
+
+def test_parse_answer_reads_session_marker_and_the_opaque_choice():
+    assert parse_answer("ans:7:3:allow") == (7, 3, "allow")
+    assert parse_answer("ans:12:40:other") == (12, 40, "other")
+    assert parse_answer("ans:1:1:0") == (1, 1, "0")
+
+
+def test_core_down_on_a_press_is_said_and_nothing_is_typed(ctx, core, panel, tg):
+    core.stop()
+    press(ctx, PERMISSION, "allow")
+    assert calls(tg, "answer_callback") == [{"callback_id": "cb1",
+                                             "text": "Core is unreachable - not sent"}]
+    assert panel.calls == [] and calls(tg, "edit_reply_markup") == []
+
+
+def test_the_card_text_is_escaped_for_html(ctx, core, panel, tg):
+    bot.handle_update(ctx, {"update_id": 1, "callback_query": {
+        "id": "cb1", "data": f"ans:{SID}:3:allow", "from": {"id": OWNER},
+        "message": {"message_id": CARD, "chat": {"id": OWNER}, "text": "cat <a> & b",
+                    "reply_markup": keyboard(PERMISSION)}}})
+    assert card_texts(tg) == ["cat &lt;a&gt; &amp; b\n\nYes - sent"]
+
+
+@pytest.mark.parametrize("first", ["replies", "answer_buttons", "bot"])
+def test_replies_and_answer_buttons_import_in_either_order(first):
+    # The two modules import each other; a name imported from a half-loaded one fails.
+    import subprocess
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    done = subprocess.run([sys.executable, "-c", f"import wm_telegram.{first}"], cwd=root,
+                          capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
