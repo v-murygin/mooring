@@ -12,10 +12,11 @@ function nav(path = '/') {
 }
 
 describe('AppNav', () => {
-  it('hides every icon, the mark included, from a screen reader', () => {
-    const svgs = nav().querySelectorAll('svg')
-    // Five link icons plus the mark; a nested <svg> would be counted too.
-    expect(svgs.length).toBeGreaterThanOrEqual(6)
+  it('hides every link icon from a screen reader', () => {
+    // The mark moved to the sidebar's brand row; the nav holds only the link
+    // icons, one per link. A nested <svg> would be counted too.
+    const svgs = Array.from(nav().querySelectorAll('a svg'))
+    expect(svgs.length).toBeGreaterThanOrEqual(5)
     for (const svg of svgs) {
       expect(svg.closest('[aria-hidden="true"]')).not.toBeNull()
     }
@@ -24,8 +25,8 @@ describe('AppNav', () => {
   it('names each link by its label', () => {
     const labels = ['Sessions', 'Machines', 'Health', 'Settings', 'New session']
     const primary = nav()
-    // The accessible name, not just the text: New session's word is sr-only
-    // beside its Plus, and it still names the link.
+    // The accessible name, not just the text: on a phone New session's word
+    // is sr-only beside its pen, and it still names the link.
     for (const name of labels) {
       expect(within(primary).getByRole('link', { name })).toBeInTheDocument()
     }

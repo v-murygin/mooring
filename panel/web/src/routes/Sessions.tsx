@@ -1,17 +1,25 @@
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/SessionsList.tsx (MIT)
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/EmptyMainScreen.tsx (MIT)
+
 import type * as React from 'react'
-import { useId, useState } from 'react'
-import { ChevronDown, MessagesSquare } from 'lucide-react'
+import { useEffect, useId, useState } from 'react'
+import { ChevronDown, MessagesSquare, Monitor, Search, SlidersHorizontal, SquarePen } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
 import { listMachines } from '@/api/machines'
 import { listSessions, type SessionFilter, type SessionOrigin, type SessionRow as Row } from '@/api/sessions'
 import { Banner } from '@/components/Banner'
+import { BrandMark } from '@/components/Brand'
 import { EmptyState } from '@/components/EmptyState'
 import { Loading } from '@/components/Loading'
 import { Segmented } from '@/components/Segmented'
+import { NativeSelect, projectName, sessionTitle } from '@/components/SessionHeader'
 import { SessionRow } from '@/components/SessionRow'
+import { useShell } from '@/components/ShellContext'
 import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { clearAttention, setAttention } from '@/lib/attention'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn } from '@/lib/utils'
 import { usePoll } from '@/usePoll'
@@ -26,83 +34,75 @@ const VIEWS: { value: View; label: string }[] = [
 const STATES = ['starting', 'running', 'needs_input', 'idle', 'ended']
 const ORIGINS: SessionOrigin[] = ['platform', 'local', 'external']
 
-/** From here the list is a pane beside the detail (spec 3, split view). */
+/** From here the shell has its sidebar, and the list lives there (spec 4). */
+export const WIDE = '(min-width: 768px)'
+
+/** The old split-view width. Nothing in this file keys on it any more; it
+ *  stays exported because `routes/Session.tsx` still imports it until the
+ *  session frame drops its own list pane. */
 export const SPLIT = '(min-width: 1024px)'
 
-type Group = { key: string; title: string; rows: Row[] }
+type Group = { key: string; title: string; offline: boolean; needs: boolean; rows: Row[] }
 
-/** The state a row is grouped by. A silent machine's row keeps the group of
- *  the state core last had for it (spec 5: "stays in its group"). */
-function groupState(row: Row): string {
-  return row.display_state === 'unknown - machine offline' ? row.state : row.display_state
+/** Waiting on you. A silent machine's row keeps the state core last had for
+ *  it (spec 5: "stays in its group"), so a question on a Mac that just went
+ *  quiet is still counted. */
+function waiting(row: Row): boolean {
+  const state = row.display_state === 'unknown - machine offline' ? row.state : row.display_state
+  return state === 'needs_input'
 }
 
-/** Presentation only: the rows exactly as core returned them for the current
- *  filters, split in place into three groups with core's order kept inside
- *  each. A group with no rows is not drawn. */
+/** Presentation only (spec 6.1): the rows exactly as core returned them for
+ *  the current filters, split into "Needs you" first and then one group per
+ *  machine in the order its first row appears, core's order kept inside each.
+ *  A group with no rows is not drawn. */
 function grouped(rows: Row[]): Group[] {
-  const groups: Group[] = [
-    { key: 'needs', title: 'Needs you', rows: [] },
-    { key: 'running', title: 'Running', rows: [] },
-    { key: 'other', title: 'Other', rows: [] },
-  ]
+  const needs: Group = { key: 'needs', title: 'Needs you', offline: false, needs: true, rows: [] }
+  const machines = new Map<number, Group>()
   for (const row of rows) {
-    const state = groupState(row)
-    const at = state === 'needs_input' ? 0 : state === 'running' || state === 'starting' ? 1 : 2
-    groups[at].rows.push(row)
+    if (waiting(row)) {
+      needs.rows.push(row)
+      continue
+    }
+    let group = machines.get(row.machine_id)
+    if (!group) {
+      group = { key: `m${row.machine_id}`, title: row.machine_name, offline: !row.online, needs: false, rows: [] }
+      machines.set(row.machine_id, group)
+    }
+    group.rows.push(row)
   }
-  return groups.filter((g) => g.rows.length > 0)
+  return [needs, ...machines.values()].filter((g) => g.rows.length > 0)
 }
 
-/** A filter drawn as a pill: a native select (a short known list needs no
- *  portal, and Radix Select does not answer `fireEvent.change` - DESIGN.md
- *  7.2), its `<label>` kept for the reader and hidden from the eye. A set
- *  filter is the ink fill, so the row says at a glance what is narrowed.
- *  16px text under a coarse pointer, or iOS zooms the page on focus. */
-function PillSelect({ label, value, onChange, children }: {
-  label: string
-  value: string
-  onChange: (value: string) => void
-  children: React.ReactNode
-}) {
-  const id = useId()
-  const set = value !== ''
-  return (
-    <div className="relative shrink-0">
-      <label htmlFor={id} className="sr-only">{label}</label>
-      <select
-        id={id}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className={cn(
-          'h-9 appearance-none rounded-full pl-3 pr-8 text-meta font-medium outline-none coarse:h-11 coarse:text-base',
-          'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-          set ? 'bg-primary text-primary-foreground' : 'bg-well text-foreground hover:bg-border',
-        )}
-      >
-        {children}
-      </select>
-      <ChevronDown
-        aria-hidden="true"
-        strokeWidth={1.75}
-        className={cn(
-          'pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2',
-          set ? 'text-primary-foreground' : 'text-muted-foreground',
-        )}
-      />
-    </div>
-  )
+/** The search box's filter over the rows already loaded (spec 7 delta 3):
+ *  title, project, machine and folder, case-insensitive. No request. */
+function matches(row: Row, query: string): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  return [sessionTitle(row), projectName(row), row.machine_name, row.cwd]
+    .some((value) => value.toLowerCase().includes(q))
 }
 
 /** Every session on every machine, newest activity first (spec 11.1), with
- *  its heading and filters: the whole of `/` under 1024, and the left pane of
- *  `/` and of a session from 1024. The filters are core's own query (`GET
- *  /api/sessions`), so the list is what core says matches, never a filter
- *  applied to a partial page here.
+ *  its switcher, search, view and filters. The filters are core's own query
+ *  (`GET /api/sessions`), so the list is what core says matches, never a
+ *  filter applied to a partial page here; only the search box filters what is
+ *  already loaded.
  *
- *  `heading` is `h2` beside a session, whose title is the screen's one `h1`;
- *  `currentId` marks that session's row `aria-current="page"`. */
-export function SessionsPane({ heading = 'h1', currentId, className }: {
+ *  Two placements of one list:
+ *  - `page`: the whole of `/` under 768. A 52px header row with the machine
+ *    switcher and the Filters button, the visible large title, then search,
+ *    the view and the list.
+ *  - `sidebar`: the shell's sidebar from 768, on every route. The heading is
+ *    `sr-only` there (the brand row names the column); it is the screen's h1
+ *    on `/`, where the main panel is only a placeholder, and an h2 elsewhere,
+ *    under the screen's own h1 (`heading`). `currentId` marks the open
+ *    session's row `aria-current="page"`.
+ *
+ *  While mounted it puts the count of sessions waiting on you in the tab title
+ *  and the favicon (spec 7 delta 4), and takes it back when it unmounts. */
+export function SessionsPane({ variant = 'page', heading = 'h1', currentId, className }: {
+  variant?: 'page' | 'sidebar'
   heading?: 'h1' | 'h2'
   currentId?: number
   className?: string
@@ -111,6 +111,7 @@ export function SessionsPane({ heading = 'h1', currentId, className }: {
   const [machineId, setMachineId] = useState('')
   const [state, setState] = useState('')
   const [origin, setOrigin] = useState('')
+  const [query, setQuery] = useState('')
 
   const filter: SessionFilter = { view }
   if (machineId) filter.machine_id = Number(machineId)
@@ -121,47 +122,193 @@ export function SessionsPane({ heading = 'h1', currentId, className }: {
   const sessions = usePoll(() => listSessions(filter), [view, machineId, state, origin])
   const machines = usePoll(listMachines)
   const Heading = heading
-  // From 1024 the list is a 340-360px column whatever the route, so its rows
-  // take the narrow layout there.
-  const compact = useMediaQuery(SPLIT)
+  const sidebar = variant === 'sidebar'
+
+  const asking = (sessions.data ?? []).filter(waiting).length
+  useEffect(() => { setAttention(asking) }, [asking])
+  useEffect(() => () => clearAttention(), [])
+
+  const switcher = (
+    <MachineSwitcher
+      value={machineId}
+      onChange={setMachineId}
+      machines={machines.data ?? []}
+      sidebar={sidebar}
+    />
+  )
+  const filters = (
+    <Filters state={state} origin={origin} onState={setState} onOrigin={setOrigin} />
+  )
+  const search = <SearchBox value={query} onChange={setQuery} />
+  const segmented = (
+    <Segmented label="Sessions to show" value={view} options={VIEWS} onChange={(v) => setView(v as View)} />
+  )
+  const list = (
+    <SessionList
+      poll={sessions}
+      query={query}
+      currentId={currentId}
+      compact={sidebar}
+      groupLevel={heading === 'h1' ? 'h2' : 'h3'}
+      offerNew={unfiltered && !query.trim()}
+    />
+  )
+
+  if (sidebar) {
+    return (
+      <div className={cn('flex min-h-0 min-w-0 flex-col', className)}>
+        <div className="flex flex-col gap-2 px-3 pb-3">
+          <Heading className="sr-only">Sessions</Heading>
+          {switcher}
+          {search}
+          <div className="flex items-center justify-between gap-2">
+            {segmented}
+            {filters}
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">{list}</div>
+      </div>
+    )
+  }
 
   return (
-    <div className={cn('flex min-w-0 flex-col gap-4 px-4 pb-6 pt-safe md:px-6', className)}>
-      <Heading className="pt-4 text-display text-balance md:text-title">Sessions</Heading>
-      <div className="flex flex-col gap-3">
-        <Segmented label="Sessions to show" value={view} options={VIEWS} onChange={(v) => setView(v as View)} />
-        {/* One row that scrolls sideways on a phone; the fade sits on the
-            row's own end padding, so it never dims a pill at rest. */}
-        <div className="-m-1 flex gap-2 overflow-x-auto p-1 pr-8 scrollbar-none [mask-image:linear-gradient(to_left,transparent,black_2rem)]">
-          <PillSelect label="Machine" value={machineId} onChange={setMachineId}>
-            <option value="">Any machine</option>
-            {(machines.data ?? []).map((m) => (
-              <option key={m.id} value={String(m.id)}>{m.name}</option>
-            ))}
-          </PillSelect>
-          <PillSelect label="Status" value={state} onChange={setState}>
-            <option value="">Any status</option>
-            {STATES.map((s) => <option key={s} value={s}>{s}</option>)}
-          </PillSelect>
-          <PillSelect label="Origin" value={origin} onChange={setOrigin}>
-            <option value="">Any origin</option>
-            {ORIGINS.map((o) => <option key={o} value={o}>{o}</option>)}
-          </PillSelect>
-        </div>
+    <div className={cn('flex min-w-0 flex-col gap-3 px-4 pb-6 pt-safe', className)}>
+      <div className="flex min-h-[52px] items-center justify-between gap-2">
+        {switcher}
+        {filters}
       </div>
-      <SessionList
-        poll={sessions}
-        currentId={currentId}
-        compact={compact}
-        groupLevel={heading === 'h1' ? 'h2' : 'h3'}
-        offerNew={unfiltered}
+      <Heading className="text-balance text-display">Sessions</Heading>
+      {search}
+      <div>{segmented}</div>
+      <div className="pt-1">{list}</div>
+    </div>
+  )
+}
+
+/** The machine filter, drawn as Happy's switcher ("All machines v"). The
+ *  control is a native select, because a short known list needs no portal and
+ *  Radix Select does not answer `fireEvent.change` (DESIGN.md 7.2) - laid
+ *  transparent over the drawing of its current choice, so the drawing sizes
+ *  and truncates like text (a select sizes itself by its options, not by the
+ *  font it is drawn in). An offline machine says so in its option. 16px text
+ *  under a coarse pointer, or iOS zooms on focus. */
+function MachineSwitcher({ value, onChange, machines, sidebar }: {
+  value: string
+  onChange: (value: string) => void
+  machines: { id: number; name: string; online: boolean }[]
+  sidebar: boolean
+}) {
+  const id = useId()
+  const label = (m: { name: string; online: boolean }) => (m.online ? m.name : `${m.name} (offline)`)
+  const picked = machines.find((m) => String(m.id) === value)
+  return (
+    <div
+      className={cn(
+        'relative flex min-w-0 items-center gap-1.5 font-semibold text-foreground active:opacity-70',
+        'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background',
+        sidebar
+          ? 'h-9 w-full rounded-full bg-well pl-3 pr-2.5 text-body hover:bg-border coarse:h-11'
+          : '-ml-2 h-11 max-w-[70%] rounded-md pl-2 pr-1.5 text-lead hover:bg-well',
+      )}
+    >
+      <span aria-hidden="true" className="min-w-0 flex-1 truncate">{picked ? label(picked) : 'All machines'}</span>
+      <ChevronDown aria-hidden="true" strokeWidth={1.75} className="size-4 shrink-0 text-muted-foreground" />
+      <label htmlFor={id} className="sr-only">Machine</label>
+      <select
+        id={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="absolute inset-0 size-full cursor-pointer appearance-none opacity-0 coarse:text-base"
+      >
+        <option value="">All machines</option>
+        {machines.map((m) => (
+          <option key={m.id} value={String(m.id)}>{label(m)}</option>
+        ))}
+      </select>
+    </div>
+  )
+}
+
+function SearchBox({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const id = useId()
+  return (
+    <div className="relative">
+      <label htmlFor={id} className="sr-only">Search sessions</label>
+      <Search
+        aria-hidden="true"
+        strokeWidth={1.75}
+        className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+      />
+      <input
+        id={id}
+        type="search"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="Search"
+        autoComplete="off"
+        spellCheck={false}
+        className={cn(
+          'h-9 w-full rounded-full bg-well pl-9 pr-3 text-body text-foreground placeholder:text-muted-foreground coarse:h-11 coarse:text-base',
+          'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+        )}
       />
     </div>
   )
 }
 
-function SessionList({ poll, currentId, compact, groupLevel, offerNew }: {
+/** Status and Origin, the two filters used least, behind one button. A dot on
+ *  the button says one of them is set, so a narrowed list is never a mystery. */
+function Filters({ state, origin, onState, onOrigin }: {
+  state: string
+  origin: string
+  onState: (value: string) => void
+  onOrigin: (value: string) => void
+}) {
+  const set = state !== '' || origin !== ''
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label="Filters" className="relative shrink-0 text-muted-foreground hover:text-foreground">
+          <SlidersHorizontal aria-hidden="true" strokeWidth={1.75} />
+          {set && <span aria-hidden="true" className="absolute right-1 top-1 size-2 rounded-full bg-foreground" />}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-64">
+        <div className="flex flex-col gap-3 p-1.5">
+          <FilterSelect label="Status" value={state} onChange={onState}>
+            <option value="">Any status</option>
+            {STATES.map((s) => <option key={s} value={s}>{s}</option>)}
+          </FilterSelect>
+          <FilterSelect label="Origin" value={origin} onChange={onOrigin}>
+            <option value="">Any origin</option>
+            {ORIGINS.map((o) => <option key={o} value={o}>{o}</option>)}
+          </FilterSelect>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function FilterSelect({ label, value, onChange, children }: {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  children: React.ReactNode
+}) {
+  const id = useId()
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="text-meta font-medium text-muted-foreground">{label}</label>
+      <NativeSelect id={id} value={value} onChange={(e) => onChange(e.target.value)} className="h-9 text-body coarse:text-base">
+        {children}
+      </NativeSelect>
+    </div>
+  )
+}
+
+function SessionList({ poll, query, currentId, compact, groupLevel, offerNew }: {
   poll: { data: Row[] | null; error: Error | null; stale: boolean }
+  query: string
   currentId?: number
   compact: boolean
   groupLevel: 'h2' | 'h3'
@@ -176,20 +323,21 @@ function SessionList({ poll, currentId, compact, groupLevel, offerNew }: {
     }
     return <Loading level="rows" what="Loading sessions" />
   }
+  const rows = poll.data.filter((row) => matches(row, query))
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4">
       {poll.stale && <Banner kind="stale" />}
-      {poll.data.length === 0 ? (
+      {rows.length === 0 ? (
         <EmptyState
           icon={MessagesSquare}
           action={offerNew ? (
-            <Button asChild variant="outline" size="sm"><Link to="/new">Start a session</Link></Button>
+            <Button asChild variant="pill"><Link to="/new">Start a session</Link></Button>
           ) : undefined}
         >
           No sessions match.
         </EmptyState>
       ) : (
-        grouped(poll.data).map((group) => (
+        grouped(rows).map((group) => (
           <GroupList key={group.key} group={group} level={groupLevel} currentId={currentId} compact={compact} />
         ))
       )}
@@ -197,6 +345,9 @@ function SessionList({ poll, currentId, compact, groupLevel, offerNew }: {
   )
 }
 
+/** One group: "Needs you" with its count in the one orange number, or a
+ *  machine under Happy's thin machine header (a hairline, the name, a
+ *  hairline), then its rows on one card. */
 function GroupList({ group, level: Level, currentId, compact }: {
   group: Group
   level: 'h2' | 'h3'
@@ -204,17 +355,25 @@ function GroupList({ group, level: Level, currentId, compact }: {
   compact: boolean
 }) {
   const id = useId()
-  const needs = group.key === 'needs'
   return (
-    <section aria-labelledby={id} className="flex flex-col gap-2">
-      <Level id={id} className="flex items-baseline gap-2 text-meta font-semibold text-foreground">
-        {group.title}
-        {/* The count of rows waiting on you is the one magenta number. */}
-        <span className={cn('num font-medium', needs ? 'text-st-blocked' : 'text-muted-foreground')}>
-          {group.rows.length}
-        </span>
-      </Level>
-      <ul className="flex flex-col gap-2">
+    <section aria-labelledby={id} className="flex flex-col gap-1.5">
+      {group.needs ? (
+        <Level id={id} className="flex items-baseline gap-1.5 px-3 text-meta font-medium text-foreground">
+          {group.title}
+          <span className="num text-st-blocked">{group.rows.length}</span>
+        </Level>
+      ) : (
+        <Level id={id} className="flex min-w-0 items-center gap-1.5 px-3 text-caption font-normal text-muted-foreground">
+          <span aria-hidden="true" className="h-px w-3 shrink-0 bg-border" />
+          <Monitor aria-hidden="true" strokeWidth={1.75} className="size-3 shrink-0" />
+          <span className="min-w-0 truncate">
+            {group.title}
+            {group.offline && ' (offline)'}
+          </span>
+          <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-border" />
+        </Level>
+      )}
+      <ul className="flex flex-col rounded-lg bg-card p-1">
         {group.rows.map((row) => (
           <SessionRow key={row.id} row={row} current={row.id === currentId} compact={compact} />
         ))}
@@ -223,19 +382,26 @@ function GroupList({ group, level: Level, currentId, compact }: {
   )
 }
 
-/** `/`: the list. From 1024 it is the left pane and the right one asks for a
- *  pick. The pane stays the first child either way, so crossing the width
- *  keeps its filters. */
+/** `/`. Under 768 it is the list itself. From 768 the list is the sidebar's,
+ *  on every route, so the main panel shows Happy's empty main screen: the
+ *  mark, "Pick a session" and a way to start one - never a stretched list. */
 export function Sessions() {
-  const split = useMediaQuery(SPLIT)
+  const wide = useMediaQuery(WIDE)
+  const { sidebarOpen } = useShell()
+  if (!wide) return <SessionsPane variant="page" />
   return (
-    <div className="lg:grid lg:h-dvh lg:grid-cols-[340px_minmax(0,1fr)] xl:grid-cols-[360px_minmax(0,1fr)]">
-      <SessionsPane className="max-w-3xl lg:min-h-0 lg:max-w-none lg:overflow-y-auto lg:overscroll-contain lg:border-r lg:border-border" />
-      {split && (
-        <div className="flex min-w-0 items-center justify-center p-8">
-          <EmptyState icon={MessagesSquare}>Pick a session</EmptyState>
-        </div>
-      )}
+    <div className="flex min-h-dvh flex-col items-center justify-center gap-4 p-8 text-center">
+      {/* The screen's h1 is the sidebar list's heading; a hidden sidebar
+          takes it out of the page, so the placeholder says it instead. */}
+      {!sidebarOpen && <h1 className="sr-only">Sessions</h1>}
+      <BrandMark className="size-[72px] text-subtle" />
+      <p className="text-lead text-muted-foreground">Pick a session</p>
+      <Button asChild variant="pill">
+        <Link to="/new">
+          <SquarePen aria-hidden="true" strokeWidth={1.75} />
+          Start a session
+        </Link>
+      </Button>
     </div>
   )
 }

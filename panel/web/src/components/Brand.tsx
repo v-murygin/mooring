@@ -1,35 +1,40 @@
-import { toneText } from '@/lib/tone'
 import { cn } from '@/lib/utils'
 
-/** The mark and the "workflow" wordmark, at the top of the rail (md+ only).
+/** The mark: `public/assets/icons/icon.svg` redrawn in one ink.
  *
- *  The mark is `public/assets/icons/icon.svg` drawn inline in the theme's own
- *  tokens rather than its fixed dark hexes, so the tile is a card on whichever
- *  ground it sits on. The lamp is the one magenta that does not mean "waiting
- *  on you" - it is literally the lamp (DESIGN.md 5) - and it takes the
- *  `blocked` colour through `toneText`, so no status class is written here.
- *
- *  Not a link: the nav's five links are the whole of the nav, and the Sessions
- *  tile already goes home. */
+ *  The tile takes `currentColor` and the chevron and lamp are cut out of it in
+ *  the ground colour, so the caller sets the whole mark with one text class:
+ *  `text-foreground` in the sidebar's brand row, `text-subtle` for the large
+ *  quiet mark on the empty main panel. Grayscale, like everything that is not
+ *  a state: the lamp used to be the status magenta, and orange (its successor)
+ *  is spent only on "waiting on you", so the mark carries no status colour at
+ *  all. Decoration, `aria-hidden`: whatever holds it is named in words. */
+export function BrandMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 512 512" aria-hidden="true" className={cn('shrink-0', className)}>
+      <rect x="8" y="8" width="496" height="496" rx="112" fill="currentColor" />
+      <path
+        d="M143 174 L236 256 L143 338"
+        fill="none"
+        strokeWidth="46"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="stroke-ground"
+      />
+      <circle cx="353" cy="323" r="38" className="fill-ground" />
+      <circle cx="353" cy="323" r="69" fill="none" strokeOpacity=".35" strokeWidth="13" className="stroke-ground" />
+    </svg>
+  )
+}
+
+/** The mark and the "workflow" wordmark on one line: the sidebar's brand row
+ *  (768+). Not a link by itself - the sidebar wraps it in its "Sessions home"
+ *  link, so the name a reader hears is where it goes. */
 export function Brand({ className }: { className?: string }) {
   return (
-    <div className={cn('flex flex-col items-center gap-1', className)}>
-      <svg viewBox="0 0 512 512" aria-hidden="true" className="size-9 shrink-0">
-        <rect x="8" y="8" width="496" height="496" rx="112" strokeWidth="8" className="fill-surface stroke-border" />
-        <path
-          d="M143 174 L236 256 L143 338"
-          fill="none"
-          strokeWidth="46"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className="stroke-foreground"
-        />
-        <g className={toneText.blocked}>
-          <circle cx="353" cy="323" r="38" fill="currentColor" />
-          <circle cx="353" cy="323" r="69" fill="none" stroke="currentColor" strokeOpacity=".35" strokeWidth="13" />
-        </g>
-      </svg>
-      <span className="text-caption font-[650] text-foreground">workflow</span>
-    </div>
+    <span className={cn('flex items-center gap-2 text-foreground', className)}>
+      <BrandMark className="size-7" />
+      <span className="text-body font-[650]">workflow</span>
+    </span>
   )
 }

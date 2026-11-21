@@ -1,93 +1,104 @@
-import { HeartPulse, MessagesSquare, Plus, Server, Settings2, type LucideIcon } from 'lucide-react'
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/TabBar.tsx (MIT)
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/SidebarView.tsx (MIT)
+
+import { HeartPulse, MessagesSquare, Monitor, Settings, SquarePen, type LucideIcon } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 
-import { Brand } from '@/components/Brand'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 
-/** The four destinations, in DOM order. `place` is where each sits visually:
- *  under 768 New session takes the middle slot (order 3) between Machines and
- *  Health; from 768 it moves to the top of the rail and Settings drops to the
- *  bottom. CSS `order`, so the DOM - what a screen reader and Tab walk - keeps
- *  one copy of each link, New session last. */
-const DESTINATIONS: { to: string; label: string; icon: LucideIcon; end?: boolean; place: string }[] = [
+/** The four destinations, in DOM order. `place` says where each one is drawn:
+ *  Sessions only on a phone (from 768 the sidebar's brand row is home), Health
+ *  only from 768 (on a phone it is reached from Settings). One copy of each
+ *  link either way, so the DOM - what a screen reader and Tab walk - never
+ *  changes with the width. */
+const DESTINATIONS: { to: string; label: string; icon: LucideIcon; end?: boolean; place?: string }[] = [
   // `end`: "/" is a prefix of every path.
-  { to: '/', label: 'Sessions', icon: MessagesSquare, end: true, place: 'order-1' },
-  { to: '/machines', label: 'Machines', icon: Server, place: 'order-2' },
-  { to: '/health', label: 'Health', icon: HeartPulse, place: 'order-4' },
-  { to: '/settings', label: 'Settings', icon: Settings2, place: 'order-5 md:mt-auto' },
+  { to: '/', label: 'Sessions', icon: MessagesSquare, end: true, place: 'md:hidden' },
+  { to: '/machines', label: 'Machines', icon: Monitor },
+  { to: '/health', label: 'Health', icon: HeartPulse, place: 'max-md:hidden' },
+  { to: '/settings', label: 'Settings', icon: Settings },
 ]
 
-const RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+const RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
 
-/** The ONE primary nav, restyled by breakpoint (DESIGN.md 6).
+/** The ONE primary nav (spec 5.2), drawn by breakpoint.
  *
- *  Under 768 it is a bottom tab bar: five equal slots, icon over a caption
- *  label, the active one in the foreground with a pill above its icon. From 768
- *  it is a 72px rail on the left: the mark, New session, the destinations as
- *  tiles, Settings pinned to the bottom, the active tile on a well.
+ *  Under 768 it is Happy's floating bottom bar: a glass capsule holding
+ *  Sessions / Machines / Settings (icon over a caption label, the current one
+ *  on a well pill), and to its right a separate round ink button for New
+ *  session, whose name is `sr-only`. App renders it there.
  *
- *  `detail` (a session, the new-session flow) hides the tab bar under 768 -
- *  those screens own the bottom edge and carry a back chevron instead. The rail
- *  stays. App decides `detail` from the route; `data-detail` is what the CSS
- *  keys on, and what a test can read where CSS does not run.
+ *  From 768 it is the sidebar's footer, and the Sidebar renders it: Machines,
+ *  Health and Settings as 36px icon buttons (label `sr-only`, a tooltip for the
+ *  pointer), and New session as the ink "New session" pill on the right. The
+ *  row may wrap at the largest text sizes rather than push the pill out of a
+ *  250px sidebar.
+ *
+ *  `detail` (a session, the new-session flow, a machine's detail) hides the
+ *  bar under 768 - those screens own the bottom edge and carry a back chevron
+ *  instead. App decides it from the route; `data-detail` is what the CSS keys
+ *  on, and what a test can read where CSS does not run.
  *
  *  `NavLink` writes `aria-current="page"` itself. */
 export function AppNav({ detail }: { detail: boolean }) {
   return (
-    <nav
-      aria-label="Primary"
-      data-detail={detail ? 'true' : 'false'}
-      className={cn(
-        'fixed inset-x-0 bottom-0 z-40 border-t border-border bg-raised/90 pb-safe pl-safe pr-safe shadow-float backdrop-blur-xl',
-        'max-md:data-[detail=true]:hidden',
-        'md:right-auto md:top-0 md:box-content md:flex md:w-[72px] md:flex-col md:items-center md:gap-4',
-        'md:border-r md:border-t-0 md:bg-background md:pr-0 md:shadow-none md:backdrop-blur-none',
-        'md:pt-[max(env(safe-area-inset-top),0.75rem)] md:pb-[max(env(safe-area-inset-bottom),0.75rem)]',
-      )}
-    >
-      <Brand className="hidden md:flex" />
-      <ul className="grid h-14 grid-cols-5 md:flex md:h-auto md:w-full md:flex-1 md:flex-col md:items-center md:gap-1">
-        {DESTINATIONS.map(({ to, label, icon: Icon, end, place }) => (
-          <li key={to} className={cn('flex', place)}>
-            <NavLink
-              to={to}
-              end={end}
-              className={({ isActive }) => cn(
-                'flex w-full flex-col items-center justify-center gap-1 rounded-md text-caption',
-                'md:min-h-14 md:w-16 md:rounded-lg md:py-1.5',
-                RING,
-                'focus-visible:ring-inset',
-                isActive ? 'text-foreground md:bg-well' : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {({ isActive }) => (
-                <>
-                  <span
-                    aria-hidden="true"
-                    className={cn('h-[3px] w-5 rounded-full md:hidden', isActive ? 'bg-foreground' : 'bg-transparent')}
-                  />
-                  <Icon aria-hidden="true" strokeWidth={1.75} className="size-5 shrink-0" />
-                  <span className="max-w-full truncate px-0.5">{label}</span>
-                </>
-              )}
-            </NavLink>
-          </li>
-        ))}
-        <li className="order-3 flex items-center justify-center md:order-first md:mb-2">
-          <NavLink
-            to="/new"
-            className={cn(
-              'flex size-11 items-center justify-center rounded-full bg-primary text-primary-foreground hover:bg-primary/90',
-              'aria-[current=page]:outline aria-[current=page]:outline-2 aria-[current=page]:outline-offset-2 aria-[current=page]:outline-border-strong',
-              RING,
-              'focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-            )}
-          >
-            <Plus aria-hidden="true" strokeWidth={1.75} className="size-5" />
-            <span className="sr-only">New session</span>
-          </NavLink>
-        </li>
-      </ul>
-    </nav>
+    <TooltipProvider delayDuration={400}>
+      <nav
+        aria-label="Primary"
+        data-detail={detail ? 'true' : 'false'}
+        className={cn(
+          'fixed inset-x-3 bottom-[max(env(safe-area-inset-bottom),12px)] z-40 flex items-center gap-3 pl-safe pr-safe',
+          'max-md:data-[detail=true]:hidden',
+          'md:static md:flex-wrap md:justify-between md:gap-2 md:border-t-hairline md:border-border md:px-3 md:pt-2.5',
+          'md:pb-[max(env(safe-area-inset-bottom),0.625rem)]',
+        )}
+      >
+        <ul
+          className={cn(
+            'flex h-14 min-w-0 flex-1 items-center rounded-full border-hairline border-border bg-raised/80 px-1.5 shadow-float backdrop-blur-xl',
+            'md:h-auto md:flex-none md:gap-0.5 md:rounded-none md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none',
+          )}
+        >
+          {DESTINATIONS.map(({ to, label, icon: Icon, end, place }) => (
+            <li key={to} className={cn('flex min-w-0 flex-1 md:flex-none', place)}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <NavLink
+                    to={to}
+                    end={end}
+                    // A string, not NavLink's function form: the tooltip
+                    // trigger's Slot merges `className` as text. The current
+                    // link is keyed on the `aria-current` NavLink writes.
+                    className={cn(
+                      'flex h-11 w-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-full text-caption text-muted-foreground hover:text-foreground active:opacity-70',
+                      'md:size-9 md:rounded-md md:hover:bg-well coarse:md:size-11',
+                      'aria-[current=page]:bg-well aria-[current=page]:text-foreground',
+                      RING,
+                    )}
+                  >
+                    <Icon aria-hidden="true" strokeWidth={1.75} className="size-5 shrink-0" />
+                    <span className="max-w-full truncate px-1 md:sr-only">{label}</span>
+                  </NavLink>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="max-md:hidden">{label}</TooltipContent>
+              </Tooltip>
+            </li>
+          ))}
+        </ul>
+        <NavLink
+          to="/new"
+          className={cn(
+            'flex size-14 shrink-0 items-center justify-center gap-1.5 rounded-full bg-primary text-primary-foreground shadow-float hover:bg-primary/90 active:opacity-70',
+            'md:h-9 md:w-auto md:px-3 md:shadow-none coarse:md:h-11',
+            'aria-[current=page]:outline aria-[current=page]:outline-2 aria-[current=page]:outline-offset-2 aria-[current=page]:outline-border-strong',
+            RING,
+          )}
+        >
+          <SquarePen aria-hidden="true" strokeWidth={1.75} className="size-5 md:size-4" />
+          <span className="text-meta font-semibold max-md:sr-only">New session</span>
+        </NavLink>
+      </nav>
+    </TooltipProvider>
   )
 }

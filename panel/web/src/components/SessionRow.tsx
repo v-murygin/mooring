@@ -1,12 +1,27 @@
-import { Cloud, ExternalLink, SquareTerminal, type LucideIcon } from 'lucide-react'
-import { Link } from 'react-router-dom'
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/FlatSessionRow.tsx (MIT)
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/utils/flatSessionRowPresentation.ts (MIT)
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/SessionActionsPopover.tsx (MIT)
+
+import { useState } from 'react'
+import { Cloud, Copy, ExternalLink, FolderOpen, SquareArrowOutUpRight, SquareTerminal, WifiOff, type LucideIcon } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
 
 import type { SessionOrigin, SessionRow as Row } from '@/api/sessions'
 import { Age } from '@/components/Age'
-import { Lamp, type LampMotion } from '@/components/Lamp'
+import { Lamp } from '@/components/Lamp'
+import { ProjectAvatar } from '@/components/ProjectAvatar'
 import { modelEffort, projectName, sessionTitle } from '@/components/SessionHeader'
-import { StatusChip } from '@/components/StatusChip'
-import { statusTone, toneRail } from '@/lib/tone'
+import { ShimmerText } from '@/components/ShimmerText'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { durationLabel } from '@/lib/age'
+import { listTime } from '@/lib/listTime'
+import { statusLabel } from '@/lib/tone'
 import { cn } from '@/lib/utils'
 
 const ORIGIN_ICON: Record<SessionOrigin, LucideIcon> = {
@@ -15,14 +30,7 @@ const ORIGIN_ICON: Record<SessionOrigin, LucideIcon> = {
   external: ExternalLink,
 }
 
-// What the row's lamp does per state - the same language as StatusChip's
-// (spec 5); the chip beside it carries the word.
-const LAMP: Record<string, { motion?: LampMotion; hollow?: boolean }> = {
-  starting: { motion: 'breathe', hollow: true },
-  running: { motion: 'breathe' },
-  ended: { hollow: true },
-  'unknown - machine offline': { hollow: true },
-}
+const OFFLINE = 'unknown - machine offline'
 
 /** The first line of the open question, when the session waits on one. */
 function question(row: Row): string | null {
@@ -30,109 +38,184 @@ function question(row: Row): string | null {
   return text ? text.split('\n')[0].trim() || null : null
 }
 
-/** One session in a list: an `<li>` whose ONE link covers the whole row (a
- *  stretched `after:` box), so the row is one target and the link is named by
- *  the title alone.
+/** The corner stamp's full reading, for `title=`: the glance is `listTime`,
+ *  the fact is how long ago, in the panel's one duration shape. */
+function lastActivity(iso: string | null): string | undefined {
+  if (!iso) return undefined
+  const at = Date.parse(iso)
+  if (Number.isNaN(at)) return undefined
+  return `Last activity ${durationLabel(Math.floor(Math.max(0, Date.now() - at) / 60_000))} ago`
+}
+
+/** What the row draws for its state (Happy's flatSessionRowPresentation): the
+ *  two signals never both show. Waiting on you swaps the corner stamp for the
+ *  orange dot; working shimmers the title; ended, or a Mac that went silent,
+ *  fades the row. Idle on a live Mac is drawn plain - a quiet session is
+ *  ordinary work you can pick back up, not a dead one. */
+function presentation(state: string) {
+  const faded = state === 'ended' || state === OFFLINE
+  return {
+    faded,
+    offline: state === OFFLINE,
+    asking: !faded && state === 'needs_input',
+    working: !faded && (state === 'starting' || state === 'running'),
+  }
+}
+
+/** One session in a list (spec 6.1): an `<li>` whose ONE link covers the whole
+ *  row (a stretched `after:` box), so the row is one target and the link is
+ *  named by the title alone.
  *
- *  Every value the old row printed is still in its DOM - project, origin word,
- *  machine, account, model / effort, started, last activity - so nothing that
- *  read a row lost a fact; on a phone `Started` is `sr-only`.
+ *    [avatar] Title                                   9:41 | (o)
+ *             project . machine . model / effort . #2   [offline]
+ *             Which layout should the iPad use?   (waiting on you only)
  *
- *  `compact` is the narrow list pane beside a session (lg+): its width is a
- *  column, not the viewport, so the model / account tokens always take their
- *  own line there. */
+ *  Every value the row has is in its DOM - project, origin word, machine,
+ *  account, model / effort, started, last activity, the state word - so
+ *  nothing that reads a row loses a fact: the origin, started and the state
+ *  word are `sr-only` where the drawing already says them. `data-state` keeps
+ *  the raw display state.
+ *
+ *  Faded (ended, Mac offline) draws the avatar grey at half strength and the
+ *  title in the muted colour - Happy's disconnected title. Not a whole-row
+ *  opacity: the second line is already muted, and muted at 60% falls under
+ *  4.5:1.
+ *
+ *  `compact` is the sidebar: a 28px avatar and a `body` title, because the
+ *  column is 250-360px wide. A right-click (or the context-menu key on the
+ *  focused link) opens the row's menu: Open, Open in new tab, Copy session id,
+ *  Copy folder path - local actions, no request. */
 export function SessionRow({ row, current = false, compact = false }: {
   row: Row
   current?: boolean
   compact?: boolean
 }) {
-  const asking = row.display_state === 'needs_input'
-  const ended = row.display_state === 'ended'
-  const tone = statusTone(row.display_state)
-  const lamp = LAMP[row.display_state] ?? {}
+  const navigate = useNavigate()
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
+  const look = presentation(row.display_state)
   const OriginIcon = ORIGIN_ICON[row.origin] ?? Cloud
   const project = projectName(row)
-  const ask = asking ? question(row) : null
+  const title = sessionTitle(row)
+  const ask = look.asking ? question(row) : null
   // An external row has no model of its own: no "- / -" token for it.
   const hasModel = row.model !== null || row.effort !== null
-  // Tokens and the tile are well-filled; on the current row, which is the
-  // well, they flip to the surface so they stay visible.
-  const inset = current ? 'bg-surface' : 'bg-well'
+  const href = `/sessions/${row.id}`
+
+  function copy(text: string) {
+    // A refused write changes nothing on screen; the menu has already closed.
+    void navigator.clipboard?.writeText(text).catch(() => {})
+  }
 
   return (
     <li
+      data-state={row.display_state}
+      data-faded={look.faded ? 'true' : 'false'}
+      onContextMenu={(event) => {
+        // The menu is portalled but still a React child: a right-click inside
+        // it bubbles here and must not move it.
+        if (!event.currentTarget.contains(event.target as Node)) return
+        event.preventDefault()
+        setMenuAt({ x: event.clientX, y: event.clientY })
+      }}
       className={cn(
-        'relative rounded-lg border border-border hover:border-border-strong',
-        current ? 'bg-well' : 'bg-surface',
-        // The signal rail is the one mark a waiting row carries; no tint, or a
-        // list with three waiting rows turns magenta.
-        asking && toneRail.blocked,
+        'relative rounded-md hover:bg-well/50',
+        current && 'bg-well hover:bg-well',
+        // The hairline between rows starts at the text column (Happy).
+        "before:pointer-events-none before:absolute before:right-0 before:top-0 before:border-t-hairline before:border-border before:content-[''] first:before:hidden",
+        compact ? 'before:left-[3.25rem]' : 'before:left-16',
       )}
     >
-      <div className="flex min-w-0 gap-3 px-4 py-3">
-        <span
-          aria-hidden="true"
-          className={cn(
-            'relative flex size-9 shrink-0 items-center justify-center rounded-lg text-lead font-semibold uppercase text-muted-foreground',
-            inset,
-          )}
-        >
-          {project.slice(0, 1)}
-          <span className="absolute -bottom-1 -right-1 flex rounded-full bg-surface p-0.5">
-            <Lamp tone={tone} size="md" motion={lamp.motion} hollow={lamp.hollow} />
-          </span>
-        </span>
+      <div className={cn('flex min-w-0 items-center gap-3 px-3', compact ? 'py-2' : 'py-2.5')}>
+        <ProjectAvatar seed={`${row.machine_id}:${row.cwd}`} name={project} size={compact ? 28 : 40} faded={look.faded} />
 
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="flex min-w-0 items-baseline gap-2">
+          <div className="flex min-w-0 items-center gap-2">
             <Link
-              to={`/sessions/${row.id}`}
+              to={href}
               aria-current={current ? 'page' : undefined}
               className={cn(
-                'min-w-0 flex-1 truncate text-lead font-semibold outline-none',
-                'after:absolute after:inset-0 after:z-[1] after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-offset-2 focus-visible:after:ring-offset-background',
-                ended ? 'text-muted-foreground' : 'text-foreground',
+                'min-w-0 flex-1 truncate font-semibold outline-none',
+                compact ? 'text-body' : 'text-lead',
+                'after:absolute after:inset-0 after:z-[1] after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset',
+                look.faded ? 'text-muted-foreground' : 'text-foreground',
               )}
             >
-              {sessionTitle(row)}
+              {look.working ? <ShimmerText>{title}</ShimmerText> : title}
             </Link>
-            <span className="shrink-0 text-caption">
-              <span className="sr-only">Last activity </span>
-              <Age iso={row.last_activity_at} />
+            <span className="relative flex shrink-0 items-center" title={lastActivity(row.last_activity_at)}>
+              {look.asking ? (
+                <>
+                  <Lamp tone="blocked" size="lg" />
+                  <span className="sr-only">{statusLabel('needs_input')}</span>
+                </>
+              ) : (
+                <>
+                  {!look.offline && <span className="sr-only">{statusLabel(row.display_state)}</span>}
+                  <span aria-hidden="true" className="num text-caption font-normal text-muted-foreground">
+                    {listTime(row.last_activity_at)}
+                  </span>
+                </>
+              )}
+              <span className="sr-only">, last activity <Age iso={row.last_activity_at} /></span>
             </span>
+          </div>
+
+          <div className="flex min-w-0 items-center gap-2 text-meta text-muted-foreground">
+            <p className="relative min-w-0 flex-1 truncate">
+              <OriginIcon aria-hidden="true" strokeWidth={1.75} className="mr-1 inline size-3.5 align-[-0.125rem]" />
+              <span className="sr-only">{row.origin} </span>
+              <span>{project}</span>
+              <Dot />
+              <span>{row.machine_name}</span>
+              {hasModel && <><Dot /><span>{modelEffort(row)}</span></>}
+              {row.account !== null && <><Dot /><span className="num">#{row.account}</span></>}
+              <span className="sr-only">, started <Age iso={row.created_at} /></span>
+            </p>
+            {look.offline && (
+              <span className="inline-flex shrink-0 items-center gap-1 text-st-warn">
+                <WifiOff aria-hidden="true" strokeWidth={1.75} className="size-3.5" />
+                offline
+              </span>
+            )}
           </div>
 
           {ask && <p className="truncate text-meta text-st-blocked">{ask}</p>}
-
-          {/* One wrapping line, ordered by CSS so the DOM has each value once:
-              phone - where (origin, project, machine) + chip, then the model
-              and account tokens on their own line; md+ full width - all on
-              one line, chip last; the narrow pane - where on its own line,
-              then tokens + chip. */}
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted-foreground">
-            <span className={cn('order-1 flex min-w-0 items-center gap-2', compact ? 'basis-full' : 'flex-1 md:flex-none')}>
-              <span className="inline-flex shrink-0 items-center">
-                <OriginIcon aria-hidden="true" strokeWidth={1.75} className="size-3.5" />
-                <span className="sr-only">{row.origin}</span>
-              </span>
-              <span className="min-w-0 truncate">{project}</span>
-              <span className="min-w-0 shrink-[2] truncate">{row.machine_name}</span>
-            </span>
-            {(hasModel || row.account !== null) && (
-              <span className={cn('order-3 flex min-w-0 gap-1.5', !compact && 'basis-full md:basis-auto')}>
-                {hasModel && <span className={cn('truncate rounded-sm px-1.5', inset)}>{modelEffort(row)}</span>}
-                {row.account !== null && <span className={cn('num shrink-0 rounded-sm px-1.5', inset)}>#{row.account}</span>}
-              </span>
-            )}
-            <span className={cn('order-3 sr-only', !compact && 'md:not-sr-only')}>
-              Started <Age iso={row.created_at} />
-            </span>
-            <span className={cn('ml-auto shrink-0', compact ? 'order-4' : 'order-2 md:order-4')}>
-              <StatusChip status={row.display_state} />
-            </span>
-          </div>
         </div>
       </div>
+
+      <DropdownMenu open={menuAt !== null} onOpenChange={(open) => { if (!open) setMenuAt(null) }}>
+        {/* A zero-size anchor at the pointer: the menu opens where the click
+            was, the way a desktop context menu does. */}
+        <DropdownMenuTrigger asChild>
+          <span
+            aria-hidden="true"
+            tabIndex={-1}
+            className="pointer-events-none fixed size-0"
+            style={menuAt ? { left: menuAt.x, top: menuAt.y } : undefined}
+          />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-56" aria-label={`Actions for ${title}`}>
+          <DropdownMenuGroup>
+            <DropdownMenuItem onSelect={() => navigate(href)}>
+              <SquareArrowOutUpRight aria-hidden="true" strokeWidth={1.75} />Open
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => { window.open(href, '_blank', 'noopener') }}>
+              <ExternalLink aria-hidden="true" strokeWidth={1.75} />Open in new tab
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => copy(`cs-${row.id}`)}>
+              <Copy aria-hidden="true" strokeWidth={1.75} />Copy session id
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => copy(row.cwd)}>
+              <FolderOpen aria-hidden="true" strokeWidth={1.75} />Copy folder path
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </li>
   )
+}
+
+/** The separator between the second line's values: a drawing, not a word. */
+function Dot() {
+  return <span aria-hidden="true" className="px-1">·</span>
 }

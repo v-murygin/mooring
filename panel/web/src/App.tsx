@@ -1,14 +1,19 @@
 import { useEffect, useRef } from 'react'
+import { PanelLeft } from 'lucide-react'
 import { BrowserRouter, Route, Routes, useLocation, useMatch } from 'react-router-dom'
 
 import { AppNav } from './components/AppNav'
+import { ShellProvider, useShell } from './components/ShellContext'
+import { Sidebar } from './components/Sidebar'
+import { Button } from './components/ui/button'
 
 import { Health } from './routes/Health'
 import { Machines } from './routes/Machines'
 import { NewSession } from './routes/NewSession'
 import { Session } from './routes/Session'
-import { Sessions } from './routes/Sessions'
+import { Sessions, WIDE } from './routes/Sessions'
 import { Settings } from './routes/Settings'
+import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn } from '@/lib/utils'
 
 /** The routed screen. A client-side route swap is not a page load, so on a
@@ -21,19 +26,22 @@ import { cn } from '@/lib/utils'
  *  It compares paths rather than counting runs: StrictMode runs an effect
  *  twice on mount in development, and a "first run done" flag would let that
  *  second run focus `<main>` on a plain page load. */
-function RoutedMain() {
+function RoutedMain({ className }: { className?: string }) {
   const { pathname } = useLocation()
   const main = useRef<HTMLElement>(null)
   const shown = useRef(pathname)
   useEffect(() => {
     if (shown.current === pathname) return
     shown.current = pathname
+    // From 768 `<main>` is its own scroller: a new screen starts at its top,
+    // not at the old one's scroll offset.
+    if (main.current) main.current.scrollTop = 0
     main.current?.focus()
   }, [pathname])
   return (
     // Every path here needs its own entry in wm_panel/main.py: the SPA is served
     // by an enumeration, not a catch-all (tests/test_main.py compares the two).
-    <main id="main" ref={main} tabIndex={-1} className="outline-none">
+    <main id="main" ref={main} tabIndex={-1} className={cn('min-w-0 outline-none', className)}>
       <Routes>
         <Route path="/" element={<Sessions />} />
         <Route path="/sessions/:id" element={<Session />} />
@@ -46,23 +54,48 @@ function RoutedMain() {
   )
 }
 
-/** The frame around every screen: the skip link, the one Primary nav and the
- *  padding that keeps content out from under it.
+/** The frame around every screen (spec 4): the skip link, the one Primary
+ *  nav, and the column layout.
  *
- *  A session and the new-session flow are DETAIL routes: under 768 they hide
- *  the tab bar and own the bottom edge themselves, so they get no bottom
- *  padding for it. The rail stays at every route, so `md:` always pads for it.
- *  The bottom padding is the bar's own height - 56px plus `pb-safe`'s
- *  `max(inset, 8px)` - so the last row of a list clears it exactly.
+ *  Under 768, one stack: the screen, and Happy's floating bottom bar (the
+ *  Primary nav) over it. A session, the new-session flow and a machine's
+ *  detail (`/machines?machine=<id>`) are DETAIL routes: they hide the bar and
+ *  own the bottom edge themselves, so they get no bottom padding for it. Root
+ *  screens are padded by the bar's height plus its gap and inset, so the last
+ *  row of a list clears it.
+ *
+ *  From 768, a grid: the sidebar (`clamp(250px, 30vw, 360px)`, the list and
+ *  the Primary nav as its footer) and the main panel, each scrolling on its
+ *  own. The sidebar is mounted only from 768, so below that the list exists
+ *  once, on `/` - and its poll runs on every route from 768 (spec 7 delta 1).
+ *  "Hide sidebar" takes the column away and the main panel takes the width;
+ *  "Show sidebar" floats at the main panel's top-left until it is pressed.
+ *  Focus moves from one toggle to the other, so it is never dropped on the
+ *  body.
  *
  *  The skip link is the first thing in the body, ahead of the nav, so Tab from
  *  a page load reaches it first. `#main` is focusable (`tabIndex={-1}`), so
  *  following it moves focus as well as scroll. */
 function Shell() {
-  // Both hooks run on every render; `||` between the calls would skip one.
+  // Every hook runs on every render; `||` between the calls would skip one.
   const session = useMatch('/sessions/:id')
   const create = useMatch('/new')
-  const detail = session !== null || create !== null
+  const machines = useMatch('/machines')
+  const { search } = useLocation()
+  const machine = machines !== null && new URLSearchParams(search).has('machine')
+  const detail = session !== null || create !== null || machine
+  const wide = useMediaQuery(WIDE)
+  const { sidebarOpen, setSidebarOpen } = useShell()
+
+  const hide = useRef<HTMLButtonElement>(null)
+  const show = useRef<HTMLButtonElement>(null)
+  const was = useRef(sidebarOpen)
+  useEffect(() => {
+    if (was.current === sidebarOpen) return
+    was.current = sidebarOpen
+    ;(sidebarOpen ? hide : show).current?.focus()
+  }, [sidebarOpen])
+
   return (
     <>
       <a
@@ -71,14 +104,29 @@ function Shell() {
       >
         Skip to content
       </a>
-      <AppNav detail={detail} />
+      {!wide && <AppNav detail={detail} />}
       <div
         className={cn(
-          'min-h-dvh md:pl-[calc(72px_+_env(safe-area-inset-left))]',
-          !detail && 'max-md:pb-[calc(3.5rem_+_max(env(safe-area-inset-bottom),_8px))]',
+          wide
+            ? cn('grid h-dvh', sidebarOpen ? 'grid-cols-[clamp(250px,30vw,360px)_minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)]')
+            : 'min-h-dvh',
+          !wide && !detail && 'pb-[calc(3.5rem_+_max(env(safe-area-inset-bottom),_12px)_+_0.75rem)]',
         )}
       >
-        <RoutedMain />
+        {wide && <Sidebar toggleRef={hide} />}
+        {wide && !sidebarOpen && (
+          <Button
+            ref={show}
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Show sidebar"
+            onClick={() => setSidebarOpen(true)}
+            className="fixed left-[max(env(safe-area-inset-left),0.75rem)] top-[calc(max(env(safe-area-inset-top),0px)_+_0.625rem)] z-40 border-hairline border-border bg-raised/80 text-muted-foreground shadow-float backdrop-blur-xl hover:text-foreground"
+          >
+            <PanelLeft aria-hidden="true" strokeWidth={1.75} />
+          </Button>
+        )}
+        <RoutedMain className={wide ? 'min-h-0 overflow-y-auto overscroll-contain' : undefined} />
       </div>
     </>
   )
@@ -87,7 +135,9 @@ function Shell() {
 export default function App() {
   return (
     <BrowserRouter>
-      <Shell />
+      <ShellProvider>
+        <Shell />
+      </ShellProvider>
     </BrowserRouter>
   )
 }

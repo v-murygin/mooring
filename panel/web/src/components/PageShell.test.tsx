@@ -8,12 +8,14 @@ afterEach(cleanup)
 
 describe('PageShell', () => {
   it('runs narrow by default and wide for a grid', () => {
-    // Two widths by shape, not by route: read narrow, scan across wide.
+    // Two widths by shape, not by route: read narrow (Happy's 800px column),
+    // scan across wide; both centred in the main panel.
     const { container, rerender } = render(<PageShell>body</PageShell>)
-    expect(container.firstElementChild?.className).toContain('max-w-2xl')
+    expect(container.firstElementChild?.className).toContain('max-w-[800px]')
+    expect(container.firstElementChild?.className).toContain('mx-auto')
     rerender(<PageShell width="wide">body</PageShell>)
     expect(container.firstElementChild?.className).toContain('max-w-6xl')
-    expect(container.firstElementChild?.className).not.toContain('max-w-2xl')
+    expect(container.firstElementChild?.className).not.toContain('max-w-[800px]')
   })
 })
 
@@ -44,6 +46,12 @@ describe('PageHeader', () => {
     expect(screen.getByRole('link', { name: 'All sessions' })).toHaveAttribute('href', '/')
     expect(screen.getByText('mac-studio').className).toContain('machine')
     expect(screen.getByRole('link', { name: /Chat/ })).toBeInTheDocument()
+  })
+
+  it('can keep its back link to a phone', () => {
+    // From 768 the sidebar is the way back; the link stays in the DOM.
+    render(<MemoryRouter><PageHeader title="Health" back={{ to: '/settings', label: 'Settings' }} backPhoneOnly /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveClass('md:hidden')
   })
 
   it('puts its actions beside the title', () => {

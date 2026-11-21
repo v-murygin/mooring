@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 import type { SessionRow as Row } from '@/api/sessions'
@@ -45,13 +45,31 @@ describe('SessionRow', () => {
     const line = screen.getByText('Which layout should the iPad use?')
     expect(line.className).toContain('text-st-blocked')
     expect(screen.queryByText(/1\. Split/)).toBeNull()
-    expect(item.className).toContain('border-l-st-blocked')
+    expect(item).toHaveAttribute('data-state', 'needs_input')
   })
 
-  it('a running row has no question line and no signal rail', () => {
+  it('a needs-input row swaps its time for the dot and says needs input', () => {
+    const item = show(row({
+      state: 'needs_input', display_state: 'needs_input',
+      markers: [{ id: 3, kind: 'question', text: 'Which way?' }],
+    }))
+    // The orange dot, named for the reader; the time stays in the title.
+    const dot = item.querySelector('[data-lamp]')
+    expect(dot).toHaveAttribute('data-lamp', 'blocked')
+    expect(within(item).getByText('needs input')).toHaveClass('sr-only')
+    expect(dot?.parentElement).toHaveAttribute('title', expect.stringMatching(/^Last activity \d/))
+    // The clock is not drawn beside the dot.
+    expect(item.querySelector('[aria-hidden="true"].num')).toBeNull()
+  })
+
+  it('a running row shimmers its title and says running', () => {
     const item = show(row({ markers: [{ id: 3, kind: 'question', text: 'stale text' }] }))
     expect(screen.queryByText('stale text')).toBeNull()
-    expect(item.className).not.toContain('border-l-st-blocked')
+    const link = screen.getByRole('link', { name: 'Fix it' })
+    expect(link.querySelector('[data-shimmer]')).toHaveTextContent('Fix it')
+    expect(within(item).getByText('running')).toHaveClass('sr-only')
+    expect(item.querySelector('[data-lamp]')).toBeNull()
+    expect(item).toHaveAttribute('data-faded', 'false')
   })
 
   it('the origin is a word for the reader beside its icon', () => {
@@ -60,9 +78,38 @@ describe('SessionRow', () => {
     expect(word).toHaveClass('sr-only')
   })
 
-  it('an ended row mutes its title', () => {
-    show(row({ state: 'ended', display_state: 'ended' }))
+  it('an ended row is faded', () => {
+    const item = show(row({ state: 'ended', display_state: 'ended' }))
+    expect(item).toHaveAttribute('data-faded', 'true')
     expect(screen.getByRole('link', { name: 'Fix it' })).toHaveClass('text-muted-foreground')
+    expect(screen.getByRole('link', { name: 'Fix it' }).querySelector('[data-shimmer]')).toBeNull()
+    expect(within(item).getByText('ended')).toHaveClass('sr-only')
+  })
+
+  it("an offline machine's row is faded and says offline", () => {
+    const item = show(row({ online: false, display_state: 'unknown - machine offline' }))
+    expect(item).toHaveAttribute('data-faded', 'true')
+    expect(item).toHaveAttribute('data-state', 'unknown - machine offline')
+    // The word is visible, in the warn tone; no shimmer for a Mac that is gone.
+    const word = within(item).getByText('offline')
+    expect(word).not.toHaveClass('sr-only')
+    expect(word.className).toContain('text-st-warn')
+    expect(item.querySelector('[data-shimmer]')).toBeNull()
+  })
+
+  it('right-click opens the row menu', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    show(row())
+    fireEvent.contextMenu(screen.getByRole('link', { name: 'Fix it' }))
+    const menu = await screen.findByRole('menu')
+    expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent)).toEqual(
+      ['Open', 'Open in new tab', 'Copy session id', 'Copy folder path'])
+    // Local only: the id is copied, no request is made.
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Copy session id' }))
+    expect(writeText).toHaveBeenCalledWith('cs-42')
+    expect(screen.queryByRole('menu')).toBeNull()
+    vi.unstubAllGlobals()
   })
 
   it('the current row is marked for the reader', () => {
