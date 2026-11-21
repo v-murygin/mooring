@@ -22,7 +22,6 @@ Files taken (upstream prefix `CL` = `src/web/app/projects/[projectId]/sessions/[
 | `src/lib/conversation-schema/content/*.ts` (non-test) | `src/chat/schema/content/` |
 | `src/lib/conversation-schema/entry/*.ts` (non-test) | `src/chat/schema/entry/` |
 | `src/lib/conversation-schema/message/*.ts` | `src/chat/schema/message/` |
-| `src/lib/conversation-schema/tool/*.ts` (non-test) | `src/chat/schema/tool/` |
 | `CL/toolVisualizers/{BashVisualizer,EditVisualizer,ReadVisualizer,TodoWriteVisualizer,TaskVisualizer,ToolResultStatusBanner}.tsx` | `src/chat/render/tools/` (`extractOutputInfo` of `ToolResultStatusBanner.tsx` in `outputInfo.ts`) |
 | `CL/toolVisualizers/{types,constants,index}.ts` | `src/chat/render/tools/` |
 | `CL/{ToolInputOneLine,AssistantConversationContent,SummaryConversationContent}.tsx` | `src/chat/render/` |
