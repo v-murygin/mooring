@@ -11,6 +11,12 @@ from . import http, tgsettings
 LEASE_SECONDS = 300
 # The most rows one claim marks suppressed before it answers None; the next claim goes on.
 SUPPRESS_LIMIT = 50
+# The push lane (P13): a row older than this is never pushed (no storm after a deploy or an
+# outage), a push lease older than this is taken back, and a subscription is dropped at this
+# many failures in a row.
+PUSH_MAX_AGE_SECONDS = 600
+PUSH_LEASE_SECONDS = 60
+PUSH_MAX_FAILURES = 20
 
 
 def claim(conn, now) -> dict | None:
@@ -75,6 +81,66 @@ def refuse(conn, notification_id: int, now) -> bool:
     return _exists(conn, notification_id)
 
 
+def push_claim(conn, now) -> dict:
+    """Lease the oldest row the push sender has not finished and answer it with every
+    subscription. The push lane is independent of Telegram's: it reads and writes only
+    `push_claimed_at` and `push_done_at`. A row that will never be pushed (older than
+    PUSH_MAX_AGE_SECONDS, suppressed, not `send` by the Telegram settings now, or no
+    subscription exists) is marked done and the next one is taken, at most SUPPRESS_LIMIT
+    times per call."""
+    settings = tgsettings.load(conn)
+    subscriptions = conn.execute(
+        "SELECT id, endpoint, p256dh, auth FROM push_subscriptions ORDER BY id"
+    ).fetchall()
+    oldest = now - timedelta(seconds=PUSH_MAX_AGE_SECONDS)
+    for _ in range(SUPPRESS_LIMIT):
+        row = conn.execute(
+            "UPDATE notifications SET push_claimed_at = %(now)s WHERE id = ("
+            "SELECT id FROM notifications WHERE push_done_at IS NULL "
+            "AND (push_claimed_at IS NULL OR push_claimed_at < %(stale)s) "
+            "ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *",
+            {"now": now, "stale": now - timedelta(seconds=PUSH_LEASE_SECONDS)},
+        ).fetchone()
+        if row is None:
+            return {"notification": None}
+        if (
+            subscriptions
+            and row["created_at"] > oldest
+            and row["suppressed_at"] is None
+            and tgsettings.effective(row, settings, now) == "send"
+        ):
+            return {"notification": row, "subscriptions": subscriptions}
+        conn.execute(
+            "UPDATE notifications SET push_done_at = %s WHERE id = %s", (now, row["id"])
+        )
+    return {"notification": None}
+
+
+def mark_pushed(
+    conn, notification_id: int, ok: list[int], gone: list[int], failed: list[int], now
+) -> bool:
+    """Finish a push: `gone` subscriptions are deleted, `ok` ones reset their failure count,
+    `failed` ones count a failure and are deleted at PUSH_MAX_FAILURES. Idempotent for the
+    row's done stamp. False only when the row does not exist."""
+    conn.execute(
+        "UPDATE notifications SET push_done_at = %s WHERE id = %s AND push_done_at IS NULL",
+        (now, notification_id),
+    )
+    conn.execute("DELETE FROM push_subscriptions WHERE id = ANY(%s)", (gone,))
+    conn.execute(
+        "UPDATE push_subscriptions SET last_ok_at = %s, failures = 0 WHERE id = ANY(%s)",
+        (now, ok),
+    )
+    conn.execute(
+        "UPDATE push_subscriptions SET failures = failures + 1 WHERE id = ANY(%s)", (failed,)
+    )
+    conn.execute(
+        "DELETE FROM push_subscriptions WHERE id = ANY(%s) AND failures >= %s",
+        (failed, PUSH_MAX_FAILURES),
+    )
+    return _exists(conn, notification_id)
+
+
 def _exists(conn, notification_id: int) -> bool:
     return conn.execute(
         "SELECT 1 FROM notifications WHERE id = %s", (notification_id,)
@@ -113,7 +179,30 @@ def _refused_route(ctx):
     return 200, {"notification": _row(ctx.conn, nid)}
 
 
+def _id_list(body: dict, name: str) -> list[int]:
+    value = body.get(name, [])
+    if not isinstance(value, list) or not all(
+        isinstance(v, int) and not isinstance(v, bool) and 0 < v < 2**31 for v in value
+    ):
+        raise http.HttpError(400, f"{name} must be a list of subscription ids")
+    return value
+
+
+def _push_claim_route(ctx):
+    return 200, push_claim(ctx.conn, ctx.now)
+
+
+def _pushed_route(ctx):
+    nid = http.path_id(ctx.params["id"])
+    ok, gone, failed = (_id_list(ctx.body, n) for n in ("ok", "gone", "failed"))
+    if not mark_pushed(ctx.conn, nid, ok, gone, failed, ctx.now):
+        raise http.HttpError(404, "not found")
+    return 200, {"ok": True}
+
+
 ROUTES = [
+    http.Route("POST", re.compile(r"/api/outbox/push/claim"), "read", _push_claim_route),
+    http.Route("POST", re.compile(r"/api/outbox/(?P<id>\d+)/pushed"), "read", _pushed_route),
     http.Route("POST", re.compile(r"/api/outbox/claim"), "read", _claim_route),
     http.Route("POST", re.compile(r"/api/outbox/(?P<id>\d+)/delivered"), "read", _delivered_route),
     http.Route("POST", re.compile(r"/api/outbox/(?P<id>\d+)/release"), "read", _release_route),
