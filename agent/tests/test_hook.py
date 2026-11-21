@@ -439,3 +439,14 @@ def test_update_markers_ignores_a_record_without_a_pid(tmp_path):
                               now=datetime.now(UTC))
     hook.update_markers("PermissionRequest", record, spool=tmp_path / "sp")
     assert not (tmp_path / "sp").exists()
+
+
+def test_an_oversize_payload_is_read_to_its_end(monkeypatch, fake_claude_parent):
+    monkeypatch.setattr(hook, "MAX_STDIN", 64)
+    data = json.dumps({**fixture("07"), "tool_input": {"command": "y" * (3 * 1024 * 1024)}})
+    raw = io.BytesIO(data.encode())
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(raw))
+    assert hook.main(["PermissionRequest"]) == 0
+    assert raw.tell() == len(data)
+    (line,) = spool_lines()
+    assert line["fields"] == {"oversize": True}

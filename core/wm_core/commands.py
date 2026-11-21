@@ -79,7 +79,17 @@ def record_result(
     data: dict | None,
     now: datetime,
 ) -> str:
-    """Apply a result to a claimed command; any other row keeps it in `late_result` only."""
+    """Apply a result to a claimed command; any other row keeps it in `late_result` only.
+
+    The command's session is locked before the command row, the order `expire_stale`,
+    `events.ingest` and `sessions.reconcile` take: a result posted as its command times out
+    waits for the tick instead of deadlocking with it."""
+    named = conn.execute(
+        "SELECT session_id FROM machine_commands WHERE id = %s AND machine_id = %s",
+        (command_id, machine_id),
+    ).fetchone()
+    if named is not None and named["session_id"] is not None:
+        conn.execute("SELECT id FROM sessions WHERE id = %s FOR UPDATE", (named["session_id"],))
     row = conn.execute(
         "UPDATE machine_commands SET status = %s, result = %s, detail = %s, finished_at = %s "
         " WHERE id = %s AND machine_id = %s AND status = 'claimed' RETURNING *",

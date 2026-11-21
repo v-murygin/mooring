@@ -210,6 +210,10 @@ def update_markers(event: str, record: dict, spool: Path | None = None) -> None:
 def _run(argv: list[str]) -> None:
     data = sys.stdin.buffer.read(MAX_STDIN + 1)
     oversize = len(data) > MAX_STDIN
+    if oversize:
+        # read the rest unkept: claude writes the whole payload, and an unread pipe breaks
+        while sys.stdin.buffer.read(1024 * 1024):
+            pass
     payload: dict = {}
     if not oversize:
         payload = json.loads(data)

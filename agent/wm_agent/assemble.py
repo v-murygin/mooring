@@ -88,8 +88,7 @@ def run_channel(channel: Channel) -> Callable[[threading.Event, Callable[[], Non
         channel.start()
         try:
             while not stop.is_set():
-                thread = channel._thread
-                if thread is not None and thread.is_alive():
+                if channel.is_running():
                     on_progress()
                 stop.wait(CHANNEL_STEP_SECONDS)
         finally:

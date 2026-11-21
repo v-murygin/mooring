@@ -62,7 +62,12 @@ def main(argv: list[str]) -> int:
             "POST", "/api/machine/sessions",
             {"origin": "local", "cwd": os.getcwd(), "extra_args": argv},
             retry=False, timeout=REGISTER_TIMEOUT_SECONDS)
-    except CoreUnreachable:
+    except CoreUnreachable as error:
+        if error.maybe_sent:
+            # core may have queued the start: a direct claude would be a second one
+            print("workflow-murygin core did not answer in time; the agent may still open "
+                  f"the session: tmux -L {tmux.socket_name()} ls", file=sys.stderr)
+            return 1
         return _exec_claude(argv, "workflow-murygin core is unreachable")
     session_id = payload.get("session_id")
     if not 200 <= status < 300 or type(session_id) is not int:
@@ -71,7 +76,9 @@ def main(argv: list[str]) -> int:
     deadline = monotonic() + ATTACH_WAIT_SECONDS
     while True:
         if tmux.has_session(name):
-            os.execvp("tmux", tmux.tmux_argv("attach-session", "-t", "=" + name))
+            # tmux refuses to attach from inside a tmux client unless TMUX is unset
+            env = {k: v for k, v in os.environ.items() if k != "TMUX"}
+            os.execvpe("tmux", tmux.tmux_argv("attach-session", "-t", "=" + name), env)
             return 0
         if monotonic() >= deadline:
             break

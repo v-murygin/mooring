@@ -99,7 +99,7 @@ Access policies have no paths, so the split is by application; the more specific
 3. Session duration long (for example 1 month, the owner's choice).
 4. Copy the team domain and the application AUD into the panel env (`WM_ACCESS_TEAM_DOMAIN`, `WM_ACCESS_AUD`).
 
-Never put a browser path under `/api/*`: it is open to the internet. Core's internal input route is not routed publicly at all (section 3).
+Never put a browser path under `/api/*`: it is open to the internet. The panel's internal listener (port 8001) is not routed publicly at all (section 3).
 
 The installable PWA meta in the panel depends on spike row 21; a long session is what keeps the installed app from asking for a login each launch.
 

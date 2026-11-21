@@ -269,6 +269,43 @@ def test_accounts_lost_with_a_failed_beat_go_out_on_the_next_one():
     assert "accounts" not in client.posted(HEARTBEAT)[-1]
 
 
+def test_a_hung_cswap_never_holds_a_beat_and_lands_on_a_later_one():
+    clock = Clock()
+    client = FakeClient()
+    release = threading.Event()
+    reads = []
+
+    def accounts():
+        reads.append(clock.t)
+        release.wait(10)
+        return {"active": 4, "accounts": [], "auto_running": False}
+
+    d = make_daemon(client=client, monotonic=clock, accounts=accounts,
+                    timings=Timings(accounts_wait=0.05))
+    t0 = time.monotonic()
+    d.heartbeat_once()
+    assert time.monotonic() - t0 < 1.0
+    first = client.posted(HEARTBEAT)[-1]
+    assert "accounts" not in first and first["cswap_version"] is None
+    clock.t += 120                                           # due again, but still in flight
+    t0 = time.monotonic()
+    d.heartbeat_once()
+    assert time.monotonic() - t0 < 0.04 and len(reads) == 1  # never waited on, never doubled
+    release.set()
+    assert wait_until(lambda: not d._accounts_reader.is_alive())
+    d.heartbeat_once()
+    landed = client.posted(HEARTBEAT)[-1]
+    assert landed["accounts"]["active"] == 4 and landed["cswap_version"] == "claude-swap 0.29.0"
+
+
+def test_a_failed_accounts_read_skips_the_version():
+    versions = []
+    d = make_daemon(accounts=lambda: None,
+                    cswap_version=lambda: versions.append(1) or "claude-swap 0.29.0")
+    d.heartbeat_once()
+    assert versions == []
+
+
 def test_a_start_with_switch_to_rereads_accounts_on_the_next_beat():
     clock = Clock()
     client = FakeClient()
@@ -383,18 +420,27 @@ def test_an_unreachable_core_walks_the_ladder_and_a_command_resets_it():
     assert 0 < d._claim_delay <= 1                           # the ladder starts over
 
 
-def test_a_claim_answered_at_once_waits_a_second_before_the_next():
+def test_an_empty_claim_answered_at_once_waits_a_second_before_the_next():
     # a core or proxy that does not long-poll must not make the loop spin
     clock = Clock()
-    command = {"id": "c1", "type": "x", "session_id": None, "args": {}}
     client = FakeClient(script={f"POST {CLAIM}": [(200, {"command": None}),
-                                                  (200, {"command": command})]})
+                                                  (200, {"command": None})]})
     d = make_daemon(client=client, monotonic=clock)
     d.claim_once()
     assert d._claim_delay == CLAIM_MIN_INTERVAL_SECONDS
     clock.t += 0.25
     d.claim_once()
     assert d._claim_delay == CLAIM_MIN_INTERVAL_SECONDS
+
+
+def test_a_claimed_command_is_followed_by_the_next_claim_at_once():
+    # a queued burst is taken back to back, not at one per second
+    clock = Clock()
+    command = {"id": "c1", "type": "x", "session_id": None, "args": {}}
+    client = FakeClient(script={f"POST {CLAIM}": [(200, {"command": command})]})
+    d = make_daemon(client=client, monotonic=clock)
+    d.claim_once()
+    assert d._claim_delay == 0.0
 
 
 def test_a_long_poll_that_waited_claims_again_at_once():
@@ -589,7 +635,7 @@ def test_run_starts_every_thread_with_its_progress_and_stops():
 
 
 def test_timings_defaults():
-    assert Timings() == Timings(15.0, 3.0, 25, 35.0, 60.0, 300.0, 600.0, 5.0, 120.0, 10.0)
+    assert Timings() == Timings(15.0, 3.0, 25, 35.0, 60.0, 300.0, 600.0, 5.0, 120.0, 10.0, 2.0)
     assert THREAD_BOUNDS == {"claim": 90.0, "heartbeat": 90.0, "panes": 30.0,
                              "forwarder": 90.0, "external": 30.0}
     assert timedelta(seconds=Timings().ack_linger) == timedelta(minutes=10)

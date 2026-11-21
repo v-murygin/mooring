@@ -432,6 +432,19 @@ def test_a_channel_with_no_url_starts_no_thread():
     assert ch.start() is False
     assert ch._thread is None
     assert ch.is_open() is False
+    assert ch.is_running() is False
+
+
+def test_is_running_follows_the_socket_thread():
+    ch = channel.Channel("wss://x/ws", "tok", connect=lambda url, token: _FakeSocket(),
+                         interval=0.01)
+    assert ch.is_running() is False
+    try:
+        ch.start()
+        assert ch.is_running() is True
+    finally:
+        ch.stop()
+    assert ch.is_running() is False
 
 
 def test_stopping_a_channel_that_never_started_is_harmless():

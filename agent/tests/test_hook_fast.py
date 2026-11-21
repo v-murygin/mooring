@@ -120,3 +120,38 @@ def test_paths_with_shell_characters_are_quoted(tmp_path, monkeypatch):
     done = _run(script, "PostToolUse")
     assert done.returncode == 0 and done.stderr == b""
     assert record.read_text().splitlines() == ["hook", "PostToolUse"]
+
+
+BIG = b'{"tool_response": "' + b"x" * (300 * 1024) + b'"}'
+
+
+def _write_all(argv) -> tuple[int, bool]:
+    """Write a 300 KB payload as claude does; return (exit status, writer saw EPIPE)."""
+    proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    broken = False
+    try:
+        proc.stdin.write(BIG)
+        proc.stdin.close()
+    except BrokenPipeError:
+        broken = True
+    return proc.wait(timeout=10), broken
+
+
+def test_every_early_exit_reads_a_large_payload_to_its_end(fast, tmp_path):
+    script, spool, record = fast
+    # no marker anywhere
+    assert _write_all(["sh", str(script), "PostToolUse"]) == (0, False)
+    # `wm` missing, for a tool event and for any other event
+    gone = tmp_path / "gone.sh"
+    gone.write_text(script.read_text().replace(str(tmp_path / "wm"), str(tmp_path / "nope")))
+    for event in ("PostToolUse", "SessionStart"):
+        assert _write_all(["sh", str(gone), event]) == (0, False)
+    # a marker of another claude, and the parent is a claude
+    (spool / "999999.waiting.question.k").write_text("{}")
+    claude = tmp_path / "claudebin" / "claude"
+    claude.parent.mkdir()
+    claude.symlink_to("/bin/sh")
+    argv = [str(claude), "-c", f'sh "{script}" PostToolUse; exit $?']
+    assert _write_all(argv) == (0, False)
+    assert not record.exists()

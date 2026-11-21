@@ -95,14 +95,16 @@ def make_handlers(ctx: CommandContext, *, sleep: Callable[[float], None] = time.
 
     def opened(args: dict, pane_pid: int, origin: str, prompted: bool,
                claude_session_id: str) -> CommandResult:
+        """Put the map entry first: claude already runs, and its first hook must find
+        its pane pid there, not fall through to an external registration."""
         session_id = args["session_id"]
-        if not pane.start_capture(tmux.session_name(session_id), pane.log_path(session_id)):
-            log.warning("pane capture did not start for session %s", session_id)
         ctx.session_map.put(Entry(session_id=session_id, generation=args["generation"],
                                   pane_pid=pane_pid, origin=origin,
                                   started_at=datetime.now(UTC), prompted=prompted,
                                   saw_hook=False, claude_session_id=claude_session_id,
                                   transcript_path=None))
+        if not pane.start_capture(tmux.session_name(session_id), pane.log_path(session_id)):
+            log.warning("pane capture did not start for session %s", session_id)
         return _done(data={"pane_pid": pane_pid})
 
     def options(args: dict) -> dict:

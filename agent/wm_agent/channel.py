@@ -314,6 +314,12 @@ class Channel:
         important may depend on it either way."""
         return self._open.is_set()
 
+    def is_running(self):
+        """Is the socket thread alive? What the daemon's alive rule watches: a dead
+        thread means no output reaches the panel until a restart."""
+        thread = self._thread
+        return thread is not None and thread.is_alive()
+
     def start(self):
         """Start the socket thread. False when no panel is configured.
 

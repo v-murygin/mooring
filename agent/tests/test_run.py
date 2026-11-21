@@ -24,7 +24,7 @@ class FakeClient:
 @pytest.fixture
 def execs(monkeypatch, agent_env):
     calls = []
-    monkeypatch.setattr(os, "execvp", lambda f, a: calls.append(("execvp", f, a)))
+    monkeypatch.setattr(os, "execvpe", lambda f, a, env: calls.append(("execvpe", f, a, env)))
     monkeypatch.setattr(os, "execv", lambda f, a: calls.append(("execv", f, a)))
     monkeypatch.setattr(run, "CoreClient", FakeClient)
     monkeypatch.setattr(run, "sleep", lambda s: None)
@@ -49,12 +49,16 @@ def test_wm_run_online_registers_waits_and_attaches(execs, monkeypatch):
     _paired()
     answers = iter([False, False, True])
     monkeypatch.setattr(run.tmux, "has_session", lambda name: next(answers))
+    monkeypatch.setenv("TMUX", "/private/tmp/tmux-501/default,1,0")   # inside a tmux client
     assert run.main(["--model", "sonnet"]) == 0
     assert FakeClient.posts[0][:3] == (
         "POST", "/api/machine/sessions",
         {"origin": "local", "cwd": os.getcwd(), "extra_args": ["--model", "sonnet"]})
     assert FakeClient.posts[0][3:] == (False, 10)
-    assert execs == [("execvp", "tmux", ["tmux", "-L", "wm", "attach-session", "-t", "=cs-12"])]
+    [(kind, file, argv, env)] = execs
+    assert (kind, file, argv) == ("execvpe", "tmux",
+                                  ["tmux", "-L", "wm", "attach-session", "-t", "=cs-12"])
+    assert "TMUX" not in env and env["PATH"] == os.environ["PATH"]
 
 
 def test_wm_run_offline_execs_claude_with_the_args(execs, capsys):
@@ -65,6 +69,16 @@ def test_wm_run_offline_execs_claude_with_the_args(execs, capsys):
     [(kind, path, argv)] = execs
     assert kind == "execv" and argv == [path, "-c"] and path.endswith("/claude")
     assert len(capsys.readouterr().err.strip().splitlines()) == 1
+
+
+def test_wm_run_with_no_answer_to_a_sent_registration_starts_no_claude(execs, capsys):
+    # core may have committed the row and queued its start: a direct claude would be a second
+    _alive(1)
+    _paired()
+    FakeClient.result = CoreUnreachable("TimeoutError", maybe_sent=True)
+    assert run.main(["-c"]) == 1
+    assert execs == []
+    assert "tmux -L wm ls" in capsys.readouterr().err
 
 
 def test_wm_run_with_a_stale_alive_file_execs_claude(execs):

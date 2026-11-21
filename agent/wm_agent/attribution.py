@@ -74,7 +74,14 @@ class Attributor:
 
     def _platform(self, record: dict, pid: int) -> dict | None:
         wm_session_id = _int(record.get("wm_session_id"))
-        entry = self._map.get(wm_session_id) if wm_session_id is not None else None
+        if wm_session_id is None:
+            return None
+        entry = self._map.get(wm_session_id)
+        if entry is None or entry.pane_pid != pid:
+            # A start or resume in flight holds this lock until its entry is put: wait it
+            # out before calling the record external. Without one this is a nested claude.
+            with self._map.lock_for(wm_session_id):
+                entry = self._map.get(wm_session_id)
         if entry is None or entry.pane_pid != pid:
             return None
         updates: dict = {"saw_hook": True}

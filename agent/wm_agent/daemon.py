@@ -52,6 +52,9 @@ class Timings:
     alive: float = 5.0
     result_retry: float = 120.0
     flush: float = 10.0
+    # How long a beat waits for an accounts read it started; a slower cswap lands on a
+    # later beat.
+    accounts_wait: float = 2.0
 
 
 # The built-in long-lived threads and how long each may go without progress.
@@ -131,6 +134,9 @@ class Daemon:
         self._accounts_sent: dict | None = None
         self._accounts_unsent: dict | None = None
         self._cswap_version: str | None = None
+        self._accounts_reader: threading.Thread | None = None
+        self._accounts_read: tuple[dict | None, str | None] | None = None
+        self._accounts_read_lock = threading.Lock()
         self._folders_read_at: float | None = None
         self._folders_sent: list[str] | None = None
         self._folders_unsent: list[str] | None = None
@@ -193,8 +199,10 @@ class Daemon:
             return
         self._refused = False
         self._claim_ladder = backoff_delays()
-        self._claim_delay = max(0.0, CLAIM_MIN_INTERVAL_SECONDS - (self._mono() - began))
         command = body.get("command")
+        # The minimum applies only to an empty answer: a queued burst is claimed back to back.
+        self._claim_delay = 0.0 if isinstance(command, dict) else max(
+            0.0, CLAIM_MIN_INTERVAL_SECONDS - (self._mono() - began))
         if isinstance(command, dict):
             threading.Thread(target=self._run_command, args=(command,),
                              name=f"wm-command-{command.get('type')}", daemon=True).start()
@@ -295,15 +303,39 @@ class Daemon:
         return read_at is None or self._mono() - read_at >= period
 
     def _read_accounts(self) -> None:
-        if not (self._accounts_reread or self._due(self._accounts_read_at, self._t.accounts)):
+        """cswap runs on a reader thread of its own: a hung cswap (30 s per call) must
+        not stretch a beat past the panel's online window. A beat that starts a read
+        waits `accounts_wait` for it; one still in flight is never waited on again."""
+        reader = self._accounts_reader
+        idle = reader is None or not reader.is_alive()
+        if idle and (self._accounts_reread or self._due(self._accounts_read_at, self._t.accounts)):
+            self._accounts_reread = False
+            self._accounts_read_at = self._mono()
+            reader = threading.Thread(target=self._accounts_read_once, name="wm-accounts",
+                                      daemon=True)
+            self._accounts_reader = reader
+            reader.start()
+            reader.join(self._t.accounts_wait)
+        with self._accounts_read_lock:
+            read, self._accounts_read = self._accounts_read, None
+        if read is None:
             return
-        self._accounts_reread = False
-        self._accounts_read_at = self._mono()
-        value = self._c.accounts()
-        self._cswap_version = self._c.cswap_version()
+        value, version = read
         if value is not None:
+            self._cswap_version = version
             changed = self._accounts_sent is None or value != self._accounts_sent
             self._accounts_unsent = value if changed else None
+
+    def _accounts_read_once(self) -> None:
+        try:
+            value = self._c.accounts()
+            # the version only after a list that worked: a failing cswap costs one timeout
+            version = self._c.cswap_version() if value is not None else None
+        except Exception as error:  # noqa: BLE001 - a failed read is retried when due
+            log.warning("accounts read failed (%s)", type(error).__name__)
+            value, version = None, None
+        with self._accounts_read_lock:
+            self._accounts_read = (value, version)
 
     def _read_folders(self) -> None:
         if not self._due(self._folders_read_at, self._t.folders):

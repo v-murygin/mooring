@@ -1,4 +1,6 @@
 """Attribution: which session an event belongs to, decided on the agent before forwarding."""
+import threading
+import time
 import uuid
 from datetime import UTC, datetime
 
@@ -63,6 +65,22 @@ def test_an_event_from_the_pane_pid_counts_as_the_session(setup):
     mapped = smap.get(42)
     assert mapped.saw_hook is True
     assert (mapped.claude_session_id, mapped.transcript_path) == ("c-new", "/t/new.jsonl")
+    assert client.calls == []
+
+
+def test_a_record_waits_out_a_start_in_flight_before_going_external(setup):
+    client, smap, _, attr = setup
+    smap.put(entry(42, pane_pid=900, generation=1))       # the previous generation's pane
+    out = []
+    with smap.lock_for(42):                              # a resume holds it until its put
+        worker = threading.Thread(
+            target=lambda: out.append(attr.attribute(record(wm_session_id=42, claude_pid=1000))))
+        worker.start()
+        time.sleep(0.2)
+        assert out == []
+        smap.put(entry(42, pane_pid=1000, generation=2))
+    worker.join(timeout=5)
+    assert out[0]["session_id"] == 42 and out[0]["generation"] == 2
     assert client.calls == []
 
 

@@ -12,7 +12,11 @@ from wm_agent.hook import base_record
 
 MAX_FILE_BYTES = 64 * 1024
 MAX_ASK_CHARS = 4000
-MAX_REPORT_BYTES = 800 * 1024  # one spool item must stay below the forwarder's 900 KiB batch cap
+# Measured as sent: `json.dumps` escapes every non-ASCII character, so Cyrillic text
+# grows about 3x on the wire. The item then stays below core's 1 MiB body limit with
+# room for the batch envelope (the forwarder sends an item over its 512 KiB batch cap
+# alone).
+MAX_REPORT_BYTES = 800 * 1024
 MAX_META_VALUE_CHARS = 200
 _META_KEY = re.compile(r"[a-z][a-z0-9_]{0,31}")
 
@@ -104,7 +108,7 @@ def report_main(argv: list[str]) -> int:
             return 2
         attachments.append({"name": Path(path).name, "content": content})
     blob = {"summary": summary, "attachments": attachments}
-    size = len(json.dumps(blob, ensure_ascii=False).encode())
+    size = len(json.dumps(blob))
     if size > MAX_REPORT_BYTES:
         _say(f"wm report: the report is {size} bytes; the limit is {MAX_REPORT_BYTES}")
         return 2

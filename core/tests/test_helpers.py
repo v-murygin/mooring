@@ -30,7 +30,9 @@ def test_a_row_path_for_creates_is_part_of_the_baseline(conn):
     def path_for(a_id):
         return f"/api/machine/watchdog/commands/{_a_watchdog_command(conn, a_id)}/result"
 
-    status = assert_other_machine_refused(conn, "POST", path_for, {"status": "done"})
+    status = assert_other_machine_refused(
+        conn, "POST", path_for, {"status": "done"}, b_has_watchdog=True
+    )
     assert status == 404
 
 

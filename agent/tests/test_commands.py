@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 
 from tests.realtmux import read_log, use_real_tmux, wait_for
+from wm_agent import pane as pane_mod
 from wm_agent import tmux
 from wm_agent.claude_paths import project_dir_for
 from wm_agent.commands import CommandContext, make_handlers
@@ -131,6 +132,22 @@ def test_start_argv_runs_switch_first_and_reads_the_pane_pid(lab):
     assert entry.pane_pid == log[claude]["pid"] and entry.claude_session_id == claude_id
     assert entry.origin == "platform" and entry.prompted and not entry.saw_hook
     assert entry.generation == 0 and entry.transcript_path is None
+
+
+def test_the_map_entry_is_in_place_before_the_capture_starts(lab, monkeypatch):
+    ctx = lab.ctx_with()
+    seen = []
+    real = pane_mod.start_capture
+
+    def capture(name, path):
+        seen.append(ctx.session_map.get(9))
+        return real(name, path)
+
+    monkeypatch.setattr(pane_mod, "start_capture", capture)
+    res = make_handlers(ctx)["start"](lab.start_args(session_id=9))
+    assert res.status == "done"
+    assert len(seen) == 1 and seen[0] is not None
+    assert seen[0].pane_pid == res.data["pane_pid"]
 
 
 def test_start_skips_the_switch_when_the_account_is_already_active(lab):

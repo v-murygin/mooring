@@ -326,3 +326,31 @@ def test_command_expiry_locks_the_sessions_it_names_in_id_order(conn, monkeypatc
     assert statements.index(session_locks[0]) < first_update
     assert [n["title"] for n in notifications(conn)] == [
         f"Stop of cs-{high} not done", f"Stop of cs-{low} not done"]
+
+
+def test_a_result_locks_its_session_before_the_command_row(conn, monkeypatch):
+    # the expiry tick locks sessions first, then command rows: a result taking the other
+    # order could deadlock with a tick that times its command out
+    mid, _ = machine(conn)
+    sid = add_session(conn, mid)
+    cid = commands.insert(conn, mid, "stop", {}, session_id=sid, requested_by="test")
+    conn.execute("UPDATE machine_commands SET status = 'claimed', claimed_at = now() "
+                 "WHERE id = %s", (cid,))
+    conn.commit()
+    statements = []
+    real_execute = type(conn).execute
+
+    def spy(self, query, params=None, *args, **kwargs):
+        statements.append((str(query), params))
+        return real_execute(self, query, params, *args, **kwargs)
+
+    monkeypatch.setattr(type(conn), "execute", spy)
+    assert commands.record_result(conn, mid, cid, "done", None, None, http.utcnow()) == "applied"
+    monkeypatch.undo()
+    conn.commit()
+    lock = next(i for i, (q, p) in enumerate(statements)
+                if "FROM sessions" in q and "FOR UPDATE" in q)
+    assert statements[lock][1] == (sid,)
+    update = next(i for i, (q, _) in enumerate(statements)
+                  if q.startswith("UPDATE machine_commands"))
+    assert lock < update

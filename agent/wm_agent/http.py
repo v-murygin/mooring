@@ -15,7 +15,15 @@ RETRY_ATTEMPTS = 6
 
 class CoreUnreachable(RuntimeError):
     """Core did not answer within the retry budget. Carries the error type only:
-    never the URL (which may sit beside a token in a log) and never a body."""
+    never the URL (which may sit beside a token in a log) and never a body.
+
+    `maybe_sent` is True when a request went out whole and its answer never came (a
+    read timeout, a dropped connection): core may have acted on it. A refused or
+    failed connection raises `URLError` before that, and leaves it False."""
+
+    def __init__(self, reason: str, *, maybe_sent: bool = False):
+        super().__init__(reason)
+        self.maybe_sent = maybe_sent
 
 
 def _decode(raw: bytes) -> dict:
@@ -57,16 +65,19 @@ class CoreClient:
         attempts = RETRY_ATTEMPTS if retry else 1
         delays = backoff_delays()
         last = "unreachable"
+        maybe_sent = False
         for attempt in range(attempts):
             try:
                 status, payload = self._once(method, path, body, wait)
-            except (urllib.error.URLError, TimeoutError, OSError,
-                    http.client.HTTPException) as error:
+            except urllib.error.URLError as error:
                 last = type(error).__name__
+            except (TimeoutError, OSError, http.client.HTTPException) as error:
+                last = type(error).__name__
+                maybe_sent = True
             else:
                 if status < 500 or not retry:
                     return status, payload
                 last = f"HTTP {status}"
             if attempt < attempts - 1:
                 time.sleep(next(delays))
-        raise CoreUnreachable(last)
+        raise CoreUnreachable(last, maybe_sent=maybe_sent)

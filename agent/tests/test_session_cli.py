@@ -78,6 +78,19 @@ def test_report_refuses_a_total_above_the_spool_cap(tmp_path):
     assert _blobs() == [] and _lines() == []
 
 
+def test_report_measures_its_size_as_escaped_on_the_wire(tmp_path):
+    # about 600 KB as UTF-8, about 1.8 MB once every Cyrillic character is a \uXXXX escape
+    summary = tmp_path / "s.md"
+    summary.write_text("x")
+    args = ["--status", "done", "--summary-file", str(summary)]
+    for i in range(10):
+        f = tmp_path / f"a{i}.json"
+        f.write_text(json.dumps("я" * 30000, ensure_ascii=False), encoding="utf-8")
+        args += ["--attach", str(f)]
+    assert session_cli.report_main(args) == 2
+    assert _blobs() == [] and _lines() == []
+
+
 def test_ask_and_meta_write_one_line_each(monkeypatch):
     assert session_cli.ask_main(["Deploy", "now?"]) == 0
     assert session_cli.meta_main(["label=api", "repo=api"]) == 0

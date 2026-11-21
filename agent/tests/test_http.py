@@ -2,6 +2,7 @@ import io
 import json
 import logging
 import random
+import socket
 import urllib.error
 
 import pytest
@@ -138,3 +139,21 @@ def test_the_bearer_is_sent_and_never_logged(monkeypatch, sleeps, caplog):
     assert calls[0][0].get_header("Authorization") == "Bearer s3cret-token"
     assert "s3cret-token" not in caplog.text
     assert "s3cret-token" not in str(raised.value)
+
+
+def test_a_sent_request_without_an_answer_may_have_reached_core():
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+        client = CoreClient(f"http://127.0.0.1:{port}", None)
+        with pytest.raises(CoreUnreachable) as caught:
+            client.request("POST", "/x", {}, retry=False, timeout=0.2)
+    assert caught.value.maybe_sent is True
+
+
+def test_a_refused_connection_never_reached_core():
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+    client = CoreClient(f"http://127.0.0.1:{port}", None)
+    with pytest.raises(CoreUnreachable) as caught:
+        client.request("POST", "/x", {}, retry=False, timeout=2)
+    assert caught.value.maybe_sent is False
