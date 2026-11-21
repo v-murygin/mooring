@@ -184,10 +184,12 @@ def test_a_since_with_a_key_per_subagent_file_reaches_the_agent(core, client):
         since = {f"main:{SID}": 123_456} | {
             f"subagent:a{i:016x}": 2**40 + i for i in range(200)}
         v.send_text(json.dumps({"t": "chat-resume", "since": since}))
+        assert claim_reply(v) == {"t": "claim", "writer": False}    # no chat-error before it
         assert next_frame(agent)["since"] == since
         at_cap = {f"subagent:{'a' * 100}{i:06d}": 2**53 - 1
                   for i in range(relay.MAX_SINCE_KEYS)}
         v.send_text(json.dumps({"t": "chat-resume", "since": at_cap}))
+        assert claim_reply(v) == {"t": "claim", "writer": False}
         frame = agent.receive_text()
         assert json.loads(frame)["since"] == at_cap
         assert len(frame.encode()) < 1024 * 1024        # the agent client's max_size
