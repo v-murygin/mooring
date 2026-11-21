@@ -1,5 +1,8 @@
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/app/(app)/settings/appearance.tsx (MIT)
+
 import { useState } from 'react'
 
+import { Item, ItemGroup } from '@/components/ItemGroup'
 import { applyTheme, readTheme, type ThemeChoice } from '@/lib/theme'
 
 /** Three options, not a two-way switch. `system` is a real answer and the most
@@ -13,12 +16,12 @@ const OPTIONS: { choice: ThemeChoice; label: string }[] = [
 /** The planes of each theme, for the previews ONLY. A preview is a picture of
  *  the theme you are NOT in as much as the one you are, so it cannot read the
  *  live tokens - those follow `<html class="dark">`. These are index.css's
- *  literals (`--ground`, `--surface`, `--border`, `--muted-foreground`,
- *  `--st-running`) copied once; change them together. The lamp is running cyan,
- *  not the signal magenta: nothing in a preview is waiting on you. */
+ *  literals (`--ground`, `--card`, `--border`, `--muted-foreground`,
+ *  `--st-running-dot`) copied once; change them together. The lamp is the
+ *  running blue, not the orange: nothing in a preview is waiting on you. */
 const PLANES = {
-  light: { ground: '225 25% 96%', surface: '0 0% 100%', border: '225 16% 87%', ink: '226 12% 38%', lamp: '196 90% 28%' },
-  dark: { ground: '228 28% 7%', surface: '228 20% 12%', border: '228 14% 21%', ink: '226 14% 68%', lamp: '192 85% 58%' },
+  light: { ground: '0 0% 100%', surface: '240 8.3% 95.3%', border: '240 10.6% 90.8%', ink: '240 1.5% 39.4%', lamp: '211.7 75.7% 50%' },
+  dark: { ground: '0 0% 0%', surface: '240 3.4% 11.4%', border: '240 1.8% 22.4%', ink: '240 3.5% 61%', lamp: '210.1 100% 52%' },
 }
 
 /** One theme drawn at 64x40: the ground, a card with a lamp and two lines of
@@ -38,12 +41,12 @@ function Scene({ theme }: { theme: 'light' | 'dark' }) {
   )
 }
 
-/** The preview above each word. System is the two halves side by side, light
+/** The preview beside each word. System is the two halves side by side, light
  *  on the left: a nested `<svg>` clips to its own viewport, so no clipPath id
  *  is needed. */
 function Preview({ choice }: { choice: ThemeChoice }) {
   return (
-    <svg viewBox="0 0 64 40" aria-hidden="true" className="h-10 w-16 shrink-0 overflow-hidden rounded-sm ring-1 ring-border">
+    <svg viewBox="0 0 64 40" aria-hidden="true" className="h-7 w-11 shrink-0 overflow-hidden rounded-sm ring-1 ring-border">
       {choice === 'system' ? (
         <>
           <svg width="32" height="40" viewBox="0 0 32 40"><Scene theme="light" /></svg>
@@ -56,19 +59,15 @@ function Preview({ choice }: { choice: ThemeChoice }) {
   )
 }
 
-/** The theme control on Settings: three cards on a segmented track, each a
- *  64x40 preview above its word.
+/** The theme control on Settings: an "Appearance" group of three `Item`s, each
+ *  a button with a small preview at its end and a check on the one in force.
  *
  *  Buttons with `aria-pressed`, not a radio group: the pressed state is what a
  *  screen reader and the tests both read, and a radio group would announce this
  *  as a required choice when it already has an answer. The preview is
  *  aria-hidden, so each button is named by its word alone - Light, Dark,
- *  System - as it always was.
- *
- *  The pressed card is drawn like `Segmented`'s thumb (surface, a
- *  `border-strong` hairline, the word in the foreground), so the theme picker
- *  and the list filter read as one control. Only one card is ever pressed; that
- *  mutual exclusion is this component's job. */
+ *  System. Only one is ever pressed; that mutual exclusion is this component's
+ *  job. */
 export function ThemeToggle() {
   const [choice, setChoice] = useState<ThemeChoice>(readTheme)
 
@@ -78,19 +77,17 @@ export function ThemeToggle() {
   }
 
   return (
-    <div role="group" aria-label="Theme" className="grid w-full max-w-md grid-cols-3 gap-1 rounded-lg bg-well p-1">
+    <ItemGroup title="Appearance">
       {OPTIONS.map((option) => (
-        <button
+        <Item
           key={option.choice}
-          type="button"
+          title={option.label}
+          right={<Preview choice={option.choice} />}
+          selected={choice === option.choice}
           aria-pressed={choice === option.choice}
           onClick={() => pick(option.choice)}
-          className="flex min-w-0 flex-col items-center gap-2 rounded-md px-2 pb-2 pt-2.5 text-meta font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background aria-pressed:bg-surface aria-pressed:text-foreground aria-pressed:shadow-sm aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-border-strong"
-        >
-          <Preview choice={option.choice} />
-          {option.label}
-        </button>
+        />
       ))}
-    </div>
+    </ItemGroup>
   )
 }

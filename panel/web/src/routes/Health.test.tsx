@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render as plainRender, screen } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { MemoryRouter } from 'react-router-dom'
 
 import { Health } from './Health'
 
@@ -7,6 +9,9 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
 })
+
+// Health's phone header links back to Settings, so it needs a router.
+const render = (ui: ReactElement) => plainRender(<MemoryRouter>{ui}</MemoryRouter>)
 
 describe('Health', () => {
   it('health shows undelivered count', async () => {
@@ -20,20 +25,21 @@ describe('Health', () => {
     expect(screen.getByText('studio')).toBeInTheDocument()
   })
 
-  it('an outbox that is not empty and old gets the warn rail, a young one does not', async () => {
+  it('an outbox that is not empty and old gets the warn dot, a young one does not', async () => {
     const serve = (undelivered: number, age: number | null) => vi.stubGlobal('fetch', vi.fn().mockImplementation(
       async () => new Response(JSON.stringify({
         core: { ok: true, db: 'ok', outbox_undelivered: undelivered, outbox_oldest_age_seconds: age },
         machines: [],
       }), { status: 200 })))
     serve(3, 301)
-    const { unmount } = render(<Health />)
-    const tile = (await screen.findByText('undelivered')).closest('section')!
-    expect(tile.className).toContain('border-l-st-warn')
+    const { unmount, container } = render(<Health />)
+    await screen.findByText('Undelivered')
+    expect(container.querySelector('[data-lamp="warn"]')).not.toBeNull()
     unmount()
     serve(3, 299)
-    render(<Health />)
-    expect((await screen.findByText('undelivered')).closest('section')!.className).not.toContain('border-l-st-warn')
+    const young = render(<Health />)
+    await screen.findByText('Undelivered')
+    expect(young.container.querySelector('[data-lamp="warn"]')).toBeNull()
   })
 
   it('core is a lamp and a sentence; not ok is said in words', async () => {

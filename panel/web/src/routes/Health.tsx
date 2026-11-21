@@ -1,17 +1,16 @@
-import { Wifi, WifiOff } from 'lucide-react'
+import { Monitor } from 'lucide-react'
 
 import { ApiError } from '@/api/client'
 import { getHealth } from '@/api/machines'
 import { Age } from '@/components/Age'
 import { Banner } from '@/components/Banner'
+import { Item, ItemGroup } from '@/components/ItemGroup'
 import { Lamp } from '@/components/Lamp'
 import { Loading } from '@/components/Loading'
 import { Notice } from '@/components/Notice'
 import { PageHeader, PageShell } from '@/components/PageShell'
-import { Section } from '@/components/Section'
-import { StateChip } from '@/components/StateChip'
-import { PanelCard } from '@/components/Surface'
 import { secondsLabel } from '@/lib/age'
+import { useMediaQuery } from '@/lib/useMediaQuery'
 import { usePoll } from '@/usePoll'
 
 // An outbox that is not empty and has been waiting longer than this is the
@@ -21,6 +20,7 @@ const OUTBOX_WARN_SECONDS = 5 * 60
 
 export function Health() {
   const { data, error, stale } = usePoll(getHealth)
+  const wide = useMediaQuery('(min-width: 768px)')
   const kind = error instanceof ApiError && error.status === 503 ? 'misconfigured' : 'unreachable'
   const outboxWarn = data !== undefined && data !== null
     && data.core.outbox_undelivered > 0
@@ -28,59 +28,51 @@ export function Health() {
   return (
     <PageShell>
       <div className="flex flex-col gap-6">
-        <PageHeader title="Health" />
+        {/* Health has no tab on a phone: Settings leads here, and back goes there. */}
+        <PageHeader title="Health" back={wide ? undefined : { to: '/settings', label: 'Settings' }} />
         {error && <Banner kind={data ? 'stale' : kind} />}
         {!error && stale && data && <Banner kind="stale" />}
         {!data && !error && <Loading what="Loading health" level="rows" count={2} />}
         {data && (
           <>
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <PanelCard as="section" tone={data.core.ok ? undefined : 'bad'} className="flex flex-col gap-1">
-                <div className="flex items-center gap-2.5">
-                  <Lamp tone={data.core.ok ? 'good' : 'bad'} size="md" />
-                  <h2 className="text-title">{data.core.ok ? 'core ok' : 'core not ok'}</h2>
-                </div>
-                <p className="text-meta text-muted-foreground">
-                  Database <span className="machine text-foreground">{data.core.db}</span>
-                </p>
-              </PanelCard>
-              <PanelCard as="section" tone={outboxWarn ? 'warn' : undefined} className="flex flex-col gap-1">
-                <h2 className="text-meta font-medium text-muted-foreground">Outbox</h2>
-                <p className="flex items-baseline gap-2">
-                  <span className="num text-display">{data.core.outbox_undelivered}</span>
-                  <span className="text-body text-muted-foreground">undelivered</span>
-                </p>
-                <p className="text-meta text-muted-foreground">
-                  Oldest undelivered{' '}
-                  <span className="num text-foreground">
-                    {data.core.outbox_oldest_age_seconds === null
-                      ? '-' : secondsLabel(data.core.outbox_oldest_age_seconds)}
-                  </span>
-                </p>
-              </PanelCard>
-            </div>
-            <Section title="Machines" boxed={false}>
-              {data.machines === null ? (
-                <Notice tone="warn">The machine list could not be read, so nothing is known about the machines.</Notice>
-              ) : data.machines.length === 0 ? (
-                <p className="text-body text-muted-foreground">No machines yet.</p>
-              ) : (
-                <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
-                  {data.machines.map((m) => (
-                    <li key={m.machine_id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
-                      <Lamp tone={m.online ? 'good' : 'warn'} hollow={!m.online} />
-                      <span className="min-w-0 break-words text-body font-medium" translate="no">{m.name}</span>
-                      {m.online
-                        ? <StateChip label="online" tone="good" icon={Wifi} />
-                        : <StateChip label="offline" tone="warn" icon={WifiOff} />}
-                      <span className="ml-auto text-meta text-muted-foreground">
-                        last heartbeat <Age iso={m.last_seen_at} seconds />
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Section>
+            <ItemGroup title="Core">
+              <Item
+                icon={<Lamp tone={data.core.ok ? 'good' : 'bad'} size="md" />}
+                title={<span role="heading" aria-level={3}>{data.core.ok ? 'core ok' : 'core not ok'}</span>} />
+              <Item title="Database" detail={<span className="machine text-foreground">{data.core.db}</span>} />
+            </ItemGroup>
+            <ItemGroup title="Outbox">
+              <Item
+                title="Undelivered"
+                subtitle={outboxWarn ? 'Waiting longer than 5 minutes' : undefined}
+                right={outboxWarn ? <Lamp tone="warn" size="md" /> : undefined}
+                detail={<span className="text-foreground">{data.core.outbox_undelivered}</span>} />
+              <Item
+                title="Oldest undelivered"
+                detail={<span className="text-foreground">
+                  {data.core.outbox_oldest_age_seconds === null
+                    ? '-' : secondsLabel(data.core.outbox_oldest_age_seconds)}
+                </span>} />
+            </ItemGroup>
+            {data.machines === null ? (
+              <Notice tone="warn">The machine list could not be read, so nothing is known about the machines.</Notice>
+            ) : (
+              <ItemGroup title="Machines">
+                {data.machines.length === 0 ? (
+                  <Item title={<span className="text-muted-foreground">No machines yet.</span>} />
+                ) : data.machines.map((m) => (
+                  <Item key={m.machine_id}
+                    icon={<Monitor aria-hidden="true" strokeWidth={1.75} />}
+                    title={<span translate="no">{m.name}</span>}
+                    subtitle={
+                      <span className="inline-flex items-center gap-1.5">
+                        <Lamp tone={m.online ? 'good' : 'warn'} hollow={!m.online} />
+                        {m.online ? 'online' : 'offline'}
+                      </span>}
+                    detail={<>last heartbeat <Age iso={m.last_seen_at} seconds /></>} />
+                ))}
+              </ItemGroup>
+            )}
           </>
         )}
       </div>

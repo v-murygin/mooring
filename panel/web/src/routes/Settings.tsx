@@ -1,5 +1,10 @@
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/SettingsView.tsx (MIT)
+
+import { HeartPulse, Monitor } from 'lucide-react'
+
+import { Brand } from '@/components/Brand'
+import { Item, ItemGroup } from '@/components/ItemGroup'
 import { PageHeader, PageShell } from '@/components/PageShell'
-import { Section } from '@/components/Section'
 import { ThemeToggle } from '@/components/ThemeToggle'
 
 export function Settings() {
@@ -7,9 +12,16 @@ export function Settings() {
     <PageShell>
       <div className="flex flex-col gap-6">
         <PageHeader title="Settings" />
-        <Section title="Theme">
-          <ThemeToggle />
-        </Section>
+        <div className="flex flex-col items-center gap-1 py-2 text-center">
+          <Brand className="[&>span]:hidden [&>svg]:size-14" />
+          <p className="text-lead font-semibold">workflow-murygin</p>
+          <p className="text-meta text-muted-foreground">Agents on your Macs</p>
+        </div>
+        <ItemGroup title="System">
+          <Item to="/machines" chevron title="Machines" icon={<Monitor aria-hidden="true" strokeWidth={1.75} />} />
+          <Item to="/health" chevron title="Health" icon={<HeartPulse aria-hidden="true" strokeWidth={1.75} />} />
+        </ItemGroup>
+        <ThemeToggle />
       </div>
     </PageShell>
   )

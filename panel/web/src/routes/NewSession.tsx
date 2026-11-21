@@ -1,5 +1,8 @@
-import { CircleCheck, Folder, FolderSearch, LoaderCircle } from 'lucide-react'
-import { useEffect, useState, type FormEvent } from 'react'
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/app/(app)/new/index.tsx (MIT)
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/AgentInput.tsx (MIT)
+
+import { ArrowUp, Check, Folder, FolderSearch, LoaderCircle, Monitor, Shield, Type, UserRound } from 'lucide-react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
@@ -7,12 +10,12 @@ import { listMachines, type Machine } from '@/api/machines'
 import { createSession, type NewSessionBody } from '@/api/sessions'
 import { AccountSelect } from '@/components/AccountSwitch'
 import { Banner } from '@/components/Banner'
-import { Field } from '@/components/Field'
 import { FolderPicker } from '@/components/FolderPicker'
 import { Lamp } from '@/components/Lamp'
 import { Loading } from '@/components/Loading'
 import { Notice } from '@/components/Notice'
-import { AppBar, PageShell } from '@/components/PageShell'
+import { ItemGroup } from '@/components/ItemGroup'
+import { AppBar, PageHeader } from '@/components/PageShell'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -55,25 +58,54 @@ function writeOptions(key: string, options: Options): void {
   } catch { /* storage blocked: the options just are not remembered */ }
 }
 
-/** A composer option: the label is the accessible name only (the pill shows the
- *  value), so it is `aria-label` rather than a drawn Field label. */
-function Choice({ label, id, value, values, onChange }: {
+/** A composer option drawn as Happy's chip: the label is the accessible name
+ *  only (the chip shows the value), so it is `aria-label` rather than a drawn
+ *  label. `icon` leads the value (the permission mode says itself in words
+ *  beside a shield). */
+function Choice({ label, id, value, values, onChange, icon }: {
   label: string
   id: string
   value: string
   values: string[]
   onChange: (value: string) => void
+  icon?: ReactNode
 }) {
   return (
     <Select value={value} onValueChange={onChange}>
       <SelectTrigger id={id} aria-label={label}
-        className="h-8 w-fit max-w-full gap-1.5 rounded-full border-border bg-well px-3 text-body coarse:h-11">
+        className="h-8 w-fit max-w-full gap-1.5 rounded-full border-0 bg-well px-3 text-meta coarse:h-11">
+        {icon}
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
         {values.map((v) => <SelectItem key={v} value={v}>{v}</SelectItem>)}
       </SelectContent>
     </Select>
+  )
+}
+
+/** One row of the config card. Every row has a 28px tile, so the hairline above
+ *  it starts at the text column, as `Item`'s does. */
+function Row({ tile, className, children }: { tile: ReactNode; className?: string; children: ReactNode }) {
+  return (
+    <li className="group/item relative flex items-center">
+      <span aria-hidden="true" data-divider=""
+        className="pointer-events-none absolute left-14 right-0 top-0 h-px bg-border group-first/item:hidden" />
+      <div className={cn(
+        'flex min-h-11 w-full min-w-0 items-center gap-3 px-4 py-1.5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring coarse:min-h-12',
+        className)}>
+        <Tile>{tile}</Tile>
+        {children}
+      </div>
+    </li>
+  )
+}
+
+function Tile({ children }: { children: ReactNode }) {
+  return (
+    <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-well text-foreground [&_svg]:size-4">
+      {children}
+    </span>
   )
 }
 
@@ -91,18 +123,19 @@ function splitPath(folder: string): { parent: string; leaf: string } {
 function FolderRow({ folder, pressed, onPick }: { folder: string; pressed: boolean; onPick: () => void }) {
   const { parent, leaf } = splitPath(folder)
   return (
-    <button type="button" aria-pressed={pressed} aria-label={folder} onClick={onPick}
-      className={cn(
-        'flex min-h-14 w-full items-center gap-3 rounded-md border bg-surface px-3 py-2 text-left hover:bg-well focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background coarse:min-h-14',
-        pressed ? 'border-foreground' : 'border-border',
-      )}>
-      <Folder aria-hidden="true" strokeWidth={1.75} className="size-5 shrink-0 text-muted-foreground" />
-      <span className="machine flex min-w-0 flex-1 flex-col" translate="no">
-        <span className="order-2 truncate text-meta text-muted-foreground">{parent}</span>
-        <span className="order-1 break-all text-body font-semibold">{leaf}</span>
-      </span>
-      {pressed && <CircleCheck aria-hidden="true" strokeWidth={1.75} className="size-5 shrink-0" />}
-    </button>
+    <li className="group/item relative flex items-center">
+      <span aria-hidden="true" data-divider=""
+        className="pointer-events-none absolute left-14 right-0 top-0 h-px bg-border group-first/item:hidden" />
+      <button type="button" aria-pressed={pressed} aria-label={folder} onClick={onPick}
+        className="flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left transition-colors duration-[80ms] hover:bg-well/50 active:bg-well focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+        <Tile><Folder aria-hidden="true" strokeWidth={1.75} /></Tile>
+        <span className="machine flex min-w-0 flex-1 flex-col" translate="no">
+          <span className="order-2 truncate text-meta text-muted-foreground">{parent}</span>
+          <span className="order-1 break-all text-body font-semibold">{leaf}</span>
+        </span>
+        {pressed && <Check aria-hidden="true" strokeWidth={2} className="size-4 shrink-0" />}
+      </button>
+    </li>
   )
 }
 
@@ -168,113 +201,147 @@ export function NewSession() {
   const kind = loadError instanceof ApiError && loadError.status === 503 ? 'misconfigured' : 'unreachable'
   const folders = machine?.recent_folders ?? []
   // A detail route: under 768 the tab bar is hidden here, so the AppBar's
-  // back chevron is the way out (a standalone PWA has no browser back).
+  // back chevron is the way out (a standalone PWA has no browser back). From
+  // 768 the sidebar is there, so the title sits above the config card instead.
   return (
     <>
-      <AppBar back={{ to: '/', label: 'Sessions' }} title="New session" />
-      <PageShell underBar>
-        <div className="flex flex-col gap-6">
+      {!wide && <AppBar back={{ to: '/', label: 'Sessions' }} title="New session" />}
+      <div className="mx-auto w-full max-w-[720px] px-4 pb-4 pt-4 md:px-6 md:pb-8 md:pt-8">
+        <div className="flex flex-col gap-4">
+          {wide && <PageHeader title="New session" />}
           {loadError && !machines && <Banner kind={kind} />}
           {!machines && !loadError && <Loading what="Loading machines" level="rows" count={3} />}
           {machines && (
-            <form onSubmit={submit} className="flex flex-col gap-5">
-              <Field label="Prompt" htmlFor="ns-prompt">
-                <div className="flex flex-col rounded-xl border border-input bg-surface focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-background">
-                  <Textarea id="ns-prompt" rows={5} value={prompt} placeholder="What should Claude do?"
-                    className="resize-none rounded-xl border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"
+            <form onSubmit={submit} className="flex min-h-[calc(100dvh-9rem)] flex-col gap-4">
+              <ItemGroup>
+                <Row tile={<Monitor aria-hidden="true" strokeWidth={1.75} />}>
+                  <Select value={machine ? String(machine.id) : ''} disabled={fixed}
+                    onValueChange={(v) => pickMachine(Number(v))}>
+                    <SelectTrigger id="ns-machine" aria-label="Machine"
+                      className="h-auto min-h-11 flex-1 rounded-none border-0 bg-transparent p-0 text-body focus-visible:ring-0 focus-visible:ring-offset-0">
+                      <SelectValue placeholder="Choose a machine" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {ordered.map((m) => (
+                        <SelectItem key={m.id} value={String(m.id)} disabled={!m.online}>
+                          <span className="inline-flex items-center gap-2">
+                            <Lamp tone={m.online ? 'good' : 'warn'} hollow={!m.online} />
+                            {m.online ? m.name : `${m.name} - offline`}
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Row>
+
+                {machine && (fixed ? (
+                  <Row tile={<Folder aria-hidden="true" strokeWidth={1.75} />}>
+                    <p className="machine min-w-0 flex-1 break-all py-1.5 text-body" translate="no">{cwd}</p>
+                  </Row>
+                ) : (
+                  <>
+                    {folders.map((folder) => (
+                      <FolderRow key={folder} folder={folder} pressed={cwd === folder}
+                        onPick={() => { setCwd(folder); setBrowsing(false) }} />
+                    ))}
+                    {cwd && !folders.includes(cwd) && (
+                      <Row tile={<Folder aria-hidden="true" strokeWidth={1.75} />}>
+                        <p className="machine min-w-0 flex-1 break-all py-1.5 text-body" translate="no">{cwd}</p>
+                        <Check aria-hidden="true" strokeWidth={2} className="size-4 shrink-0" />
+                      </Row>
+                    )}
+                    <li className="group/item relative flex items-center">
+                      <span aria-hidden="true" data-divider=""
+                        className="pointer-events-none absolute left-14 right-0 top-0 h-px bg-border group-first/item:hidden" />
+                      <button type="button" onClick={() => setBrowsing((open) => !open)}
+                        className="flex min-h-11 w-full items-center gap-3 px-4 text-left text-body font-medium transition-colors duration-[80ms] hover:bg-well/50 active:bg-well focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring coarse:min-h-12">
+                        <Tile><FolderSearch aria-hidden="true" strokeWidth={1.75} /></Tile>
+                        Browse
+                      </button>
+                    </li>
+                    {/* A sheet on a phone, an inline panel from 768 up. */}
+                    {browsing && wide && (
+                      <li className="border-t border-border p-3">
+                        <FolderPicker machineId={machine.id} start="~/Development"
+                          onPick={(path) => { setCwd(path); setBrowsing(false) }} />
+                      </li>
+                    )}
+                  </>
+                ))}
+
+                {machine && <AccountRow machine={machine} account={account} setAccount={setAccount} />}
+
+                <Row tile={<Type aria-hidden="true" strokeWidth={1.75} />}>
+                  <Input id="ns-title" value={title} autoComplete="off" aria-label="Title (optional)"
+                    placeholder="Title (optional)"
+                    className="h-11 flex-1 rounded-none border-0 bg-transparent px-0 focus-visible:ring-0 focus-visible:ring-offset-0"
+                    onChange={(e) => setTitle(e.target.value)} />
+                </Row>
+              </ItemGroup>
+
+              {!fixed && browsing && !wide && machine && (
+                <Sheet open onOpenChange={setBrowsing}>
+                  <SheetContent aria-describedby={undefined}>
+                    <SheetHeader><SheetTitle>Choose a folder</SheetTitle></SheetHeader>
+                    <FolderPicker machineId={machine.id} start="~/Development"
+                      onPick={(path) => { setCwd(path); setBrowsing(false) }} />
+                  </SheetContent>
+                </Sheet>
+              )}
+
+              {machine && !machine.online && (
+                <Notice tone="warn">
+                  {machine.name} is offline, so a session cannot start there. Wake that Mac and check that its
+                  agent is running, or choose another machine.
+                </Notice>
+              )}
+              {refusal && <Notice>{refusal}</Notice>}
+
+              <div className="sticky bottom-0 z-10 -mx-4 mt-auto bg-background/90 px-4 pb-safe pt-3 backdrop-blur-xl md:static md:mx-0 md:bg-transparent md:p-0 md:backdrop-blur-none">
+                <div className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-3 focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-background">
+                  <Textarea id="ns-prompt" aria-label="Prompt" rows={3} value={prompt}
+                    placeholder="What should Claude do?"
+                    className="min-h-16 resize-none border-0 bg-transparent p-1 focus-visible:ring-0 focus-visible:ring-offset-0"
                     onChange={(e) => setPrompt(e.target.value)} />
-                  <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Choice label="Permission mode" id="ns-mode" value={options.permission_mode} values={MODES}
+                      icon={<Shield aria-hidden="true" strokeWidth={1.75} className="size-3.5" />}
+                      onChange={(permission_mode) => setOptions({ ...options, permission_mode })} />
                     <Choice label="Model" id="ns-model" value={options.model} values={MODELS}
                       onChange={(model) => setOptions({ ...options, model })} />
                     <Choice label="Effort" id="ns-effort" value={options.effort} values={EFFORTS}
                       onChange={(effort) => setOptions({ ...options, effort })} />
-                    <Choice label="Permission mode" id="ns-mode" value={options.permission_mode} values={MODES}
-                      onChange={(permission_mode) => setOptions({ ...options, permission_mode })} />
+                    <Button type="submit" variant="pill" size="icon" className="ml-auto"
+                      disabled={busy || !machine || !cwd}>
+                      {busy
+                        ? <LoaderCircle aria-hidden="true" strokeWidth={1.75} className="animate-spin" />
+                        : <ArrowUp aria-hidden="true" strokeWidth={2} />}
+                      <span className="sr-only">{busy ? 'Starting…' : 'Start session'}</span>
+                    </Button>
                   </div>
                 </div>
-              </Field>
-
-              <Field label="Machine" htmlFor="ns-machine">
-                <Select value={machine ? String(machine.id) : ''} disabled={fixed}
-                  onValueChange={(v) => pickMachine(Number(v))}>
-                  <SelectTrigger id="ns-machine" aria-label="Machine" className="w-fit max-w-full self-start rounded-full">
-                    <SelectValue placeholder="Choose a machine" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ordered.map((m) => (
-                      <SelectItem key={m.id} value={String(m.id)} disabled={!m.online}>
-                        <span className="inline-flex items-center gap-2">
-                          <Lamp tone={m.online ? 'good' : 'warn'} hollow={!m.online} />
-                          {m.online ? m.name : `${m.name} - offline`}
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-
-              {machine && (
-                <AccountSelect machine={machine} value={account} onChange={setAccount} />
-              )}
-
-              {machine && (
-                <div className="flex flex-col gap-2">
-                  <span className="text-meta font-medium text-muted-foreground">Folder</span>
-                  {fixed ? (
-                    <p className="machine break-all text-body" translate="no">{cwd}</p>
-                  ) : (
-                    <>
-                      {folders.length > 0 && (
-                        <div className="flex flex-col gap-2">
-                          {folders.map((folder) => (
-                            <FolderRow key={folder} folder={folder} pressed={cwd === folder}
-                              onPick={() => { setCwd(folder); setBrowsing(false) }} />
-                          ))}
-                        </div>
-                      )}
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button type="button" variant="outline" onClick={() => setBrowsing((open) => !open)}>
-                          <FolderSearch aria-hidden="true" strokeWidth={1.75} />
-                          Browse
-                        </Button>
-                        {cwd && !folders.includes(cwd) && (
-                          <span className="machine min-w-0 break-all text-body" translate="no">{cwd}</span>
-                        )}
-                      </div>
-                      {/* A sheet on a phone, an inline panel from 768 up. */}
-                      {browsing && wide && (
-                        <div className="rounded-lg border border-border bg-surface p-3">
-                          <FolderPicker machineId={machine.id} start="~/Development"
-                            onPick={(path) => { setCwd(path); setBrowsing(false) }} />
-                        </div>
-                      )}
-                      <Sheet open={browsing && !wide} onOpenChange={setBrowsing}>
-                        <SheetContent aria-describedby={undefined}>
-                          <SheetHeader><SheetTitle>Choose a folder</SheetTitle></SheetHeader>
-                          <FolderPicker machineId={machine.id} start="~/Development"
-                            onPick={(path) => { setCwd(path); setBrowsing(false) }} />
-                        </SheetContent>
-                      </Sheet>
-                    </>
-                  )}
-                </div>
-              )}
-
-              <Field label="Title (optional)" htmlFor="ns-title">
-                <Input id="ns-title" value={title} autoComplete="off" onChange={(e) => setTitle(e.target.value)} />
-              </Field>
-
-              {refusal && <Notice>{refusal}</Notice>}
-              <div className="sticky bottom-0 z-10 -mx-4 border-t border-border bg-background/90 px-4 pb-safe pt-3 backdrop-blur-xl md:static md:mx-0 md:border-0 md:bg-transparent md:p-0 md:backdrop-blur-none">
-                <Button type="submit" size="lg" className="w-full md:w-auto" disabled={busy || !machine || !cwd}>
-                  {busy && <LoaderCircle aria-hidden="true" strokeWidth={1.75} className="animate-spin" />}
-                  {busy ? 'Starting…' : 'Start session'}
-                </Button>
               </div>
             </form>
           )}
         </div>
-      </PageShell>
+      </div>
     </>
+  )
+}
+
+/** The account row. `AccountSelect` draws its own visible "Account" label and
+ *  the switch warning; this only seats it in the card. */
+function AccountRow({ machine, account, setAccount }: {
+  machine: Machine
+  account: number | null
+  setAccount: (n: number) => void
+}) {
+  if (!machine.accounts || machine.accounts.active === null) return null
+  return (
+    <Row tile={<UserRound aria-hidden="true" strokeWidth={1.75} />} className="py-2.5">
+      <div className="min-w-0 flex-1">
+        <AccountSelect machine={machine} value={account} onChange={setAccount} />
+      </div>
+    </Row>
   )
 }

@@ -148,6 +148,13 @@ describe('NewSession', () => {
     expect(options[1]).toHaveAttribute('aria-disabled', 'true')
   })
 
+  it('an offline machine shows the offline help', async () => {
+    stub()
+    renderAt('/new?machine=3')
+    expect(await screen.findByText(/old is offline/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start session' })).toBeDisabled()
+  })
+
   it('switch warning names the count', async () => {
     stub()
     renderAt('/new?machine=4')
