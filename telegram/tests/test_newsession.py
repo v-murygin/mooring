@@ -4,7 +4,7 @@ import pytest
 
 from wm_telegram import newsession
 from wm_telegram.bot import BotContext
-from wm_telegram.core import Core
+from wm_telegram.core import Core, CoreDown
 from wm_telegram.newsession import MODELS, NsState, decode_ns, encode_ns, folder_hash
 
 OWNER = 42
@@ -224,3 +224,39 @@ def test_a_core_refusal_says_not_started(ctx, tg, world):
     tap(ctx, tg, "Opus")
     tap(ctx, tg, "Start")
     assert card(tg)["text"] == "Not started: machine is busy"
+
+
+def _to_confirm(ctx, tg):
+    newsession.handle_draft(ctx, draft_message())
+    tap(ctx, tg, "MacBook")
+    tap(ctx, tg, "Keep #3")
+    tap(ctx, tg, "a b")
+    tap(ctx, tg, "Opus")
+    return {b["text"]: b["callback_data"] for b in buttons(card(tg)["reply_markup"])}
+
+
+def test_cancel_after_start_does_not_say_nothing_started(ctx, tg, world):
+    confirm = _to_confirm(ctx, tg)
+    press(ctx, confirm["Start"], cb_id="go")
+    press(ctx, confirm["Cancel"], cb_id="cancel")  # from the same keyboard, before the edit
+    assert len(world.posts) == 1
+    assert answers(tg)[-1] == "Already started"
+    assert card(tg)["text"] == "Started cs-9 on MacBook"
+
+
+def test_core_down_on_the_start_post_says_it_may_have_started(ctx, tg, world, monkeypatch):
+    confirm = _to_confirm(ctx, tg)
+    real = ctx.core.call
+
+    def call(method, path, body=None):
+        if (method, path) == ("POST", "/api/sessions"):
+            real(method, path, body)  # it lands, and the answer is lost
+            raise CoreDown("POST /api/sessions: timed out")
+        return real(method, path, body)
+
+    monkeypatch.setattr(ctx.core, "call", call)
+    press(ctx, confirm["Start"])
+    assert len(world.posts) == 1
+    assert card(tg)["text"] == "May not have started - check /sessions"
+    press(ctx, confirm["Start"], cb_id="again")
+    assert len(world.posts) == 1 and answers(tg)[-1] == "Already started"

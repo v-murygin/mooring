@@ -3,9 +3,10 @@
 import pytest
 from fake_core import FakeCore
 
-from wm_telegram import bot, lists
+from wm_telegram import bot, delivery, lists
 from wm_telegram.bot import BotContext
 from wm_telegram.core import Core
+from wm_telegram.lists import SEP
 
 OWNER = 42
 TOKEN = "telegram-token-for-tests"
@@ -20,6 +21,11 @@ def core():
         fake.stop()
 
 
+@pytest.fixture(autouse=True)
+def fresh_switched():
+    lists._switched.clear()
+
+
 @pytest.fixture
 def ctx(core, tg):
     return BotContext(core=Core(core.url, TOKEN, timeout=2), tg=tg, chat_id=OWNER, panel=None,
@@ -27,7 +33,8 @@ def ctx(core, tg):
 
 
 def command(text):
-    return {"update_id": 1, "message": {"message_id": 5, "chat": {"id": OWNER}, "text": text}}
+    return {"update_id": 1, "message": {"message_id": 5, "chat": {"id": OWNER},
+                                        "from": {"id": OWNER}, "text": text}}
 
 
 def press(data):
@@ -184,3 +191,24 @@ def test_switch_callback_data_stays_under_64_bytes(ctx, core, tg):
     data += every_callback_data(edit["reply_markup"])
     assert data == ["sw:2147483647:99", "swc:2147483647:99", "swx"]
     assert all(len(d.encode("utf-8")) < 64 for d in data)
+
+
+def test_long_titles_and_machine_names_keep_sessions_under_telegrams_cap(ctx, core, tg):
+    rows = [session(i, title="t" * 500, machine_name="m" * 300) for i in range(1, 26)]
+    core.reply("GET", "/api/sessions", 200, {"sessions": rows})
+    bot.handle_update(ctx, command("/sessions"))
+    text = tg.sent()[-1]["text"]
+    assert len(text) <= delivery.MESSAGE_LIMIT
+    assert text.split("\n")[0] == SEP.join(["cs-1", "t" * 57 + "...", "running", "m" * 57 + "..."])
+
+
+def test_a_double_tap_on_switch_posts_once(ctx, core, tg):
+    core.reply("GET", "/api/machines", 200, {"machines": [STUDIO]})
+    core.reply("POST", "/api/machines/1/switch-account", 201, {"command_id": "c-1"})
+    bot.handle_update(ctx, press("swc:1:3"))
+    bot.handle_update(ctx, press("swc:1:3"))
+    assert len([1 for method, _, _ in core.calls if method == "POST"]) == 1
+    assert [kw["text"] for name, kw in tg.calls if name == "answer_callback"] == [
+        None, "Already sent"]
+    edits = [kw["text"] for name, kw in tg.calls if name == "edit_message"]
+    assert edits == ["Switching Mac Studio to #3 - sent"]

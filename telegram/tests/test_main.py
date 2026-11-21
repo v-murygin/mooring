@@ -57,3 +57,24 @@ def test_bad_chat_id_exits_1():
                  "WM_TELEGRAM_CHAT_ID": "not-a-number"})
     assert proc.returncode == 1
     assert "WM_TELEGRAM_CHAT_ID must be an integer" in proc.stderr
+
+
+def test_workers_fresh_reads_every_workers_last_turn():
+    sys.path.insert(0, str(TG_DIR))
+    from wm_telegram import main as tg_main
+
+    stale = tg_main.STALE_SECONDS
+    beats = {"telegram": 1000.0, "delivery": 1000.0 - stale}
+    assert tg_main.workers_fresh(beats, ["telegram", "delivery"], 1000.0)
+    assert not tg_main.workers_fresh(beats, ["telegram", "delivery"], 1000.5)
+    assert not tg_main.workers_fresh({"telegram": 1000.0}, ["telegram", "delivery"], 1000.0)
+
+
+def test_the_healthcheck_reads_the_heartbeat_not_core():
+    sys.path.insert(0, str(TG_DIR))
+    from wm_telegram import main as tg_main
+
+    line = next(row for row in (TG_DIR / "Dockerfile").read_text().splitlines()
+                if row.startswith("HEALTHCHECK"))
+    assert tg_main.HEARTBEAT_PATH in line
+    assert "WM_CORE_URL" not in line

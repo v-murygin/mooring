@@ -2,8 +2,8 @@
 
 /sessions lists the active sessions with an Open button each; /machines lists the
 machines with one Switch button per account that is not active. A Switch press asks
-first with the panel's warning (Switch / Cancel); only Switch posts the command. The
-bot does not poll the command: when it expires, times out or fails, core's
+first with the panel's warning (Switch / Cancel); only Switch posts the command, once per
+card. The bot does not poll the command: when it expires, times out or fails, core's
 `command_not_done` notification arrives as its own message.
 
 Callback data: `sw:<machine id>:<account>` (ask), `swc:<machine id>:<account>`
@@ -17,15 +17,27 @@ from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
 SESSIONS_SHOWN = 20
+# Titles and machine names are unbounded; cut to this, 20 lines stay under Telegram's 4096.
+NAME_CHARS = 60
 SEP = " · "
 _SWITCH = re.compile(r"(swc?):(\d{1,10}):(\d{1,4})")
+
+# (chat_id, card message_id) of every card whose Switch was posted. The bot has a single
+# poller thread, so a plain set needs no lock.
+_switched: set[tuple[int, int]] = set()
+
+
+def _short(value) -> str:
+    text = "" if value is None else str(value)
+    return text if len(text) <= NAME_CHARS else text[:NAME_CHARS - 3] + "..."
 
 
 def _session_line(row: dict) -> str:
     label = ((row.get("meta") or {}).get("label") or row.get("title")
              or posixpath.basename(str(row.get("cwd") or "").rstrip("/")))
     state = row.get("display_state") or row.get("state")
-    return SEP.join([f"cs-{row['id']}", esc(label), esc(state), esc(row.get("machine_name"))])
+    return SEP.join([f"cs-{row['id']}", esc(_short(label)), esc(state),
+                     esc(_short(row.get("machine_name")))])
 
 
 def _sessions(ctx) -> tuple[str, dict | None]:
@@ -86,11 +98,13 @@ def handle_command(ctx, message: dict, name: str) -> None:
                         reply_to=message["message_id"])
 
 
-def switch_warning(machine_name: str, account: int, other_sessions: int) -> str:
-    """The panel's `switchWarning` wording (HTML: the name is escaped)."""
+def switch_warning(machine_name: str, account: int | None, other_sessions: int) -> str:
+    """The panel's `switchWarning` wording (HTML: the name is escaped); with `account` None
+    it names no account ("to another account")."""
+    target = "another account" if account is None else f"#{account}"
     if not other_sessions:
-        return f"Switching {esc(machine_name)} to #{account}."
-    return (f"Switching {esc(machine_name)} to #{account} also switches its {other_sessions} "
+        return f"Switching {esc(machine_name)} to {target}."
+    return (f"Switching {esc(machine_name)} to {target} also switches its {other_sessions} "
             "other running sessions, including ones you started yourself.")
 
 
@@ -121,6 +135,12 @@ def handle_switch_callback(ctx, callback: dict) -> None:
     if data != "swx" and match is None:
         ctx.tg.answer_callback(callback["id"], "Unknown button")
         return
+    if match is not None and match[1] == "swc":
+        key = (ctx.chat_id, callback["message"]["message_id"])
+        if key in _switched:  # a second tap before the first edit landed
+            ctx.tg.answer_callback(callback["id"], "Already sent")
+            return
+        _switched.add(key)
     ctx.tg.answer_callback(callback["id"])
     if data == "swx":
         text, markup = "Cancelled", None

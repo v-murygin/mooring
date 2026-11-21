@@ -1,7 +1,7 @@
 """bot.py - the owner's side of the chat: update routing and the poll loop.
 
-Only the owner is served: a message whose chat.id differs from the owner's, or a
-callback_query whose message.chat.id OR from.id differs, is dropped in silence.
+Only the owner is served: a message or a callback_query whose chat id OR from.id differs
+from the owner's is dropped in silence.
 
 This is the ONLY getUpdates consumer in the system: a second one would steal
 updates that this loop then never sees.
@@ -45,7 +45,9 @@ def is_owner(update: dict, chat_id: int) -> bool:
     message = update.get("message") or update.get("edited_message")
     if not message:
         return False
-    return (message.get("chat") or {}).get("id") == chat_id
+    # The sender too: were the chat ever a group, a member's message must not reach a session.
+    return ((message.get("chat") or {}).get("id") == chat_id
+            and (message.get("from") or {}).get("id") == chat_id)
 
 
 def _command_name(text: str) -> str:

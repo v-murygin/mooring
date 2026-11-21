@@ -2,7 +2,9 @@
 
 Exit 1 naming every missing key, an integer WM_TELEGRAM_CHAT_ID, a stop flag on
 SIGTERM/SIGINT, and a watchdog that exits nonzero the moment a worker thread
-dies so the container is restarted rather than left silently deaf. No database:
+dies so the container is restarted rather than left silently deaf. The same
+watchdog touches HEARTBEAT_PATH while every worker keeps turning its loop, and the
+image's HEALTHCHECK reads that file's age, not core's health. No database:
 core owns the outbox, and this process reaches it only over HTTP.
 
 WM_TELEGRAM_BOT_TOKEN is required here because this process is the only place
@@ -11,6 +13,7 @@ in the system that holds it.
 
 import logging
 import os
+import pathlib
 import signal
 import sys
 import threading
@@ -30,11 +33,21 @@ REQUIRED_ENV = (
     "WM_PANEL_PUBLIC_URL",
 )
 
+# Read by the HEALTHCHECK in telegram/Dockerfile: it fails once this is older than 60 s.
+HEARTBEAT_PATH = "/tmp/wm-telegram.alive"
+# Longer than any one loop turn: a 60 s long poll and its handlers, or a send's retry_after.
+STALE_SECONDS = 300
+
 log = logging.getLogger("wm-telegram")
 
 
 def missing_env(environ):
     return [key for key in REQUIRED_ENV if not environ.get(key)]
+
+
+def workers_fresh(beats: dict, names, now: float) -> bool:
+    """Whether every worker in `names` turned its loop within STALE_SECONDS of `now`."""
+    return all(name in beats and now - beats[name] <= STALE_SECONDS for name in names)
 
 
 def main() -> int:
@@ -58,6 +71,17 @@ def main() -> int:
         return 1
 
     stop_event = threading.Event()
+    beats = {}
+
+    def turning(name):
+        """A worker's should_stop: each loop calls it once a turn, so the call is its beat."""
+        beats[name] = time.monotonic()
+
+        def should_stop():
+            beats[name] = time.monotonic()
+            return stop_event.is_set()
+
+        return should_stop
 
     # One client of each kind for every worker: they hold no connection and no
     # state, so the threads share them without coordinating.
@@ -76,14 +100,14 @@ def main() -> int:
     threads = [
         threading.Thread(
             target=bot.poll_loop,
-            args=(ctx, stop_event.is_set),
+            args=(ctx, turning("telegram")),
             kwargs={"log": log.info},
             name="telegram",
             daemon=True,
         ),
         threading.Thread(
             target=delivery.delivery_loop,
-            args=(core, tg, chat_id, stop_event.is_set),
+            args=(core, tg, chat_id, turning("delivery")),
             kwargs={"log": log.info},
             name="delivery",
             daemon=True,
@@ -109,6 +133,11 @@ def main() -> int:
                 ", ".join(dead),
             )
             return 1
+        if workers_fresh(beats, [t.name for t in threads], time.monotonic()):
+            try:
+                pathlib.Path(HEARTBEAT_PATH).touch()
+            except OSError:  # an untouched file is the unhealthy signal itself
+                pass
         time.sleep(1)
 
     log.info("wm-telegram stopped")

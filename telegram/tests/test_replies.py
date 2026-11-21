@@ -160,7 +160,8 @@ def test_reply_for_external_and_ended_sessions(ctx, core, panel, tg):
 
 def test_a_non_reply_message_starts_a_draft(ctx, core, panel, tg, seen):
     bot.handle_update(ctx, {"update_id": 1, "message": {
-        "message_id": 9, "chat": {"id": OWNER}, "text": "fix the login bug"}})
+        "message_id": 9, "chat": {"id": OWNER}, "from": {"id": OWNER},
+        "text": "fix the login bug"}})
     core.reply("GET", "/api/telegram/messages/777", 404, {"detail": "not found"})
     handle_reply(ctx, reply(to=777, message_id=10))
     assert seen == [("draft", 9), ("draft", 10)]
@@ -195,12 +196,30 @@ def test_a_multiline_reply_is_sent_as_one_text_then_enter(ctx, core, panel, tg):
     assert answers(tg) == ["Sent to cs-42"]
 
 
-@pytest.mark.parametrize("kind", ["ask", "startup", "quota"])
-def test_ask_and_startup_kinds_are_typed_into(ctx, core, panel, tg, kind):
-    core.lookup(555, session_id=42, state="needs_input", needs_input_kind=kind)
+def test_ask_kind_is_typed_into(ctx, core, panel, tg):
+    core.lookup(555, session_id=42, state="needs_input", needs_input_kind="ask")
     handle_reply(ctx, reply(markup=ANSWER_BUTTONS))
     assert panel.calls == [("POST", "/internal/sessions/42/input", {"text": "go on"})]
     assert answers(tg) == ["Sent to cs-42"]
+
+
+@pytest.mark.parametrize("kind", ["startup", "quota"])
+def test_startup_and_quota_kinds_are_never_typed_into(ctx, core, panel, tg, kind):
+    # A TUI menu waits there (folder trust, the usage limit): Enter would pick its default.
+    core.lookup(555, session_id=42, state="needs_input", needs_input_kind=kind)
+    handle_reply(ctx, reply(markup=ANSWER_BUTTONS))
+    handle_reply(ctx, reply(markup=OPEN_ONLY))
+    assert panel.calls == []
+    assert answers(tg) == ["Open the terminal in the panel to answer this one."] * 2
+
+
+def test_a_lookup_refusal_says_core_failed_or_why(ctx, core, panel, tg, seen):
+    core.reply("GET", "/api/telegram/messages/555", 503, {"ok": False, "db": "down"})
+    core.reply("GET", "/api/telegram/messages/556", 403, {"detail": "scope <owner>"})
+    handle_reply(ctx, reply(to=555))
+    handle_reply(ctx, reply(to=556))
+    assert answers(tg) == ["Core is unreachable - not sent", "Not sent: scope &lt;owner&gt;"]
+    assert panel.calls == [] and seen == []
 
 
 def test_a_dialog_the_agent_sees_first_is_refused_like_a_known_one(ctx, core, panel, tg):

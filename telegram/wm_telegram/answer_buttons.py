@@ -6,6 +6,9 @@ session first, then asks core to consume the marker (compare-and-set: a double t
 button and a press losing to the panel all get 409), and only then types core's keys through
 the panel. The keyboard comes off before the keys go, so a second press cannot follow them.
 
+Once core has consumed the marker, no Telegram failure may stop the keys or the reopen: every
+Telegram call from there on is guarded, logged by method and exception type only, and passed.
+
 An answer the panel could not deliver is reopened in core: the dialog is still open on the Mac,
 and without the marker core would read the session as running. The card gets its keyboard back
 only when the owner can usefully press again (the panel was busy, or the Mac or the panel was
@@ -14,21 +17,34 @@ away).
 Every label comes from the card's own keyboard (core's words for the TUI's options).
 """
 
+import http.client
+import logging
 import re
 
 from . import replies
 from .core import CoreDown, CoreRefused
+from .delivery import MESSAGE_LIMIT
 from .tgapi import esc
 
 NOT_OPEN = "This question is no longer open"
 CORE_DOWN = "Core is unreachable - not sent"
 UNKNOWN = "Unknown button"
 TYPE_YOUR_ANSWER = "Type your answer"
+PROMPT_NOT_RECORDED = "This prompt was not recorded - press Other... again"
+# Both texts an "Other..." prompt can carry: a reply to either is never a new-session draft.
+PROMPT_TEXTS = frozenset({TYPE_YOUR_ANSWER, PROMPT_NOT_RECORDED})
+ANSWER_BOX_OPEN = "Not sent: the answer box is open - finish in the panel"
 OTHER = "other"
 
 # Results after which the dialog still waits for this answer: the owner may press again.
 _RETRYABLE = frozenset({"panel_typing", "offline", "unreachable"})
 _NOT_SENT_SUFFIX = " - not sent"
+_CUT = " ... (cut)"
+# What a Telegram call raises (tgapi): HTTPError and URLError are OSErrors, a garbled answer
+# is a ValueError, a cut body an http.client.HTTPException.
+_TG_ERRORS = (OSError, ValueError, http.client.HTTPException)
+
+log = logging.getLogger("wm-telegram")
 
 _DATA = re.compile(r"ans:(\d{1,18}):(\d{1,18}):([0-9a-z_]{1,32})")
 
@@ -46,13 +62,28 @@ def _read_session(ctx, session_id: int) -> dict:
     return ctx.core.call("GET", f"/api/sessions/{session_id}")
 
 
+def refusal_text(err: CoreRefused) -> str:
+    """What the owner reads for a core refusal (plain text): only 404 and 409 mean the
+    question is closed, a 5xx is core failing, anything else is core's own reason."""
+    if err.status in (404, 409):
+        return NOT_OPEN
+    if err.status >= 500:
+        return CORE_DOWN
+    return f"Not sent: {err.detail}"
+
+
 def _consume(ctx, session_id: int, body: dict) -> dict | None:
-    """`{keys, expect}`, or None when core refuses (the question is no longer open).
-    CoreDown passes through: then nobody knows whether the marker was consumed."""
+    """`{keys, expect}`, or None when the question is no longer open (409, 404).
+    CoreDown passes through, and a 5xx is raised as CoreDown: then nobody knows whether the
+    marker was consumed. Any other refusal passes through as CoreRefused: nothing was consumed."""
     try:
         return ctx.core.call("POST", f"/api/sessions/{session_id}/answers", body)
-    except CoreRefused:
-        return None
+    except CoreRefused as err:
+        if err.status in (404, 409):
+            return None
+        if err.status >= 500:
+            raise CoreDown(f"answers: core answered {err.status}") from err
+        raise
 
 
 def _reopen(ctx, session_id: int, marker_id: int, generation: int) -> bool:
@@ -62,6 +93,28 @@ def _reopen(ctx, session_id: int, marker_id: int, generation: int) -> bool:
     except (CoreDown, CoreRefused):
         return False
     return answer.get("reopened") is True
+
+
+def _tg_safe(call, *args, **kwargs) -> None:
+    """One Telegram call whose failure must not stop the flow (after a consume, the keys and
+    the reopen always run): it is logged by method and exception type, never content."""
+    try:
+        call(*args, **kwargs)
+    except _TG_ERRORS as err:
+        log.info("telegram %s failed: %s", call.__name__, type(err).__name__)
+
+
+def _card_text(message: dict, suffix: str) -> str:
+    """The card's own text (escaped) and `suffix` (HTML), the text cut so the edit stays
+    under Telegram's cap."""
+    body = esc(message.get("text"))
+    if len(body) + len(suffix) <= MESSAGE_LIMIT:
+        return f"{body}{suffix}"
+    body = body[:max(0, MESSAGE_LIMIT - len(suffix) - len(_CUT))]
+    amp = body.rfind("&", -4)  # never end inside an entity (&amp; &lt; &gt;)
+    if amp != -1 and ";" not in body[amp:]:
+        body = body[:amp]
+    return f"{body}{_CUT}{suffix}"
 
 
 def _machine(session: dict) -> str:
@@ -98,7 +151,7 @@ def handle_answer_callback(ctx, callback: dict) -> None:
 
     def refuse(text: str) -> None:
         ctx.tg.answer_callback(callback_id, text)
-        ctx.tg.edit_reply_markup(ctx.chat_id, card_id, None)
+        _tg_safe(ctx.tg.edit_reply_markup, ctx.chat_id, card_id, None)
 
     try:
         read = _read_session(ctx, session_id)
@@ -106,7 +159,7 @@ def handle_answer_callback(ctx, callback: dict) -> None:
         if err.status == 404:
             refuse(NOT_OPEN)
         else:
-            ctx.tg.answer_callback(callback_id, CORE_DOWN)
+            ctx.tg.answer_callback(callback_id, refusal_text(err))
         return
     except CoreDown:
         ctx.tg.answer_callback(callback_id, CORE_DOWN)
@@ -131,6 +184,8 @@ def handle_answer_callback(ctx, callback: dict) -> None:
                 "telegram_message_id": prompt["message_id"], "session_id": session_id,
                 "marker_id": marker_id})
         except (CoreDown, CoreRefused):
+            # Unrecorded, the prompt's reply finds no session (replies reads PROMPT_TEXTS).
+            _tg_safe(ctx.tg.edit_message, ctx.chat_id, prompt["message_id"], PROMPT_NOT_RECORDED)
             ctx.tg.answer_callback(callback_id, CORE_DOWN)
             return
         ctx.tg.answer_callback(callback_id)
@@ -144,24 +199,27 @@ def handle_answer_callback(ctx, callback: dict) -> None:
         _reopen(ctx, session_id, marker_id, generation)
         ctx.tg.answer_callback(callback_id, CORE_DOWN)
         return
+    except CoreRefused as err:  # core's own reason: nothing was consumed, the keyboard stays
+        ctx.tg.answer_callback(callback_id, refusal_text(err))
+        return
     if answer is None:
         refuse(NOT_OPEN)
         return
 
-    ctx.tg.edit_reply_markup(ctx.chat_id, card_id, None)
+    # The marker is consumed. The callback is answered before the panel call, which can block
+    # for 10-15 s, and no Telegram failure from here on may skip the keys or the reopen.
+    _tg_safe(ctx.tg.answer_callback, callback_id)
+    _tg_safe(ctx.tg.edit_reply_markup, ctx.chat_id, card_id, None)
     result = ctx.panel.send_keys(session_id, answer["keys"], answer.get("expect"))
-    original = esc(message.get("text"))
     if result == "sent":
-        ctx.tg.edit_message(ctx.chat_id, card_id,
-                            f"{original}\n\n{esc(_pressed_label(message, data))} - sent")
-        ctx.tg.answer_callback(callback_id)
+        _tg_safe(ctx.tg.edit_message, ctx.chat_id, card_id,
+                 _card_text(message, f"\n\n{esc(_pressed_label(message, data))} - sent"))
         return
     reopened = _reopen(ctx, session_id, marker_id, generation)
-    ctx.tg.edit_message(ctx.chat_id, card_id,
-                        f"{original}\n\n{_not_sent(result, session_id, _machine(session))}")
+    _tg_safe(ctx.tg.edit_message, ctx.chat_id, card_id,
+             _card_text(message, f"\n\n{_not_sent(result, session_id, _machine(session))}"))
     if reopened and result in _RETRYABLE and message.get("reply_markup"):
-        ctx.tg.edit_reply_markup(ctx.chat_id, card_id, message["reply_markup"])
-    ctx.tg.answer_callback(callback_id)
+        _tg_safe(ctx.tg.edit_reply_markup, ctx.chat_id, card_id, message["reply_markup"])
 
 
 def handle_other_reply(ctx, message: dict, target: dict) -> None:
@@ -175,8 +233,8 @@ def handle_other_reply(ctx, message: dict, target: dict) -> None:
 
     try:
         session = _read_session(ctx, session_id).get("session") or {}
-    except CoreRefused:
-        answer(NOT_OPEN)
+    except CoreRefused as err:
+        answer(esc(refusal_text(err)))
         return
     except CoreDown:
         answer(CORE_DOWN)
@@ -188,6 +246,9 @@ def handle_other_reply(ctx, message: dict, target: dict) -> None:
     except CoreDown:
         _reopen(ctx, session_id, marker_id, generation)
         answer(CORE_DOWN)
+        return
+    except CoreRefused as err:  # e.g. a blank text: nothing was consumed
+        answer(esc(refusal_text(err)))
         return
     if selection is None:
         answer(NOT_OPEN)
@@ -202,4 +263,9 @@ def handle_other_reply(ctx, message: dict, target: dict) -> None:
     # One acked frame with no dialog guard: the question's marker on the Mac stays open until
     # this text is submitted, so a guarded route text would always be refused here.
     result = ctx.panel.send_keys(session_id, text, enter=True)
+    if result != "sent":
+        # The selection landed, so the free-text box waits on the Mac and core reads the
+        # question as answered: a second reply would only be refused.
+        answer(ANSWER_BOX_OPEN)
+        return
     answer(replies.outcome_text(result, session_id, machine))

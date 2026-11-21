@@ -3,15 +3,17 @@ and the reopen of an answer the panel could not deliver."""
 
 import copy
 import re
+import urllib.error
 
 import pytest
 from fake_core import FakeCore
 from fake_panel import FakePanel
 
 from wm_telegram import bot, newsession
-from wm_telegram.answer_buttons import parse_answer
+from wm_telegram.answer_buttons import PROMPT_NOT_RECORDED, parse_answer
 from wm_telegram.bot import BotContext
 from wm_telegram.core import Core
+from wm_telegram.delivery import MESSAGE_LIMIT
 from wm_telegram.panel_input import PanelInput
 
 OWNER = 42
@@ -65,6 +67,7 @@ class AnswerCore(FakeCore):
         self.prompts = {}
         self.frozen = None      # a GET snapshot: both presses of a double tap read it
         self.reason = None
+        self.refusals = {}      # "answers" / "prompts" -> (status, body) that route answers
         self.load(PERMISSION)
 
     def load(self, dialog, state="needs_input", generation=2):
@@ -104,12 +107,14 @@ class AnswerCore(FakeCore):
                          "open_markers": len(self.session["markers"]),
                          "other_prompt": {"marker_id": prompt["marker_id"]}}
         if method == "POST" and path == "/api/telegram/prompts":
+            if "prompts" in self.refusals:
+                return self.refusals["prompts"]
             self.prompts[body["telegram_message_id"]] = body
             return 201, {}
         if method == "POST" and (m := _REOPEN.search(path)):
             return 200, {"reopened": self._reopen(int(m.group(2)), body["generation"])}
         if method == "POST" and _ANSWERS.search(path):
-            return self._consume(body)
+            return self.refusals.get("answers") or self._consume(body)
         return None
 
     def _consume(self, body):
@@ -213,6 +218,8 @@ def test_allow_allow_always_and_deny_send_their_mapped_keys_and_edit(ctx, core, 
         before = timeline[0]
         assert before[-1] == ("edit_reply_markup", {"chat_id": OWNER, "message_id": CARD,
                                                     "reply_markup": None})
+        # the callback is answered before the panel call, which can block for seconds
+        assert ("answer_callback", {"callback_id": "cb1", "text": None}) in before
         assert not any(name == "edit_message" for name, _ in before)
         assert card_texts(tg) == [f"{CARD_TEXT}\n\n{button['label']} - sent"]
         assert [kw["reply_markup"] for kw in calls(tg, "edit_reply_markup")] == [None]
@@ -244,7 +251,8 @@ def test_ask_user_question_buttons_plus_other_force_reply_reaches_the_free_text_
     assert calls(tg, "answer_callback")[-1]["callback_id"] == "cb1"
 
     bot.handle_update(ctx, {"update_id": 2, "message": {
-        "message_id": 11, "chat": {"id": OWNER}, "text": "Green, please",
+        "message_id": 11, "chat": {"id": OWNER}, "from": {"id": OWNER},
+        "text": "Green, please",
         "reply_to_message": {"message_id": prompt_id, "chat": {"id": OWNER}}}})
     assert core.answer_posts()[-1] == {"marker_id": 3, "choice": "other", "generation": 2,
                                        "text": "Green, please"}
@@ -362,7 +370,8 @@ def test_a_reply_to_other_is_not_a_draft(ctx, core, panel, tg, monkeypatch):
     press(ctx, QUESTION, "other")
     prompt_id = 100  # FakeTelegram's first message id
     bot.handle_update(ctx, {"update_id": 2, "message": {
-        "message_id": 12, "chat": {"id": OWNER}, "text": "a colour of my own",
+        "message_id": 12, "chat": {"id": OWNER}, "from": {"id": OWNER},
+        "text": "a colour of my own",
         "reply_to_message": {"message_id": prompt_id, "chat": {"id": OWNER}}}})
     assert drafts == []
     assert [body.get("keys") for body in panel_bodies(panel)] == ["3", "a colour of my own"]
@@ -373,7 +382,8 @@ def test_a_failed_selection_reopens_and_types_no_text(ctx, core, panel, tg):
     press(ctx, QUESTION, "other")
     panel.script = [(503, {"reason": "offline"})]
     bot.handle_update(ctx, {"update_id": 2, "message": {
-        "message_id": 13, "chat": {"id": OWNER}, "text": "mine",
+        "message_id": 13, "chat": {"id": OWNER}, "from": {"id": OWNER},
+        "text": "mine",
         "reply_to_message": {"message_id": 100, "chat": {"id": OWNER}}}})
     assert panel_bodies(panel) == [{"keys": "3", "expect": "Type something."}]
     assert len(core.reopen_posts()) == 1 and core.session["markers"]
@@ -386,7 +396,8 @@ def test_a_reply_to_a_consumed_other_prompt_is_no_longer_open(ctx, core, panel, 
     press(ctx, QUESTION, "0", cb_id="cb2")  # answered by a button meanwhile
     panel.calls.clear()
     bot.handle_update(ctx, {"update_id": 2, "message": {
-        "message_id": 14, "chat": {"id": OWNER}, "text": "late",
+        "message_id": 14, "chat": {"id": OWNER}, "from": {"id": OWNER},
+        "text": "late",
         "reply_to_message": {"message_id": 100, "chat": {"id": OWNER}}}})
     assert panel.calls == []
     assert tg.sent()[-1]["text"] == NOT_OPEN
@@ -438,3 +449,128 @@ def test_replies_and_answer_buttons_import_in_either_order(first):
     done = subprocess.run([sys.executable, "-c", f"import wm_telegram.{first}"], cwd=root,
                           capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
+
+
+def failing(tg, names, exc):
+    """Make each Telegram method in `names` record its call, then raise `exc`."""
+    for name in names:
+        real = getattr(tg, name)
+
+        def broken(*args, _real=real, **kwargs):
+            _real(*args, **kwargs)
+            raise exc
+
+        broken.__name__ = name
+        setattr(tg, name, broken)
+
+
+TG_FAILURES = [
+    urllib.error.HTTPError("https://api.telegram.org", 429, "Too Many Requests", None, None),
+    urllib.error.HTTPError("https://api.telegram.org", 502, "Bad Gateway", None, None),
+    urllib.error.URLError(ConnectionResetError(54, "Connection reset by peer")),
+    ConnectionResetError(54, "Connection reset by peer"),
+]
+
+
+@pytest.mark.parametrize("exc", TG_FAILURES, ids=["429", "5xx", "urlerror", "reset"])
+def test_a_failed_keyboard_removal_still_sends_the_keys_once(ctx, core, panel, tg, exc):
+    failing(tg, ["edit_reply_markup"], exc)
+    press(ctx, PERMISSION, "allow")
+    assert panel_bodies(panel) == [{"keys": "1", "expect": "Yes"}]
+    assert card_texts(tg) == [f"{CARD_TEXT}\n\nYes - sent"]
+    assert core.reopen_posts() == [] and core.session["state"] == "running"
+
+    press(ctx, PERMISSION, "allow", cb_id="cb2")  # the keyboard stayed: a second press
+    assert len(panel.calls) == 1
+    assert calls(tg, "answer_callback")[-1] == {"callback_id": "cb2", "text": NOT_OPEN}
+
+
+@pytest.mark.parametrize("exc", TG_FAILURES, ids=["429", "5xx", "urlerror", "reset"])
+def test_every_telegram_call_failing_after_a_consume_still_types_or_reopens(
+        ctx, core, panel, tg, exc):
+    failing(tg, ["answer_callback", "edit_reply_markup", "edit_message"], exc)
+    press(ctx, PERMISSION, "allow")
+    assert panel_bodies(panel) == [{"keys": "1", "expect": "Yes"}]
+
+    core.load(PERMISSION)
+    panel.calls.clear()
+    panel.script = [(409, {"reason": "panel_typing"})]
+    press(ctx, PERMISSION, "deny", cb_id="cb2")
+    assert panel_bodies(panel) == [{"keys": "4", "expect": "No"}]
+    assert len(core.reopen_posts()) == 1 and core.session["state"] == "needs_input"
+    # the keyboard restore was still tried after the failed edit
+    assert [kw["reply_markup"] for kw in calls(tg, "edit_reply_markup")][-1] == keyboard(
+        PERMISSION)
+
+
+def test_a_core_5xx_on_a_press_keeps_the_keyboard_and_types_nothing(ctx, core, panel, tg):
+    core.refusals["answers"] = (503, {"ok": False, "db": "down"})
+    press(ctx, PERMISSION, "allow")
+    assert calls(tg, "answer_callback") == [{"callback_id": "cb1",
+                                             "text": "Core is unreachable - not sent"}]
+    assert calls(tg, "edit_reply_markup") == [] and panel.calls == []
+    assert len(core.reopen_posts()) == 1  # the answer is unknown: the marker is put back
+
+
+def test_a_core_reason_on_a_press_is_said_and_the_keyboard_stays(ctx, core, panel, tg):
+    core.refusals["answers"] = (400, {"detail": "choice is not offered"})
+    press(ctx, PERMISSION, "allow")
+    assert calls(tg, "answer_callback") == [{"callback_id": "cb1",
+                                             "text": "Not sent: choice is not offered"}]
+    assert calls(tg, "edit_reply_markup") == [] and panel.calls == []
+    assert core.reopen_posts() == []
+
+
+def test_a_blank_other_text_says_cores_reason(ctx, core, panel, tg):
+    core.load(QUESTION)
+    press(ctx, QUESTION, "other")
+    core.refusals["answers"] = (400, {"detail": "text is required for other"})
+    bot.handle_update(ctx, {"update_id": 2, "message": {
+        "message_id": 15, "chat": {"id": OWNER}, "from": {"id": OWNER}, "text": "   ",
+        "reply_to_message": {"message_id": 100, "chat": {"id": OWNER}}}})
+    assert tg.sent()[-1]["text"] == "Not sent: text is required for other"
+    assert panel.calls == [] and core.session["markers"]
+
+
+def test_an_unrecorded_other_prompt_is_never_a_draft(ctx, core, panel, tg, monkeypatch):
+    drafts = []
+    monkeypatch.setattr(newsession, "handle_draft", lambda ctx, message: drafts.append(message))
+    core.load(QUESTION)
+    core.refusals["prompts"] = (503, {"ok": False, "db": "down"})
+    press(ctx, QUESTION, "other")
+    assert calls(tg, "answer_callback")[-1]["text"] == "Core is unreachable - not sent"
+    assert calls(tg, "edit_message") == [{
+        "chat_id": OWNER, "message_id": 100, "text": PROMPT_NOT_RECORDED,
+        "reply_markup": None}]
+    for text in ("Type your answer", PROMPT_NOT_RECORDED):  # before and after the edit lands
+        bot.handle_update(ctx, {"update_id": 2, "message": {
+            "message_id": 16, "chat": {"id": OWNER}, "from": {"id": OWNER}, "text": "mine",
+            "reply_to_message": {"message_id": 100, "chat": {"id": OWNER}, "text": text}}})
+        assert tg.sent()[-1]["text"] == PROMPT_NOT_RECORDED
+    assert drafts == [] and panel.calls == []
+
+
+def test_a_failed_free_text_after_the_selection_points_to_the_panel(ctx, core, panel, tg):
+    core.load(QUESTION)
+    press(ctx, QUESTION, "other")
+    panel.script = [(200, {"sent": True}), (409, {"reason": "panel_typing"})]
+    bot.handle_update(ctx, {"update_id": 2, "message": {
+        "message_id": 17, "chat": {"id": OWNER}, "from": {"id": OWNER}, "text": "mine",
+        "reply_to_message": {"message_id": 100, "chat": {"id": OWNER}}}})
+    assert panel_bodies(panel) == [{"keys": "3", "expect": "Type something."},
+                                   {"keys": "mine", "enter": True}]
+    assert tg.sent()[-1]["text"] == "Not sent: the answer box is open - finish in the panel"
+    assert core.reopen_posts() == []
+
+
+def test_a_card_near_the_cap_is_cut_so_the_edit_fits(ctx, core, panel, tg):
+    long_text = "x" * 3990 + "&" * 90
+    bot.handle_update(ctx, {"update_id": 1, "callback_query": {
+        "id": "cb1", "data": f"ans:{SID}:3:always", "from": {"id": OWNER},
+        "message": {"message_id": CARD, "chat": {"id": OWNER}, "text": long_text,
+                    "reply_markup": keyboard(PERMISSION)}}})
+    text = card_texts(tg)[-1]
+    assert len(text) <= MESSAGE_LIMIT
+    assert text.endswith(" ... (cut)\n\nYes, always (option 2) - sent")
+    assert text.startswith("x" * 3990 + "&amp;")
+    assert text.removesuffix(" ... (cut)\n\nYes, always (option 2) - sent").endswith("&amp;")

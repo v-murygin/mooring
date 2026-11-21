@@ -44,7 +44,7 @@ def handlers(monkeypatch):
 
 def message(text="hello", chat=OWNER, **extra):
     return {"update_id": 1, "message": {"message_id": 5, "chat": {"id": chat},
-                                        "text": text, **extra}}
+                                        "from": {"id": OWNER}, "text": text, **extra}}
 
 
 def callback(data, chat=OWNER, actor=OWNER):
@@ -60,13 +60,21 @@ def test_a_foreign_chat_is_dropped_silently(ctx, tg, handlers):
     # The card lives in the owner's chat but a stranger tapped it.
     bot.handle_update(ctx, callback("ans:1:2:0", chat=OWNER, actor=999))
     bot.handle_update(ctx, callback("zz", chat=999, actor=OWNER))
+    # A message in the owner's chat from someone else (the chat a group), plain or a reply.
+    stranger = message(**{"from": {"id": 999}})
+    bot.handle_update(ctx, stranger)
+    bot.handle_update(ctx, message(**{"from": {"id": 999},
+                                      "reply_to_message": {"message_id": 3}}))
+    bot.handle_update(ctx, {"update_id": 4, "message": {"message_id": 6, "chat": {"id": OWNER},
+                                                        "text": "no sender"}})
     assert handlers == []
     assert tg.calls == []
 
 
 def test_is_owner_reads_messages_and_callbacks_only():
     assert bot.is_owner(message(), OWNER)
-    assert bot.is_owner({"edited_message": {"chat": {"id": OWNER}}}, OWNER)
+    assert bot.is_owner({"edited_message": {"chat": {"id": OWNER}, "from": {"id": OWNER}}},
+                        OWNER)
     assert bot.is_owner(callback("x"), OWNER)
     assert not bot.is_owner(message(chat=1), OWNER)
     assert not bot.is_owner({"update_id": 3}, OWNER)
@@ -110,9 +118,10 @@ def test_an_unknown_button_is_answered(ctx, tg, handlers):
 
 
 def test_a_non_text_message_and_an_edit_are_ignored(ctx, tg, handlers):
-    bot.handle_update(ctx, {"message": {"message_id": 1, "chat": {"id": OWNER}}})
+    bot.handle_update(ctx, {"message": {"message_id": 1, "chat": {"id": OWNER},
+                                        "from": {"id": OWNER}}})
     bot.handle_update(ctx, {"edited_message": {"message_id": 1, "chat": {"id": OWNER},
-                                               "text": "edit"}})
+                                               "from": {"id": OWNER}, "text": "edit"}})
     assert handlers == [] and tg.calls == []
 
 

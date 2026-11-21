@@ -13,6 +13,7 @@ import urllib.parse
 from dataclasses import dataclass, replace
 
 from .core import CoreDown, CoreRefused
+from .lists import switch_warning
 from .tgapi import esc
 
 MODELS = (("o", "opus", "Opus"), ("f", "fable", "Fable"), ("s", "sonnet", "Sonnet"),
@@ -120,14 +121,6 @@ def _account_numbers(machine: dict) -> list[int]:
     return [a["number"] for a in accounts if isinstance(a.get("number"), int)]
 
 
-def switch_warning(name: str, account: int, others: int) -> str:
-    """The spec section 9 wording (the panel's `switchWarning`)."""
-    if not others:
-        return f"Switching {name} to #{account}."
-    return (f"Switching {name} to #{account} also switches its {others} other running "
-            "sessions, including ones you started yourself.")
-
-
 def _card(ctx, machines: list[dict], state: NsState, draft: str) -> tuple[str, dict | None]:
     """The card for the first step `state` has not answered."""
     online = [m for m in machines if m.get("online")]
@@ -148,8 +141,7 @@ def _card(ctx, machines: list[dict], state: NsState, draft: str) -> tuple[str, d
         text = f"{name}: which account?"
         others = mach.get("non_ended_sessions") or 0
         if others:
-            text += (f"\nSwitching {name} to another account also switches its {others} other "
-                     "running sessions, including ones you started yourself.")
+            text += "\n" + switch_warning(mach["name"], None, others)
         return text, {"inline_keyboard": rows}
     folders = (mach.get("recent_folders") or [])[:_FOLDERS_SHOWN]
     if state.folder is None:
@@ -171,7 +163,8 @@ def _card(ctx, machines: list[dict], state: NsState, draft: str) -> tuple[str, d
              f"Folder: {esc(path)}", f"Model: {esc(_MODEL_BY_CODE[state.model].capitalize())}",
              "effort high, mode auto"]
     if state.account is not None and state.account != active:
-        lines.append(switch_warning(name, state.account, mach.get("non_ended_sessions") or 0))
+        lines.append(switch_warning(mach["name"], state.account,
+                                    mach.get("non_ended_sessions") or 0))
     keyboard = {"inline_keyboard": [[
         {"text": "Start", "callback_data": encode_ns(state, "go")},
         {"text": "Cancel", "callback_data": encode_ns(state, "x")}]]}
@@ -217,6 +210,9 @@ def handle_ns_callback(ctx, callback) -> None:
         return
     key = (ctx.chat_id, card["message_id"])
     if step == "x":
+        if key in _started:  # Start was tapped first: the card must not say nothing started
+            tg.answer_callback(callback["id"], "Already started")
+            return
         tg.answer_callback(callback["id"])
         tg.edit_message(ctx.chat_id, card["message_id"], "Cancelled - nothing started")
         return
@@ -246,30 +242,37 @@ def _start(ctx, key, state: NsState, draft: str) -> None:
         return
     try:
         machines = _machines(ctx)
-        mach = next((m for m in machines if m["id"] == state.machine and m.get("online")), None)
-        if mach is None:
-            tg.edit_message(ctx.chat_id, message_id, "Not started: that machine is not online")
-            return
-        folders = (mach.get("recent_folders") or [])[:_FOLDERS_SHOWN]
-        if state.folder >= len(folders) or folder_hash(folders[state.folder]) != state.folder_hash:
-            _started.discard(key)  # the card's new Start must work
-            moved = replace(state, folder=None, folder_hash=None)
-            text, markup = _card(ctx, machines, moved, draft)
-            tg.edit_message(ctx.chat_id, message_id,
-                            "The recent folders changed - pick the folder again\n" + text,
-                            reply_markup=markup)
-            return
-        body = {"machine_id": mach["id"], "cwd": folders[state.folder],
-                "model": _MODEL_BY_CODE[state.model], "effort": "high",
-                "permission_mode": "auto", "prompt": draft, "title": None}
-        if state.account is not None and state.account != _active(mach):
-            body["switch_to"] = state.account
-        created = ctx.core.call("POST", "/api/sessions", body)
     except CoreRefused as err:
         tg.edit_message(ctx.chat_id, message_id, f"Not started: {esc(err.detail)}")
         return
     except CoreDown:
         tg.edit_message(ctx.chat_id, message_id, "Not started: core is unreachable")
+        return
+    mach = next((m for m in machines if m["id"] == state.machine and m.get("online")), None)
+    if mach is None:
+        tg.edit_message(ctx.chat_id, message_id, "Not started: that machine is not online")
+        return
+    folders = (mach.get("recent_folders") or [])[:_FOLDERS_SHOWN]
+    if state.folder >= len(folders) or folder_hash(folders[state.folder]) != state.folder_hash:
+        _started.discard(key)  # the card's new Start must work
+        moved = replace(state, folder=None, folder_hash=None)
+        text, markup = _card(ctx, machines, moved, draft)
+        tg.edit_message(ctx.chat_id, message_id,
+                        "The recent folders changed - pick the folder again\n" + text,
+                        reply_markup=markup)
+        return
+    body = {"machine_id": mach["id"], "cwd": folders[state.folder],
+            "model": _MODEL_BY_CODE[state.model], "effort": "high",
+            "permission_mode": "auto", "prompt": draft, "title": None}
+    if state.account is not None and state.account != _active(mach):
+        body["switch_to"] = state.account
+    try:
+        created = ctx.core.call("POST", "/api/sessions", body)
+    except CoreRefused as err:
+        tg.edit_message(ctx.chat_id, message_id, f"Not started: {esc(err.detail)}")
+        return
+    except CoreDown:  # the POST may have landed: the card must not say it did not
+        tg.edit_message(ctx.chat_id, message_id, "May not have started - check /sessions")
         return
     session_id = created["session_id"]
     tg.edit_message(

@@ -3,8 +3,8 @@
 A reply to a message core sent about a session types the reply's text into that
 session through the panel's input route. The checks run in a fixed order: the lookup
 (an unknown message is a new-session draft), an "Other..." prompt, an ended session, a
-read-only external one, an open dialog, and only then the panel. "Sent" is said only
-after the panel answered that the agent acked the keys.
+read-only external one, an open dialog, a startup or usage-limit menu, and only then the
+panel. "Sent" is said only after the panel answered that the agent acked the keys.
 
 Every answer is a reply to the owner's message, in parse_mode HTML.
 """
@@ -16,9 +16,14 @@ from .tgapi import esc
 # The waiting kinds that put a dialog on screen: typing into one would confirm its
 # highlighted default, so a reply never does.
 DIALOG_KINDS = frozenset({"permission", "question", "elicitation", "notify"})
+# The waiting kinds a TUI menu answers with no spool marker behind it (the folder-trust dialog
+# at startup, the usage-limit menu): text plus Enter would pick its highlighted option, and no
+# button answers it, so a reply is never typed and nothing goes to the panel.
+TERMINAL_KINDS = frozenset({"startup", "quota"})
 
 USE_BUTTONS = "Use the buttons above"
 ANSWER_IN_PANEL = "Answer in the panel"
+OPEN_TERMINAL = "Open the terminal in the panel to answer this one."
 MACHINE_FALLBACK = "The machine"
 
 _OUTCOMES = {
@@ -64,13 +69,15 @@ def handle_reply(ctx, message: dict) -> None:
     try:
         target = ctx.core.call("GET", f"/api/telegram/messages/{original['message_id']}")
     except CoreRefused as err:
-        if err.status == 404:  # not a session message: a reply is a new-session draft too
+        if err.status != 404:
+            answer(esc(answer_buttons.refusal_text(err)))
+        elif original.get("text") in answer_buttons.PROMPT_TEXTS:  # a prompt core never recorded
+            answer(answer_buttons.PROMPT_NOT_RECORDED)
+        else:  # not a session message: a reply is a new-session draft too
             newsession.handle_draft(ctx, message)
-        else:
-            answer(f"Not sent: {esc(err.detail)}")
         return
     except CoreDown:
-        answer("Core is unreachable - not sent")
+        answer(answer_buttons.CORE_DOWN)
         return
 
     if target.get("other_prompt"):
@@ -83,8 +90,12 @@ def handle_reply(ctx, message: dict) -> None:
         answer("Read-only session - started outside the platform")
         return
     dialog_answer = USE_BUTTONS if _has_answer_buttons(original) else ANSWER_IN_PANEL
-    if target.get("state") == "needs_input" and target.get("needs_input_kind") in DIALOG_KINDS:
+    waiting = target.get("needs_input_kind") if target.get("state") == "needs_input" else None
+    if waiting in DIALOG_KINDS:
         answer(dialog_answer)
+        return
+    if waiting in TERMINAL_KINDS:
+        answer(OPEN_TERMINAL)
         return
 
     session_id = target["session_id"]
