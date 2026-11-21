@@ -2,10 +2,10 @@ import type { LucideIcon } from 'lucide-react'
 
 import { Lamp, type LampMotion } from '@/components/Lamp'
 import { cn } from '@/lib/utils'
-import { toneChip, type Tone } from '@/lib/tone'
+import { toneText, type Tone } from '@/lib/tone'
 
-/** One concept, one drawing: a short state word in a tinted pill, led by a lamp
- *  or by an icon.
+/** One concept, one drawing: a short state word in its tone, led by a dot or
+ *  by an icon - Happy's header subtitle (`o needs input`), with no pill fill.
  *
  *  The lamp or icon is decoration and is `aria-hidden`; the LABEL carries the
  *  meaning. That is the only way `bad` and `warn` are separable: they measure
@@ -15,15 +15,15 @@ import { toneChip, type Tone } from '@/lib/tone'
  *  The label is a VALUE the machine reported and never a sentence the panel
  *  wrote: a session state, a machine's `online` / `offline`, a command's
  *  `failed`. A chip is the drawing for "this is the word core put in the row", so
- *  a clause in the same pill makes the panel's commentary and the machine's value
- *  indistinguishable. A clause goes in a plain toned span beside the chip -
+ *  a clause in the same chip makes the panel's commentary and the machine's
+ *  value indistinguishable. A clause goes in a plain toned span beside the chip -
  *  `<span className={toneText.warn}>no heartbeat for 3 min</span>`.
  *
- *  THE PILL CARRIES ITS OWN `--surface` BACKING: the tint is drawn on an inner
- *  span over a `bg-surface` shell, so the text-on-tint pair is the one DESIGN.md
- *  2.2 measured (over surface, >= 4.85:1 dark) wherever the chip lands. Composited
- *  straight onto `--raised` (a sheet, a dialog, the dock) the dark /15 tint
- *  measures 4.32:1 for bad, and onto a well it is thinner still. */
+ *  The word is status text straight on the plane under it, measured on ground,
+ *  sidebar and card (every status colour >= 4.66:1, DESIGN.md 2.2). Never on
+ *  `--well` - and `--raised` in dark is the well's colour, so on a floating
+ *  layer the chip sits on a `--surface` element inside it. The raw value sits
+ *  on the outer span (`data-state`); the inner span carries the tone. */
 export function StateChip({
   label, tone, icon: Icon, motion, hollow, 'data-state': state,
 }: {
@@ -35,11 +35,11 @@ export function StateChip({
   'data-state'?: string
 }) {
   return (
-    <span data-state={state} className="inline-flex shrink-0 rounded-full bg-surface">
+    <span data-state={state} className="inline-flex min-w-0 shrink-0">
       <span
         className={cn(
-          'inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full px-2 text-caption font-medium',
-          toneChip[tone],
+          'inline-flex items-center gap-1.5 whitespace-nowrap text-meta font-medium',
+          toneText[tone],
         )}
       >
         {Icon ? (

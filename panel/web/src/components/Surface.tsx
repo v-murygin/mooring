@@ -3,7 +3,9 @@ import type * as React from 'react'
 import { cn } from '@/lib/utils'
 import { toneRail, toneTint, type Tone } from '@/lib/tone'
 
-/** An object on the page: the middle rung of the three-step elevation ladder.
+/** An object on the page: a grouped card, flat on `--card` (Happy's grouped
+ *  list card - no border, no shadow; the card plane itself separates it from
+ *  the ground and the sidebar).
  *
  *  A card carries state on its EDGE and never on its fill. It gets the rail and
  *  it gets NO tint, ever - a list where every card carries a tone (one per
@@ -23,7 +25,7 @@ export function PanelCard({
   return (
     <As
       className={cn(
-        'rounded-lg border border-border bg-surface p-4',
+        'rounded-lg bg-card p-4',
         tone && toneRail[tone],
         className,
       )}

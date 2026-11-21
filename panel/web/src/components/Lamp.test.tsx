@@ -16,7 +16,7 @@ describe('Lamp', () => {
 
   it('fills its dot in its tone', () => {
     const { container } = render(<Lamp tone="running" />)
-    expect(dotOf(container).className).toContain('bg-st-running')
+    expect(dotOf(container).className).toContain('bg-st-running-dot')
   })
 
   it('draws a hollow lamp as a ring in the tone with no fill', () => {
@@ -28,29 +28,36 @@ describe('Lamp', () => {
     expect(dot.className).not.toMatch(/(^|\s)bg-st-/)
   })
 
-  it('breathes only when asked to', () => {
+  it('pulses only when asked to, and stands still under reduced motion', () => {
     const { container } = render(<Lamp tone="running" motion="breathe" />)
-    expect(container.querySelector('.animate-lamp-breathe')).not.toBeNull()
+    const dot = dotOf(container)
+    expect(dot.className).toContain('animate-pulse-dot')
+    expect(dot.className).toContain('motion-reduce:animate-none')
     cleanup()
     const still = render(<Lamp tone="idle" />)
     expect(still.container.querySelector('[class*="animate-"]')).toBeNull()
   })
 
-  it('keeps a still halo on a lamp that is waiting on you', () => {
-    // The halo is what makes the one magenta lamp on a screen read first.
+  it('draws a lamp that is waiting on you as a plain dot, without a halo', () => {
+    // Happy's dot: the orange itself is the signal, and the word beside it.
     const { container } = render(<Lamp tone="blocked" />)
-    expect(container.querySelector('.bg-st-blocked\\/35')).not.toBeNull()
+    expect(lampOf(container).children).toHaveLength(1)
+    expect(dotOf(container).className).toContain('bg-st-blocked-dot')
   })
 
-  it('pings once over the still halo', () => {
+  it('pings once under the dot, which itself stays still', () => {
     const { container } = render(<Lamp tone="blocked" motion="ping" />)
-    expect(container.querySelector('.animate-lamp-ping')).not.toBeNull()
-    expect(container.querySelector('.bg-st-blocked\\/35')).not.toBeNull()
+    const ping = container.querySelector('.animate-lamp-ping') as HTMLElement
+    expect(ping).not.toBeNull()
+    expect(ping.className).toContain('bg-st-blocked-dot')
+    expect(dotOf(container).className).not.toContain('animate-')
   })
 
-  it('has two sizes', () => {
-    expect(lampOf(render(<Lamp tone="idle" />).container).className).toContain('size-2')
+  it('has three sizes', () => {
+    expect(lampOf(render(<Lamp tone="idle" />).container).className).toContain('size-1.5')
     cleanup()
     expect(lampOf(render(<Lamp tone="idle" size="md" />).container).className).toContain('size-2.5')
+    cleanup()
+    expect(lampOf(render(<Lamp tone="idle" size="lg" />).container).className).toContain('size-3')
   })
 })

@@ -3,7 +3,7 @@ import { History, KeyRound, WifiOff, type LucideIcon } from 'lucide-react'
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { cn } from '@/lib/utils'
-import { toneRail, toneText, toneTint, type Tone } from '@/lib/tone'
+import { toneText, type Tone } from '@/lib/tone'
 
 type BannerKind = 'unreachable' | 'misconfigured' | 'stale'
 
@@ -11,12 +11,13 @@ type BannerKind = 'unreachable' | 'misconfigured' | 'stale'
 // unmistakable for an empty list: "nothing waiting on you" is the panel's
 // most dangerous screen if an error can produce it.
 //
-// The tone is what changed. Both weights used to come from `Alert`'s two
-// variants, so `stale` - a warning that the reading may be wrong - rendered with
-// no weight at all. Three kinds, three roles from the one scale, and the
-// body stays `text-foreground` on every one of them: that is what holds it above
-// 11:1 on its own tint, where the tone colour would not be. The icon is the
-// shape that tells bad from warn without the colour.
+// Three kinds, three roles from the one scale. The drawing is Happy's
+// connection line: a slim `card` strip, the icon and the title in the tone,
+// the body in `text-foreground` beside it. The title is status text on
+// `--card` (>= 4.66:1 for every tone, DESIGN.md 2.2), and the icon is the
+// shape that tells bad from warn without the colour. `stale` - a warning that
+// the reading may be wrong - carries the same weight as the other two: an
+// error must never be mistakable for an empty list.
 const BANNER: Record<BannerKind, {
   tone: Tone; icon: LucideIcon; title: string; detail: React.ReactNode
 }> = {
@@ -58,17 +59,13 @@ export function Banner({ kind }: { kind: BannerKind }) {
   const { tone, icon: Icon, title, detail } = BANNER[kind]
   return (
     <Alert
-      className={cn(
-        'flex items-start gap-3 rounded-lg border-0 px-4 py-3 text-body text-foreground',
-        toneRail[tone],
-        toneTint[tone],
-      )}
+      className="flex items-start gap-2.5 rounded-md border-0 bg-card px-3 py-2 text-meta text-foreground"
     >
       <span className={cn('mt-0.5 shrink-0', toneText[tone])}>
         <Icon aria-hidden="true" strokeWidth={1.75} className="size-4" />
       </span>
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <AlertTitle className="mb-0 text-body font-semibold leading-snug">{title}</AlertTitle>
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <AlertTitle className={cn('mb-0 text-meta font-semibold leading-snug', toneText[tone])}>{title}</AlertTitle>
         <AlertDescription className="text-meta text-foreground">{detail}</AlertDescription>
       </div>
     </Alert>

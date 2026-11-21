@@ -1,46 +1,48 @@
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/StatusDot.tsx (MIT)
+
 import { cn } from '@/lib/utils'
-import { toneFill, toneHalo, toneText, type Tone } from '@/lib/tone'
+import { toneDot, toneText, type Tone } from '@/lib/tone'
 
 export type LampMotion = 'breathe' | 'ping' | 'none'
 
-/** A session's state as a lamp on the switchboard (DESIGN.md, the lamp).
+const SIZE = { sm: 'size-1.5', md: 'size-2.5', lg: 'size-3' } as const
+
+/** A session's state as a dot (DESIGN.md, the lamp): Happy's StatusDot.
  *
  *  Decoration only, always `aria-hidden`: a lamp sits beside the word that
  *  carries the state, and `bad` and `warn` are told apart by that word, never by
  *  the colour.
  *
- *  Three layers, painted in DOM order: a still halo (a `blocked` lamp, and a ping
- *  that lands on one), the moving halo, then the dot on top. The moving halo's
- *  resting look is a still halo, so with `prefers-reduced-motion` (index.css cuts
- *  every animation) a running lamp is a still dot with a still halo, as the spec
- *  asks, and never a bare dot that looks idle.
+ *  - `breathe` (starting, running) pulses the dot's opacity 1 -> 0.3, Happy's
+ *    1s pulse. Under reduced motion it is a still, solid dot.
+ *  - `ping` is one scale pulse when a session arrives at needs input, drawn on
+ *    a copy of the dot underneath, so the dot itself never moves.
+ *  - `hollow` (ended, machine offline) is a ring in the tone and no fill:
+ *    `ring-current` takes the tone from `toneText`, so the ring needs no
+ *    colour map of its own.
  *
- *  Hollow is a ring in the tone and no fill: `ring-current` takes the tone from
- *  `toneText`, so the ring needs no colour map of its own. */
+ *  Three sizes: `sm` beside a word, `md` in a header, `lg` in a list row where
+ *  the dot replaces the timestamp. */
 export function Lamp({ tone, motion = 'none', hollow = false, size = 'sm' }: {
   tone: Tone
   motion?: LampMotion
   hollow?: boolean
-  size?: 'sm' | 'md'
+  size?: 'sm' | 'md' | 'lg'
 }) {
-  const stillHalo = tone === 'blocked' || motion === 'ping'
   return (
     <span
       aria-hidden="true"
       data-lamp={tone}
-      className={cn('relative inline-flex shrink-0', size === 'sm' ? 'size-2' : 'size-2.5')}
+      className={cn('relative inline-flex shrink-0', SIZE[size])}
     >
-      {stillHalo && <span className={cn('absolute -inset-1 rounded-full', toneHalo[tone])} />}
-      {motion === 'breathe' && (
-        <span className={cn('absolute -inset-0.5 rounded-full animate-lamp-breathe', toneHalo[tone])} />
-      )}
       {motion === 'ping' && (
-        <span className={cn('absolute inset-0 rounded-full animate-lamp-ping', toneFill[tone])} />
+        <span className={cn('absolute inset-0 rounded-full animate-lamp-ping motion-reduce:animate-none', toneDot[tone])} />
       )}
       <span
         className={cn(
           'relative size-full rounded-full',
-          hollow ? cn('ring-1 ring-inset ring-current', toneText[tone]) : toneFill[tone],
+          hollow ? cn('ring-1 ring-inset ring-current', toneText[tone]) : toneDot[tone],
+          motion === 'breathe' && 'animate-pulse-dot motion-reduce:animate-none',
         )}
       />
     </span>

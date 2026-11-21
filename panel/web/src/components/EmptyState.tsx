@@ -6,24 +6,20 @@ import type { LucideIcon } from 'lucide-react'
  *  It never takes a tone: an empty result must not be able to look like an
  *  error - "nothing waiting on you" is the panel's most dangerous screen if a refusal
  *  can produce the same drawing. It is also visibly not a row and not a form:
- *  centred, quiet, one sentence, an optional way out (`action`).
+ *  centred, quiet, one sentence, an optional way out (`action`, a `pill`).
  *
- *  The hairline is not decoration. Ground -> well is about 1.2:1, so a block
- *  told apart by its fill alone is not there in one theme or the other; the
- *  1px border reads in both. The icon's tile carries the fill instead. */
+ *  Happy's empty screen: no box at all - a 48px muted icon, the sentence at
+ *  `lead`, the action under it. With no fill and no border there is nothing
+ *  that could be read as a card or a row. */
 export function EmptyState({ icon: Icon, action, children }: {
   icon?: LucideIcon
   action?: React.ReactNode
   children: React.ReactNode
 }) {
   return (
-    <div className="flex flex-col items-center gap-3 rounded-lg border border-border px-4 py-8 text-center">
-      {Icon && (
-        <span className="flex size-10 items-center justify-center rounded-lg bg-well text-muted-foreground">
-          <Icon aria-hidden="true" strokeWidth={1.75} className="size-5" />
-        </span>
-      )}
-      <p className="max-w-prose text-body text-muted-foreground text-pretty">{children}</p>
+    <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
+      {Icon && <Icon aria-hidden="true" strokeWidth={1.5} className="size-12 text-muted-foreground" />}
+      <p className="max-w-prose text-lead text-muted-foreground text-pretty">{children}</p>
       {action}
     </div>
   )

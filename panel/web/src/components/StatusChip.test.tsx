@@ -12,7 +12,9 @@ describe('StatusChip', () => {
   it('prints the word, keeps the raw value, and paints the tone', () => {
     render(<StatusChip status="needs_input" />)
     expect(shellOf('needs input')).toHaveAttribute('data-state', 'needs_input')
-    expect(chipOf('needs input').className).toContain('st-blocked')
+    // No pill fill: the tone is on the word itself.
+    expect(chipOf('needs input').className).toContain('text-st-blocked')
+    expect(chipOf('needs input').className).not.toMatch(/(^|\s)bg-/)
   })
 
   it('gives each session state its own word and tone', () => {

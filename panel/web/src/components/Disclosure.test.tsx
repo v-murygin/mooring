@@ -100,7 +100,7 @@ describe('Disclosure', () => {
       <Disclosure title="Metadata" tone="blocked"><p>repo</p></Disclosure>,
     )
     expect(screen.getByRole('heading', { level: 2, name: 'Metadata' })).toBeInTheDocument()
-    expect(container.querySelector('.bg-surface')).not.toBeNull()
+    expect(container.querySelector('.bg-card')).not.toBeNull()
     expect(container.querySelector('.border-l-st-blocked')).not.toBeNull()
   })
 

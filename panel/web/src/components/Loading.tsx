@@ -2,7 +2,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 
 /** The word, alone - or, for a list whose shape is known, still rows.
  *
- *  `page` and `block` are one honest line. `rows` is for the two lists whose
+ *  `page` and `block` are one honest line (`page` centred, as Happy's small
+ *  loading state is). `rows` is for the two lists whose
  *  shape is certain before the data lands (sessions, machines): `count` still
  *  blocks in the well colour, no shimmer, so nothing promises a shape nobody
  *  knows and nothing moves on a screen that is only waiting. The word is still
@@ -25,7 +26,7 @@ export function Loading({ what = 'Loading', level = 'page', count = 3 }: {
       <div role="status" aria-live="polite" className="flex flex-col gap-2">
         <span className="sr-only">{what}…</span>
         {Array.from({ length: count }, (_, i) => (
-          <Skeleton key={i} aria-hidden="true" className="h-16 rounded-lg" />
+          <Skeleton key={i} aria-hidden="true" className="h-14 rounded-md" />
         ))}
       </div>
     )
@@ -36,7 +37,7 @@ export function Loading({ what = 'Loading', level = 'page', count = 3 }: {
       aria-live="polite"
       className={
         level === 'page'
-          ? 'p-4 text-body text-muted-foreground'
+          ? 'p-6 text-center text-body text-muted-foreground'
           : 'text-meta text-muted-foreground'
       }
     >

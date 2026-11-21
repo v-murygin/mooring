@@ -14,7 +14,8 @@ describe('EmptyState', () => {
     expect(screen.getByText('Nothing waiting on you.')).toBeInTheDocument()
     const box = container.firstElementChild as HTMLElement
     expect(box.outerHTML).not.toContain('st-')
-    expect(box.className).toContain('border-border')
+    // No box: neither a fill nor a border that could read as a card or a row.
+    expect(box.className).not.toMatch(/(^|\s)(bg-|border)/)
   })
 
   it('leads with a hidden icon and ends with an action when given them', () => {

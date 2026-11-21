@@ -6,15 +6,15 @@ import type { Tone } from '@/lib/tone'
 /** A section's heading. It existed at 31 sites in three spellings and four
  *  elements, so it is spelled here once.
  *
- *  Sentence case at `lead` weight 600, in the body colour: the old uppercase
- *  eyebrow is retired (spec 1), and a heading names the block under it, so it
- *  reads as a heading and not as a label. */
+ *  Happy's grouped-list section title: `meta` 500 in the muted colour, sentence
+ *  case (Happy writes it in capitals; the panel keeps its no-all-caps rule).
+ *  Still a real heading element, so the page's outline is unchanged. */
 export function SectionLabel({ children, as: As = 'h2' }: {
   children: React.ReactNode
   as?: 'h2' | 'h3' | 'legend' | 'span'
 }) {
   return (
-    <As className="text-lead font-semibold text-foreground text-balance">
+    <As className="text-meta font-medium text-muted-foreground text-balance">
       {children}
     </As>
   )
@@ -42,8 +42,8 @@ export function Section({ title, as = 'h2', tone, boxed = true, action, children
   children: React.ReactNode
 }) {
   return (
-    <section className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+    <section className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4">
         <SectionLabel as={as}>{title}</SectionLabel>
         {action}
       </div>

@@ -12,7 +12,7 @@ describe('PanelCard', () => {
     const { container } = render(<PanelCard tone="bad">x</PanelCard>)
     const card = container.firstElementChild as HTMLElement
     expect(card.className).toContain('border-l-st-bad')
-    expect(card.className).toContain('bg-surface')
+    expect(card.className).toContain('bg-card')
     expect(card.className).not.toContain('bg-st-bad')
   })
 

@@ -27,7 +27,7 @@ export function Notice({ tone = 'bad', children }: {
   const live = tone === 'idle'
   const Icon = ICON[tone]
   return (
-    <Well tone={tone} className="flex items-start gap-2.5 p-3">
+    <Well tone={tone} className="flex items-start gap-2.5 px-3 py-2.5">
       <Icon
         aria-hidden="true"
         strokeWidth={1.75}

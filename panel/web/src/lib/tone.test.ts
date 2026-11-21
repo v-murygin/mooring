@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { statusLabel, statusTone, toneChip, toneFill, toneHalo, toneRail, toneTint } from './tone'
+import { statusLabel, statusTone, toneDot, toneFill, toneRail, toneTint } from './tone'
 
 describe('the status scale', () => {
   it('maps each session state to one tone', () => {
@@ -43,20 +43,20 @@ describe('the status scale', () => {
     }
   })
 
-  it('lights the lamp in the tone, with a halo on an emitted alpha', () => {
-    expect(toneFill.blocked).toBe('bg-st-blocked')
-    expect(toneFill.running).toBe('bg-st-running')
-    expect(toneFill.idle).toBe('bg-st-idle')
-    for (const halo of Object.values(toneHalo)) {
-      expect(Number(halo.split('/')[1]) % 5).toBe(0)
-    }
+  it('fills a block in the tone', () => {
+    expect(toneFill.warn).toBe('bg-st-warn')
+    expect(toneFill.bad).toBe('bg-st-bad')
   })
 
-  it('draws a state chip as a tinted pill, and idle as a plain label', () => {
-    // The tint is the chip's whole shell - no outline. Idle gets the well, not
-    // a grey tint, so a calm list is not a column of grey lozenges.
-    expect(toneChip.blocked).toBe('bg-st-blocked/15 text-st-blocked')
-    expect(toneChip.idle).toBe('bg-well text-st-idle')
+  it('lights the lamp in the dot colours, which exist for three tones only', () => {
+    // A dot needs 3:1, not 4.5:1, so running, blocked and good take brighter
+    // dot colours in light; idle, bad and warn reuse their own.
+    expect(toneDot.blocked).toBe('bg-st-blocked-dot')
+    expect(toneDot.running).toBe('bg-st-running-dot')
+    expect(toneDot.good).toBe('bg-st-good-dot')
+    expect(toneDot.idle).toBe('bg-st-idle')
+    expect(toneDot.bad).toBe('bg-st-bad')
+    expect(toneDot.warn).toBe('bg-st-warn')
   })
 
   it('prints a state as a word, shortening only the two raw values', () => {

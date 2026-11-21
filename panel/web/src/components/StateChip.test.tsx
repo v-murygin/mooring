@@ -26,13 +26,13 @@ describe('StateChip', () => {
     expect(screen.getByText('done').parentElement?.className).toContain('st-good')
   })
 
-  it('draws its tint over its own surface, so it reads the same on a sheet or the dock', () => {
-    // A /15 tint straight on `--raised` in dark measures 4.32:1 for bad;
-    // over `--surface` it is >= 4.85:1 (DESIGN.md 2.2).
+  it('draws no pill: the tone is on the word, with no fill behind it', () => {
     const { container } = render(<StateChip label="failed" tone="bad" data-state="failed" />)
     const shell = container.firstElementChild as HTMLElement
     expect(shell).toHaveAttribute('data-state', 'failed')
-    expect(shell.className).toContain('bg-surface')
-    expect(screen.getByText('failed').parentElement?.className).toContain('bg-st-bad/15')
+    const word = screen.getByText('failed').parentElement as HTMLElement
+    expect(word.className).toContain('text-st-bad')
+    expect(container.innerHTML).not.toMatch(/\bbg-(surface|well|st-bad\/)/)
+    expect(container.innerHTML).not.toContain('rounded-full px-')
   })
 })
