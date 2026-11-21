@@ -83,6 +83,7 @@ def test_both_listeners_run_on_one_event_loop(monkeypatch):
     served = []
 
     async def serve(self, sockets=None):
+        self.started = True     # `uvicorn.run` exits 3 for a server that never started
         served.append((self.config.app, self.config.port, asyncio.get_running_loop()))
 
     monkeypatch.setattr(uvicorn.Server, "serve", serve)
