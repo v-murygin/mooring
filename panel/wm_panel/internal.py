@@ -1,11 +1,15 @@
 """The internal listener: reachable from the Docker network only, never routed
 publicly, never mounted on the public app.
 
-One route, Telegram's way to type into a session: `POST
-/internal/sessions/<id>/input` with the Telegram bearer. It answers `{reason}`
-bodies, which telegram branches on: the relay's outcomes, 401/400, and 502
+Two routes, both with the Telegram bearer. Telegram's way to type into a
+session: `POST /internal/sessions/<id>/input`. It answers `{reason}` bodies,
+which telegram branches on: the relay's outcomes, 401/400, and 502
 `core_unreachable` / `panel_misconfigured` when the session lookup in core fails
 (nothing was typed). Request bodies are never logged.
+
+And a machine's past conversations: `GET /internal/machines/<id>/history` ->
+200 `{items}`, 503 `{reason: "offline"}`, 504 `{reason: "timeout"}`, 401, and 404
+`{reason: "not_found"}` for a non-numeric id.
 """
 import hmac
 import json
@@ -108,3 +112,19 @@ async def session_input(session_id: str, request: Request):
     if outcome == "sent":
         return JSONResponse({"sent": True})
     return _reason(_STATUS[outcome], outcome)
+
+
+@internal_app.get("/internal/machines/{machine_id}/history")
+async def machine_history(machine_id: str, request: Request):
+    if not _authorized(request):
+        return _reason(401, "unauthorized")
+    if not (machine_id.isascii() and machine_id.isdigit()):
+        return _reason(404, "not_found")
+    try:
+        items = await relay.request_history(int(machine_id),
+                                            timeout=relay.HISTORY_TIMEOUT_SECONDS)
+    except relay.HistoryUnavailable as unavailable:
+        if unavailable.reason == "timeout":
+            return _reason(504, "timeout")
+        return _reason(503, "offline")
+    return JSONResponse({"items": items})

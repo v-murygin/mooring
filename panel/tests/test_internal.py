@@ -193,3 +193,56 @@ def test_the_internal_app_is_not_mounted_on_the_public_app(monkeypatch, web_dir)
     r = TestClient(main.create_app(web_dir)).post("/internal/sessions/7/input",
                                                   json={"text": "x"}, headers=AUTH)
     assert r.status_code in (404, 405)
+
+
+class HistoryAgent:
+    """An agent that answers `history-list` with `items`, or never."""
+
+    def __init__(self, items=None):
+        self.items = items
+        self.sent = []
+
+    async def send_text(self, text):
+        frame = json.loads(text)
+        self.sent.append(frame)
+        if frame.get("t") == "history-list" and self.items is not None:
+            asyncio.get_running_loop().call_soon(
+                relay.registry.resolve_history, 1, frame["viewer"], self.items)
+
+
+def get_history(client, machine_id="1", headers=AUTH):
+    return client.get(f"/internal/machines/{machine_id}/history", headers=headers)
+
+
+def test_history_route_refuses_anything_but_the_telegram_bearer(client):
+    relay.registry.attach_agent(1, HistoryAgent([]))
+    for headers in ({}, {"Authorization": f"Bearer {config.PANEL_TOKEN}"},
+                    {"Authorization": "Bearer nope"}, {"Authorization": "Basic abc"}):
+        r = get_history(client, headers=headers)
+        assert (r.status_code, r.json()) == (401, {"reason": "unauthorized"})
+    assert get_history(client, "abc").json() == {"reason": "not_found"}
+    assert get_history(client, "abc", headers={}).status_code == 401
+
+
+def test_history_route_passes_the_agents_items_through(client):
+    item = {"claude_session_id": "c1", "cwd": "/w", "title": "T", "last_at": "2026-11-20T10:00:00Z"}
+    relay.registry.attach_agent(1, HistoryAgent([item]))
+    r = get_history(client)
+    assert (r.status_code, r.json()) == (200, {"items": [item]})
+    assert get_history(client, "x1").status_code == 404
+    assert get_history(client, "-1").status_code == 404
+
+
+def test_history_route_answers_offline_and_timeout(client, monkeypatch):
+    r = get_history(client)
+    assert (r.status_code, r.json()) == (503, {"reason": "offline"})
+    relay.registry.attach_agent(1, HistoryAgent(None))
+    monkeypatch.setattr(relay, "HISTORY_TIMEOUT_SECONDS", 0.05)
+    r = get_history(client)
+    assert (r.status_code, r.json()) == (504, {"reason": "timeout"})
+
+
+def test_history_route_is_not_on_the_public_app(monkeypatch, web_dir):
+    monkeypatch.setattr(access, "install", lambda app: None)
+    r = TestClient(main.create_app(web_dir)).get("/internal/machines/1/history", headers=AUTH)
+    assert r.status_code == 404
