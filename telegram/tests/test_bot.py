@@ -7,7 +7,21 @@ import urllib.error
 
 import pytest
 
-from wm_telegram import answer_buttons, bot, lists, newsession, replies, tgapi
+from wm_telegram import (
+    answer_buttons,
+    bot,
+    history,
+    home,
+    lists,
+    machines_view,
+    nav,
+    newsession,
+    prompts,
+    replies,
+    sessions_view,
+    settings_view,
+    tgapi,
+)
 from wm_telegram.bot import BotContext
 
 OWNER = 42
@@ -36,9 +50,16 @@ def handlers(monkeypatch):
         (newsession, "handle_ns_callback", "ns"),
         (newsession, "handle_draft", "draft"),
         (replies, "handle_reply", "reply"),
-        (lists, "handle_command", "list"),
+        (lists, "handle_switch_callback", "switch"),
     ]:
         monkeypatch.setattr(module, attr, make(label))
+    for module, label in [(home, "home"), (sessions_view, "sessions"),
+                          (machines_view, "machines"), (history, "history"),
+                          (settings_view, "settings"), (prompts, "prompts")]:
+        monkeypatch.setattr(module, "handle", make(f"{label}.handle"))
+        for entry in ("open", "open_card"):
+            if hasattr(module, entry):
+                monkeypatch.setattr(module, entry, make(f"{label}.{entry}"))
     return seen
 
 
@@ -91,19 +112,75 @@ def test_updates_reach_the_handler_their_shape_names(ctx, tg, handlers):
     bot.handle_update(ctx, message("/sessions"))
     bot.handle_update(ctx, message("/machines@wm_bot"))
     bot.handle_update(ctx, message("fix the login bug"))
-    assert [(name, args[0].get("id") or args[0].get("message_id")
-             if name != "list" else args[1]) for name, args in handlers] == [
-        ("answer", "cb1"), ("ns", "cb1"), ("reply", 5),
-        ("list", "sessions"), ("list", "machines"), ("draft", 5)]
+    assert [name for name, _ in handlers] == [
+        "answer", "ns", "reply", "sessions.open", "machines.open", "draft"]
+    assert [args[0].get("id") or args[0].get("message_id") for name, args in handlers
+            if name in ("answer", "ns", "reply", "draft")] == ["cb1", "cb1", 5, 5]
+    assert handlers[3][1] == ("a",)
     assert tg.calls == []
 
 
-def test_start_and_help_answer_the_fixed_text(ctx, tg, handlers):
+def test_start_opens_home_and_help_answers_the_help_text(ctx, tg, handlers):
     bot.handle_update(ctx, message("/start"))
+    assert handlers == [("home.open", ())]
+    assert tg.calls == []  # never the help text and never a draft
     bot.handle_update(ctx, message("/help"))
-    assert [kw["text"] for kw in tg.sent()] == [bot.HELP, bot.HELP]
+    assert [(kw["text"], kw["parse_mode"]) for kw in tg.sent()] == [(bot.HELP, "HTML")]
+    assert bot.HELP == (
+        "<b>workflow-murygin</b>\n"
+        "/home - counts and shortcuts\n"
+        "/inbox - sessions that need input\n"
+        "/sessions - active sessions\n"
+        "/new - start a session, or just send the prompt\n"
+        "/history - continue a past conversation\n"
+        "/machines - machines, accounts, agent\n"
+        "/settings - quiet hours and notifications\n"
+        "\n"
+        "Reply to a session message to type into that session.")
+    assert len(handlers) == 1
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("/start s42", ("sessions.open_card", (42,))),
+    ("/start m1", ("machines.open_card", (1,))),
+    ("/start inbox", ("sessions.open", ("n",))),
+    ("/start@wm_bot s7", ("sessions.open_card", (7,))),
+    ("/start garbage", ("home.open", ())),
+    ("/start s0", ("home.open", ())),
+    ("/start s2147483648", ("home.open", ())),
+    ("/start s42x", ("home.open", ())),
+    ("/start x42", ("home.open", ())),
+    ("/start S42", ("home.open", ())),
+    ("/start Inbox", ("home.open", ())),
+])
+def test_start_payloads_open_their_screens(ctx, tg, handlers, text, expected):
+    bot.handle_update(ctx, message(text))
+    assert handlers == [expected]
+    assert tg.calls == []
+
+
+@pytest.mark.parametrize("command, expected", [
+    ("/home", ("home.open", ())),
+    ("/inbox", ("sessions.open", ("n",))),
+    ("/sessions", ("sessions.open", ("a",))),
+    ("/history", ("history.open", ())),
+    ("/machines", ("machines.open", ())),
+    ("/settings", ("settings.open", ())),
+    ("/HOME@wm_bot", ("home.open", ())),
+])
+def test_each_command_opens_its_screen(ctx, tg, handlers, command, expected):
+    bot.handle_update(ctx, message(command))
+    assert handlers == [expected]
+    assert tg.calls == []
+
+
+def test_new_sends_the_new_session_prompt_as_a_reply(ctx, tg, handlers):
+    bot.handle_update(ctx, message("/new"))
     assert handlers == []
-    assert len(bot.HELP.splitlines()) == 3
+    assert tg.calls == [("send_message", {
+        "chat_id": OWNER, "text": "New session · send the prompt", "reply_markup": None,
+        "parse_mode": "HTML", "silent": False, "reply_to": 5, "force_reply": True,
+        "link_preview": True, "force_reply_placeholder": "What should Claude do?"})]
 
 
 def test_an_unknown_command_is_not_a_draft(ctx, tg, handlers):
@@ -115,6 +192,93 @@ def test_an_unknown_command_is_not_a_draft(ctx, tg, handlers):
 def test_an_unknown_button_is_answered(ctx, tg, handlers):
     bot.handle_update(ctx, callback("zz"))
     assert tg.calls == [("answer_callback", {"callback_id": "cb1", "text": "Unknown button"})]
+
+
+SCREEN_PRESSES = [
+    (nav.home(), "home"),
+    (nav.sessions("n", 0, 1), "sessions"),
+    (nav.card(42, "la.0.0"), "sessions"),
+    (nav.send_card(42), "sessions"),
+    (nav.stop(42, "h"), "sessions"),
+    (nav.stop(42, "m1", confirm=True), "sessions"),
+    (nav.resume_now(42, "h"), "sessions"),
+    (nav.resume_prompt(42), "sessions"),
+    (nav.type_prompt(42), "sessions"),
+    (nav.machines(), "machines"),
+    (nav.machine(1), "machines"),
+    (nav.watchdog(1, "r"), "machines"),
+    (nav.watchdog(1, "t", confirm=True), "machines"),
+    (nav.update_prompt(1), "machines"),
+    (nav.history(0, 0), "history"),
+    (nav.history_item(1, "0123456789", 2), "history"),
+    (nav.history_go(1, "0123456789"), "history"),
+    (nav.settings(), "settings"),
+    (nav.settings_quiet(2), "settings"),
+    (nav.settings_kind("r"), "settings"),
+    (nav.resume_reply(42), "prompts"),
+]
+
+
+@pytest.mark.parametrize("data, module", SCREEN_PRESSES, ids=[d for d, _ in SCREEN_PRESSES])
+def test_every_new_prefix_reaches_its_module(ctx, tg, handlers, data, module):
+    bot.handle_update(ctx, callback(data))
+    assert len(handlers) == 1
+    name, (pressed, route) = handlers[0]
+    assert name == f"{module}.handle"
+    assert pressed["id"] == "cb1" and route == nav.parse(data)
+    assert tg.calls == []  # the module answers the press, not the router
+
+
+def test_every_prefix_in_the_table_is_reachable(ctx, tg, handlers):
+    prefixes = {data.split(":", 1)[0] for data, _ in SCREEN_PRESSES}
+    assert set(bot.CALLBACKS) == prefixes | {"ans", "ns", "sw", "swc", "swx", "nop", "nw"}
+
+
+@pytest.mark.parametrize("data", ["sw:1:3", "swc:1:3", "swx", "swx:1"])
+def test_switch_buttons_still_reach_lists(ctx, tg, handlers, data):
+    bot.handle_update(ctx, callback(data))
+    assert [name for name, _ in handlers] == ["switch"]
+
+
+@pytest.mark.parametrize("data", ["s:0:h", "sl:z:0:0", "h:1", "cf:q:9", "hi:1:xyz:0",
+                                  "s:1:h" + "0" * 60])
+def test_a_malformed_screen_button_is_answered_unknown(ctx, tg, handlers, data):
+    bot.handle_update(ctx, callback(data))
+    assert handlers == []
+    assert tg.calls == [("answer_callback", {"callback_id": "cb1", "text": "Unknown button"})]
+
+
+def test_nop_is_answered_silently(ctx, tg, handlers):
+    bot.handle_update(ctx, callback("nop"))
+    assert handlers == []
+    assert tg.calls == [("answer_callback", {"callback_id": "cb1", "text": None})]
+
+
+def test_nw_sends_the_new_session_prompt(ctx, tg, handlers):
+    bot.handle_update(ctx, callback("nw"))
+    assert handlers == []
+    assert tg.calls == [
+        ("answer_callback", {"callback_id": "cb1", "text": None}),
+        ("send_message", {
+            "chat_id": OWNER, "text": "New session · send the prompt", "reply_markup": None,
+            "parse_mode": "HTML", "silent": False, "reply_to": 9, "force_reply": True,
+            "link_preview": True, "force_reply_placeholder": "What should Claude do?"}),
+    ]
+
+
+@pytest.mark.parametrize("update, call", [
+    (callback("h"), "answer_callback"),
+    (callback("rr:42"), "answer_callback"),
+    (message("/home"), "send_message"),
+    (message("/start s42"), "send_message"),
+    (message("/start m1"), "send_message"),
+    (message("/history"), "send_message"),
+    (message("/settings"), "send_message"),
+])
+def test_the_stubs_say_not_built_yet(ctx, tg, update, call):
+    bot.handle_update(ctx, update)
+    assert len(tg.calls) == 1 and tg.calls[0][0] == call
+    assert "Not built yet" in tg.calls[0][1].values()
 
 
 def test_a_non_text_message_and_an_edit_are_ignored(ctx, tg, handlers):
@@ -143,7 +307,7 @@ def test_a_handler_error_is_logged_without_the_message_text(ctx, tg, monkeypatch
 
     monkeypatch.setattr(newsession, "handle_draft", boom)
     seen = []
-    monkeypatch.setattr(lists, "handle_command", lambda *a: seen.append(a))
+    monkeypatch.setattr(sessions_view, "open", lambda *a: seen.append(a))
     tg.updates = [message("SECRET-TEXT"),
                   {**message("/sessions"), "update_id": 8}]
     log = []
@@ -229,6 +393,77 @@ def test_force_reply_sets_the_markup_and_excludes_a_keyboard(api):
     assert api.posts[0][1]["reply_markup"] == {"force_reply": True}
     with pytest.raises(ValueError):
         api.send_message(1, "x", reply_markup={"inline_keyboard": []}, force_reply=True)
+
+
+def test_a_force_reply_placeholder_rides_in_the_force_reply_markup(api):
+    api.send_message(1, "cs-4 · type a message", force_reply=True,
+                     force_reply_placeholder="Message for cs-4")
+    assert api.posts[0][1]["reply_markup"] == {
+        "force_reply": True, "input_field_placeholder": "Message for cs-4"}
+    with pytest.raises(ValueError):
+        api.send_message(1, "x", force_reply_placeholder="p")
+
+
+def test_delete_message_says_false_on_a_400_and_raises_the_rest(monkeypatch):
+    api = tgapi.TelegramApi("t")
+    posts, failures = [], []
+
+    def post(method, payload):
+        posts.append((method, payload))
+        if failures:
+            raise failures.pop(0)
+        return True
+
+    monkeypatch.setattr(api, "_post", post)
+    assert api.delete_message(1, 2) is True
+    assert posts == [("deleteMessage", {"chat_id": 1, "message_id": 2})]
+    failures.append(telegram_error(400, "Bad Request: message can't be deleted"))
+    assert api.delete_message(1, 2) is False
+    failures.append(telegram_error(429, "Too Many Requests", retry=4))
+    with pytest.raises(urllib.error.HTTPError):
+        api.delete_message(1, 2)
+    failures.append(urllib.error.URLError("down"))
+    with pytest.raises(urllib.error.URLError):
+        api.delete_message(1, 2)
+
+
+def test_set_my_commands_scopes_the_menu_to_the_chat(api):
+    api.set_my_commands([("home", "Counts and shortcuts"), ("help", "What this bot does")], 42)
+    assert api.posts == [("setMyCommands", {
+        "commands": [{"command": "home", "description": "Counts and shortcuts"},
+                     {"command": "help", "description": "What this bot does"}],
+        "scope": {"type": "chat", "chat_id": 42}})]
+
+
+def telegram_error(code, description, retry=None):
+    body = {"ok": False, "error_code": code, "description": description}
+    if retry is not None:
+        body["parameters"] = {"retry_after": retry}
+    return urllib.error.HTTPError("u", code, "x", None, io.BytesIO(json.dumps(body).encode()))
+
+
+def test_error_description_and_retry_after_read_one_body_any_number_of_times(monkeypatch):
+    err = telegram_error(429, "Too Many Requests: retry after 9", retry=9)
+    assert tgapi.retry_after(err) == 9
+    assert tgapi.error_description(err) == "Too Many Requests: retry after 9"
+    assert tgapi.retry_after(err) == 9
+    assert tgapi.retry_after(telegram_error(400, "Bad Request")) is None
+    assert tgapi.retry_after(telegram_error(429, "no parameters")) is None
+    assert tgapi.error_description(urllib.error.URLError("down")) == ""
+    garbled = urllib.error.HTTPError("u", 502, "x", None, io.BytesIO(b"<html>"))
+    assert tgapi.error_description(garbled) == "" and tgapi.retry_after(garbled) is None
+
+    # the edit's own "not modified" check reads the body first; the description survives it
+    api = tgapi.TelegramApi("t")
+    gone = telegram_error(400, "Bad Request: message to edit not found")
+
+    def post(method, payload):
+        raise gone
+
+    monkeypatch.setattr(api, "_post", post)
+    with pytest.raises(urllib.error.HTTPError) as raised:
+        api.edit_message(1, 2, "x")
+    assert tgapi.error_description(raised.value) == "Bad Request: message to edit not found"
 
 
 def test_an_edit_that_changed_nothing_returns_none(monkeypatch):

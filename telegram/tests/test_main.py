@@ -4,6 +4,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import urllib.error
 
 TG_DIR = pathlib.Path(__file__).resolve().parents[1]
 
@@ -78,3 +79,49 @@ def test_the_healthcheck_reads_the_heartbeat_not_core():
                 if row.startswith("HEALTHCHECK"))
     assert tg_main.HEARTBEAT_PATH in line
     assert "WM_CORE_URL" not in line
+
+
+def test_bot_id_is_the_token_prefix():
+    sys.path.insert(0, str(TG_DIR))
+    from wm_telegram import main as tg_main
+
+    assert tg_main.bot_id_of("7000001:AAH-secret_part") == 7000001
+    assert tg_main.bot_id_of("12345") == 12345
+    for token in ("", "x", ":abc", "abc:def", "-5:abc", "١٢:abc"):
+        assert tg_main.bot_id_of(token) == 0
+
+
+def test_commands_are_the_spec_list():
+    sys.path.insert(0, str(TG_DIR))
+    from conftest import FakeTelegram
+
+    from wm_telegram import bot
+    from wm_telegram import main as tg_main
+
+    spec = [
+        ("home", "Counts and shortcuts"),
+        ("inbox", "Sessions that need input"),
+        ("sessions", "Active sessions"),
+        ("new", "Start a session"),
+        ("history", "Continue a past conversation"),
+        ("machines", "Machines, accounts, agent"),
+        ("settings", "Quiet hours and notifications"),
+        ("help", "What this bot does"),
+    ]
+    assert list(bot.COMMANDS) == spec
+    # every menu command is one the bot opens, and the help text names it
+    for name, _ in spec:
+        assert f"/{name}" in bot.HELP or name == "help"
+
+    tg = FakeTelegram()
+    tg_main.register_commands(tg, 42, log=[].append)
+    assert tg.calls == [("set_my_commands", {"commands": bot.COMMANDS, "chat_id": 42})]
+
+    def refused(commands, chat_id):
+        raise urllib.error.HTTPError("https://api.telegram.org/botSECRET/setMyCommands", 400,
+                                     "Bad Request", None, None)
+
+    tg.set_my_commands = refused
+    log = []
+    tg_main.register_commands(tg, 42, log=log.append)
+    assert log == ["telegram setMyCommands failed: HTTPError"]

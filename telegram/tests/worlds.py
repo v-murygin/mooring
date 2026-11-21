@@ -1,0 +1,158 @@
+"""Fixture worlds for the screen tests: machines and sessions shaped like core's answers.
+
+`machine()` is a row as `GET /api/machines` serves it, `session()` a row as
+`GET /api/sessions` serves it before the machine half is joined in, `detail()` the body of
+`GET /api/sessions/<id>`. `serve()` installs a `FakeCore.router` over those lists: it joins
+each session with its machine the way core's `serialize_session` does (`online`,
+`machine_name`, `account`, `display_state`) at answer time, so a test can change a list
+between two presses. Any other request falls through to the fake's canned replies.
+
+Wave 2 lanes use this file and never edit it; a test that needs more adds a local fixture.
+"""
+
+import urllib.parse
+from datetime import UTC, datetime, timedelta
+
+OFFLINE_STATE = "unknown - machine offline"
+_STATES = ("starting", "running", "needs_input", "idle", "ended")
+_ORIGINS = ("platform", "local", "external")
+
+
+def iso_ago(seconds: float) -> str:
+    """An ISO timestamp `seconds` before now, the way core writes one."""
+    return (datetime.now(UTC) - timedelta(seconds=seconds)).isoformat()
+
+
+def account(number: int, active: bool = False, email: str | None = None,
+            alias: str | None = None, five_hour: int | None = None,
+            seven_day: int | None = None) -> dict:
+    usage = None
+    if five_hour is not None or seven_day is not None:
+        usage = {"fiveHour": {"pct": five_hour}, "sevenDay": {"pct": seven_day}}
+    return {"number": number, "email": email or f"user{number}@example.com", "alias": alias,
+            "active": active, "usage": usage, "login_expires_at": None}
+
+
+def machine(id, name, online=True, active=2, accounts=(1, 2), has_watchdog=False,
+            **extra) -> dict:
+    """A machine row; `accounts` None is a machine that never reported its accounts."""
+    seen = 12 if online else 7200
+    accounts_obj = None if accounts is None else {
+        "active": active, "auto_running": False,
+        "accounts": [account(n, active=n == active) for n in accounts]}
+    row = {
+        "id": id, "name": name, "state": "active", "hostname": f"host-{id}.local",
+        "has_watchdog": has_watchdog, "agent_version": "0.2.1", "cswap_version": "0.29.0",
+        "boot_time": iso_ago(86400), "roots": ["/Users/me/dev"],
+        "recent_folders": [f"/Users/me/dev/proj{n}" for n in range(1, 4)],
+        "accounts": accounts_obj, "created_at": iso_ago(30 * 86400), "pair_expires_at": None,
+        "last_seen_at": iso_ago(seen),
+        "cswap_auto": None if accounts_obj is None else accounts_obj["auto_running"],
+        "online": online, "last_seen_age_seconds": float(seen),
+    }
+    return {**row, **extra}
+
+
+def session(id, machine_id, state="running", kind=None, title=None, **extra) -> dict:
+    """A session row; `kind` is the needs-input kind (one open marker of that kind)."""
+    assert state in _STATES, state
+    markers = []
+    if state == "needs_input":
+        markers = [{"id": 1, "kind": kind or "permission", "call_key": "call-1",
+                    "agent_id": None, "tool_name": "Bash", "options": [], "multi": False,
+                    "notified": True, "text": None}]
+    ended = state == "ended"
+    row = {
+        "id": id, "machine_id": machine_id, "origin": "platform", "title": title,
+        "cwd": f"/Users/me/dev/proj{id}", "model": "opus", "effort": "high",
+        "permission_mode": "auto",
+        "claude_session_id": f"{id:08d}-0000-4000-8000-000000000000",
+        "claude_pid": None if ended else 4000 + id,
+        "claude_pid_start": None if ended else iso_ago(7200),
+        "tmux_name": f"cs-{id}", "pane_pid": None if ended else 3000 + id, "generation": 1,
+        "state": state, "needs_input_kind": (kind or "permission") if markers else None,
+        "markers": markers, "marker_seq": len(markers),
+        "end_reason": "exited" if ended else None, "exit_status": 0 if ended else None,
+        "last_error": None, "report_status": None, "meta": {}, "created_by": "owner",
+        "created_at": iso_ago(7200), "start_result_at": iso_ago(7190),
+        "last_activity_at": iso_ago(270), "ended_at": iso_ago(600) if ended else None,
+        "prompted": True,
+    }
+    return {**row, **extra}
+
+
+def detail(row, buttons=(), reason=None) -> dict:
+    """The `GET /api/sessions/<id>` body: `buttons` are `(choice, label)` pairs."""
+    return {"session": {"report": None, "report_attachments": None, **row}, "events": [],
+            "answer": {"buttons": [{"choice": c, "label": label} for c, label in buttons],
+                       "reason": reason}}
+
+
+def _joined(row: dict, machines: list[dict]) -> dict:
+    found = next(m for m in machines if m["id"] == row["machine_id"])
+    online = bool(found.get("online"))
+    return {**row, "online": online, "machine_name": found["name"],
+            "account": (found.get("accounts") or {}).get("active"),
+            "display_state": row["state"] if row["state"] == "ended" or online
+            else OFFLINE_STATE}
+
+
+def _newest_first(rows: list[dict]) -> list[dict]:
+    # core: ORDER BY last_activity_at DESC NULLS LAST, id DESC
+    by_id = sorted(rows, key=lambda r: r["id"], reverse=True)
+    dated = sorted((r for r in by_id if r.get("last_activity_at")),
+                   key=lambda r: r["last_activity_at"], reverse=True)
+    return dated + [r for r in by_id if not r.get("last_activity_at")]
+
+
+def _list(query: dict, machines, sessions):
+    view = query.get("view", "active")
+    if view not in ("active", "ended", "all"):
+        return 400, {"detail": "view must be active, ended or all"}
+    rows = [r for r in sessions if view == "all" or (r["state"] == "ended") == (view == "ended")]
+    if "machine_id" in query:
+        rows = [r for r in rows if str(r["machine_id"]) == query["machine_id"]]
+    for key, allowed in (("state", _STATES), ("origin", _ORIGINS)):
+        if key in query:
+            if query[key] not in allowed:
+                return 400, {"detail": f"{key} must be one of {', '.join(allowed)}"}
+            rows = [r for r in rows if r[key] == query[key]]
+    return 200, {"sessions": [_joined(r, machines) for r in _newest_first(rows)]}
+
+
+def serve(fake_core, machines, sessions, details=None, extra=None):
+    """Answer `/api/machines`, `/api/sessions?...` and `/api/sessions/<id>` from the lists.
+
+    `details` maps a session id to a `detail()` body (default: `detail(row)` with no
+    buttons); `extra` is a router consulted first, for whatever else a test needs.
+    """
+    details = {} if details is None else details
+
+    def router(method, path, body):
+        if extra is not None:
+            answer = extra(method, path, body)
+            if answer is not None:
+                return answer
+        if method != "GET":
+            return None
+        parsed = urllib.parse.urlsplit(path)
+        query = dict(urllib.parse.parse_qsl(parsed.query))
+        if parsed.path == "/api/machines":
+            live = {m["id"]: sum(1 for s in sessions
+                                 if s["machine_id"] == m["id"] and s["state"] != "ended")
+                    for m in machines}
+            return 200, {"machines": [{**m, "non_ended_sessions": live[m["id"]]}
+                                      for m in machines]}
+        if parsed.path == "/api/sessions":
+            return _list(query, machines, sessions)
+        head, _, tail = parsed.path.rpartition("/")
+        if head == "/api/sessions" and tail.isdigit():
+            row = next((r for r in sessions if r["id"] == int(tail)), None)
+            body = details.get(int(tail)) or (detail(row) if row is not None else None)
+            if body is None:
+                return 404, {"detail": "not found"}
+            return 200, {**body, "session": _joined(body["session"], machines)}
+        return None
+
+    fake_core.router = router
+    return router

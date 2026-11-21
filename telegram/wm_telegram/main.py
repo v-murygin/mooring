@@ -11,6 +11,7 @@ WM_TELEGRAM_BOT_TOKEN is required here because this process is the only place
 in the system that holds it.
 """
 
+import http.client
 import logging
 import os
 import pathlib
@@ -18,6 +19,7 @@ import signal
 import sys
 import threading
 import time
+import urllib.error
 
 from . import bot, delivery
 from .core import Core
@@ -48,6 +50,22 @@ def missing_env(environ):
 def workers_fresh(beats: dict, names, now: float) -> bool:
     """Whether every worker in `names` turned its loop within STALE_SECONDS of `now`."""
     return all(name in beats and now - beats[name] <= STALE_SECONDS for name in names)
+
+
+def bot_id_of(token: str) -> int:
+    """The bot's own user id: the numeric prefix of its token (`123456:ABC...`), 0 when the
+    token has none (then no message counts as the bot's own)."""
+    prefix = token.split(":", 1)[0]
+    return int(prefix) if prefix.isascii() and prefix.isdigit() else 0
+
+
+def register_commands(tg, chat_id: int, log=log.info) -> None:
+    """The command menu of the owner's chat, once per start. A failure is logged (its type
+    only: the URL holds the token) and the bot runs on without a menu."""
+    try:
+        tg.set_my_commands(bot.COMMANDS, chat_id)
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as err:
+        log(f"telegram setMyCommands failed: {type(err).__name__}")
 
 
 def main() -> int:
@@ -93,6 +111,7 @@ def main() -> int:
         chat_id,
         PanelInput(os.environ["WM_PANEL_INTERNAL_URL"], os.environ["WM_TELEGRAM_TOKEN"]),
         os.environ["WM_PANEL_PUBLIC_URL"],
+        bot_id=bot_id_of(os.environ["WM_TELEGRAM_BOT_TOKEN"]),
     )
 
     # The two directions of the chat, one thread each, sharing the stop flag and
@@ -121,6 +140,7 @@ def main() -> int:
     signal.signal(signal.SIGTERM, handle_signal)
     signal.signal(signal.SIGINT, handle_signal)
 
+    register_commands(tg, chat_id)
     log.info("wm-telegram starting: %s", ", ".join(t.name for t in threads))
     for thread in threads:
         thread.start()

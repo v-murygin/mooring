@@ -1,0 +1,228 @@
+"""nav.py - the callback_data grammar of the screens: encoders, back tokens and one parser.
+
+Pure: no I/O. ASCII only, `:` between fields, the router dispatches on the first field.
+Ids are decimal 1..2147483647, `m` in a Sessions list and `mid` in a History list may be 0
+("all machines" / "pick a machine"), a page is 0..99 and a history hash is 10 lowercase hex
+chars. Every encoder asserts the result stays under Telegram's 64 bytes; `parse` is one
+`re.fullmatch` per prefix and raises ValueError on anything else.
+
+`ans`, `ns`, `sw`, `swc` and `swx` are not parsed here: their modules decode their own data.
+
+Back token `b`: `h` (Home), `l<f>.<m>.<p>` (a Sessions list) or `m<id>` (a Machine card).
+"""
+
+import hashlib
+import re
+from collections import namedtuple
+
+MAX_BYTES = 64
+ID_MAX = 2**31 - 1
+# List filters: active, needs input, running (+ starting), idle, ended.
+FILTERS = "anrie"
+# Notification kind codes of the Settings screen.
+KINDS = {"n": "needs_input", "f": "failed", "r": "report", "p": "paused", "d": "machine_down",
+         "b": "machine_back", "x": "restarted", "c": "command_not_done"}
+# Agent watchdog command codes.
+WATCHDOG = {"r": "restart", "s": "start", "t": "stop"}
+NOP = "nop"
+
+Route = namedtuple("Route", "prefix args")
+
+_ID = r"\d{1,10}"
+_BACK = rf"h|l[{FILTERS}]\.{_ID}\.\d{{1,2}}|m{_ID}"
+_HASH = r"[0-9a-f]{10}"
+_PAGE = r"\d{1,2}"
+
+# prefix -> the whole data string. re.ASCII: `\d` must not match a non-ASCII digit.
+_GRAMMAR = {prefix: re.compile(pattern, re.ASCII) for prefix, pattern in {
+    "h": r"h",
+    "nw": r"nw",
+    NOP: NOP,
+    "sl": rf"sl:(?P<f>[{FILTERS}]):(?P<m>{_ID}):(?P<p>{_PAGE})",
+    "s": rf"s:(?P<s>{_ID}):(?P<b>{_BACK})",
+    "sc": rf"sc:(?P<s>{_ID})",
+    "sx": rf"sx:(?P<s>{_ID}):(?P<b>{_BACK})",
+    "sxc": rf"sxc:(?P<s>{_ID}):(?P<b>{_BACK})",
+    "rn": rf"rn:(?P<s>{_ID}):(?P<b>{_BACK})",
+    "rp": rf"rp:(?P<s>{_ID})",
+    "tp": rf"tp:(?P<s>{_ID})",
+    "rr": rf"rr:(?P<s>{_ID})",
+    "ml": r"ml",
+    "m": rf"m:(?P<mid>{_ID})",
+    "wd": rf"wd:(?P<mid>{_ID}):(?P<c>[{''.join(WATCHDOG)}])",
+    "wdc": rf"wdc:(?P<mid>{_ID}):(?P<c>[{''.join(WATCHDOG)}])",
+    "wu": rf"wu:(?P<mid>{_ID})",
+    "hm": rf"hm:(?P<mid0>{_ID}):(?P<p>{_PAGE})",
+    "hi": rf"hi:(?P<mid>{_ID}):(?P<h>{_HASH}):(?P<p>{_PAGE})",
+    "hg": rf"hg:(?P<mid>{_ID}):(?P<h>{_HASH})",
+    "cf": rf"cf(?::q:(?P<n>[0-3])|:k:(?P<k>[{''.join(KINDS)}]))?",
+}.items()}
+_BACK_RE = re.compile(rf"(?:h|l(?P<f>[{FILTERS}])\.(?P<m>{_ID})\.(?P<p>{_PAGE})"
+                      rf"|m(?P<mid>{_ID}))", re.ASCII)
+_CONFIRMED = frozenset({"sxc", "wdc"})
+
+
+def _out(data: str) -> str:
+    assert len(data.encode()) < MAX_BYTES, f"callback_data too long: {data}"
+    return data
+
+
+def history_hash(claude_session_id: str) -> str:
+    """The 10-hex token a History button carries for one conversation."""
+    return hashlib.sha256(claude_session_id.encode("utf-8")).hexdigest()[:10]
+
+
+# --- back tokens -------------------------------------------------------------------------------
+
+
+def back_home() -> str:
+    return "h"
+
+
+def back_list(f: str, m: int, p: int) -> str:
+    return f"l{f}.{m}.{p}"
+
+
+def back_machine(mid: int) -> str:
+    return f"m{mid}"
+
+
+def back_target(b: str) -> str:
+    """The callback data a Back button with token `b` sends; ValueError on a bad token."""
+    match = _BACK_RE.fullmatch(b)
+    if match is None:
+        raise ValueError("bad back token")
+    if match["f"]:
+        return sessions(match["f"], _id(match["m"], zero=True), int(match["p"]))
+    if match["mid"]:
+        return machine(_id(match["mid"]))
+    return home()
+
+
+# --- encoders ----------------------------------------------------------------------------------
+
+
+def home() -> str:
+    return "h"
+
+
+def new_prompt() -> str:
+    return "nw"
+
+
+def sessions(f: str, m: int, p: int) -> str:
+    return _out(f"sl:{f}:{m}:{p}")
+
+
+def card(s: int, b: str) -> str:
+    return _out(f"s:{s}:{b}")
+
+
+def send_card(s: int) -> str:
+    return _out(f"sc:{s}")
+
+
+def stop(s: int, b: str, confirm: bool = False) -> str:
+    return _out(f"{'sxc' if confirm else 'sx'}:{s}:{b}")
+
+
+def resume_now(s: int, b: str) -> str:
+    return _out(f"rn:{s}:{b}")
+
+
+def resume_prompt(s: int) -> str:
+    return _out(f"rp:{s}")
+
+
+def type_prompt(s: int) -> str:
+    return _out(f"tp:{s}")
+
+
+def resume_reply(s: int) -> str:
+    return _out(f"rr:{s}")
+
+
+def machines() -> str:
+    return "ml"
+
+
+def machine(mid: int) -> str:
+    return _out(f"m:{mid}")
+
+
+def watchdog(mid: int, c: str, confirm: bool = False) -> str:
+    return _out(f"{'wdc' if confirm else 'wd'}:{mid}:{c}")
+
+
+def update_prompt(mid: int) -> str:
+    return _out(f"wu:{mid}")
+
+
+def switch_cancel(mid: int) -> str:
+    """`swx:<mid>`: decoded by `lists`, not by `parse`."""
+    return _out(f"swx:{mid}")
+
+
+def history(mid: int, p: int) -> str:
+    return _out(f"hm:{mid}:{p}")
+
+
+def history_item(mid: int, h: str, p: int) -> str:
+    return _out(f"hi:{mid}:{h}:{p}")
+
+
+def history_go(mid: int, h: str) -> str:
+    return _out(f"hg:{mid}:{h}")
+
+
+def settings() -> str:
+    return "cf"
+
+
+def settings_quiet(n: int) -> str:
+    return _out(f"cf:q:{n}")
+
+
+def settings_kind(k: str) -> str:
+    return _out(f"cf:k:{k}")
+
+
+# --- the parser --------------------------------------------------------------------------------
+
+
+def _id(text: str, zero: bool = False) -> int:
+    value = int(text)
+    if not (0 if zero else 1) <= value <= ID_MAX:
+        raise ValueError("id out of range")
+    return value
+
+
+def parse(data: str) -> Route:
+    """The route `data` names. `prefix` is the literal first field ("sxc", not "sx"); `args`
+    holds the typed fields: ints `s`, `m`, `p`, `mid`, `n`; strs `b`, `f`, `h`, `c`, `k`;
+    `confirm` for the stop and watchdog pairs. ValueError on anything outside the grammar."""
+    if not isinstance(data, str) or len(data.encode("utf-8")) >= MAX_BYTES:
+        raise ValueError("not a screen button")
+    prefix = data.split(":", 1)[0]
+    pattern = _GRAMMAR.get(prefix)
+    match = pattern.fullmatch(data) if pattern is not None else None
+    if match is None:
+        raise ValueError("not a screen button")
+    args = {}
+    for name, value in match.groupdict().items():
+        if value is None:
+            continue
+        if name in ("s", "mid"):
+            args[name] = _id(value)
+        elif name in ("m", "mid0"):
+            args["m" if name == "m" else "mid"] = _id(value, zero=True)
+        elif name in ("p", "n"):
+            args[name] = int(value)
+        elif name == "b":
+            back_target(value)  # range-checks the ids inside the token
+            args[name] = value
+        else:
+            args[name] = value
+    if prefix in ("sx", "sxc", "wd", "wdc"):
+        args["confirm"] = prefix in _CONFIRMED
+    return Route(prefix, args)

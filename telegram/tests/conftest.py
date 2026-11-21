@@ -6,6 +6,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # put telegram/ on
 import pytest
 from fake_core import FakeCore
 
+from wm_telegram import ui
+
+
+@pytest.fixture(autouse=True)
+def fresh_screens():
+    """`ui` keeps the last command screen and the double-tap guard per process."""
+    ui._screens.clear()
+    ui._done.clear()
+
 
 @pytest.fixture
 def fake_core():
@@ -22,7 +31,8 @@ class FakeTelegram:
 
     `send_message` returns a message object with the next id from 100.
     `fail_with` makes the next send raise that exception; `fail_next(exc, n)`
-    queues it for the next `n` sends.
+    queues it for the next `n` sends, `edit_fail_next(exc, n)` for the next `n`
+    edits. `delete_ok` is what `delete_message` answers.
     """
 
     def __init__(self):
@@ -30,6 +40,8 @@ class FakeTelegram:
         self.updates = []
         self._next_id = 100
         self._failures = []
+        self._edit_failures = []
+        self.delete_ok = True
 
     @property
     def fail_with(self):
@@ -42,16 +54,21 @@ class FakeTelegram:
     def fail_next(self, exc, times):
         self._failures = [exc] * times
 
+    def edit_fail_next(self, exc, times):
+        self._edit_failures = [exc] * times
+
     def sent(self):
         """The kwargs of every send_message call, in order."""
         return [kw for name, kw in self.calls if name == "send_message"]
 
     def send_message(self, chat_id, text, reply_markup=None, parse_mode="HTML",
-                     silent=False, reply_to=None, force_reply=False, link_preview=True):
+                     silent=False, reply_to=None, force_reply=False, link_preview=True,
+                     force_reply_placeholder=None):
         self.calls.append(("send_message", {
             "chat_id": chat_id, "text": text, "reply_markup": reply_markup,
             "parse_mode": parse_mode, "silent": silent, "reply_to": reply_to,
-            "force_reply": force_reply, "link_preview": link_preview}))
+            "force_reply": force_reply, "link_preview": link_preview,
+            "force_reply_placeholder": force_reply_placeholder}))
         if self._failures:
             raise self._failures.pop(0)
         message_id = self._next_id
@@ -62,6 +79,16 @@ class FakeTelegram:
         self.calls.append(("edit_message", {
             "chat_id": chat_id, "message_id": message_id, "text": text,
             "reply_markup": reply_markup}))
+        if self._edit_failures:
+            raise self._edit_failures.pop(0)
+        return {"message_id": message_id}
+
+    def delete_message(self, chat_id, message_id):
+        self.calls.append(("delete_message", {"chat_id": chat_id, "message_id": message_id}))
+        return self.delete_ok
+
+    def set_my_commands(self, commands, chat_id):
+        self.calls.append(("set_my_commands", {"commands": commands, "chat_id": chat_id}))
 
     def edit_reply_markup(self, chat_id, message_id, reply_markup=None):
         self.calls.append(("edit_reply_markup", {

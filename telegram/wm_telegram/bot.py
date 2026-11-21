@@ -8,20 +8,56 @@ updates that this loop then never sees.
 """
 
 import http.client
+import re
 import time
 import urllib.error
 from dataclasses import dataclass
 
-from . import answer_buttons, lists, newsession, replies
+from . import (
+    answer_buttons,
+    history,
+    home,
+    lists,
+    machines_view,
+    nav,
+    newsession,
+    prompts,
+    replies,
+    sessions_view,
+    settings_view,
+)
 from .core import Core
 from .panel_input import PanelInput
 from .tgapi import TelegramApi
 
-HELP = (
-    "Notifications from workflow-murygin. Reply to a session message to type into it.\n"
-    "/sessions - active sessions\n"
-    "/machines - connected machines"
+# The command menu (setMyCommands, the owner's chat only), in menu order.
+COMMANDS = (
+    ("home", "Counts and shortcuts"),
+    ("inbox", "Sessions that need input"),
+    ("sessions", "Active sessions"),
+    ("new", "Start a session"),
+    ("history", "Continue a past conversation"),
+    ("machines", "Machines, accounts, agent"),
+    ("settings", "Quiet hours and notifications"),
+    ("help", "What this bot does"),
 )
+
+HELP = (
+    "<b>workflow-murygin</b>\n"
+    "/home - counts and shortcuts\n"
+    "/inbox - sessions that need input\n"
+    "/sessions - active sessions\n"
+    "/new - start a session, or just send the prompt\n"
+    "/history - continue a past conversation\n"
+    "/machines - machines, accounts, agent\n"
+    "/settings - quiet hours and notifications\n"
+    "\n"
+    "Reply to a session message to type into that session."
+)
+
+UNKNOWN = "Unknown button"
+# `/start s42` and `/start m1`: the deep-link payloads that open a card.
+_START_CARD = re.compile(r"([sm])(\d{1,10})", re.ASCII)
 
 
 @dataclass
@@ -31,6 +67,9 @@ class BotContext:
     chat_id: int
     panel: "PanelInput | None"
     panel_url: str
+    # The numeric prefix of the bot token: a force-reply prompt is ours only when its
+    # sender is this id.
+    bot_id: int = 0
 
 
 def is_owner(update: dict, chat_id: int) -> bool:
@@ -55,6 +94,91 @@ def _command_name(text: str) -> str:
     return text.split(None, 1)[0][1:].split("@", 1)[0].lower()
 
 
+def _own(module, name: str):
+    """An existing handler that decodes its own data: `(ctx, callback)`. Looked up at call
+    time, so a test can replace it."""
+    return lambda ctx, callback: getattr(module, name)(ctx, callback)
+
+
+def _screen(module):
+    """A screen module's `handle(ctx, callback, route)`, the data parsed by `nav` first."""
+    def run(ctx, callback):
+        try:
+            route = nav.parse(callback.get("data") or "")
+        except ValueError:
+            ctx.tg.answer_callback(callback["id"], UNKNOWN)
+            return
+        module.handle(ctx, callback, route)
+    return run
+
+
+def _nop(ctx, callback) -> None:
+    ctx.tg.answer_callback(callback["id"])
+
+
+def _new_prompt(ctx, callback) -> None:
+    ctx.tg.answer_callback(callback["id"])
+    prompts.send(ctx, "new", reply_to=callback["message"]["message_id"])
+
+
+# The first field of callback_data (the text before the first `:`) -> its handler.
+CALLBACKS = {
+    "ans": _own(answer_buttons, "handle_answer_callback"),
+    "ns": _own(newsession, "handle_ns_callback"),
+    "sw": _own(lists, "handle_switch_callback"),
+    "swc": _own(lists, "handle_switch_callback"),
+    "swx": _own(lists, "handle_switch_callback"),
+    nav.NOP: _nop,
+    "nw": _new_prompt,
+    "h": _screen(home),
+    **{prefix: _screen(sessions_view) for prefix in ("sl", "s", "sc", "sx", "sxc", "rn", "rp",
+                                                      "tp")},
+    **{prefix: _screen(machines_view) for prefix in ("ml", "m", "wd", "wdc", "wu")},
+    **{prefix: _screen(history) for prefix in ("hm", "hi", "hg")},
+    "cf": _screen(settings_view),
+    "rr": _screen(prompts),
+}
+
+
+def _start(ctx, payload: str) -> None:
+    """`/start [payload]`: a card for `s<id>` / `m<id>`, the inbox, else Home - never a
+    draft and never the help text."""
+    card = _START_CARD.fullmatch(payload)
+    if card is not None and 1 <= int(card[2]) <= nav.ID_MAX:
+        if card[1] == "s":
+            sessions_view.open_card(ctx, int(card[2]))
+        else:
+            machines_view.open_card(ctx, int(card[2]))
+    elif payload == "inbox":
+        sessions_view.open(ctx, "n")
+    else:
+        home.open(ctx)
+
+
+def _command(ctx, message: dict, text: str) -> None:
+    name = _command_name(text)
+    parts = text.split(None, 1)
+    payload = parts[1].strip() if len(parts) > 1 else ""
+    if name == "start":
+        _start(ctx, payload)
+    elif name == "home":
+        home.open(ctx)
+    elif name == "inbox":
+        sessions_view.open(ctx, "n")
+    elif name == "sessions":
+        sessions_view.open(ctx, "a")
+    elif name == "new":
+        prompts.send(ctx, "new", reply_to=message["message_id"])
+    elif name == "history":
+        history.open(ctx)
+    elif name == "machines":
+        machines_view.open(ctx)
+    elif name == "settings":
+        settings_view.open(ctx)
+    else:  # /help and any unknown command: never a draft
+        ctx.tg.send_message(ctx.chat_id, HELP)
+
+
 def handle_update(ctx: BotContext, update: dict) -> None:
     """Route one update. Anything not from the owner is dropped in silence."""
     if not is_owner(update, ctx.chat_id):
@@ -62,14 +186,11 @@ def handle_update(ctx: BotContext, update: dict) -> None:
     callback = update.get("callback_query")
     if callback:
         data = callback.get("data") or ""
-        if data.startswith("ans:"):
-            answer_buttons.handle_answer_callback(ctx, callback)
-        elif data.startswith("ns:"):
-            newsession.handle_ns_callback(ctx, callback)
-        elif data.startswith("sw"):
-            lists.handle_switch_callback(ctx, callback)
+        handler = CALLBACKS.get(data.split(":", 1)[0])
+        if handler is None:
+            ctx.tg.answer_callback(callback["id"], UNKNOWN)
         else:
-            ctx.tg.answer_callback(callback["id"], "Unknown button")
+            handler(ctx, callback)
         return
     message = update.get("message")
     if not message:  # an edited message is not a new one
@@ -81,11 +202,7 @@ def handle_update(ctx: BotContext, update: dict) -> None:
     if not text:
         return
     if text.startswith("/"):
-        name = _command_name(text)
-        if name in ("sessions", "machines"):
-            lists.handle_command(ctx, message, name)
-        else:  # /start, /help, anything else
-            ctx.tg.send_message(ctx.chat_id, HELP)
+        _command(ctx, message, text)
         return
     newsession.handle_draft(ctx, message)
 

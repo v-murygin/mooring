@@ -25,10 +25,41 @@ def esc(value) -> str:
 
 
 def _error_body(err: urllib.error.HTTPError) -> str:
+    # An answer body can be read once; kept on the error so every helper below sees it.
+    cached = getattr(err, "_wm_body", None)
+    if cached is not None:
+        return cached
     try:
-        return err.read().decode("utf-8", "replace")
-    except (OSError, ValueError):
-        return ""
+        body = err.read().decode("utf-8", "replace")
+    except (OSError, ValueError, AttributeError):
+        body = ""
+    err._wm_body = body
+    return body
+
+
+def _error_json(err) -> dict:
+    if not isinstance(err, urllib.error.HTTPError):
+        return {}
+    try:
+        parsed = json.loads(_error_body(err))
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def error_description(err) -> str:
+    """Telegram's `description` of a refused call ("Bad Request: message to edit not
+    found"), or "" when `err` is no Telegram answer or carries none."""
+    description = _error_json(err).get("description")
+    return description if isinstance(description, str) else ""
+
+
+def retry_after(err) -> int | None:
+    """The seconds a 429 asks to wait (`parameters.retry_after`), else None."""
+    if not isinstance(err, urllib.error.HTTPError) or err.code != 429:
+        return None
+    seconds = (_error_json(err).get("parameters") or {}).get("retry_after")
+    return seconds if isinstance(seconds, int) and seconds > 0 else None
 
 
 class TelegramApi:
@@ -46,12 +77,14 @@ class TelegramApi:
 
     def send_message(self, chat_id, text, reply_markup=None, parse_mode="HTML",
                      silent=False, reply_to=None, force_reply=False,
-                     link_preview=True) -> dict:
+                     link_preview=True, force_reply_placeholder=None) -> dict:
         # reply_to attaches the message to an earlier one. allow_sending_without_reply
         # is on so a deleted original degrades to a plain message rather than a
         # 400 that leaves the owner with silence.
         if force_reply and reply_markup is not None:
             raise ValueError("force_reply and reply_markup are exclusive")
+        if force_reply_placeholder is not None and not force_reply:
+            raise ValueError("force_reply_placeholder needs force_reply")
         payload = {"chat_id": chat_id, "text": str(text)}
         if silent:
             payload["disable_notification"] = True
@@ -61,6 +94,8 @@ class TelegramApi:
             payload["parse_mode"] = parse_mode
         if force_reply:
             payload["reply_markup"] = {"force_reply": True}
+            if force_reply_placeholder is not None:
+                payload["reply_markup"]["input_field_placeholder"] = force_reply_placeholder
         elif reply_markup is not None:
             payload["reply_markup"] = reply_markup
         if reply_to is not None:
@@ -100,6 +135,24 @@ class TelegramApi:
             if err.code == 400 and "not modified" in _error_body(err):
                 return None
             raise
+
+    def delete_message(self, chat_id, message_id) -> bool:
+        """Delete a message; False when Telegram answers 400 (already gone, or older than
+        the 48 hours a bot may delete within). Any other failure raises."""
+        try:
+            self._post("deleteMessage", {"chat_id": chat_id, "message_id": message_id})
+        except urllib.error.HTTPError as err:
+            if err.code == 400:
+                return False
+            raise
+        return True
+
+    def set_my_commands(self, commands, chat_id) -> None:
+        """The command menu of one chat: `commands` is `(command, description)` pairs."""
+        self._post("setMyCommands", {
+            "commands": [{"command": name, "description": text} for name, text in commands],
+            "scope": {"type": "chat", "chat_id": chat_id},
+        })
 
     def answer_callback(self, callback_id, text=None) -> None:
         """Close out a tapped button. Telegram spins the button until this
