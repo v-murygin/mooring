@@ -7,13 +7,13 @@ route runs, so no route re-checks the origin.
 """
 import logging
 import re
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, unquote, urlencode
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
-from wm_panel import config, relay, upstream
+from wm_panel import config, push, relay, upstream
 
 log = logging.getLogger("wm-panel")
 
@@ -62,6 +62,8 @@ async def _proxy(method: str, path: str, body: dict | None = None, *,
     except upstream.UpstreamMisconfigured:
         log.error("upstream rejected the panel token")
         return JSONResponse({"detail": "panel misconfigured"}, status_code=503)
+    if status == 204:
+        return Response(status_code=204)     # a 204 has no body, not `null`
     return JSONResponse(payload, status_code=status)
 
 
@@ -91,6 +93,7 @@ async def _forward(request: Request, method: str, path: str,
 _NEW_SESSION = {
     "machine_id": int, "cwd": str, "model": str, "effort": str, "permission_mode": str,
     "prompt": str, "title": str, "switch_to": int, "resume_from": str,
+    "fork_from": int, "worktree": bool,
 }
 _RESUME = {
     "model": str, "effort": str, "permission_mode": str, "message": str, "switch_to": int,
@@ -124,6 +127,26 @@ async def stop_session(session_id: int):
 @router.post("/sessions/{session_id}/resume")
 async def resume_session(session_id: int, request: Request):
     return await _forward(request, "POST", f"/api/sessions/{session_id}/resume", _RESUME)
+
+
+@router.post("/sessions/archive-ended")
+async def archive_ended(request: Request):
+    return await _forward(request, "POST", "/api/sessions/archive-ended", {"machine_id": int})
+
+
+@router.post("/sessions/{session_id}/archive")
+async def archive_session(session_id: int):
+    return await _proxy("POST", f"/api/sessions/{session_id}/archive", {})
+
+
+@router.post("/sessions/{session_id}/unarchive")
+async def unarchive_session(session_id: int):
+    return await _proxy("POST", f"/api/sessions/{session_id}/unarchive", {})
+
+
+@router.post("/sessions/{session_id}/worktree/remove")
+async def remove_worktree(session_id: int):
+    return await _proxy("POST", f"/api/sessions/{session_id}/worktree/remove", {})
 
 
 @router.post("/sessions/{session_id}/answers")
@@ -209,6 +232,249 @@ async def machine_history(machine_id: int):
             return JSONResponse({"detail": "machine offline"}, status_code=503)
         return JSONResponse({"detail": "machine unreachable"}, status_code=504)
     return JSONResponse({"items": items})
+
+
+# --- reads from the agent and uploads to it (spec 2.1, P4, P5, P6) -----------------------
+#
+# The session's machine and folder come from core at the moment of the request, never
+# from the browser: the browser names only the `files` query text and the `diff` path,
+# both validated again on the agent. Contents travel agent -> relay -> browser in
+# memory and are never logged.
+
+MAX_FILES_QUERY_CHARS = 200
+MAX_PATH_CHARS = 4096
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+MAX_FILENAME_CHARS = 255
+
+_QUERY_UNAVAILABLE = {"offline": (503, "machine offline"),
+                      "timeout": (504, "machine did not answer")}
+
+# Type -> its magic prefixes; None for text, which must decode as UTF-8 instead.
+_UPLOAD_TYPES: dict[str, tuple[bytes, ...] | None] = {
+    "image/png": (b"\x89PNG\r\n\x1a\n",),
+    "image/jpeg": (b"\xff\xd8\xff",),
+    "image/gif": (b"GIF87a", b"GIF89a"),
+    "image/webp": (b"RIFF",),                 # and "WEBP" at offset 8, checked below
+    "application/pdf": (b"%PDF-",),
+    **dict.fromkeys(("text/plain", "text/markdown", "text/csv", "text/x-log", "text/yaml",
+                     "text/x-yaml", "application/yaml", "application/x-yaml", "application/json",
+                     "text/x-diff", "text/x-patch"), None),
+}
+# A browser sends no type (or a generic one) for many text files; the extension decides.
+_TYPE_BY_EXTENSION = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+    ".webp": "image/webp", ".pdf": "application/pdf",
+    **dict.fromkeys((".txt", ".md", ".log", ".json", ".csv", ".yaml", ".yml", ".diff", ".patch"),
+                    "text/plain"),
+}
+
+
+async def _session_row(session_id: int) -> tuple[dict | None, JSONResponse | None]:
+    """The session as core has it, or the response that answers the browser instead."""
+    try:
+        status, payload = await run_in_threadpool(upstream.call, "GET",
+                                                  f"/api/sessions/{session_id}")
+    except upstream.UpstreamDown:
+        return None, JSONResponse({"detail": "core unreachable"}, status_code=502)
+    except upstream.UpstreamMisconfigured:
+        log.error("upstream rejected the panel token")
+        return None, JSONResponse({"detail": "panel misconfigured"}, status_code=503)
+    session = payload.get("session") if isinstance(payload, dict) else None
+    if status != 200:
+        return None, JSONResponse(payload, status_code=status)
+    if not isinstance(session, dict) or type(session.get("machine_id")) is not int:
+        return None, JSONResponse({"detail": "core answered without a session"}, status_code=502)
+    return session, None
+
+
+async def _query(session_id: int, op: str, args: dict) -> JSONResponse:
+    session, refusal = await _session_row(session_id)
+    if refusal is not None:
+        return refusal
+    cwd = session.get("cwd")
+    if not isinstance(cwd, str):
+        return JSONResponse({"detail": "no_folder"}, status_code=409)
+    try:
+        # The timeout is read here, at call time, so it is the module's current value.
+        data = await relay.request_query(session["machine_id"], str(session_id), cwd, op, args,
+                                         timeout=relay.QUERY_TIMEOUT_SECONDS)
+    except relay.QueryUnavailable as exc:
+        status, detail = _QUERY_UNAVAILABLE[exc.reason]
+        return JSONResponse({"detail": detail}, status_code=status)
+    except relay.QueryRefused as exc:
+        return JSONResponse({"detail": exc.reason}, status_code=409)
+    return JSONResponse(data)
+
+
+@router.get("/sessions/{session_id}/commands")
+async def session_commands(session_id: int):
+    return await _query(session_id, "commands", {})
+
+
+@router.get("/sessions/{session_id}/files")
+async def session_files(session_id: int, q: str = ""):
+    if len(q) > MAX_FILES_QUERY_CHARS:
+        return JSONResponse({"detail": "q is too long"}, status_code=400)
+    return await _query(session_id, "files", {"q": q})
+
+
+@router.get("/sessions/{session_id}/changes")
+async def session_changes(session_id: int):
+    return await _query(session_id, "changes", {})
+
+
+@router.get("/sessions/{session_id}/diff")
+async def session_diff(session_id: int, path: str = ""):
+    if not path or len(path) > MAX_PATH_CHARS:
+        return JSONResponse({"detail": "path is required"}, status_code=400)
+    return await _query(session_id, "diff", {"path": path})
+
+
+def _upload_type(content_type: str, name: str) -> str | None:
+    mime = content_type.split(";", 1)[0].strip().lower()
+    if mime in ("", "application/octet-stream"):
+        dot = name.rfind(".")
+        mime = _TYPE_BY_EXTENSION.get(name[dot:].lower(), "") if dot > 0 else ""
+    return mime if mime in _UPLOAD_TYPES else None
+
+
+def _content_matches(mime: str, data: bytes) -> bool:
+    magic = _UPLOAD_TYPES[mime]
+    if magic is None:
+        if b"\x00" in data:
+            return False
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            return False
+        return True
+    if mime == "image/webp" and data[8:12] != b"WEBP":
+        return False
+    return data.startswith(magic)
+
+
+def _filename(request: Request) -> str | None:
+    raw = request.headers.get("x-wm-filename")
+    if raw is None or len(raw) > 3 * MAX_FILENAME_CHARS:
+        return None
+    try:
+        name = unquote(raw, errors="strict")
+    except UnicodeDecodeError:
+        return None
+    if not name or len(name) > MAX_FILENAME_CHARS or any(ord(c) < 32 or c == "\x7f" for c in name):
+        return None
+    return name
+
+
+async def _read_capped(request: Request) -> bytes | None:
+    """The body, or None once it passes MAX_UPLOAD_BYTES (Content-Length first, then the
+    stream, which a chunked body has no length for)."""
+    length = request.headers.get("content-length")
+    if length is not None and (not length.isdigit() or int(length) > MAX_UPLOAD_BYTES):
+        return None
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_UPLOAD_BYTES:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+@router.post("/sessions/{session_id}/attachments")
+async def upload_attachment(session_id: int, request: Request):
+    """Raw bytes in, `201 {path, name, size}` out: the absolute path the agent wrote the
+    file to. No writer claim: an upload types nothing (spec 2.2)."""
+    name = _filename(request)
+    if name is None:
+        return JSONResponse({"detail": "X-WM-Filename must name the file"}, status_code=400)
+    mime = _upload_type(request.headers.get("content-type", ""), name)
+    if mime is None:
+        return JSONResponse({"detail": "unsupported file type"}, status_code=415)
+    data = await _read_capped(request)
+    if data is None:
+        return JSONResponse({"detail": "file too large"}, status_code=413)
+    if not _content_matches(mime, data):
+        return JSONResponse({"detail": "unsupported file type"}, status_code=415)
+    session, refusal = await _session_row(session_id)
+    if refusal is not None:
+        return refusal
+    if session.get("origin") not in ("platform", "local") or session.get("state") == "ended":
+        return JSONResponse({"detail": "this session cannot take attachments"}, status_code=409)
+    try:
+        path = await relay.upload(session["machine_id"], str(session_id), name, mime, data,
+                                  timeout=relay.UPLOAD_TIMEOUT_SECONDS)
+    except relay.QueryUnavailable as exc:
+        status, detail = _QUERY_UNAVAILABLE[exc.reason]
+        return JSONResponse({"detail": detail}, status_code=status)
+    except relay.QueryRefused as exc:
+        return JSONResponse({"detail": exc.reason}, status_code=409)
+    return JSONResponse({"path": path, "name": name, "size": len(data)}, status_code=201)
+
+
+# --- web push (spec P13) ----------------------------------------------------------------
+
+@router.get("/push/config")
+async def push_config():
+    keys = push.keys_from_config()
+    return JSONResponse({"public_key": keys.public if keys is not None else None})
+
+
+@router.get("/push/subscriptions")
+async def list_push_subscriptions():
+    return await _proxy("GET", "/api/push/subscriptions")
+
+
+@router.post("/push/subscriptions")
+async def add_push_subscription(request: Request):
+    try:
+        body = await _body(request, {"endpoint": str, "keys": dict, "label": str})
+        if "keys" in body:
+            body["keys"] = named_body({"p256dh": str, "auth": str}, body["keys"])
+    except BadField as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+    return await _proxy("POST", "/api/push/subscriptions", body)
+
+
+@router.delete("/push/subscriptions/{subscription_id}")
+async def delete_push_subscription(subscription_id: int):
+    return await _proxy("DELETE", f"/api/push/subscriptions/{subscription_id}")
+
+
+TEST_PUSH = {"title": "workflow-murygin", "text": "Push notifications work on this device.",
+             "kind": "test", "session_id": None}
+
+
+@router.post("/push/test")
+async def push_test(request: Request):
+    """One test push straight to a subscription core already stores - never to a URL the
+    browser names that core does not know, so this route cannot POST anywhere else."""
+    keys = push.keys_from_config()
+    if keys is None:
+        return JSONResponse({"detail": "Push is not configured on this panel"}, status_code=503)
+    try:
+        body = await _body(request, {"endpoint": str})
+    except BadField as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+    if "endpoint" not in body:
+        return JSONResponse({"detail": "endpoint is required"}, status_code=400)
+    try:
+        status, payload = await run_in_threadpool(
+            upstream.call, "POST", "/api/push/subscriptions/lookup", {"endpoint": body["endpoint"]})
+    except upstream.UpstreamDown:
+        return JSONResponse({"detail": "core unreachable"}, status_code=502)
+    except upstream.UpstreamMisconfigured:
+        log.error("upstream rejected the panel token")
+        return JSONResponse({"detail": "panel misconfigured"}, status_code=503)
+    sub = payload.get("subscription") if isinstance(payload, dict) else None
+    if status != 200 or not isinstance(sub, dict):
+        return JSONResponse({"detail": "not a stored subscription"}, status_code=404)
+    stored = {"endpoint": sub.get("endpoint"), "p256dh": sub.get("p256dh"),
+              "auth": sub.get("auth")}
+    if stored["endpoint"] != body["endpoint"]:
+        return JSONResponse({"detail": "not a stored subscription"}, status_code=404)
+    outcome = await push.deliver(push.http_post, keys, stored, push.payload(TEST_PUSH))
+    return JSONResponse({"result": outcome})
 
 
 @router.get("/health")

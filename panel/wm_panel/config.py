@@ -10,6 +10,11 @@ AGENT_INSTALL = os.environ.get("WM_AGENT_INSTALL", "")
 PUBLIC_URL = os.environ.get("WM_PANEL_PUBLIC_URL", "https://agents.murygin.app").rstrip("/")
 PANEL_PORT = int(os.environ.get("WM_PANEL_PORT", "8080"))
 INTERNAL_PORT = int(os.environ.get("WM_PANEL_INTERNAL_PORT", "8001"))
+# Web push (optional): base64url uncompressed P-256 point, base64url raw 32-octet scalar, and
+# the VAPID `sub` (a URL, never a personal address). Without both keys push is off.
+VAPID_PUBLIC_KEY = os.environ.get("WM_VAPID_PUBLIC_KEY", "")
+VAPID_PRIVATE_KEY = os.environ.get("WM_VAPID_PRIVATE_KEY", "")
+VAPID_SUBJECT = os.environ.get("WM_VAPID_SUBJECT", "https://agents.murygin.app")
 
 _missing = [
     name

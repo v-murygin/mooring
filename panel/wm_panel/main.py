@@ -1,5 +1,6 @@
 """The workflow-murygin panel: SPA, browser API shim and sockets."""
 import asyncio
+import contextlib
 import logging
 from pathlib import Path
 
@@ -8,18 +9,35 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from wm_panel import access, config, internal, shim, upstream, ws
+from wm_panel import access, config, internal, push, shim, upstream, ws
 
 log = logging.getLogger("wm-panel")
 
 WEB_DIR = Path("web/dist")
 
 
+@contextlib.asynccontextmanager
+async def _lifespan(app: FastAPI):
+    """The push sender runs beside the app, on its loop, only when both VAPID keys are set."""
+    keys = push.keys_from_config()
+    if keys is None:
+        yield
+        return
+    stop = asyncio.Event()
+    task = asyncio.create_task(push.PushSender(upstream.call, push.http_post, keys).run(stop))
+    try:
+        yield
+    finally:
+        stop.set()
+        await task
+
+
 def create_app(web_dir: Path = WEB_DIR) -> FastAPI:
     # debug=False is load-bearing: Starlette's debug page renders local
     # variables, and the local in the frame that raises can be the headers dict
     # carrying core's bearer token.
-    app = FastAPI(debug=False, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(debug=False, docs_url=None, redoc_url=None, openapi_url=None,
+                  lifespan=_lifespan)
     access.install(app)
     app.include_router(shim.router)
     app.include_router(ws.router)
@@ -67,6 +85,16 @@ def create_app(web_dir: Path = WEB_DIR) -> FastAPI:
         return FileResponse(
             web_dir / "manifest.webmanifest", media_type="application/manifest+json"
         )
+
+    # The service worker (push and notification clicks only; it has no fetch handler). Never
+    # cached, so a new build's worker is picked up, and allowed to control the whole origin.
+    @app.get("/sw.js")
+    def service_worker():
+        path = web_dir / "sw.js"
+        if not path.is_file():
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
+        return FileResponse(path, media_type="application/javascript", headers={
+            "Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
 
     if (web_dir / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=web_dir / "assets"), name="assets")

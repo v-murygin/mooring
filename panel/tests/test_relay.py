@@ -5,6 +5,7 @@ worker, both listeners on the same loop): the route's ack futures and the agent
 socket's read loop must meet on it.
 """
 import asyncio
+import base64
 import inspect
 import json
 import re
@@ -545,3 +546,269 @@ def test_a_session_id_is_a_positive_decimal_and_nothing_else():
         assert relay.is_session_id(good)
     for bad in ("0", "-1", "01", "cs-1", "1\n", "12345678901", "", None, 1):
         assert not relay.is_session_id(bad)
+
+
+# --- read queries (spec 2.1) -------------------------------------------------
+
+def answerer(data=None, ok=True, reason=None, delay=0.0):
+    """An agent that answers every `query` frame."""
+    def on_send(ws, frame):
+        if frame["t"] == "query":
+            answer = {"t": "answer", "id": frame["id"], "ok": ok}
+            if ok:
+                answer["data"] = data if data is not None else {"op": frame["op"]}
+            if reason is not None:
+                answer["reason"] = reason
+            asyncio.get_running_loop().call_later(delay, ws.push, answer)
+    return on_send
+
+
+def test_query_round_trip_routed_by_machine():
+    async def body():
+        a = await agent(1)
+        b = await agent(2)
+        task = asyncio.create_task(relay.request_query(1, "7", "/w/repo", "files", {"q": "ma"}))
+        await settle()
+        [asked] = a.frames("query")
+        assert HEX_ID.match(asked.pop("id")) and b.frames("query") == []
+        assert asked == {"t": "query", "op": "files", "session": "7", "cwd": "/w/repo",
+                         "args": {"q": "ma"}}
+        query_id = a.frames("query")[0]["id"]
+        # Machine 2 answering machine 1's id resolves nothing.
+        b.push({"t": "answer", "id": query_id, "ok": True, "data": {"from": "b"}})
+        await settle()
+        assert not task.done()
+        a.push({"t": "answer", "id": query_id, "ok": True, "data": {"from": "a"}})
+        assert await asyncio.wait_for(task, 1) == {"from": "a"}
+        assert relay.registry._queries == {}
+
+    asyncio.run(body())
+
+
+def test_query_offline_without_agent():
+    async def body():
+        started = time.monotonic()
+        with pytest.raises(relay.QueryUnavailable) as caught:
+            await relay.request_query(3, "7", "/w", "changes", {})
+        assert caught.value.reason == "offline" and time.monotonic() - started < 0.1
+
+        # The agent goes away while the query waits.
+        a = await agent(1)
+        task = asyncio.create_task(relay.request_query(1, "7", "/w", "changes", {}))
+        await settle()
+        assert len(a.frames("query")) == 1
+        a.hang_up()
+        with pytest.raises(relay.QueryUnavailable) as caught:
+            await asyncio.wait_for(task, 1)
+        assert caught.value.reason == "offline"
+        assert relay.registry._queries == {}
+
+    asyncio.run(body())
+
+
+def test_query_timeout():
+    async def body():
+        assert inspect.signature(relay.request_query).parameters["timeout"].default == 12.0
+        assert relay.QUERY_TIMEOUT_SECONDS == 12.0
+        await agent(1)                                   # never answers
+        with pytest.raises(relay.QueryUnavailable) as caught:
+            await relay.request_query(1, "7", "/w", "diff", {"path": "a.py"}, timeout=0.1)
+        assert caught.value.reason == "timeout"
+        assert relay.registry._queries == {}
+
+    asyncio.run(body())
+
+
+def test_query_refused_reason_passed(caplog):
+    async def body():
+        await agent(1, answerer(ok=False, reason="not_a_repo"))
+        with pytest.raises(relay.QueryRefused) as caught:
+            await relay.request_query(1, "7", "/w", "changes", {})
+        assert caught.value.reason == "not_a_repo"
+        await agent(2, answerer(data={"files": ["secret/path.py"]}))
+        assert await relay.request_query(2, "7", "/w", "files", {}) == {
+            "files": ["secret/path.py"]}
+
+    caplog.set_level("INFO")
+    asyncio.run(body())
+    assert "query changes not_a_repo" in caplog.text and "query files ok" in caplog.text
+    assert "secret/path.py" not in caplog.text and "/w" not in caplog.text
+
+
+# --- the mode switch (spec 2.2, P2) -----------------------------------------
+
+def mode_acker(mode="plan", ok=True, reason=None):
+    def on_send(ws, frame):
+        if frame["t"] == "mode":
+            answer = {"t": "ack", "ack": frame["ack"], "ok": ok, "mode": mode}
+            if reason is not None:
+                answer["reason"] = reason
+            asyncio.get_running_loop().call_soon(ws.push, answer)
+    return on_send
+
+
+def test_mode_frame_dropped_without_claim():
+    async def body():
+        w, _ = await viewer("1", 1)
+        wc, _ = await viewer("1", 1, ("chat",))
+        a = await agent(1, mode_acker())
+        w.push({"t": "mode", "target": "plan", "ack": "m1"})
+        await claim(wc)                                   # refused: no terminal stream
+        wc.push({"t": "mode", "target": "plan", "ack": "m2"})
+        await settle()
+        assert a.frames("mode") == []
+        # Dropped silently: no ack either, so nothing tells a prober what exists.
+        assert w.frames("ack") == [] and wc.frames("ack") == []
+
+    asyncio.run(body())
+
+
+def test_mode_frame_rebuilt_with_url_session():
+    async def body():
+        w, _ = await viewer("1", 1)
+        a = await agent(1)
+        assert await claim(w) is True
+        w.push({"t": "mode", "target": "plan", "ack": "m1", "session": "99", "x": 1})
+        await settle()
+        [frame] = a.frames("mode")
+        relay_ack = frame.pop("ack")
+        assert HEX_ID.match(relay_ack) and relay_ack != "m1"
+        assert frame == {"t": "mode", "session": "1", "target": "plan"}
+        # A target that is not a short string, or no browser ack, is not taken.
+        for bad in ({"target": "x" * 33, "ack": "m2"}, {"target": 3, "ack": "m2"},
+                    {"target": "", "ack": "m2"}, {"target": "plan"},
+                    {"target": "plan", "ack": "b" * 65}):
+            w.push({"t": "mode", **bad})
+        await settle()
+        assert len(a.frames("mode")) == 1
+
+    asyncio.run(body())
+
+
+def test_mode_ack_reaches_browser_with_mode():
+    async def body():
+        w, _ = await viewer("1", 1)
+        other, _ = await viewer("1", 1)
+        a = await agent(1, mode_acker(mode="plan"))
+        assert await claim(w) is True
+        w.push({"t": "mode", "target": "plan", "ack": "m1"})
+        await settle()
+        assert w.frames("ack") == [{"t": "ack", "ack": "m1", "ok": True, "mode": "plan"}]
+        assert other.frames("ack") == []
+
+        a.on_send = mode_acker(mode="default", ok=False, reason="mode_unreachable")
+        w.push({"t": "mode", "target": "bypassPermissions", "ack": "m2"})
+        await settle()
+        assert w.frames("ack")[-1] == {"t": "ack", "ack": "m2", "ok": False,
+                                       "reason": "mode_unreachable", "mode": "default"}
+
+        a.on_send = None                                  # the agent goes away unanswered
+        w.push({"t": "mode", "target": "plan", "ack": "m3"})
+        await settle()
+        a.hang_up()
+        await settle()
+        assert w.frames("ack")[-1] == {"t": "ack", "ack": "m3", "ok": False,
+                                       "reason": "offline"}
+
+    asyncio.run(body())
+
+
+# --- uploads (spec P5) -------------------------------------------------------
+
+def upload_agent(path="/state/attachments/cs-7/0a1b2c3d-shot.png", refuse=None, hang_after=None):
+    """An agent that acks `upload-end` with `path`, refuses the begin with `refuse`, or hangs
+    up after `hang_after` frames of the upload."""
+    def on_send(ws, frame):
+        if not frame["t"].startswith("upload-"):
+            return
+        seen = len([f for f in ws.frames() if f["t"].startswith("upload-")])
+        loop = asyncio.get_running_loop()
+        if hang_after is not None and seen == hang_after:
+            loop.call_soon(ws.hang_up)
+        elif refuse is not None and frame["t"] == "upload-begin":
+            loop.call_soon(ws.push, {"t": "ack", "ack": frame["id"], "ok": False,
+                                     "reason": refuse})
+        elif frame["t"] == "upload-end" and refuse is None:
+            loop.call_soon(ws.push, {"t": "ack", "ack": frame["ack"], "ok": True, "path": path})
+    return on_send
+
+
+def test_upload_chunks_at_most_384k_in_order(caplog):
+    data = bytes(range(256)) * (5 * 1024 * 1024 // 256)          # 5 MiB
+
+    async def body():
+        a = await agent(1, upload_agent())
+        path = await relay.upload(1, "7", "shot.png", "image/png", data)
+        assert path == "/state/attachments/cs-7/0a1b2c3d-shot.png"
+        frames = [f for f in a.frames() if f["t"].startswith("upload-")]
+        begin, chunks, end = frames[0], frames[1:-1], frames[-1]
+        assert HEX_ID.match(begin["id"])
+        assert begin == {"t": "upload-begin", "id": begin["id"], "session": "7",
+                         "name": "shot.png", "mime": "image/png", "size": len(data)}
+        assert [c["seq"] for c in chunks] == list(range(14))
+        assert all(c["id"] == begin["id"] for c in chunks)
+        raw = [base64.b64decode(c["b64"]) for c in chunks]
+        assert max(map(len, raw)) <= relay.UPLOAD_CHUNK_BYTES == 384 * 1024
+        assert b"".join(raw) == data
+        assert all(len(json.dumps(c)) < 1024 * 1024 for c in chunks)
+        assert end["t"] == "upload-end" and end["id"] == begin["id"]
+        assert HEX_ID.match(end["ack"]) and end["ack"] != begin["id"]
+        assert relay.registry._acks == {}
+
+    caplog.set_level("INFO")
+    asyncio.run(body())
+    assert "upload 5242880 octets image/png: ok" in caplog.text
+    assert "shot.png" not in caplog.text and "attachments" not in caplog.text
+
+
+def test_upload_agent_drop_answers_offline():
+    async def body():
+        with pytest.raises(relay.QueryUnavailable) as caught:
+            await relay.upload(1, "7", "a.txt", "text/plain", b"x")
+        assert caught.value.reason == "offline"
+
+        # Gone after the begin and two chunks: the chunks stop and the upload is offline.
+        a = await agent(1, upload_agent(hang_after=3))
+        with pytest.raises(relay.QueryUnavailable) as caught:
+            await asyncio.wait_for(
+                relay.upload(1, "7", "a.bin", "image/png", b"x" * (2 * 1024 * 1024)), 2)
+        assert caught.value.reason == "offline"
+        assert relay.registry._acks == {}
+
+        # Gone after the end, before the ack.
+        a = await agent(1, upload_agent(hang_after=3))
+        with pytest.raises(relay.QueryUnavailable) as caught:
+            await asyncio.wait_for(relay.upload(1, "7", "a.txt", "text/plain", b"x"), 2)
+        assert caught.value.reason == "offline"
+        assert [f["t"] for f in a.frames()] == ["upload-begin", "upload-chunk", "upload-end"]
+
+        # No ack at all: a timeout.
+        await agent(2)
+        with pytest.raises(relay.QueryUnavailable) as caught:
+            await relay.upload(2, "7", "a.txt", "text/plain", b"x", timeout=0.1)
+        assert caught.value.reason == "timeout"
+        assert relay.registry._acks == {}
+
+    asyncio.run(body())
+
+
+def test_upload_refusal_reason():
+    async def body():
+        a = await agent(1, upload_agent(refuse="quota"))
+        with pytest.raises(relay.QueryRefused) as caught:
+            await relay.upload(1, "7", "big.pdf", "application/pdf", b"%PDF" * 300_000)
+        assert caught.value.reason == "quota"
+        # The refused begin stopped the chunks before the end.
+        assert "upload-end" not in [f["t"] for f in a.frames()]
+        assert relay.registry._acks == {}
+
+        def end_refuser(ws, frame):
+            if frame["t"] == "upload-end":
+                asyncio.get_running_loop().call_soon(ws.push, {
+                    "t": "ack", "ack": frame["ack"], "ok": False, "reason": "bad_sequence"})
+        await agent(2, end_refuser)
+        with pytest.raises(relay.QueryRefused) as caught:
+            await relay.upload(2, "7", "a.txt", "text/plain", b"x")
+        assert caught.value.reason == "bad_sequence"
+
+    asyncio.run(body())

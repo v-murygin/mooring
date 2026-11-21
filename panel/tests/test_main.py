@@ -5,7 +5,7 @@ from pathlib import Path
 import uvicorn
 from fastapi.testclient import TestClient
 
-from wm_panel import access, config, internal, main
+from wm_panel import access, config, internal, main, push
 
 ROOT = Path(__file__).resolve().parents[1]
 _PARAM = re.compile(r"(:\w+|\{[^}]+\})")
@@ -44,6 +44,42 @@ def test_the_manifest_is_served_as_a_web_manifest(monkeypatch, web_dir):
     assert r.json() == {"name": "workflow-murygin"}
 
 
+def test_sw_js_served_no_cache(monkeypatch, web_dir):
+    (web_dir / "sw.js").write_text("self.addEventListener('push', () => {})")
+    # Behind Access like every page.
+    assert TestClient(main.create_app(web_dir)).get("/sw.js").status_code == 403
+    monkeypatch.setattr(access, "install", lambda app: None)
+    r = TestClient(main.create_app(web_dir)).get("/sw.js")
+    assert r.status_code == 200 and "addEventListener" in r.text
+    assert r.headers["content-type"].split(";")[0] == "application/javascript"
+    assert r.headers["cache-control"] == "no-cache"
+    assert r.headers["service-worker-allowed"] == "/"
+    (web_dir / "sw.js").unlink()
+    assert TestClient(main.create_app(web_dir)).get("/sw.js").status_code == 404
+
+
+def test_the_push_sender_starts_with_the_app_only_with_keys(monkeypatch, web_dir):
+    from test_webpush import AS_PRIVATE, AS_PUBLIC
+    monkeypatch.setattr(access, "install", lambda app: None)
+    started = []
+
+    async def run(self, stop):
+        started.append(self)
+        await stop.wait()
+
+    monkeypatch.setattr(push.PushSender, "run", run)
+    monkeypatch.setattr(config, "VAPID_PUBLIC_KEY", "")
+    monkeypatch.setattr(config, "VAPID_PRIVATE_KEY", "")
+    with TestClient(main.create_app(web_dir)) as client:
+        assert client.get("/healthz").status_code == 200
+    assert started == []
+    monkeypatch.setattr(config, "VAPID_PUBLIC_KEY", AS_PUBLIC)
+    monkeypatch.setattr(config, "VAPID_PRIVATE_KEY", AS_PRIVATE)
+    with TestClient(main.create_app(web_dir)) as client:
+        assert client.get("/healthz").status_code == 200
+    assert len(started) == 1         # and the app's shutdown stopped it: the block returned
+
+
 def test_healthz_answers(web_dir):
     assert TestClient(main.create_app(web_dir)).get("/healthz").json() == {"ok": True}
 
@@ -53,7 +89,7 @@ def _spa_paths_from_main():
     return {
         _normalise(m)
         for m in re.findall(r'@app\.get\("([^"]+)"\)', text)
-        if m not in ("/healthz", "/manifest.webmanifest")  # not SPA pages
+        if m not in ("/healthz", "/manifest.webmanifest", "/sw.js")  # not SPA pages
     }
 
 

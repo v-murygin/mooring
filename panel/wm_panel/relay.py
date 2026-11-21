@@ -22,7 +22,8 @@ costs a reconnect, not a fact.
 **The channel is a window, never a control path.** A terminal frame that cannot
 be delivered is dropped, never queued and never retried. Nothing in the agent's
 loop may block on this socket, so nothing here may push back on it. The answers
-anyone waits for are an ack and a history list, each bounded by a timeout.
+anyone waits for are an ack, a history list and a query answer, each bounded by a
+timeout.
 
 **Chat frames are never dropped silently.** A chat frame (or a `chat-reattach`)
 that cannot be sent closes that viewer's socket with 1013, so the browser
@@ -31,8 +32,11 @@ reconnects and resumes from its own `since`.
 Frames are JSON text.
   up   (agent -> viewers):  {"t": "out", "session": ..., "b64": ...[, "viewer": <id>]}
   up   (agent -> ONE viewer): {"t": "chat", "session": ..., "viewer": <id>, ...}
-  up   (agent -> relay):    {"t": "ack", "ack": <id>, "ok": bool[, "reason": ...]}
+  up   (agent -> relay):    {"t": "ack", "ack": <id>, "ok": bool[, "reason": ...][, "mode": ...]
+                             [, "path": ...]}
                             {"t": "history", "viewer": <id>, "items": [...]}
+                            {"t": "answer", "id": <id>, "ok": true, "data": {...}} /
+                            {"t": "answer", "id": <id>, "ok": false, "reason": ...}
   down (relay -> agent):    {"t": "attach", "session": ..., "viewer": <id>}
                             {"t": "chat-attach", "session", "viewer", "since", "cwd",
                              "claude_session_id"} / {"t": "chat-detach", "session", "viewer"}
@@ -40,13 +44,20 @@ Frames are JSON text.
                             {"t": "keys", "session": ..., "text": ...[, "ack", "enter",
                              "guard", "expect"]}
                             {"t": "resize", "session": ..., "cols": ..., "rows": ...}
+                            {"t": "query", "id", "op", "session", "cwd", "args"}
+                            {"t": "mode", "session", "target", "ack"}
+                            {"t": "upload-begin", "id", "session", "name", "mime", "size"},
+                            {"t": "upload-chunk", "id", "seq", "b64"}, {"t": "upload-end",
+                             "id", "ack"} (a refused begin is acked with `id` as its `ack`)
   browser -> relay:         {"t": "claim"} / {"t": "release"}
                             {"t": "keys", "text": ...[, "ack", "expect" | "enter", "guard"]}
                             {"t": "resize", "cols": ..., "rows": ...}
                             {"t": "chat-resume", "since": null | {<key>: <offset>}}
+                            {"t": "mode", "target": <mode>, "ack": <the browser's id>}
   relay -> browser:         {"t": "claim", "writer": bool[, "taken": true]}
                             {"t": "agent", "online": bool}
-                            {"t": "ack", "ack": <the browser's id>, "ok": bool[, "reason"]}
+                            {"t": "ack", "ack": <the browser's id>, "ok": bool[, "reason"]
+                             [, "mode"]}
                             {"t": "chat", ...} verbatim / {"t": "chat-reattach"}
                             {"t": "chat-error", "reason": "bad_since"} (a `chat-resume`
                              refused for its `since`; nothing was attached)
@@ -59,9 +70,11 @@ replays it when this frame arrives, addressed to the `viewer` id it names.
 
 Frame contents are never logged. Terminal output is whatever the session printed,
 which includes anything a build or a test happened to echo; chat frames and history
-items carry transcript text.
+items carry transcript text; query answers carry file names, diffs and file lists;
+upload chunks carry the file. Logs say an op, a size, a duration and an outcome code.
 """
 import asyncio
+import base64
 import contextlib
 import itertools
 import json
@@ -144,11 +157,43 @@ HISTORY_TIMEOUT_SECONDS = 10.0
 HISTORY_MAX_ITEMS = 50
 HISTORY_KEYS = ("claude_session_id", "cwd", "title", "last_at")
 
+# A read query (spec 2.1): the agent answers within its own op timeout (at most 10 s), so
+# 12 s covers the agent's work and both hops.
+QUERY_TIMEOUT_SECONDS = 12.0
+
+# An upload (spec P5): chunks of at most this many raw octets, so one `upload-chunk`
+# frame (base64, 4/3) stays near 512 KiB, half the agent client's 1 MiB `max_size`.
+UPLOAD_CHUNK_BYTES = 384 * 1024
+UPLOAD_TIMEOUT_SECONDS = 30.0
+
+# A `mode` frame's target: a CLI mode name. The agent refuses a name it does not know.
+MAX_MODE_CHARS = 32
+
+# An agent's refusal code, as it may be logged. Anything else is logged as "other": a
+# reason that is not a code could be a message, and a message could name a path.
+_REASON_CODE = re.compile(r"[a-z_]{1,32}")
+
 
 class HistoryUnavailable(Exception):
     """No history from the machine: `offline` (no agent) or `timeout` (no answer)."""
 
     def __init__(self, reason: Literal["offline", "timeout"]):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class QueryUnavailable(Exception):
+    """No answer from the machine: `offline` (no agent, or it went away) or `timeout`."""
+
+    def __init__(self, reason: Literal["offline", "timeout"]):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class QueryRefused(Exception):
+    """The agent answered and refused; `reason` is its code."""
+
+    def __init__(self, reason: str):
         super().__init__(reason)
         self.reason = reason
 
@@ -207,6 +252,7 @@ class Registry:
         self._acks: dict[tuple[int, str], asyncio.Future] = {}
         self._viewer_acks: dict[tuple[int, str], tuple[Viewer, str]] = {}
         self._history: dict[tuple[int, str], asyncio.Future] = {}
+        self._queries: dict[tuple[int, str], asyncio.Future] = {}
         self._viewer_seq = 0
         self._tasks: set[asyncio.Task] = set()
 
@@ -241,11 +287,13 @@ class Registry:
                        for k in [k for k in self._viewer_acks if k[0] == machine_id]]
             futures += [self._history.pop(k)
                         for k in [k for k in self._history if k[0] == machine_id]]
+            futures += [self._queries.pop(k)
+                        for k in [k for k in self._queries if k[0] == machine_id]]
             watching = self._viewers_of_machine_locked(machine_id)
         log.info("agent channel detached for machine %s", machine_id)
         for future in futures:
             if not future.done():
-                # A history request reads OFFLINE as "offline" too.
+                # A history request and a query read OFFLINE as "offline" too.
                 future.set_result(OFFLINE)
         sends = [(v, _ack_frame(browser_ack, OFFLINE)) for v, browser_ack in presses]
         sends += [(v, json.dumps({"t": "agent", "online": False})) for v in watching]
@@ -334,6 +382,26 @@ class Registry:
             future = self._history.pop((machine_id, viewer_id), None)
         if future is not None and not future.done():
             future.set_result(items)
+
+    # --- queries -------------------------------------------------------------
+
+    def expect_query(self, machine_id: int, query_id: str) -> asyncio.Future:
+        future = asyncio.get_running_loop().create_future()
+        with self._lock:
+            self._queries[(machine_id, query_id)] = future
+        return future
+
+    def forget_query(self, machine_id: int, query_id: str) -> None:
+        with self._lock:
+            self._queries.pop((machine_id, query_id), None)
+
+    def resolve_query(self, machine_id: int, query_id: str, frame: dict) -> None:
+        """The agent's answer to a query, keyed by the machine it came from: an answer
+        from another machine with the same id reaches nobody."""
+        with self._lock:
+            future = self._queries.pop((machine_id, query_id), None)
+        if future is not None and not future.done():
+            future.set_result(frame)
 
     # --- the browser side ----------------------------------------------------
 
@@ -512,7 +580,15 @@ def _ack_frame(browser_ack: str, answer: dict) -> str:
     reason = answer.get("reason")
     if isinstance(reason, str):
         out["reason"] = reason
+    mode = answer.get("mode")
+    if isinstance(mode, str):
+        # A `mode` ack: the mode on screen after the switch, in every outcome.
+        out["mode"] = mode
     return json.dumps(out)
+
+
+def _loggable(reason) -> str:
+    return reason if isinstance(reason, str) and _REASON_CODE.fullmatch(reason) else "other"
 
 
 def _parse(raw: str):
@@ -580,6 +656,10 @@ async def serve_agent(ws, machine_id: int) -> None:
                 if isinstance(viewer_id, str):
                     registry.resolve_history(machine_id, viewer_id,
                                              _history_items(frame.get("items")))
+            elif kind == "answer":
+                query_id = frame.get("id")
+                if isinstance(query_id, str):
+                    registry.resolve_query(machine_id, query_id, frame)
             # Anything else is dropped silently.
     finally:
         registry.detach_agent(machine_id, ws)
@@ -653,7 +733,7 @@ async def _handle_viewer_frame(viewer: Viewer, raw: str) -> None:
         return
 
     # Unknown kinds are dropped here.
-    if kind not in ("keys", "resize"):
+    if kind not in ("keys", "resize", "mode"):
         return
 
     if "terminal" not in viewer.streams or not registry.may_write(viewer.session_id, viewer):
@@ -670,6 +750,10 @@ async def _handle_viewer_frame(viewer: Viewer, raw: str) -> None:
             return
         await registry.send_to_agent(viewer.machine_id, json.dumps(
             {"t": "resize", "session": viewer.session_id, "cols": cols, "rows": rows}))
+        return
+
+    if kind == "mode":
+        await _viewer_mode(viewer, frame)
         return
 
     text = frame.get("text")
@@ -692,6 +776,21 @@ async def _handle_viewer_frame(viewer: Viewer, raw: str) -> None:
     registry.expect_viewer_ack(viewer.machine_id, ack_id, viewer, browser_ack)
     if not await registry.send_to_agent(viewer.machine_id, json.dumps(out)):
         # Not sent: answered offline now (a no-op if a detach already did).
+        registry.resolve_ack(viewer.machine_id, ack_id, OFFLINE)
+
+
+async def _viewer_mode(viewer: Viewer, frame: dict) -> None:
+    """A writer's permission-mode switch (spec P2), rebuilt like `keys`: `session` from the
+    URL, the relay's own ack id on the agent's socket, the browser's id back on its ack.
+    Always acked: a switch nobody answers would leave the chip spinning."""
+    target, browser_ack = frame.get("target"), frame.get("ack")
+    if not (isinstance(target, str) and 0 < len(target) <= MAX_MODE_CHARS
+            and isinstance(browser_ack, str) and len(browser_ack) <= MAX_BROWSER_ACK_CHARS):
+        return
+    ack_id = uuid.uuid4().hex
+    registry.expect_viewer_ack(viewer.machine_id, ack_id, viewer, browser_ack)
+    if not await registry.send_to_agent(viewer.machine_id, json.dumps(
+            {"t": "mode", "session": viewer.session_id, "target": target, "ack": ack_id})):
         registry.resolve_ack(viewer.machine_id, ack_id, OFFLINE)
 
 
@@ -758,6 +857,129 @@ async def request_history(machine_id: int, timeout: float = HISTORY_TIMEOUT_SECO
     if not isinstance(items, list):
         raise HistoryUnavailable("offline")    # the agent went away while asked
     return items
+
+
+async def request_query(machine_id: int, session_id: str, cwd: str, op: str, args: dict,
+                        timeout: float = QUERY_TIMEOUT_SECONDS) -> dict:
+    """One read query to the machine's agent (spec 2.1): the answer's `data`, or
+    `QueryUnavailable` (offline / timeout) or `QueryRefused` (the agent's reason).
+
+    `cwd` is the session's folder as core has it - the caller reads it from core, never
+    from the browser. The answer is never logged: only the op, the outcome and the time.
+    """
+    started = time.monotonic()
+    deadline = started + timeout
+    outcome = "offline"
+    try:
+        if not registry.has_agent(machine_id):
+            raise QueryUnavailable("offline")
+        query_id = uuid.uuid4().hex
+        future = registry.expect_query(machine_id, query_id)
+        try:
+            if not await registry.send_to_agent(machine_id, json.dumps(
+                    {"t": "query", "id": query_id, "op": op, "session": session_id,
+                     "cwd": cwd, "args": args}),
+                    timeout=min(SEND_TIMEOUT_SECONDS, timeout)):
+                raise QueryUnavailable("offline")
+            try:
+                answer = await asyncio.wait_for(future, max(0.0, deadline - time.monotonic()))
+            except TimeoutError:
+                outcome = "timeout"
+                raise QueryUnavailable("timeout") from None
+        finally:
+            registry.forget_query(machine_id, query_id)
+        if answer is OFFLINE:
+            raise QueryUnavailable("offline")        # the agent went away while asked
+        if answer.get("ok") is not True:
+            reason = answer.get("reason")
+            outcome = _loggable(reason)
+            raise QueryRefused(reason if isinstance(reason, str) else "refused")
+        outcome = "ok"
+        data = answer.get("data")
+        return data if isinstance(data, dict) else {}
+    finally:
+        log.info("query %s %s in %.0f ms", op, outcome, (time.monotonic() - started) * 1000)
+
+
+async def upload(machine_id: int, session_id: str, name: str, mime: str, data: bytes,
+                 timeout: float = UPLOAD_TIMEOUT_SECONDS) -> str:
+    """Stream one attachment to the machine's agent (spec P5); the absolute path it wrote.
+
+    `upload-begin`, then `upload-chunk` frames of at most UPLOAD_CHUNK_BYTES in order, then
+    `upload-end` with an ack id. A refusal of the begin (acked under the transfer's own `id`)
+    stops the chunks early. Raises `QueryUnavailable` (no agent, a send that failed, the
+    agent gone mid-transfer: "offline"; no ack by the deadline: "timeout") or `QueryRefused`
+    (the agent's reason). `timeout` bounds the whole transfer. The bytes are never logged.
+    """
+    started = time.monotonic()
+    deadline = started + timeout
+    outcome = "offline"
+    transfer_id, end_ack = uuid.uuid4().hex, uuid.uuid4().hex
+    try:
+        if not registry.has_agent(machine_id):
+            raise QueryUnavailable("offline")
+        refused = registry.expect_ack(machine_id, transfer_id)
+        done = registry.expect_ack(machine_id, end_ack)
+        try:
+            answer = await _transfer(machine_id, session_id, name, mime, data, transfer_id,
+                                     end_ack, refused, done, deadline)
+        except QueryUnavailable as exc:
+            outcome = exc.reason
+            raise
+        finally:
+            registry.forget_ack(machine_id, transfer_id)
+            registry.forget_ack(machine_id, end_ack)
+        if answer is OFFLINE:
+            raise QueryUnavailable("offline")
+        path = answer.get("path")
+        if answer.get("ok") is not True or not isinstance(path, str):
+            reason = answer.get("reason")
+            outcome = _loggable(reason)
+            raise QueryRefused(reason if isinstance(reason, str) else "refused")
+        outcome = "ok"
+        return path
+    finally:
+        log.info("upload %s octets %s: %s in %.0f ms", len(data), _loggable_mime(mime), outcome,
+                 (time.monotonic() - started) * 1000)
+
+
+async def _transfer(machine_id: int, session_id: str, name: str, mime: str, data: bytes,
+                    transfer_id: str, end_ack: str, refused: asyncio.Future,
+                    done: asyncio.Future, deadline: float) -> dict:
+    """The frames of one upload, and the first answer that settles it."""
+    def frames():
+        # One at a time: a 20 MB upload is never held twice over as base64 text.
+        yield json.dumps({"t": "upload-begin", "id": transfer_id, "session": session_id,
+                          "name": name, "mime": mime, "size": len(data)})
+        for seq, at in enumerate(range(0, len(data), UPLOAD_CHUNK_BYTES)):
+            chunk = base64.b64encode(data[at:at + UPLOAD_CHUNK_BYTES]).decode()
+            yield json.dumps({"t": "upload-chunk", "id": transfer_id, "seq": seq, "b64": chunk})
+        yield json.dumps({"t": "upload-end", "id": transfer_id, "ack": end_ack})
+
+    for frame in frames():
+        if refused.done():
+            return refused.result()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise QueryUnavailable("timeout")
+        if not await registry.send_to_agent(machine_id, frame,
+                                            timeout=min(SEND_TIMEOUT_SECONDS, remaining)):
+            raise QueryUnavailable("offline")
+        # A send that never blocks never yields: the agent's read loop gets its turn here,
+        # so a refusal already on the wire stops the chunks.
+        await asyncio.sleep(0)
+    finished, _ = await asyncio.wait({refused, done},
+                                     timeout=max(0.0, deadline - time.monotonic()),
+                                     return_when=asyncio.FIRST_COMPLETED)
+    if done in finished:
+        return done.result()
+    if refused in finished:
+        return refused.result()
+    raise QueryUnavailable("timeout")
+
+
+def _loggable_mime(mime: str) -> str:
+    return mime if re.fullmatch(r"[a-z]+/[a-z0-9.+-]{1,40}", mime) else "other"
 
 
 def _browser_keys(session_id: str, text: str, frame: dict) -> dict | None:

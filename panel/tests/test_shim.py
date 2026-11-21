@@ -9,7 +9,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from wm_panel import config, shim
+from wm_panel import config, push, relay, shim
 
 UUID = "0b6e1f5e-5d1c-4f55-9d1e-3f9a8c7b2a10"
 
@@ -268,3 +268,309 @@ def test_health_still_answers_when_machines_fails(client, core):
     core.responses[("GET", "/api/machines")] = (500, {"detail": "boom"})
     r = client.get("/_api/health")
     assert r.status_code == 200 and r.json() == {"core": {"ok": True}, "machines": None}
+
+
+# --- archive and worktree (P9, P14) -------------------------------------------------
+
+def test_archive_reaches_core(client, core):
+    client.post("/_api/sessions/7/archive", json={"evil": 1})
+    _reaches(core, "POST", "/api/sessions/7/archive", {})
+
+
+def test_unarchive_reaches_core(client, core):
+    client.post("/_api/sessions/7/unarchive")
+    _reaches(core, "POST", "/api/sessions/7/unarchive", {})
+
+
+def test_archive_ended_reaches_core_with_only_machine_id(client, core):
+    core.responses[("POST", "/api/sessions/archive-ended")] = (200, {"archived": 3})
+    r = client.post("/_api/sessions/archive-ended", json={"machine_id": 2, "evil": 1})
+    assert r.json() == {"archived": 3}
+    _reaches(core, "POST", "/api/sessions/archive-ended", {"machine_id": 2})
+    core.calls.clear()
+    client.post("/_api/sessions/archive-ended")
+    _reaches(core, "POST", "/api/sessions/archive-ended", {})
+
+
+def test_worktree_remove_reaches_core(client, core):
+    core.responses[("POST", "/api/sessions/7/worktree/remove")] = (409, {"detail": "running"})
+    r = client.post("/_api/sessions/7/worktree/remove", json={"path": "/etc"})
+    assert (r.status_code, r.json()) == (409, {"detail": "running"})
+    _reaches(core, "POST", "/api/sessions/7/worktree/remove", {})
+
+
+def test_view_archived_passes_through(client, core):
+    client.get("/_api/sessions?view=archived&machine_id=2")
+    _reaches(core, "GET", "/api/sessions?view=archived&machine_id=2")
+
+
+def test_new_session_forwards_fork_from_and_worktree(client, core):
+    body = {"machine_id": 1, "fork_from": 12, "worktree": True, "model": "m", "effort": "high",
+            "permission_mode": "plan"}
+    client.post("/_api/sessions", json=body)
+    _reaches(core, "POST", "/api/sessions", body)
+    core.calls.clear()
+    assert client.post("/_api/sessions", json={"worktree": "yes"}).status_code == 400
+    assert core.calls == []
+
+
+# --- push subscriptions (P13) -------------------------------------------------------
+
+P256DH = "B" + "a" * 86
+AUTH_KEY = "c" * 22
+
+
+def test_push_subscriptions_list_reaches_core(client, core):
+    core.responses[("GET", "/api/push/subscriptions")] = (200, {"subscriptions": []})
+    assert client.get("/_api/push/subscriptions").json() == {"subscriptions": []}
+    _reaches(core, "GET", "/api/push/subscriptions")
+
+
+def test_push_subscription_add_reaches_core_with_named_fields(client, core):
+    core.responses[("POST", "/api/push/subscriptions")] = (201, {"id": 4})
+    r = client.post("/_api/push/subscriptions", json={
+        "endpoint": "https://push.example/x", "label": "iPhone", "evil": 1,
+        "keys": {"p256dh": P256DH, "auth": AUTH_KEY, "extra": "x"}})
+    assert (r.status_code, r.json()) == (201, {"id": 4})
+    _reaches(core, "POST", "/api/push/subscriptions", {
+        "endpoint": "https://push.example/x", "label": "iPhone",
+        "keys": {"p256dh": P256DH, "auth": AUTH_KEY}})
+    core.calls.clear()
+    assert client.post("/_api/push/subscriptions", json={"keys": "x"}).status_code == 400
+    assert client.post("/_api/push/subscriptions",
+                       json={"keys": {"p256dh": 1}}).status_code == 400
+    assert core.calls == []
+
+
+def test_push_subscription_delete_reaches_core(client, core):
+    core.responses[("DELETE", "/api/push/subscriptions/4")] = (204, {})
+    r = client.delete("/_api/push/subscriptions/4")
+    assert r.status_code == 204 and r.content == b""
+    _reaches(core, "DELETE", "/api/push/subscriptions/4")
+
+
+def test_push_config_null_without_keys(client, core, monkeypatch):
+    from test_webpush import AS_PRIVATE, AS_PUBLIC
+    monkeypatch.setattr(config, "VAPID_PUBLIC_KEY", "")
+    monkeypatch.setattr(config, "VAPID_PRIVATE_KEY", "")
+    assert client.get("/_api/push/config").json() == {"public_key": None}
+    monkeypatch.setattr(config, "VAPID_PUBLIC_KEY", AS_PUBLIC)
+    monkeypatch.setattr(config, "VAPID_PRIVATE_KEY", AS_PRIVATE)
+    assert client.get("/_api/push/config").json() == {"public_key": AS_PUBLIC}
+    assert core.calls == []
+
+
+def test_push_test_sends_only_to_a_stored_endpoint(client, core, monkeypatch):
+    from test_webpush import AS_PRIVATE, AS_PUBLIC, AUTH, UA_PUBLIC
+    monkeypatch.setattr(config, "VAPID_PUBLIC_KEY", AS_PUBLIC)
+    monkeypatch.setattr(config, "VAPID_PRIVATE_KEY", AS_PRIVATE)
+    posts = []
+
+    async def fake_post(url, headers, body):
+        posts.append(url)
+        return 201
+
+    monkeypatch.setattr(push, "http_post", fake_post)
+    stored = "https://push.example/stored"
+    lookup = ("POST", "/api/push/subscriptions/lookup")
+
+    core.responses[lookup] = (404, {"detail": "not found"})
+    r = client.post("/_api/push/test", json={"endpoint": "https://evil.example/x"})
+    assert r.status_code == 404 and posts == []
+    _reaches(core, "POST", "/api/push/subscriptions/lookup",
+             {"endpoint": "https://evil.example/x"})
+
+    core.calls.clear()
+    core.responses[lookup] = (200, {"subscription": {
+        "id": 4, "endpoint": stored, "p256dh": UA_PUBLIC, "auth": AUTH}})
+    r = client.post("/_api/push/test", json={"endpoint": stored})
+    assert (r.status_code, r.json()) == (200, {"result": "ok"})
+    assert posts == [stored]
+
+    # core answering for another endpoint than the one asked about sends nothing.
+    posts.clear()
+    r = client.post("/_api/push/test", json={"endpoint": "https://push.example/other"})
+    assert r.status_code == 404 and posts == []
+
+    monkeypatch.setattr(config, "VAPID_PRIVATE_KEY", "")
+    core.calls.clear()
+    assert client.post("/_api/push/test", json={"endpoint": stored}).status_code == 503
+    assert core.calls == [] and posts == []
+
+
+# --- agent queries (2.1) ------------------------------------------------------------
+
+SESSION = {"id": 7, "machine_id": 3, "cwd": "/Users/me/w/repo", "origin": "platform",
+           "state": "idle"}
+
+
+@pytest.fixture
+def queries(monkeypatch):
+    """`relay.request_query` replaced: records each call, answers `answer` or raises it."""
+    calls = []
+    outcome = {"answer": {"items": []}}
+
+    async def fake(machine_id, session_id, cwd, op, args, timeout=relay.QUERY_TIMEOUT_SECONDS):
+        calls.append((machine_id, session_id, cwd, op, args))
+        if isinstance(outcome["answer"], Exception):
+            raise outcome["answer"]
+        return outcome["answer"]
+
+    monkeypatch.setattr(relay, "request_query", fake)
+    return calls, outcome
+
+
+def test_query_routes_read_session_cwd_from_core(client, core, queries):
+    calls, outcome = queries
+    core.responses[("GET", "/api/sessions/7")] = (200, {"session": SESSION})
+    outcome["answer"] = {"files": [["a.py", False]]}
+    r = client.get("/_api/sessions/7/files", params={"q": "a", "cwd": "/etc"})
+    assert (r.status_code, r.json()) == (200, {"files": [["a.py", False]]})
+    client.get("/_api/sessions/7/commands?cwd=/etc")
+    client.get("/_api/sessions/7/changes")
+    client.get("/_api/sessions/7/diff", params={"path": "src/a.py"})
+    assert calls == [
+        (3, "7", "/Users/me/w/repo", "files", {"q": "a"}),
+        (3, "7", "/Users/me/w/repo", "commands", {}),
+        (3, "7", "/Users/me/w/repo", "changes", {}),
+        (3, "7", "/Users/me/w/repo", "diff", {"path": "src/a.py"}),
+    ]
+    assert [c[:2] for c in core.calls] == [("GET", "/api/sessions/7")] * 4
+
+    # Bounds on what the browser names; an unknown session never reaches the relay.
+    calls.clear()
+    assert client.get("/_api/sessions/7/files", params={"q": "x" * 201}).status_code == 400
+    assert client.get("/_api/sessions/7/diff").status_code == 400
+    core.responses[("GET", "/api/sessions/8")] = (404, {"detail": "not found"})
+    r = client.get("/_api/sessions/8/changes")
+    assert (r.status_code, r.json()) == (404, {"detail": "not found"})
+    assert calls == []
+
+
+def test_query_route_errors_503_504_409(client, core, queries):
+    _, outcome = queries
+    core.responses[("GET", "/api/sessions/7")] = (200, {"session": SESSION})
+    for raised, status, detail in (
+            (relay.QueryUnavailable("offline"), 503, "machine offline"),
+            (relay.QueryUnavailable("timeout"), 504, "machine did not answer"),
+            (relay.QueryRefused("not_a_repo"), 409, "not_a_repo")):
+        outcome["answer"] = raised
+        r = client.get("/_api/sessions/7/changes")
+        assert (r.status_code, r.json()) == (status, {"detail": detail})
+
+
+def test_query_route_core_down_is_502(client, queries, monkeypatch):
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    monkeypatch.setattr(config, "CORE_URL", f"http://127.0.0.1:{port}")
+    r = client.get("/_api/sessions/7/changes")
+    assert (r.status_code, r.json()) == (502, {"detail": "core unreachable"})
+    assert queries[0] == []
+
+
+# --- attachments (P5) ---------------------------------------------------------------
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+
+@pytest.fixture
+def uploads(monkeypatch):
+    calls = []
+    outcome = {"answer": "/state/attachments/cs-7/0a1b2c3d-shot.png"}
+
+    async def fake(machine_id, session_id, name, mime, data,
+                   timeout=relay.UPLOAD_TIMEOUT_SECONDS):
+        calls.append((machine_id, session_id, name, mime, len(data)))
+        if isinstance(outcome["answer"], Exception):
+            raise outcome["answer"]
+        return outcome["answer"]
+
+    monkeypatch.setattr(relay, "upload", fake)
+    return calls, outcome
+
+
+def _attach(client, data, ctype="image/png", name="shot.png", session=7, **headers):
+    hdrs = {"Content-Type": ctype, **headers}
+    if name is not None:
+        hdrs["X-WM-Filename"] = name
+    return client.post(f"/_api/sessions/{session}/attachments", content=data, headers=hdrs)
+
+
+def test_attachment_201_returns_path(client, core, uploads):
+    calls, _ = uploads
+    core.responses[("GET", "/api/sessions/7")] = (200, {"session": SESSION})
+    r = _attach(client, PNG, name="screen%20shot%20%C3%A9.png")
+    assert r.status_code == 201
+    assert r.json() == {"path": "/state/attachments/cs-7/0a1b2c3d-shot.png",
+                        "name": "screen shot é.png", "size": len(PNG)}
+    assert calls == [(3, "7", "screen shot é.png", "image/png", len(PNG))]
+
+    # A text file the browser gave no type is typed by its extension, then must be UTF-8.
+    calls.clear()
+    assert _attach(client, "café log\n".encode(), ctype="application/octet-stream",
+                   name="run.log").status_code == 201
+    assert calls[0][3] == "text/plain"
+    for kind, data in (("image/jpeg", b"\xff\xd8\xff\xe0rest"), ("image/gif", b"GIF89a..."),
+                       ("image/webp", b"RIFF\x00\x00\x00\x00WEBPVP8 "),
+                       ("application/pdf", b"%PDF-1.7\n"),
+                       ("application/json; charset=utf-8", b'{"a": 1}')):
+        assert _attach(client, data, ctype=kind, name="f").status_code == 201, kind
+
+
+def test_attachment_413_over_20mb(client, core, uploads):
+    calls, _ = uploads
+    core.responses[("GET", "/api/sessions/7")] = (200, {"session": SESSION})
+    big = PNG + b"\x00" * (20 * 1024 * 1024)
+    assert _attach(client, big).status_code == 413
+
+    def chunked():
+        yield PNG
+        for _ in range(21):
+            yield b"\x00" * (1024 * 1024)
+
+    r = _attach(client, chunked())
+    assert (r.status_code, r.json()) == (413, {"detail": "file too large"})
+    assert calls == [] and core.calls == []
+    # Exactly the limit is taken.
+    assert _attach(client, PNG + b"\x00" * (20 * 1024 * 1024 - len(PNG))).status_code == 201
+
+
+def test_attachment_415_bad_type_and_magic_mismatch(client, core, uploads):
+    calls, _ = uploads
+    core.responses[("GET", "/api/sessions/7")] = (200, {"session": SESSION})
+    for ctype, name, data in (
+            ("application/zip", "a.zip", b"PK\x03\x04"),         # not on the list
+            ("application/octet-stream", "a.exe", b"MZ"),        # no type, no known extension
+            ("image/heic", "a.heic", b"\x00\x00\x00\x18ftypheic"),
+            ("image/png", "a.png", b"\xff\xd8\xff\xe0"),         # a JPEG called PNG
+            ("image/webp", "a.webp", b"RIFF\x00\x00\x00\x00WAVE"),
+            ("application/pdf", "a.pdf", b"<html>"),
+            ("text/plain", "a.txt", b"\xff\xfe\x00bad"),         # not UTF-8
+            ("text/plain", "a.txt", b"bin\x00ary")):
+        r = _attach(client, data, ctype=ctype, name=name)
+        assert (r.status_code, r.json()) == (415, {"detail": "unsupported file type"}), name
+    # No name, or one that does not decode, is a 400.
+    assert _attach(client, PNG, name=None).status_code == 400
+    assert _attach(client, PNG, name="%FF.png").status_code == 400
+    assert _attach(client, PNG, name="a%0Ab.png").status_code == 400
+    assert calls == [] and core.calls == []
+
+
+def test_attachment_409_for_external_or_ended(client, core, uploads):
+    calls, outcome = uploads
+    for row in ({**SESSION, "origin": "external"}, {**SESSION, "state": "ended"}):
+        core.responses[("GET", "/api/sessions/7")] = (200, {"session": row})
+        r = _attach(client, PNG)
+        assert (r.status_code, r.json()) == (409, {"detail": "this session cannot take attachments"})
+    assert calls == []
+
+    core.responses[("GET", "/api/sessions/7")] = (200, {"session": {**SESSION, "origin": "local"}})
+    for raised, status, detail in (
+            (relay.QueryRefused("quota"), 409, "quota"),
+            (relay.QueryUnavailable("offline"), 503, "machine offline"),
+            (relay.QueryUnavailable("timeout"), 504, "machine did not answer")):
+        outcome["answer"] = raised
+        r = _attach(client, PNG)
+        assert (r.status_code, r.json()) == (status, {"detail": detail})
