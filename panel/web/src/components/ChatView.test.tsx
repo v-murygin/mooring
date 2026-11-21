@@ -41,7 +41,7 @@ import { ChatView } from './ChatView'
 const MAIN = { main: 's1' }
 
 /** A SessionSocket with only the chat half live. */
-function fakeSocket() {
+function fakeSocket(opts: { connection?: 'open' | 'closed'; online?: boolean } = {}) {
   const chat = new Set<(f: ChatFrame) => void>()
   const errors = new Set<() => void>()
   const state = { since: (() => ({})) as () => Record<string, number> }
@@ -52,8 +52,8 @@ function fakeSocket() {
     onChatError: (cb: () => void) => { errors.add(cb); return () => { errors.delete(cb) } },
     setChatSince: (fn: () => Record<string, number>) => { state.since = fn },
     resumeChat: (since: Record<string, number>) => { resumes.push(since) },
-    onConnection: (cb: (c: 'open') => void) => { cb('open'); return () => {} },
-    onAgent: (cb: (online: boolean) => void) => { cb(true); return () => {} },
+    onConnection: (cb: (c: 'open' | 'closed') => void) => { cb(opts.connection ?? 'open'); return () => {} },
+    onAgent: (cb: (online: boolean) => void) => { cb(opts.online ?? true); return () => {} },
   } as unknown as SessionSocket
   let offset = 0
   const push = (lines: unknown[], file: unknown = MAIN) => {
@@ -104,6 +104,19 @@ afterEach(() => {
 })
 
 describe('ChatView', () => {
+  it('says the window is reconnecting when the socket is closed', () => {
+    const { socket } = fakeSocket({ connection: 'closed' })
+    render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    expect(screen.getByText('disconnected - the session keeps going; this window is reconnecting')).toBeInTheDocument()
+  })
+
+  it('says the Mac is offline when the agent is, instead of an empty conversation', () => {
+    const { socket } = fakeSocket({ online: false })
+    render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    expect(screen.getByText('Mac offline - the conversation shows when it is back')).toBeInTheDocument()
+    expect(screen.queryByText('No conversation yet')).toBeNull()
+  })
+
   it('the list is virtualized', () => {
     const { socket, push } = fakeSocket()
     const { container } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)

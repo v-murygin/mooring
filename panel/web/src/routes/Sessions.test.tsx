@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 
 import type { SessionRow } from '@/api/sessions'
 import type { Machine } from '@/api/machines'
+import { ApiError } from '@/api/client'
 
 const { listSessions, listMachines } = vi.hoisted(() => ({
   listSessions: vi.fn(),
@@ -55,6 +56,21 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('Sessions', () => {
+  it('shows the unreachable banner and no list or empty state when core does not answer', async () => {
+    listSessions.mockReset().mockRejectedValue(new ApiError('error', 502))
+    render(<MemoryRouter><Sessions /></MemoryRouter>)
+    expect(await screen.findByText('core is not answering')).toBeInTheDocument()
+    expect(screen.queryByText('No sessions match.')).toBeNull()
+    expect(screen.queryByText('Panel work')).toBeNull()
+  })
+
+  it('shows the misconfigured banner when core rejects the panel token', async () => {
+    listSessions.mockReset().mockRejectedValue(new ApiError('error', 503))
+    render(<MemoryRouter><Sessions /></MemoryRouter>)
+    expect(await screen.findByText('Panel misconfigured')).toBeInTheDocument()
+    expect(screen.queryByText('No sessions match.')).toBeNull()
+  })
+
   it('Sessions filters', async () => {
     render(<MemoryRouter><Sessions /></MemoryRouter>)
     expect(await screen.findByText('Panel work')).toBeInTheDocument()

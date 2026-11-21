@@ -1,8 +1,8 @@
 /// <reference types="node" />
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { buildConversation, type ConversationItem } from './model'
 import { entriesFromJsonl } from './__fixtures__/load'
 import { ConversationItemView } from './render/ConversationItemView'
@@ -61,6 +61,20 @@ describe('ConversationItemView', () => {
     const link = screen.getByRole('link', { name: 'site' })
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noreferrer')
+  })
+
+  it('a code block has a Copy code key that copies the code and then says Copied', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    try {
+      const { container } = render(<Markdown text={'```ts\nconst x = 1\n```'} />)
+      const key = within(container).getByRole('button', { name: 'Copy code' })
+      await act(async () => { fireEvent.click(key) })
+      expect(writeText).toHaveBeenCalledWith('const x = 1')
+      expect(within(container).getByRole('button', { name: 'Copied' })).toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('Markdown renders no raw HTML', () => {

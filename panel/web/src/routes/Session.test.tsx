@@ -120,6 +120,53 @@ function renderSession() {
 }
 
 describe('Session', () => {
+  it('refreshes the detail every 3 s while the page is visible', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      current = detail()
+      renderSession()
+      expect(await screen.findByRole('heading', { level: 1, name: 'Fix it' })).toBeInTheDocument()
+      const gets = () => fetchMock.mock.calls.filter(([url]) => url === '/_api/sessions/42').length
+      const before = gets()
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+      expect(gets()).toBe(before + 1)
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+      expect(gets()).toBe(before + 2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows a loading skeleton until the detail lands', async () => {
+    fetchMock.mockImplementation(() => new Promise(() => {}))
+    renderSession()
+    expect(screen.getByRole('status')).toHaveTextContent('Loading')
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull()
+  })
+
+  it("says core's refusal when the session cannot be read", async () => {
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ detail: 'session not found' }), { status: 404 }))
+    renderSession()
+    expect(await screen.findByText('session not found')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull()
+  })
+
+  it('keeps the session on screen and shows the stale banner when a refresh fails', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      current = detail()
+      renderSession()
+      expect(await screen.findByRole('heading', { level: 1, name: 'Fix it' })).toBeInTheDocument()
+      expect(screen.queryByText('Showing older data')).toBeNull()
+      fetchMock.mockImplementation(async () => new Response('{}', { status: 502 }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+      expect(await screen.findByText('Showing older data')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { level: 1, name: 'Fix it' })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('external sessions show the read-only note and no controls', async () => {
     current = detail({ origin: 'external' })
     renderSession()

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 
+import { ApiError } from '@/api/client'
 import { Machines } from './Machines'
 
 const base = {
@@ -59,6 +60,49 @@ afterEach(() => {
 })
 
 describe('Machines', () => {
+  it('an empty fleet says so and offers Add machine, not a list', async () => {
+    const fetchMock = stub()
+    fetchMock.mockImplementation(async (url: string) => (
+      url === '/_api/machines' ? reply({ machines: [] }) : reply({})
+    ))
+    renderMachines()
+    expect(await screen.findByText(/No machines yet/)).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Add machine' })).toHaveLength(1)
+    expect(screen.queryByRole('link', { name: 'studio' })).toBeNull()
+  })
+
+  it('core failing shows the banner and neither a list nor the empty state', async () => {
+    const fetchMock = stub()
+    fetchMock.mockImplementation(async () => reply({ detail: 'down' }, 502))
+    renderMachines()
+    expect(await screen.findByText('core is not answering')).toBeInTheDocument()
+    expect(screen.queryByText(/No machines yet/)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'studio' })).toBeNull()
+  })
+
+  it('a rejected panel token shows the misconfigured banner', async () => {
+    const fetchMock = stub()
+    fetchMock.mockImplementation(async () => reply({ detail: 'x' }, 503))
+    renderMachines()
+    expect(await screen.findByText('Panel misconfigured')).toBeInTheDocument()
+    expect(screen.queryByText(/No machines yet/)).toBeNull()
+  })
+
+  it('a failed refresh keeps the list and says it is older data', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const fetchMock = stub()
+      renderMachines()
+      expect(await screen.findByRole('link', { name: 'studio' })).toBeInTheDocument()
+      fetchMock.mockImplementation(async () => { throw new ApiError('error', 502) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+      expect(await screen.findByText('Showing older data')).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'studio' })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('the list links each machine to its detail', async () => {
     stub()
     renderMachines()
