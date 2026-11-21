@@ -64,6 +64,8 @@ def handle_update(ctx: BotContext, update: dict) -> None:
             answer_buttons.handle_answer_callback(ctx, callback)
         elif data.startswith("ns:"):
             newsession.handle_ns_callback(ctx, callback)
+        elif data.startswith("sw"):
+            lists.handle_switch_callback(ctx, callback)
         else:
             ctx.tg.answer_callback(callback["id"], "Unknown button")
         return

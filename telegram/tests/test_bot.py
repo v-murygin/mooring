@@ -121,23 +121,12 @@ def test_a_non_text_message_and_an_edit_are_ignored(ctx, tg, handlers):
 def test_every_stub_says_not_available_yet(ctx, tg):
     msg = {"message_id": 5}
     cb = {"id": "cb1"}
-    replies.handle_reply(ctx, msg)
-    lists.handle_command(ctx, msg, "sessions")
     answer_buttons.handle_other_reply(ctx, msg, {})
-    newsession.handle_draft(ctx, msg)
     answer_buttons.handle_answer_callback(ctx, cb)
-    newsession.handle_ns_callback(ctx, cb)
-    assert [kw["text"] for kw in tg.sent()] == ["Not available yet"] * 4
+    assert [kw["text"] for kw in tg.sent()] == ["Not available yet"]
     assert all(kw["reply_to"] == 5 for kw in tg.sent())
     answers = [kw for name, kw in tg.calls if name == "answer_callback"]
-    assert answers == [{"callback_id": "cb1", "text": "Not available yet"}] * 2
-
-
-def test_the_panel_input_stub_is_offline():
-    from wm_telegram.panel_input import PanelInput
-    panel = PanelInput("http://panel:8001", "tok")
-    assert panel.send_text(1, "x") == "offline"
-    assert panel.send_keys(1, "\r") == "offline"
+    assert answers == [{"callback_id": "cb1", "text": "Not available yet"}]
 
 
 # --- the poll loop ---
