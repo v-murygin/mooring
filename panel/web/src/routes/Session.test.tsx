@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
-import type { SessionDetail } from '@/api/sessions'
+import type { SessionDetail, SessionRow } from '@/api/sessions'
+
+const { listSessions } = vi.hoisted(() => ({ listSessions: vi.fn() }))
+vi.mock('@/api/sessions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/sessions')>()),
+  listSessions,
+}))
 
 // Radix Select does not answer fireEvent in jsdom (DESIGN.md 7.2), so the
 // account choice is a native select here, with the same props.
@@ -70,6 +76,7 @@ const posts = (part: string) =>
   fetchMock.mock.calls.filter(([url, init]) => init?.method === 'POST' && String(url).includes(part))
 
 beforeEach(() => {
+  listSessions.mockReset().mockResolvedValue([])
   fetchMock.mockReset().mockImplementation(async (url: string) => {
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
     if (url === '/_api/sessions/42') return json(current)
@@ -249,5 +256,28 @@ describe('Session', () => {
       }) })
     })
     expect(screen.getByRole('heading', { level: 1, name: 'Fix it' })).toBeInTheDocument()
+  })
+
+  it('from 1024 the list pane renders beside the session', async () => {
+    current = detail()
+    const listed = (over: Partial<SessionRow>): SessionRow => {
+      const { report: _r, report_status: _s, report_attachments: _a, ...rest } = detail().session
+      return { ...rest, ...over }
+    }
+    listSessions.mockResolvedValue([listed({ id: 41, title: 'Other work' }), listed({})])
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(min-width: 1024px)',
+      media: query, onchange: null,
+      addListener: () => {}, removeListener: () => {},
+      addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
+    }))
+    renderSession()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Sessions' })).toBeInTheDocument()
+    const row = await screen.findByRole('link', { name: 'Fix it' })
+    expect(row).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: 'Other work' })).not.toHaveAttribute('aria-current')
+    expect(listSessions).toHaveBeenLastCalledWith({ view: 'active' })
+    // The session's own title is still the screen's one h1.
+    expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['Fix it'])
   })
 })

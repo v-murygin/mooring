@@ -1,10 +1,11 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+
 import type { SessionDetail } from '@/api/sessions'
 import { Markdown } from '@/chat/render/Markdown'
 import { Fold, JsonBlock } from '@/chat/render/RawJson'
-import { Section } from '@/components/Section'
 import { StatusChip } from '@/components/StatusChip'
-import { Well } from '@/components/Surface'
-import { statusTone } from '@/lib/tone'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
 type Attachment = { name: string; status?: string; dropped?: string }
 
@@ -15,48 +16,81 @@ function named(value: unknown): value is Attachment {
 /** The session's final report (`wm report`): its status, the summary as
  *  markdown, and the attached checks - by name and status where the agent gave
  *  them, otherwise as collapsed JSON, so an attachment of any shape still
- *  reads. Nothing when the session never reported. */
-export function ReportView({ session }: { session: SessionDetail['session'] }) {
+ *  reads. Nothing when the session never reported.
+ *
+ *  Two placements: in "Session details" (the inspector) in full, and in an
+ *  ended session's dock as a `compact` preview - three lines of the summary
+ *  and "Show all", which opens the rest in place (the dock scrolls it). */
+export function ReportView({ session, compact = false }: {
+  session: SessionDetail['session']
+  compact?: boolean
+}) {
   const { report, report_status: status, report_attachments: attachments } = session
   const list = Array.isArray(attachments) ? attachments : []
+  const [expanded, setExpanded] = useState(false)
+  const [clipped, setClipped] = useState(false)
+  const body = useRef<HTMLDivElement>(null)
+  const short = compact && !expanded
+
+  // Whether the three-line preview hides anything: read after layout, never
+  // in render. A summary that fits gets no "Show all".
+  useLayoutEffect(() => {
+    const el = body.current
+    setClipped(!!el && short && el.scrollHeight > el.clientHeight + 1)
+  }, [short, report])
+
   if (!report && !status && list.length === 0) return null
+  // In the dock it sits under the dock's own "Ended" heading.
+  const Heading = compact ? 'h3' : 'h2'
   return (
-    <Section
-      title="Report"
-      tone={status ? statusTone(status) : undefined}
-      action={status ? <StatusChip status={status} /> : undefined}
-    >
-      <div className="space-y-3">
-        {report ? (
-          <Well><div className="min-w-0 break-words text-body"><Markdown text={report} /></div></Well>
-        ) : (
-          <p className="text-body text-muted-foreground">No summary.</p>
-        )}
-        {list.length > 0 && (
-          <ul className="space-y-2">
-            {list.map((item, i) => (
-              <li key={i} className="min-w-0 text-body">
-                {named(item) ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="machine break-all">{item.name}</span>
-                    {typeof item.status === 'string' && <StatusChip status={item.status} />}
-                    {typeof item.dropped === 'string' && (
-                      <span className="text-meta text-muted-foreground">{item.dropped}</span>
-                    )}
-                    <Fold summary={<span className="text-meta text-muted-foreground">raw</span>}>
-                      {() => <JsonBlock value={item} />}
-                    </Fold>
-                  </div>
-                ) : (
-                  <Fold summary={<span className="machine text-meta">attachment {i + 1}</span>}>
+    <section className="flex min-w-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <Heading className={cn('font-semibold text-foreground', compact ? 'text-body' : 'text-lead')}>Report</Heading>
+        {status && <StatusChip status={status} />}
+      </div>
+      {report ? (
+        <div
+          ref={body}
+          className={cn(
+            'min-w-0 break-words text-prose text-pretty',
+            short && 'max-h-[4.5rem] overflow-hidden',
+            short && clipped && '[mask-image:linear-gradient(to_bottom,black_60%,transparent)]',
+          )}
+        >
+          <Markdown text={report} />
+        </div>
+      ) : (
+        <p className="text-body text-muted-foreground">No summary.</p>
+      )}
+      {short && (clipped || list.length > 0) && (
+        <Button variant="ghost" size="sm" className="self-start" onClick={() => setExpanded(true)}>
+          Show all
+        </Button>
+      )}
+      {list.length > 0 && !short && (
+        <ul className="flex flex-col gap-2">
+          {list.map((item, i) => (
+            <li key={i} className="min-w-0 text-body">
+              {named(item) ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="machine break-all" translate="no">{item.name}</span>
+                  {typeof item.status === 'string' && <StatusChip status={item.status} />}
+                  {typeof item.dropped === 'string' && (
+                    <span className="text-meta text-muted-foreground">{item.dropped}</span>
+                  )}
+                  <Fold summary={<span className="text-meta text-muted-foreground">raw</span>}>
                     {() => <JsonBlock value={item} />}
                   </Fold>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </Section>
+                </div>
+              ) : (
+                <Fold summary={<span className="machine text-meta">attachment {i + 1}</span>}>
+                  {() => <JsonBlock value={item} />}
+                </Fold>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }

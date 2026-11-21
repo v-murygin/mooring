@@ -81,4 +81,36 @@ describe('Sessions', () => {
       expect(within(item).getByText(text)).toBeInTheDocument()
     }
   })
+
+  it('needs input sessions come first under Needs you', async () => {
+    listSessions.mockResolvedValue([
+      row({ id: 50, title: 'Calm one', state: 'idle', display_state: 'idle' }),
+      row({ id: 51, title: 'Busy one' }),
+      row({ id: 52, title: 'Asking one', state: 'needs_input', display_state: 'needs_input',
+            markers: [{ id: 1, kind: 'question', text: 'Which way?\nmore' }] }),
+    ])
+    render(<MemoryRouter><Sessions /></MemoryRouter>)
+    const asking = await screen.findByRole('link', { name: 'Asking one' })
+    const needs = screen.getByRole('heading', { name: /Needs you/ })
+    expect(needs).toHaveTextContent('Needs you1')
+    expect(within(needs.closest('section') as HTMLElement).getByRole('link')).toBe(asking)
+    // Groups in order, core's order kept: Needs you, Running, Other.
+    const names = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+    expect(names).toEqual(['Needs you1', 'Running1', 'Other1'])
+    const links = screen.getAllByRole('link').map((a) => a.textContent)
+    expect(links).toEqual(['Asking one', 'Busy one', 'Calm one'])
+  })
+
+  it('the empty Active view links to New session', async () => {
+    listSessions.mockResolvedValue([])
+    render(<MemoryRouter><Sessions /></MemoryRouter>)
+    expect(await screen.findByText('No sessions match.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Start a session' })).toHaveAttribute('href', '/new')
+
+    // A filter set: nothing to start from here, so no link.
+    fireEvent.click(screen.getByRole('button', { name: 'Ended' }))
+    await waitFor(() => expect(listSessions).toHaveBeenLastCalledWith({ view: 'ended' }))
+    await screen.findByText('No sessions match.')
+    expect(screen.queryByRole('link', { name: 'Start a session' })).toBeNull()
+  })
 })
