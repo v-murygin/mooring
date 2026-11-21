@@ -1,10 +1,15 @@
-# Panel design system - "Switchboard"
+# Panel design system - Happy-derived
 
 The design rules for `panel/web`. The values themselves live in three files -
 `src/index.css` (the tokens), `tailwind.config.js` (the scales and the colour
 names) and `src/lib/tone.ts` (every status colour class) - and this document
 says what they are and what a screen may do with them. Where it states a rule,
 the rule is the answer: a screen does not re-decide it.
+
+The layout, flows, controls and look are adapted from Happy
+(`slopus/happy`, MIT, the React Native / web app at `b5acacff`); the features,
+data, brand and copy are ours. Every adapted file carries an `Adapted from`
+header and a row in `THIRD_PARTY.md`.
 
 Behaviour is not this document's: API calls, socket frames, guards, refusals
 and test-pinned copy follow the platform spec (sections 10-11) and do not move
@@ -14,111 +19,137 @@ for a look.
 
 ## 1. Direction
 
-A remote **switchboard** for Claude Code agents on the owner's Macs. One owner,
-mostly on an iPhone between other things, sometimes an iPad, a desktop with a
-terminal open. The primary job: **see what is waiting on me, answer it, keep
-typing to an agent.**
+A remote control for Claude Code agents on the owner's Macs, drawn the way
+Happy draws its sessions. One owner, mostly on an iPhone between other things,
+sometimes an iPad, a desktop with a terminal open. The primary job: **see what
+is waiting on me, answer it, keep typing to an agent.**
 
 Settled decisions:
 
-1. **The lamp is the one bold element.** Every session is a line and its state
-   is a lamp. Calm lines are graphite and quiet; a running line's lamp breathes
-   cyan; a line waiting on the owner lights **signal magenta**. One glance at
-   any screen answers "is anything waiting on me".
-2. **Magenta means "waiting on you" and nothing else** (2.6).
-3. **Everything else is disciplined**: ink-navy graphite neutrals, flat
-   surfaces with hairlines, shadows only on what floats, one sans and one mono,
-   sentence-case copy.
-4. **Elevation is the structure**: ground / surface / well, plus raised for
-   floating layers (2.1).
+1. **Grayscale, and the only colour is a state.** No brand hue. White (light)
+   or black (dark) ground, grey grouped cards, hairlines; iOS system blue for
+   working, green for ok, red for failed, yellow for degraded.
+2. **Orange means "waiting on you" and nothing else** (2.6). One glance at any
+   screen answers "is anything waiting on me": an orange dot.
+3. **Happy's shape**: a sidebar shell from 768 (sessions list always beside
+   the screen), a floating bottom bar on the phone, sessions as grouped rows
+   with a project avatar, a session screen that is a centred 800px column with
+   the composer at the bottom, settings and machines as grouped lists.
+4. **Planes are the structure**: ground / sidebar / card / surface / well,
+   plus raised for floating layers (2.1).
 5. **One status scale, six roles**, chosen by what the reader must do (2.4).
-6. **Type**: Instrument Sans for every sentence, label and number; JetBrains
-   Mono only for paths, ids, code and the terminal (3).
-7. **Radius has a hierarchy** - 6 / 10 / 14 / 20 - and cards cast no shadow (4).
-8. **Motion is small and purposeful**: the lamp, sheets, a press. No route
-   transitions, no scroll-linked motion, no hover lifts (4.3).
+6. **Type**: the system UI face (SF on Apple devices) for every sentence,
+   label and number; JetBrains Mono only for paths, ids, code and the
+   terminal (3).
+7. **Radius has a hierarchy** - 6 / 10 / 16 / 24 - and cards cast no shadow
+   (4).
+8. **Motion is small and purposeful**: a pulsing dot, a shimmering working
+   title, sheets, a press. No route transitions, no scroll-linked motion, no
+   hover lifts (4.3).
 9. **Light and dark**, default system, persisted, applied before first paint
    (`src/lib/theme.ts` + the inline script in `index.html`, which must agree on
-   key, query and theme-color values).
+   key, query and theme-color values). The dark palette is the `.dark` class
+   on `<html>`, set by those two.
 
-What was avoided on purpose: a near-black page with one acid accent used for
-everything (the ground is a blue ink `#0D0F17`, and the accent is reserved for
-one meaning); the SaaS card kit (no card shadows, a radius hierarchy instead);
-mono on every label; all-caps eyebrows.
+What was avoided on purpose: an accent used for everything (the one hue that
+is not a plain state is reserved for one meaning); the SaaS card kit (no card
+shadows, a radius hierarchy instead); mono on every label; all-caps section
+titles (Happy uses them; we keep sentence case).
 
 ---
 
 ## 2. Colour
 
 All colour tokens are HSL triplets in `src/index.css`, wrapped by
-`tailwind.config.js` as `hsl(var(--x) / <alpha-value>)`.
+`tailwind.config.js` as `hsl(var(--x) / <alpha-value>)`. Each triplet
+round-trips exactly to the hex in 2.1.
 
 ### 2.1 Tokens
 
-| token | dark HSL | dark hex | light HSL | light hex | use |
-|---|---|---|---|---|---|
-| `--ground` | 228 28% 7% | #0D0F17 | 225 25% 96% | #F2F4F7 | page |
-| `--surface` | 228 20% 12% | #181B25 | 0 0% 100% | #FFFFFF | card, row, pane |
-| `--well` | 228 17% 15% | #20222D | 225 20% 90% | #E0E3EB | inset block inside a card, code, tool detail |
-| `--raised` | 228 18% 16% | #212430 | 0 0% 100% | #FFFFFF | floating: sheet, popover, dialog, dock, tab bar (with `shadow-float`) |
-| `--border` | 228 14% 21% | #2E313D | 225 16% 87% | #D9DBE3 | hairlines |
-| `--border-strong` | 228 12% 30% | - | 225 12% 76% | - | hover edge, pressed segment |
-| `--foreground` | 225 30% 96% | #F2F3F8 | 228 30% 11% | #141724 | body text |
-| `--muted-foreground` | 226 14% 68% | #A2A7B9 | 226 12% 38% | #555B6D | secondary text |
-| `--subtle-foreground` | 226 10% 54% | #7E8395 | 226 9% 48% | #6F7585 | redundant text only |
-| `--input` | 226 10% 49% | #707689 | 226 10% 47% | #6C7184 | boundary of every transparent control |
-| `--primary` | 225 30% 96% | - | 228 30% 11% | - | primary button fill (ink, not a colour) |
-| `--primary-foreground` | 228 28% 7% | - | 0 0% 100% | - | |
-| `--bubble` | 226 30% 23% | #29314C | 228 32% 18% | #1F253D | owner's chat bubble |
-| `--bubble-foreground` | 225 30% 96% | - | 0 0% 100% | - | |
-| `--terminal` | 228 32% 5% | #090A11 | 228 32% 5% | #090A11 | xterm and Bash output, both themes |
-| `--focus` | 205 100% 62% | - | 210 100% 42% | - | focus ring only |
-| `--st-idle` | 226 12% 64% | #989DAE | 226 10% 40% | #5C6170 | idle, ended, labels that are not states |
-| `--st-running` | 192 85% 58% | #39CBEF | 196 90% 28% | #076588 | the machine has it |
-| `--st-blocked` | 330 90% 70% | #F76EB3 | 330 72% 40% | #AF1D66 | waiting on YOU - the signal magenta |
-| `--st-good` | 150 60% 55% | #47D18C | 152 72% 25% | #126E43 | measured and passed |
-| `--st-bad` | 6 85% 67% | #F27263 | 4 74% 40% | #B1251B | failed |
-| `--st-warn` | 40 95% 60% | #FAB938 | 32 92% 28% | #894C06 | degraded, offline, stale |
+| token | light | dark | use |
+|---|---|---|---|
+| `--ground` | #FFFFFF | #000000 | main panel, phone page |
+| `--sidebar` | #F7F7F8 | #0F0F10 | sidebar column, sheet ground on the phone |
+| `--card` | #F2F2F4 | #1C1C1E | grouped cards (`ItemGroup`, list groups, the composer card in light) |
+| `--surface` | #FFFFFF | #1C1C1E | inputs, popover content, the composer card in dark |
+| `--well` | #EBEBED | #2C2C2E | inset: code, tool detail, chips, keys, the selected row |
+| `--raised` | #FFFFFF | #2C2C2E | floating: bottom bar, popover, sheet, dialog (with `shadow-float`) |
+| `--border` | #E5E5EA | #38383A | hairlines (`border-hairline`, 4.4) |
+| `--border-strong` | #D1D1D6 | #48484A | hover and pressed edges |
+| `--foreground` | #111111 | #FFFFFF | text |
+| `--muted-foreground` | #636366 | #98989F | secondary text |
+| `--subtle-foreground` | #8E8E93 | #6C6C70 | redundant text only |
+| `--input` | #7C7C80 | #6C6C70 | boundary of every transparent control |
+| `--primary` / `-foreground` | #111111 / #FFFFFF | #FFFFFF / #000000 | the ink pill (New session, Start, Resume), the primary button |
+| `--bubble` / `-foreground` | #F0EEE6 / #111111 | #2C2C2E / #FFFFFF | owner's chat bubble (Happy's values) |
+| `--terminal` | #0B0B0C | #0B0B0C | xterm and Bash output, both themes |
+| `--focus` | #0062CC | #0A84FF | focus ring only |
+| `--st-idle` | #636366 | #98989F | idle, ended, labels that are not states |
+| `--st-running` / `-dot` | #0062CC / #1F7AE0 | #0A84FF / #0A84FF | working |
+| `--st-blocked` / `-dot` | #A04F00 / #D46A00 | #FF9F0A / #FF9F0A | waiting on you - the only orange |
+| `--st-good` / `-dot` | #1A7030 / #2D9A47 | #30D158 / #30D158 | ok |
+| `--st-bad` | #C8000F | #FF453A | failed |
+| `--st-warn` | #7A5D00 | #FFD60A | degraded, offline, stale (always with glyph + word) |
+| `--syn-keyword` | #1D4ED8 | #569CD6 | code: keywords |
+| `--syn-string` | #047857 | #CE9178 | code: strings |
+| `--syn-comment` | #5F6672 | #73A15E | code: comments |
+| `--syn-number` | #0B7285 | #B5CEA8 | code: numbers, constants |
+| `--syn-function` | #9333EA | #DCDCAA | code: function names |
+| `--syn-default` | = `--foreground` | #D4D4D4 | code: everything else |
 
-`--shadow-float`: dark `0 12px 32px -8px hsl(0 0% 0% / 0.6)`, light
-`0 10px 30px -10px hsl(228 30% 11% / 0.22)`.
+The `-dot` variants are a filled dot's colour: a non-text mark owes 3:1, so in
+light it may be brighter than the text colour; in dark the two are one value.
+Tones without a `-dot` variant draw their dot in the text colour.
 
-shadcn aliases point at the ladder: `--background: var(--ground)`,
-`--card: var(--surface)`, `--popover: var(--raised)`,
-`--secondary` / `--muted` / `--accent: var(--well)`,
-`--destructive: var(--st-bad)`, **`--ring: var(--focus)`** (it used to be
-`--st-running`, which made every focused control look like a running session).
-Every literal in `:root` is restated under `.dark`; an alias re-resolves for
-free and is not repeated.
+The syntax colours are Happy's (`theme.ts` `syntax*`), except light string,
+number and comment and dark comment, which are moved along their own hue until
+each clears 4.5:1 on `--well`, where code blocks sit.
 
-The ladder does not point the same way in both themes, deliberately: in dark it
-climbs (ground -> surface -> well, each lighter); in light the card is the
-brightest plane and the well is darker than the page.
+`--shadow-float`: light `0 8px 24px -8px rgb(0 0 0 / 0.18)`, dark
+`0 8px 24px -8px rgb(0 0 0 / 0.6)`.
+
+shadcn aliases point at the planes: `--background: var(--ground)`,
+`--popover: var(--raised)`, `--secondary` / `--muted` / `--accent: var(--well)`,
+`--destructive: var(--st-bad)`, `--ring: var(--focus)`. `--card` is a plane of
+its own, not an alias, so shadcn's `bg-card` is the grouped-card grey. Every
+literal in `:root` is restated under `.dark`; an alias re-resolves for free and
+is not repeated.
+
+The planes do not point the same way in both themes, deliberately: in dark
+they climb from a black ground (sidebar, card = surface, well = raised, each
+lighter); in light the ground and every input are white and the card and well
+are greys below it.
 
 ### 2.2 Measured contrast
 
-WCAG 2.x relative luminance, computed from the HSL values above. Every figure
-is the WORST of `--ground`, `--surface` and `--well` unless the row says
+WCAG 2.x relative luminance, computed from the hex values in 2.1. Every figure
+is the WORST of `--ground`, `--sidebar` and `--card` unless the row says
 otherwise.
 
-| pair | dark | light | target |
+| pair | light | dark | target |
 |---|---|---|---|
-| `--foreground` | 14.26 | 13.89 | >= 7 |
-| `--muted-foreground` | 6.60 | 5.29 | >= 4.5 |
-| every status colour as text | >= 5.53 (bad) | >= 4.84 (idle) | >= 4.5 |
-| status text on its own `/15` tint, over ground and over surface (non-idle) | >= 4.85 (bad) | >= 4.62 (good) | >= 4.5 |
-| idle chip (`text-st-idle` on `--well`) | 5.86 | 4.84 | >= 4.5 |
-| `--foreground` on any `/15` tint | >= 11.29 | >= 12.63 | >= 7 |
-| `--input` boundary | 3.50 | 3.76 | >= 3 |
-| `--focus` ring, worst of the four planes | 6.38 | 4.01 | >= 3 |
-| `--subtle-foreground` | 4.20 | 3.60 | redundant text only |
-| bubble text | 11.55 | 15.10 | >= 7 |
-| signal on its `/10` tint over `--raised` (attention card) | 4.94 | 5.57 | >= 4.5 |
-| ladder steps ground->surface / surface->well / ground->well | 1.115 / 1.089 / 1.214 | 1.104 / 1.284 / 1.162 | separable; borders carry the rest |
+| `--foreground` | 16.89 | 17.01 | >= 7 |
+| `--muted-foreground` (and `--st-idle`) | 5.36 | 5.94 | >= 4.5 |
+| every status colour as text | >= 5.19 (running) | >= 4.66 (running) | >= 4.5 |
+| status text on `--well` (forbidden, 2.3) | >= 4.87 | 3.82 (running), 4.09 (bad) | - |
+| status text on `--raised` | >= 5.80 | 3.82 (running), 4.09 (bad) | - |
+| status dots (`-dot`, or the text colour) | >= 3.20 (blocked dot) | >= 4.66 (running) | >= 3 |
+| `--st-blocked` on its own `/10` tint | 4.54 (card), 5.03 (ground) | 6.93 (card), 5.60 (raised) | >= 4.5 |
+| other status text on its own `/10` tint, over card | >= 4.51 | 4.20 (running) | - |
+| status text on its own `/15` tint, over card | 4.14 (bad) - 4.51 | 3.90 (running) | - |
+| `--foreground` on any status `/10` or `/15` tint | >= 12.88 | >= 11.76 | >= 7 |
+| `--input` boundary | 3.72 | 3.25 | >= 3 |
+| `--focus` ring, worst of all six planes | 4.87 (well) | 3.82 (raised) | >= 3 |
+| `--subtle-foreground` | 2.92 | 3.25 | redundant text only |
+| bubble text | 16.26 | 13.94 | >= 7 |
+| primary pill text | 18.88 | 21.00 | >= 7 |
+| destructive fill text | 6.06 | 6.16 | >= 4.5 |
+| syntax colours on `--well` | >= 4.52 (function) | >= 4.64 (comment) | >= 4.5 |
+| plane steps ground->sidebar / ground->card / card->well | 1.071 / 1.118 / 1.065 | 1.096 / 1.234 / 1.221 | separable; hairlines carry the rest |
 
-Known thin spot: a status `/15` tint over `--raised` in dark measures 4.32
-(bad) and 4.43 (idle). A status pill on a floating layer sits on a `--surface`
-element inside it, or uses the attention card's `/10`.
+The rows that miss their target are why the rules in 2.3 exist: status text
+never sits on the well or a floating layer, and the only status text on a tint
+is the blocked orange at `/10`.
 
 ### 2.3 Rules for colour
 
@@ -126,19 +157,27 @@ element inside it, or uses the attention card's `/10`.
   modifier has nothing to inject alpha into and a tint renders SOLID.
 - **Opacity modifiers are multiples of five.** Tailwind's scale is 0-100 in
   steps of five; `/12` emits no rule and the tint silently vanishes.
-- **A tint is never composited over `--well`.** Status text on a tint over the
-  well fill drops under 4.5:1; `Well` drops `bg-well` when it is toned.
+- **Status text sits on ground, sidebar, card or surface only** - never on
+  `--well`, and never on `--raised` (in dark, raised is the well's value). A
+  state inside a popover or sheet sits on a `--surface` element in it, or is a
+  dot plus `--foreground` text.
+- **Tints: `/10` and `/15` only, and the only status text on a tint is
+  `st-blocked` on its own `/10`** (the answer card's word). Any other tint is a
+  ground under `--foreground` text, or decoration with no text on it. A tint is
+  never composited over `--well`.
 - **`bad` and `warn` are never told apart by colour alone** - glyph + word.
 - **`--subtle-foreground` never carries a fact.** Only text redundant beside
   something already on screen: a `-` placeholder, a unit beside a stated
   number, a path echoed under a value. The answer to "I want this quieter" is
   `--muted-foreground` one size down, not a fourth grey.
 - **`--input` is the boundary of every transparent control** (Input, Textarea,
-  Select trigger, `outline` button, Toggle, the Switch's unchecked track) -
-  WCAG 1.4.11 wants 3:1. `--border-strong` is decoration and owes nothing.
+  Select trigger, `outline` and `quiet` buttons, Toggle, the Switch's
+  unchecked track) - WCAG 1.4.11 wants 3:1. `--border-strong` is decoration
+  and owes nothing.
 - **`--primary` is ink**, never a hue: no brand colour competes with the status
   scale.
 - **`--terminal` is dark in both themes.**
+- **Avatars never use orange or red** (`ProjectAvatar`'s palette, 7).
 
 ### 2.4 Status roles and the mapping
 
@@ -188,6 +227,7 @@ A role is chosen by **what the reader must do**, never by the word's mood.
 | export | draws |
 |---|---|
 | `toneText` | text in the tone |
+| `toneDot` | `bg-st-<t>-dot` where the tone has one, else `bg-st-<t>` - a status dot |
 | `toneRail` | `border-l-[3px]` in the tone; `idle` draws NOTHING (`border-l-0`) |
 | `toneTint` | `bg-st-<t>/15`, for a block whose whole subject is the state; `idle` none |
 | `toneChip` | the state pill: `bg-st-<t>/15 text-st-<t>`; `idle` = `bg-well text-st-idle` |
@@ -196,26 +236,29 @@ A role is chosen by **what the reader must do**, never by the word's mood.
 | `statusTone(word)` | the mapping in 2.4 for session, report and command words |
 | `statusLabel(word)` | the chip word: `needs_input` -> `needs input`, `unknown - machine offline` -> `machine offline`, everything else verbatim |
 
-A tint never stands alone - it always has a rail, a chip or a word with it. The
+`toneDot` arrives with the primitives task. `toneChip` and `toneTint` put
+status text on a `/15` tint, which 2.2 measures under 4.5:1 over a card; the
+restyled `StatusChip` / `StateChip` are a dot plus a word with no fill (7), and
+no new screen uses a filled status pill.
+
+A tint never stands alone - it always has a rail, a dot or a word with it. The
 raw state value stays on the element as `data-state`.
 
-### 2.6 The magenta rule
+### 2.6 The orange rule
 
-`--st-blocked` (signal magenta) is spent ONLY on "waiting on you":
+`--st-blocked` (and `--st-blocked-dot`) is spent ONLY on "waiting on you":
 
-- the lamp of a `needs_input` session,
-- the `needs input` chip,
-- the attention card's rail and tint, and a needs-input row's rail and
-  question line,
-- the "Needs you" group heading count.
+- a `needs_input` row's dot (it replaces the row's time),
+- the "Needs you" group count,
+- the answer card's border, icon and "Needs your answer" word,
+- the status row's "waiting for you",
+- the dotted favicon (`public/assets/icons/icon-attention.svg`, `#FF9F0A`).
 
-Never on buttons, links, focus rings, syntax colours, the wordmark's text or
+Never on buttons, links, focus rings, syntax colours, avatars, the wordmark or
 emphasis of any other kind. A screen that wants emphasis for anything else
-uses weight or size. No row tint in magenta: a tint on several rows turns the
-list magenta. The brand mark's lamp on the rail is the only magenta without
-that meaning - it is literally the lamp. The agent mark in the chat gutter is
-the tile and chevron WITHOUT the lamp: it repeats on every turn, and magenta
-in the conversation means only "waiting on you".
+uses weight or size. No row tint in orange: a tint on several rows turns the
+list orange. Orange is never alone: the dot carries an `sr-only` "needs
+input", the card carries the h2 word.
 
 ### 2.7 No raw palette class
 
@@ -234,6 +277,7 @@ overrides. Copied code converts by this table and nothing else:
 | `bg-zinc-950` | `bg-surface` |
 | `text-zinc-900` | `text-primary-foreground` |
 | any status-looking hue | look the word up in 2.4; if it is not there, it is `idle` |
+| a Happy colour constant | the token in 2.1 it maps to; never the literal |
 
 **The check: `grep -rnE 'zinc-|rose-|amber-|sky-|violet-|emerald-|red-'
 src/routes src/components --include='*.tsx' | grep -v components/ui/` prints
@@ -243,17 +287,17 @@ nothing.**
 
 ## 3. Type
 
-Two self-hosted variable fonts, imported in `src/main.tsx` from their
-`@fontsource-variable` packages (5.3.0, OFL-1.1, notices in `THIRD_PARTY.md`)
-and bundled by Vite into `dist/assets`. No CDN at runtime. The system stacks
-stay behind them in `tailwind.config.js`, so a failed load still renders;
-`font-display: swap` comes with the packages.
-
-- **Instrument Sans Variable** (`font-sans`, the body default): every sentence,
-  label, title and number. Weights 400 / 500 / 600 / 700 (650 for `title`).
-- **JetBrains Mono Variable** (`font-mono`, the `.machine` class): paths,
-  session ids (`cs-412`), shas, tool names and arguments, code, diffs, the
-  terminal.
+- **Sans = the system UI stack** (`font-sans`, the body default):
+  `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto,
+  "Helvetica Neue", sans-serif` - what Happy's current clients draw with, SF on
+  every Apple device, zero bytes. Every sentence, label, title and number.
+  Weights 400 / 500 / 600 / 700 (650 for `title`).
+- **Mono = JetBrains Mono Variable** (`font-mono`, the `.machine` class):
+  self-hosted, imported in `src/main.tsx` from `@fontsource-variable/jetbrains-mono`
+  (5.3.0, OFL-1.1, notice in `THIRD_PARTY.md`) and bundled by Vite into
+  `dist/assets`. No CDN at runtime; the system mono stack stays behind it and
+  `font-display: swap` comes with the package. Paths, session ids (`cs-412`),
+  shas, tool names and arguments, code, diffs, the terminal.
 
 **The split.** `.machine` (mono + tabular-nums) is for mono values only. Machine
 NAMES, durations, counts, percentages and versions are sans with the `num`
@@ -263,16 +307,17 @@ utility (tabular-nums). Every `.machine` value carries `translate="no"`.
 
 | key | size / line | weight | tracking | use |
 |---|---|---|---|---|
-| `caption` | 0.75 / 1rem | 500 | +0.01em | tab bar labels, timestamps, counts in chips |
-| `meta` | 0.8125 / 1.125rem | 400-500 | | row second line, field hints, tool args |
-| `body` | 0.9375 / 1.375rem | 400 | | default UI text (15px) |
-| `prose` | 0.9375 / 1.5rem | 400 | | assistant markdown, report |
-| `lead` | 1.0625 / 1.5rem | 600 | | row title, card title |
-| `title` | 1.375 / 1.75rem | 650 | -0.01em | Session title, sheet title, desktop page title |
-| `display` | 1.75 / 2.125rem | 700 | -0.02em | phone large title on root screens |
+| `caption` | 0.75 / 1rem | 500 | +0.01em | status row, timestamps, bottom bar labels |
+| `meta` | 0.8125 / 1.125rem | 400-500 | | row second line, tool args, section titles in grouped lists |
+| `body` | 0.9375 / 1.375rem | 400 | | default UI text, sidebar rows (15px) |
+| `prose` | 1 / 1.5rem | 400 | | chat markdown (Happy 16) |
+| `lead` | 1.0625 / 1.375rem | 600 | | phone row title, header title (Happy 17) |
+| `title` | 1.375 / 1.75rem | 650 | -0.01em | screen title md+ |
+| `display` | 1.75 / 2.125rem | 700 | -0.02em | phone large title, empty states |
 
 Weights are baked into the keys that name one; 400 is left to inherit so a
-size class never undoes a `font-semibold` parent. `text-lg`, `text-2xl` and up are not on the scale and are not used.
+size class never undoes a `font-semibold` parent. `text-lg`, `text-2xl` and up
+are not on the scale and are not used.
 
 Rules:
 
@@ -282,9 +327,11 @@ Rules:
   every rem follows. The touch-callout test keeps macOS Safari, which resolves
   `-apple-system-body` to 13px, on the 16px root. All sizes are rem; no text
   container has a fixed height.
+- Section titles in grouped lists are `meta` 500 muted, sentence case (Happy
+  uppercases them; we do not).
 - `text-wrap: balance` on titles, `pretty` on prose.
 - Inputs are at least 1rem (16px) so iOS does not zoom on focus.
-- No all-caps eyebrows. Sentence case everywhere.
+- No all-caps. Sentence case everywhere.
 - One `h1` per screen.
 
 ---
@@ -293,28 +340,31 @@ Rules:
 
 ### 4.1 Space
 
-Tailwind's 4px scale. Page gutter `px-4` (< 768), `px-6` (768+), `px-8`
-(1280+). Card padding `p-4`; row padding `px-4 py-3`; between sections `gap-6`
-(phone) / `gap-8` (desktop). New stacks are `flex flex-col gap-*`. `gap-*`
-needs a flex or grid parent - on a block parent it silently produces 0px, so a
-block parent uses `space-y-*`. No component owns an outer margin; the gap
-belongs to the screen's stack.
+Tailwind's 4px scale. Page gutter `px-4` (< 768), `px-6` (768+). Readable
+column (chat, dock, grouped lists, forms) `max-w-[800px] mx-auto` inside the
+main panel (Happy `layout.maxWidth`). Grouped card rows `px-4 py-2.5`; between
+groups `gap-6`. New stacks are `flex flex-col gap-*`. `gap-*` needs a flex or
+grid parent - on a block parent it silently produces 0px, so a block parent
+uses `space-y-*`. No component owns an outer margin; the gap belongs to the
+screen's stack.
 
 ### 4.2 Radius and elevation
 
 | radius | value | for |
 |---|---|---|
 | `rounded-sm` | 6px | chips' inner tokens, keys, inline code |
-| `rounded-md` | 10px | buttons, inputs, tool rows, code blocks |
-| `rounded-lg` | 14px | cards, panes, terminal frame, attention card |
-| `rounded-xl` | 20px | sheets, dialogs, bubbles, composer |
-| `rounded-full` | - | lamps, avatars, state pills |
+| `rounded-md` | 10px | buttons, inputs, a row's press highlight, tool rows, code blocks |
+| `rounded-lg` | 16px | cards, the composer, the answer card, the terminal frame |
+| `rounded-xl` | 24px | sheets, popovers, dialogs, bubbles |
+| `rounded-full` | - | pills, dots, the bottom bar capsule |
+| `rounded-[28%]` | - | avatars (squircles) |
 
-- **Cards are flat**: `bg-surface border border-border`. No card shadow, ever.
-- **Only floating layers cast a shadow** (`shadow-float`): sheet, popover,
-  dialog, dock, tab bar, the jump-to-latest button. They sit on `bg-raised`.
-- The tab bar and the phone dock are `bg-raised/90 backdrop-blur-xl` plus a
-  top hairline.
+- **Cards are flat** on `--card`, no border needed against the ground; a card
+  on a card-coloured plane takes a hairline. No card shadow, ever.
+- **Only floating layers cast a shadow** (`shadow-float`): bottom bar, sheet,
+  popover, dialog, the jump-to-latest button. They sit on `bg-raised`.
+- The phone bottom bar and sticky headers are `bg-raised/80 backdrop-blur-xl`
+  (headers `bg-ground/80`) plus a hairline.
 - A well never contains a well. A third level is a second card.
 
 ### 4.3 Motion
@@ -324,24 +374,27 @@ belongs to the screen's stack.
 | `duration-fast` / `duration-base` / `duration-slow` | 120 / 180 / 260ms |
 | `ease-out` | cubic-bezier(0.22, 1, 0.36, 1) - replaces Tailwind's own `ease-out` |
 | `ease-sheet` | cubic-bezier(0.32, 0.72, 0, 1) |
-| `animate-lamp-breathe` | 2.4s ease-in-out infinite; halo opacity .55 -> 0, scale 1 -> 1.9 |
-| `animate-lamp-ping` | 0.9s once, when a session enters `needs_input` |
+| `animate-pulse-dot` | opacity 1 -> 0.3, 1s ease-in-out, infinite, alternate (Happy `StatusDot`) - a working dot |
+| `animate-shimmer` | background-position 100% -> 0% over the first 72% of 2350ms, then a pause, linear, infinite (Happy `theme.css`) - a working title's 300%-wide gradient |
+| `animate-lamp-breathe` / `animate-lamp-ping` | the Switchboard lamp's halo; kept until the Lamp restyle replaces them |
 | `animate-sheet-in` / `animate-sheet-out` | translateY 100% <-> 0, 260ms sheet |
 | `animate-fade-in` | 120ms |
 
-- Animate transform and opacity only.
-- Button press `active:scale-[0.98]`, 80ms. Expand / collapse
-  `grid-template-rows 0fr -> 1fr`, 180ms out.
+- Animate transform, opacity and (shimmer only) background-position.
+- Press = `active:opacity-70`, 80ms (Happy `BubblePressable`). Expand /
+  collapse `grid-template-rows 0fr -> 1fr`, 180ms out. Popovers fade and scale
+  .96 -> 1, 120ms.
 - No route transitions, no scroll-linked motion, no hover lifts on rows.
 - The global `*` rule animates colour and opacity at 120ms and names its
   property list on purpose: the initial `all` would animate every re-layout on
   screens that repoll.
 - **Reduced motion**: every animation and transition is cut (the block at the
-  end of `index.css`), and any element whose class contains `animate-lamp-`
-  (and its `::before` / `::after`) gets `animation: none` - the lamp is a still
-  dot with a still halo.
+  end of `index.css`); any element whose class contains `animate-lamp-` (and
+  its `::before` / `::after`) or `animate-pulse-dot` gets `animation: none` - a
+  still dot; and `animate-shimmer` loses its animation and gradient and reads as
+  plain `--muted-foreground` text.
 
-### 4.4 Variants and safe areas
+### 4.4 Variants, utilities and safe areas
 
 - `coarse:` = `@media (pointer: coarse)` - a finger, not a width. 44pt targets
   key off it.
@@ -351,6 +404,9 @@ belongs to the screen's stack.
   They need `viewport-fit=cover` (in `index.html`). iOS 26.1 standalone PWAs
   can read the top inset as 0, so every bar keeps its own 52px minimum: a 0
   inset degrades to "bar under the status bar", never to overlapping text.
+- `border-hairline` = border width 1px, 0.5px on a 2x or 3x screen. Width only,
+  all four sides; one edge is `border-t-hairline` / `-r-` / `-b-` / `-l-`.
+  Never `border-b border-hairline` (that widens all four).
 - `num` = tabular-nums; `scrollbar-none` hides a horizontal scroller's bar
   (filter pills, key row).
 - `body`: `touch-action: manipulation`, tap highlight transparent (each
@@ -362,31 +418,43 @@ belongs to the screen's stack.
 
 ## 5. Icons and the brand mark
 
-lucide-react only, stroke 1.75, `size-4` in text, `size-5` in the tab bar and
-rail, always `aria-hidden` beside a word. **No emoji in the UI.**
+lucide-react only, stroke 1.75, `size-4` inline, `size-5` in bars, always
+`aria-hidden` beside a word. **No emoji in the UI.** Happy's Ionicons map onto:
 
 | meaning | icon |
 |---|---|
-| Sessions / Machines / Health / Settings / New session | `MessagesSquare` / `Server` / `HeartPulse` / `Settings2` / `Plus` |
+| New session / Settings / Machines / Health | `SquarePen` / `Settings` / `Monitor` / `HeartPulse` |
+| sidebar toggle / search / filter / info | `PanelLeft` / `Search` / `SlidersHorizontal` / `Info` |
+| folder, permission mode, model, account | `Folder`, `Shield`, `Cpu`, `UserRound` |
 | origin platform / local / external | `Cloud` / `SquareTerminal` / `ExternalLink` |
-| machine, folder, model, account | `Monitor`, `Folder`, `Cpu`, `UserRound` |
 | offline / stale | `WifiOff` / `History` |
+| question / permission | `CircleHelp` / `ShieldQuestion` |
 | report done / failed | `CircleCheck` / `CircleX` |
 | warn | `TriangleAlert` |
-| tools: Bash, Read, Edit/Write/MultiEdit, Grep/Glob, Task/Agent, TodoWrite, WebFetch/WebSearch, mcp__*, AskUserQuestion, other | `SquareTerminal`, `FileText`, `FilePen`, `Search`, `Bot`, `ListChecks`, `Globe`, `Plug`, `MessageCircleQuestion`, `Wrench` |
+| send / interrupt / jump to latest | `ArrowUp` / `Square` / `ArrowDown` |
+| keyboard claim / release | `Keyboard` / `KeyboardOff` |
+| chevrons, check, copy | `ChevronRight` / `ChevronDown` / `ChevronLeft`, `Check`, `Copy` |
+| tools: Bash, Read, Edit/Write/MultiEdit, Grep/Glob, Task/Agent, TodoWrite, WebFetch/WebSearch, mcp__*, AskUserQuestion, other | `SquareTerminal`, `FileText`, `FilePen`, `Search`, `Bot`, `ListChecks`, `Globe`, `Plug`, `MessageCircleQuestion`, `Wrench` (`ToolIcon.tsx`) |
 | thinking | `Brain` |
-| claim / release keyboard | `Keyboard` / `KeyboardOff` |
-| send / jump to latest | `ArrowUp` / `ArrowDown` |
 
-**The mark**: a rounded-square tile with a prompt chevron `>` and a magenta
-lamp at its lower right - "the agent is waiting on you" as a glyph. Wordmark
-"workflow" in Instrument Sans 650 beside it on the rail / sidebar only.
+**The mark**: a rounded-square tile with a prompt chevron `>` and a lamp at its
+lower right. The mark's lamp is the mark's own pink (`#F76EB3` in
+`icon.svg`), not a token and not a state; in the app it is never the blocked
+orange (2.6). Known gap: `components/Brand.tsx` still draws its lamp through
+`toneText.blocked`, which these tokens turn orange; the task that rebuilds the
+brand row moves it off that colour. Wordmark "workflow" in the sans face
+600 beside it in the sidebar's brand row only. In the main panel's empty
+placeholder the mark is drawn in `--subtle-foreground`.
 
 Icon files live in `public/assets/icons/` (the panel server serves only
 `/assets/*`, the manifest and the SPA routes, `wm_panel/main.py`):
 
 - `icon.svg` is the source for `icon-32.png`, `icon-192.png`, `icon-512.png`
   (purpose `any`): the tile on a transparent canvas.
+- `icon-attention.svg` is the favicon while a listed session waits on the
+  owner (`lib/attention.ts`): the same tile and chevron, the lamp dropped, and
+  an orange `#FF9F0A` dot with a near-black ring at the top-right - one dot, so
+  it still reads at 16px.
 - `icon-maskable-512.png` and `apple-touch-icon.png` (180) are full-bleed
   `#0d0f17` with the chevron and lamp, no tile, inside the 80% safe zone. Their
   source:
@@ -398,44 +466,53 @@ Icon files live in `public/assets/icons/` (the panel server serves only
 - Rasterise on macOS with `sips -s format png -z <n> <n> <file>.svg --out <file>.png`.
 
 **PWA**: `manifest.webmanifest` - name `workflow-murygin`, short name `Agents`,
-standalone, `start_url` and `scope` `/`, background and theme `#0D0F17`, icons
+standalone, `start_url` and `scope` `/`, background and theme `#000000`, icons
 192 + 512 (`any`) and 512 (`maskable`). `index.html` carries
 `viewport-fit=cover`, `apple-mobile-web-app-title` "Agents", the icon links and
 status bar style `black-translucent`. `theme-color` is `--ground` in both
-themes (`#0d0f17` / `#f2f4f7`), in `THEME_COLOR` and in the inline script.
+themes (`#ffffff` / `#000000`), in `THEME_COLOR` and in the inline script.
 
 ---
 
 ## 6. Layout
 
-Breakpoints are Tailwind's: `md` 768, `lg` 1024, `xl` 1280.
+Breakpoints are Tailwind's: `md` 768, `lg` 1024, `xl` 1280. `lg` no longer
+changes the shell.
 
 ```
-iPhone  <768              iPad portrait 768-1023      >=1024                     >=1280 Session
-+------------------+     +----+-------------+        +----+-------+--------+    +----+------+--------+------+
-| title / app bar  |     |rail| one pane    |        |rail| list  | detail |    |rail| list | chat   | insp |
-| content          |     | 72 | list OR     |        | 72 | 340   |        |    | 72 | 360  |        | 320  |
-|                  |     |    | detail      |        |    |       |        |    |    |      | dock   |      |
-+------------------+     +----+-------------+        +----+-------+--------+    +----+------+--------+------+
-| tab bar 56 + safe|
-+------------------+
+phone <768                     tablet 768-1279                          desktop >=1280 (session)
++------------------------+     +-----------+-------------------+        +-----------+-------------------+----------+
+| header (52 + safe)     |     | sidebar   | main panel        |        | sidebar   | main panel        | info     |
+|                        |     | clamp(250,|  screen or        |        | 360       |  chat column 800  | 320      |
+| content                |     | 30vw,360) |  placeholder      |        |           |  centred          | (toggle) |
+|                        |     |           |                   |        |           |                   |          |
+| ( tabs pill )  ( + )   |     | footer    |  dock (session)   |        | footer    |  dock             |          |
++------------------------+     +-----------+-------------------+        +-----------+-------------------+----------+
 ```
 
-- **One `<nav aria-label="Primary">`**, restyled by breakpoint, so the DOM has
-  one copy of each link. `< md`: fixed bottom tab bar `h-14 pb-safe`, five
-  equal items (icon over `caption` label), New session as a 44px ink circle in
-  the middle; hidden on `/sessions/:id` and `/new`, which show a back chevron.
-  `md+`: a 72px left rail, mark at the top, New session under it, Settings at
-  the bottom; active tile `bg-well rounded-lg`.
+- **`< 768`**: one stack. Root screens (`/`, `/machines`, `/health`,
+  `/settings`) show the floating bottom bar; detail screens (`/sessions/:id`,
+  `/new`, `/machines?machine=<id>`) hide it and carry a back chevron.
+- **`768+`**: the sidebar (`aside aria-label="Sidebar"`, `bg-sidebar`, a right
+  hairline) is mounted on every route unless hidden by its toggle; its width
+  is `clamp(250px, 30vw, 360px)`. The main panel and the sidebar list scroll
+  on their own. Hidden, a 36px `PanelLeft` button ("Show sidebar") floats at
+  the main panel's top-left. The sidebar state lives in memory only
+  (`ShellContext`).
+- **`1280+` on a session**: the Session info column (320) is open by default,
+  toggled by the header's info button; below 1280 Session info is a Sheet
+  (bottom sheet `< 768`, right drawer 420 from 768). One element, two
+  placements, never two copies.
+- **One `<nav aria-label="Primary">`**, five links in this DOM order: Sessions,
+  Machines, Health, Settings, New session. `< 768` on root routes it is the
+  floating bottom bar: a capsule (`bg-raised/80 backdrop-blur-xl rounded-full
+  shadow-float h-14`) with Sessions / Machines / Settings (Health is in
+  Settings on the phone), and a separate 56px round ink New session button.
+  `768+` it is the sidebar footer: Machines / Health / Settings as 36px icon
+  buttons, New session as the `pill`.
 - **Skip link** "Skip to content" first in the DOM, visible on focus.
-- **Split view (lg+)** on `/` and `/sessions/:id`: list pane 340px (360 at xl),
-  own scroll, right hairline; the selected row has `aria-current="page"` and
-  `bg-well`. `/` at lg+ shows "Pick a session" in the detail pane.
-- **Inspector (xl+)** on `/sessions/:id`: a 320px right column - the same
-  element that is the collapsible "Session details" block below xl. One
-  element, two placements, never two copies.
-- **Page widths** for non-split screens: forms and reading `max-w-2xl`, grids
-  `max-w-6xl`. Left-aligned inside the frame on md+.
+- **Readable widths**: chat, dock, grouped lists and forms
+  `max-w-[800px] mx-auto` inside the main panel.
 - **No horizontal page scroll** at 320 and up: `break-words` on prose and free
   text, `overflow-x-auto` on tables, code and scrollable rows.
 - **The Session frame** is `h-dvh` flex with the dock as the last flex child,
@@ -446,78 +523,105 @@ iPhone  <768              iPad portrait 768-1023      >=1024                    
 
 ## 7. Components
 
-| component | file | look |
-|---|---|---|
-| `Lamp` | `components/Lamp.tsx` | `size-2` / `size-2.5` dot, `toneFill`, halo pseudo-element in `toneHalo`; `breathe` for starting/running, still halo for needs_input (+ `ping` on arrival), hollow ring for ended and machine offline; `aria-hidden` |
-| `StatusChip` | `components/StatusChip.tsx` | `rounded-full px-2 h-6 text-caption font-medium`, `toneChip`, Lamp sm + `statusLabel` word, raw value in `data-state` |
-| `StateChip` | `components/StateChip.tsx` | the same pill; an optional lucide icon instead of the lamp |
-| `Button` | `ui/button.tsx` | radius md, `font-medium`; `sm` h-8, `default` h-10, `lg` h-12, `icon` size-10, and h-11 / size-11 on `coarse:`; variants `default` (ink), `outline`, `ghost`, `soft` (`bg-well`), `destructive` (outline in bad); focus `ring-2 ring-ring ring-offset-2` |
-| `Segmented` | `components/Segmented.tsx` | `bg-well rounded-md p-1` track of `aria-pressed` buttons |
-| `Tabs` | `ui/tabs.tsx` | the segmented look for Radix Tabs |
-| `Sheet` | `ui/sheet.tsx` | bottom sheet `< md` (`rounded-t-xl`, grabber, `max-h-[85dvh]`, `pb-safe`), right drawer 420px `md+`; always a title |
-| `Dialog` / `Confirm` | `ui/dialog.tsx`, `components/Confirm.tsx` | `bg-raised rounded-xl shadow-float`, docks to the bottom `< md`; the destructive confirm is the one filled red button in the app |
-| `Section` | `components/Section.tsx` | sentence-case heading `text-lead font-semibold`, optional right action, then a card |
-| `PanelCard` / `Well` | `components/Surface.tsx` | radius lg / md; toned cards keep the 3px rail, tints only on wells (never over `bg-well`) |
-| `Notice` | `components/Notice.tsx` | toned well with a leading icon; `role=alert` vs `status` split kept |
-| `Banner` | `components/Banner.tsx` | slim full-width bar, `rounded-lg`, tint + 3px rail + icon; never looks like an empty list |
-| `EmptyState` | `components/EmptyState.tsx` | centred, icon in a 40px `bg-well rounded-lg` tile, one sentence, optional action; never toned |
-| `Loading` | `components/Loading.tsx`, `ui/skeleton.tsx` | known-shape lists show static skeleton rows (`bg-well`, no shimmer) with `role=status`; everything else one line `Loading…` |
-| `Field` | `components/Field.tsx` | label `text-meta font-medium text-muted-foreground` above, control, hint below |
+"From" is the Happy file whose structure or logic a component adapts
+(`packages/happy-app/sources/...` at `b5acacff`); such a file starts with the
+`Adapted from` line and has a row in `THIRD_PARTY.md`. The rebuild's tasks
+bring each component to this table.
+
+| component | file | from | look |
+|---|---|---|---|
+| `ItemGroup`, `Item` | `components/ItemGroup.tsx` | `ItemGroup.tsx`, `Item.tsx` | a `section` with an optional title (`meta` 500 muted) over a `ul` card (`bg-card rounded-lg overflow-hidden`), rows split by hairlines inset to the text column, optional footer. `Item`: min-h-11 (coarse 12) `px-4 py-2.5`, optional 28px icon tile, title `body`, subtitle `meta` muted, `detail`, `chevron`, `destructive`, `selected` (`Check`), `copy`; a `Link` (`to`), a `button` (`onClick`) or plain; press `active:bg-well` |
+| `ProjectAvatar` | `components/ProjectAvatar.tsx` | `entityColor.ts` | `rounded-[28%]` squircle, colour from a hash of `machine_id + ':' + cwd` over Happy's palette minus orange/brown/red (`#955cdb #40a920 #309eba #368ad1 #c7508b #2d8659 #6366f1 #a855f7 #0891b2 #059669 #7c3aed #0284c7`), white initial 600; sizes 28 / 40 / 56; `aria-hidden`; faded = `grayscale opacity-50` |
+| `ShimmerText` | `components/ShimmerText.tsx` | `ShimmerText.web.tsx` | gradient-clipped text muted -> foreground -> muted, `animate-shimmer`; reduced motion = plain muted text; text content unchanged |
+| `Lamp` | `components/Lamp.tsx` | `StatusDot.tsx` | props kept; a dot `size-1.5` (sm) / `size-2.5` (md) / `size-3` (lg, list rows) in `toneDot`; working = `animate-pulse-dot`; `ping` = one 600ms scale pulse; hollow = ring only; `aria-hidden` |
+| `StatusChip`, `StateChip` | as now | `ChatHeaderView` subtitle | no fill: dot (or icon) + word in the tone colour (`meta`); words unchanged; raw value in `data-state` |
+| `Button` | `ui/button.tsx` | `RoundButton.tsx`, `PermissionFooter` | radius md, `font-medium`; `sm` h-8, `default` h-10, `lg` h-12, `icon` size-10, `icon-sm` size-8 (coarse size-11); variants `default` (ink), `outline`, `ghost`, `soft` (`bg-well`), `destructive` (outline in bad), `pill` (ink, `rounded-full h-10 px-4`), `quiet` (transparent, `border-input`, `rounded-md min-h-9`); press `active:opacity-70`; focus `ring-2 ring-ring ring-offset-2` |
+| `Segmented`, `Tabs` | `components/Segmented.tsx`, `ui/tabs.tsx` | the native pill switcher | `bg-well rounded-full p-0.5` track, `bg-surface shadow-sm rounded-full` thumb, `h-8` (coarse `h-10`); `aria-pressed` kept |
+| `Sheet` | `ui/sheet.tsx` | `AgentQuestionModal.tsx`, `PickerSheet.tsx` | bottom sheet `< 768` (`rounded-t-[24px]`, grabber, `pb-safe`), right drawer 420 from 768, `bg-sidebar`; always a title |
+| `Popover` | `ui/popover.tsx` | web popovers | `rounded-xl bg-raised shadow-float p-1.5` |
+| `Dialog` / `Confirm` | `ui/dialog.tsx`, `components/Confirm.tsx` | | `bg-raised rounded-xl shadow-float`, docks to the bottom `< 768`; the destructive confirm is the one filled red button in the app |
+| `Banner` | `components/Banner.tsx` | `homeConnectionStatus.ts` | a slim line: dot + text in `warn` / `bad`, `rounded-md bg-card px-3 py-2`; kinds, roles and copy unchanged; never looks like an empty list |
+| `EmptyState` | `components/EmptyState.tsx` | `EmptySessionsTablet.tsx` | centred 48px muted icon, `lead` sentence, optional `pill` action; never toned |
+| `Notice` | `components/Notice.tsx` | | toned line with a leading icon on a plain plane; `role=alert` vs `status` split kept |
+| `Loading` | `components/Loading.tsx`, `ui/skeleton.tsx` | | known-shape lists show static skeleton rows (`bg-well`) with `role=status`; everything else one line `Loading…` |
+| `Field` | `components/Field.tsx` | | label `meta` 500 muted above, control, hint below |
+| `UsageMeter` | `components/UsageMeter.tsx` | | 4px `rounded-full bg-well` track; fill per 2.4; `%` as text |
+| `ShellContext` | `components/ShellContext.tsx` | `SidebarNavigator` | `{ sidebarOpen, setSidebarOpen }`, default open, memory only |
+| `Sidebar` | `components/Sidebar.tsx` | `SidebarView.tsx`, `SidebarNavigator.tsx` | brand row (link "Sessions home", Hide sidebar), machine switcher (native select), search, Segmented + filter popover, the grouped list, the Primary nav footer |
+| `AppNav` | `components/AppNav.tsx` | `TabBar.tsx`, `SidebarView.tsx` | the one Primary nav (6) |
+| `SessionRow` | `components/SessionRow.tsx` | `FlatSessionRow.tsx`, `flatSessionRowPresentation.ts` | avatar, title (`ShimmerText` while working), one `meta` line, `listTime` top-right swapped for the orange dot on `needs_input`; faded when ended or its Mac is offline; current row `bg-well rounded-md`, `aria-current="page"` |
+| `SessionHeader` | `components/SessionHeader.tsx` | `ChatHeaderView.tsx` | sticky `bg-ground/80 backdrop-blur-xl` + hairline; back chevron `< 768`; the title button opens Session info; Chat / Terminal pill; `Info` button |
+| `SessionInfo` | `components/SessionInfo.tsx` | `session/[id]/info.tsx` | `ItemGroup`s: Actions (Stop session), Account, Report, Session, Dates, Timeline; `aside aria-label="Session details"` at 1280+, a Sheet titled "Session info" below |
+| `ControlStrip`, `AnswerButtons` | as now | `AgentInput.tsx`, `AgentQuestionBanner.tsx`, `PermissionFooter.tsx` | the dock: answer card (`rounded-lg border-st-blocked/40`), status row, key chips, the composer card with the morphing round primary button (`lib/composerAction.ts`) |
+| `listTime`, `primaryAction`, `setAttention` | `lib/listTime.ts`, `lib/composerAction.ts`, `lib/attention.ts` | `sessionListTimestamp.ts`, `agentInputPrimaryAction.ts`, `FaviconPermissionIndicator.tsx` + `faviconGenerator.ts` | logic only |
 
 Every component keeps its doc comment: it records why the component draws what
 it draws.
 
-**The button axis.** `default` = the primary next step (decided by the state:
-the decision a screen waits on goes first and is drawn `default`, except a
-destructive action, which keeps its outline); `outline` = reversible secondary;
-`soft` = quiet secondary; `ghost` = dismissal; `destructive` = irreversible,
-drawn as an outline because it must not be pressed by accident. No coloured
-warning variant.
+**The button axis.** `default` / `pill` = the primary next step (decided by the
+state: the decision a screen waits on goes first and is drawn `default`, except
+a destructive action, which keeps its outline); `outline` = reversible
+secondary; `soft` = quiet secondary; `quiet` = an answer choice (Happy's
+permission buttons); `ghost` = dismissal; `destructive` = irreversible, drawn
+as an outline because it must not be pressed by accident. No coloured warning
+variant.
 
-**Primitives not used**: `tooltip` (unreachable on touch and on a disabled
-control - render the sentence), `collapsible` (unmounts closed content -
-`Disclosure` / native `details` keep it mounted), `empty` (draws no border),
-`badge` (StateChip draws the shell), `card` (PanelCard), `scroll-area` (native
+**Primitives not used**: `tooltip` on touch or on a disabled control (render
+the sentence; the sidebar footer's icon buttons carry one beside their
+`sr-only` label), `collapsible` (unmounts closed content - `Disclosure` /
+native `details` keep it mounted), `empty` (draws no border), `badge`
+(StateChip draws the shell), `card` (`ItemGroup`), `scroll-area` (native
 overflow is right on a phone), `item`, `field`, `button-group`, `progress`,
-`dropdown-menu`, `checkbox`.
+`checkbox`. `dropdown-menu` is used only for the row context menu.
 
 Global states every screen handles: loading, core unreachable / misconfigured /
 stale (`Banner`), empty (`EmptyState`), a refusal (`Notice`), an offline Mac
-(warn lamp + "machine offline" wherever that Mac's data shows).
+(warn dot + "machine offline" / "offline" wherever that Mac's data shows).
 
 ### 7.1 Session state language
 
-| display state | lamp | motion | chip word | list group |
+| display state | dot | motion | word | list |
 |---|---|---|---|---|
-| `starting` | running, hollow | breathe | starting | Running |
-| `running` | running, solid | breathe | running | Running |
-| `needs_input` | signal, solid + halo | ping once on arrival | needs input | Needs you (rail + question line) |
-| `idle` | idle, solid | none | idle | Other |
-| `ended` | idle, hollow | none | ended | Other (title muted) |
-| `unknown - machine offline` | warn, hollow | none | machine offline (+ `WifiOff`) | stays in its group |
+| `starting` | running, hollow | pulse | starting | title shimmers; `sr-only` "running" |
+| `running` | running, solid | pulse | running / "working" in the status row | title shimmers; `sr-only` "running" |
+| `needs_input` | blocked, solid | ping once on arrival | needs input / "waiting for you" | "Needs you" group; the orange dot replaces the time; question line in `st-blocked` |
+| `idle` | idle, solid | none | idle | plain |
+| `ended` | idle, hollow | none | ended | faded |
+| `unknown - machine offline` | warn, hollow | none | machine offline (+ `WifiOff`) | faded, `WifiOff` + "offline" in `st-warn` |
 | report `done` / `failed` | good / bad | none | done / failed (+ icon) | Session only |
 
 Grouping is presentation only: the list is exactly what core returned, split in
-place with core's order kept inside each group. An empty group is not drawn.
+place with core's order kept inside each group - "Needs you" first, then one
+group per machine in order of first appearance under a thin machine header. An
+empty group is not drawn.
 
 ---
 
 ## 8. Accessibility
 
-- WCAG 2.2 AA: text pairs measured in 2.2; non-text boundaries and the focus
-  ring >= 3:1; magenta is never the only carrier (always a word).
-- Targets >= 44x44 on `coarse:` for every control outside running text, >= 8px
-  apart.
+- WCAG 2.2 AA: text pairs measured in 2.2; non-text boundaries, status dots
+  and the focus ring >= 3:1; orange is never the only carrier (always a word,
+  `sr-only` where the dot stands alone). Working is a word for the reader
+  (`sr-only` "running"), not only a shimmer.
+- Targets >= 44x44 on `coarse:` for every control outside running text (rows,
+  chips, icon buttons, footer buttons, the bottom bar), >= 8px apart.
 - Focus `focus-visible:ring-2 ring-ring ring-offset-2`, never removed; sticky
   bars never cover the focused element (`scroll-padding-bottom` on the
-  scroller - on a phone that is the document, `html` in index.css).
-- Landmarks: one `nav[aria-label=Primary]`, `main#main` (focus on route
-  change), the inspector `aside[aria-label="Session details"]`, the dock a
-  `section[aria-labelledby]`.
-- The attention card's heading and question are `aria-live="polite"`; its
-  answer buttons sit outside the region, because their notes are `Notice`s
-  with their own role and would be announced twice inside it.
-- Zoom: no `maximum-scale`. `lang="en"`.
+  scroller - on a phone that is the document, `html` in index.css). Opening
+  Session info moves focus into it and closing returns it to the info button;
+  the sidebar toggle keeps focus on itself.
+- Landmarks: one `nav[aria-label=Primary]`, `aside[aria-label=Sidebar]`,
+  `main#main` (focus on route change), Session info
+  `aside[aria-label="Session details"]` at 1280+ and a Sheet titled "Session
+  info" below, the dock a `section[aria-labelledby]`.
+- Live regions: Loading, Notice, and the answer card's heading and question
+  (`aria-live="polite"`); its answer buttons sit outside the region, because
+  their notes are `Notice`s with their own role and would be announced twice
+  inside it.
+- Reduced motion: pulse, ping, shimmer and sheet slides off (4.3).
+- Dynamic Type: rem everywhere; rows grow; the bottom bar labels may drop to
+  icons (`sr-only` labels) at the largest sizes.
+- Zoom: no `maximum-scale`. `lang="en"`; `translate="no"` on mono values.
 
 ---
 
@@ -535,10 +639,13 @@ place with core's order kept inside each group. An empty group is not drawn.
 7. **An empty state names its own emptiness**, and points at the fix only when
    the fix is not already on screen.
 8. **Never paraphrase core.** Every refusal is read back verbatim.
-9. Visible copy changes from the redesign are limited to: `needs input`,
-   `machine offline`, "Session details", "Pick a session", "Jump to latest",
-   "Skip to content", "Reconnecting…", "Show all" / "Show more", "Browse
-   folders…", "Starting…".
+9. **No Happy string** is used. Visible copy the redesigns added is limited
+   to: `needs input`, `machine offline`, "Session details", "Pick a session",
+   "Jump to latest", "Skip to content", "Reconnecting…", "Show all" / "Show
+   more", "Browse folders…", "Starting…" (Switchboard), and "Session info",
+   "Hide sidebar" / "Show sidebar", "Search sessions", "working", "waiting for
+   you", "Interrupt", "Show past conversations", "Copy session id", "Copy
+   folder path", "Open in new tab", "Agents on your Macs" (Happy-derived).
 
 ---
 

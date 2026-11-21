@@ -1,3 +1,5 @@
+/* Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/theme.ts (MIT) */
+/* Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/theme.css (MIT) */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -11,93 +13,124 @@
 
 /* shadcn's variables as HSL triplets, because tailwind.config.js wraps each one
    in hsl(). The generator emitted oklch() literals, which hsl() cannot parse -
-   every primitive would have rendered colourless.
+   every primitive would have rendered colourless. Each triplet below
+   round-trips exactly to the hex beside it, which is the value DESIGN.md 2.1
+   lists and measures.
 
-   THE LADDER. ground (the page) / surface (a card, row or pane) / well (a block
-   inset inside a card) are the real names, plus `raised` for what floats; the
-   shadcn variables are aliases onto them so the primitives inherit the ladder
-   for free.
+   THE PLANES. Grayscale, as in Happy: no brand hue, the only colour is a state.
+   ground (the main panel, the phone page) / sidebar (the sidebar column, a
+   phone sheet) / card (a grouped list, the light composer) / surface (inputs,
+   popovers' content, the dark composer) / well (an inset: code, tool detail,
+   chips, keys, the selected row), plus `raised` for what floats. The shadcn
+   variables are aliases onto them so the primitives inherit the planes for
+   free.
 
-   The ladder does not point the same way in both themes, and that is
-   deliberate. In DARK it climbs: ground -> surface -> well, each a little
-   lighter. In LIGHT the card is the brightest plane and the well is DARKER than
-   the page. That is what a light interface looks like; a well brighter than a
-   white card does not exist. What is held across the themes is that all three
-   planes are separable, measured (DESIGN.md 2.2): ground -> surface 1.104 light
-   / 1.115 dark, surface -> well 1.284 / 1.089, ground -> well 1.162 / 1.214.
-   Where a step is thin the hairline carries the rest.
+   The planes do not point the same way in both themes, and that is
+   deliberate. In DARK they climb from a black ground: sidebar, card = surface,
+   well = raised, each a little lighter. In LIGHT the ground and every input
+   are white and the card and well are greys BELOW it - a light interface's
+   grouped list is a grey card on white. Separations, measured (DESIGN.md 2.2):
+   ground -> card 1.118 light / 1.234 dark, card -> well 1.065 / 1.221. Where
+   a step is thin the hairline carries the rest.
 
-   Every contrast figure quoted in this file is the WORST of ground / surface /
-   well, WCAG 2.x relative luminance. */
+   Every contrast figure quoted in this file is the WORST of ground / sidebar /
+   card, WCAG 2.x relative luminance, unless it names its plane. */
 @layer base {
   :root {
-    /* elevation */
-    --ground: 225 25% 96%;
-    --surface: 0 0% 100%;
-    --well: 225 20% 90%;
-    /* Floating layers: sheet, popover, dialog, dock, tab bar. In light it is
-       the card's white, separated by `--shadow-float` and a hairline. */
-    --raised: 0 0% 100%;
-    --border: 225 16% 87%;
-    --border-strong: 225 12% 76%;
+    /* planes */
+    --ground: 0 0% 100%;              /* #FFFFFF */
+    --sidebar: 240 7% 97%;            /* #F7F7F8 */
+    --card: 240 8.3% 95.3%;           /* #F2F2F4 */
+    --surface: 0 0% 100%;             /* #FFFFFF */
+    --well: 240 5.3% 92.5%;           /* #EBEBED */
+    /* Floating layers: bottom bar, popover, sheet, dialog, jump-to-latest. In
+       light it is the ground's white, separated by `--shadow-float` and a
+       hairline. */
+    --raised: 0 0% 100%;              /* #FFFFFF */
+    --border: 240 10.6% 90.8%;        /* #E5E5EA */
+    --border-strong: 240 6% 83%;      /* #D1D1D6 */
 
     /* text */
-    --foreground: 228 30% 11%;
-    --muted-foreground: 226 12% 38%;
+    --foreground: 0 0% 6.7%;          /* #111111 */
+    --muted-foreground: 240 1.5% 39.4%; /* #636366 */
 
-    /* The one text token below 4.5:1, deliberately: 3.60:1 light, 4.20:1 dark.
-       It is NOT safe on any plane. What keeps it legal is the usage rule: it may
-       carry only text that is redundant beside something already on screen - a
-       `-` placeholder, a path echoed under a value, the absolute clock beside
-       the duration it restates - and never a fact of its own. That is why
-       `Field`'s hint is `--muted-foreground` and not this. The answer to "I
-       want this quieter" is `--muted-foreground` one size down, not a fourth
-       grey. */
-    --subtle-foreground: 226 9% 48%;
+    /* The one text token below 4.5:1, deliberately: 2.92:1 light, 3.25:1
+       dark. It is NOT safe on any plane. What keeps it legal is the usage
+       rule: it may carry only text that is redundant beside something already
+       on screen - a `-` placeholder, a path echoed under a value, the absolute
+       clock beside the duration it restates - and never a fact of its own.
+       That is why `Field`'s hint is `--muted-foreground` and not this. The
+       answer to "I want this quieter" is `--muted-foreground` one size down,
+       not a fourth grey. */
+    --subtle-foreground: 240 2.3% 56.7%; /* #8E8E93 */
 
     /* The boundary of every transparent control - Input, Textarea, a Select
-       trigger, the `outline` button, Toggle, the Switch's unchecked track.
-       Those are `bg-transparent`, so this border is the only thing on screen
-       that says a control is there: WCAG 1.4.11 wants 3:1. 3.76:1 light,
-       3.50:1 dark. It is NOT `--border-strong`, which is decoration (a hover
-       edge, a pressed segment) beside a fill and a word and owes nothing. */
-    --input: 226 10% 47%;
+       trigger, the `outline` and `quiet` buttons, Toggle, the Switch's
+       unchecked track. Those are `bg-transparent`, so this border is the only
+       thing on screen that says a control is there: WCAG 1.4.11 wants 3:1.
+       3.72:1 light, 3.25:1 dark. It is NOT `--border-strong`, which is
+       decoration (a hover edge, a pressed segment) beside a fill and a word
+       and owes nothing. */
+    --input: 240 1.6% 49.4%;          /* #7C7C80 */
 
-    /* Ink, not a colour. The primary button is foreground-on-ground inverted;
-       no brand hue competes with the status scale. */
-    --primary: 228 30% 11%;
-    --primary-foreground: 0 0% 100%;
+    /* Ink, not a colour. The primary button and the `pill` (New session,
+       Start, Resume) are foreground-on-ground inverted; no brand hue competes
+       with the status scale. */
+    --primary: 0 0% 6.7%;             /* #111111 */
+    --primary-foreground: 0 0% 100%;  /* #FFFFFF */
 
     /* The owner's chat bubble - the one filled text block that is not a
-       state. Text 15.10:1. */
-    --bubble: 228 32% 18%;
-    --bubble-foreground: 0 0% 100%;
+       state. Happy's values. Text 16.26:1. */
+    --bubble: 48 25% 92%;             /* #F0EEE6 */
+    --bubble-foreground: 0 0% 6.7%;   /* #111111 */
 
     /* xterm and Bash output. The same near-black in both themes: a terminal is
        dark, and a light terminal would re-colour every ANSI sequence. */
-    --terminal: 228 32% 5%;
+    --terminal: 240 4.3% 4.5%;        /* #0B0B0C */
 
-    /* The focus ring and nothing else. It used to be `--st-running`, which made
-       every focused control look like a running session. 4.01:1 light,
-       6.38:1 dark, worst of the four planes. */
-    --focus: 210 100% 42%;
+    /* The focus ring and nothing else. It is the running blue's value, but a
+       ring is never a lamp: it is drawn as a 2px offset ring and only on
+       focus. 4.87:1 light, 3.82:1 dark, worst of all six planes. */
+    --focus: 211.2 100% 40%;          /* #0062CC */
 
-    /* The six status roles - see DESIGN.md 2.4 for what each one means. Each
-       clears 4.5:1 as text on every plane, and on its own /15 tint over ground
-       and over surface (DESIGN.md 2.2). --st-blocked is the signal magenta and
-       is spent ONLY on "waiting on you". */
-    --st-idle: 226 10% 40%;
-    --st-running: 196 90% 28%;
-    --st-blocked: 330 72% 40%;
-    --st-good: 152 72% 25%;
-    --st-bad: 4 74% 40%;
-    --st-warn: 32 92% 28%;
+    /* The six status roles - see DESIGN.md 2.4 for what each one means. iOS
+       system hues, darkened in light until each clears 4.5:1 as text on
+       ground, sidebar and card (worst: running 5.19 on card). --st-blocked is
+       the one orange and is spent ONLY on "waiting on you".
 
-    --shadow-float: 0 10px 30px -10px hsl(228 30% 11% / 0.22);
+       The `-dot` variants are for a filled dot (a lamp, the row's needs-you
+       dot): a non-text mark owes 3:1, so in light it may be brighter than the
+       text colour - 3.20:1 worst (blocked dot on card). In dark the text
+       colour already reads as a dot and the two are the same value. Tones
+       without a `-dot` variant use the text colour for their dot. */
+    --st-idle: 240 1.5% 39.4%;        /* #636366 */
+    --st-running: 211.2 100% 40%;     /* #0062CC */
+    --st-running-dot: 211.7 75.7% 50%; /* #1F7AE0 */
+    --st-blocked: 29.6 100% 31.4%;    /* #A04F00 */
+    --st-blocked-dot: 30 100% 41.6%;  /* #D46A00 */
+    --st-good: 135 62% 27%;           /* #1A7030 */
+    --st-good-dot: 134.3 54.8% 39%;   /* #2D9A47 */
+    --st-bad: 355.5 100% 39.2%;       /* #C8000F */
+    --st-warn: 45.7 100% 23.9%;       /* #7A5D00 */
 
-    /* shadcn aliases onto the ladder */
+    /* Syntax colours for code blocks, which sit on `--well`. Happy's
+       (theme.ts `syntax*`), except string, number and comment in light and
+       comment in dark, which are darkened / lightened along their own hue
+       until each clears 4.5:1 on the well (DESIGN.md 2.2). No syntax colour
+       is the blocked orange. */
+    --syn-keyword: 224.3 76.3% 48%;   /* #1D4ED8 */
+    --syn-string: 162.9 93.5% 24.3%;  /* #047857 */
+    --syn-comment: 218 9% 41%;        /* #5F6672 */
+    --syn-number: 189.3 84.7% 28.2%;  /* #0B7285 */
+    --syn-function: 271.5 81.3% 55.9%; /* #9333EA */
+    --syn-default: var(--foreground);
+
+    --shadow-float: 0 8px 24px -8px rgb(0 0 0 / 0.18);
+
+    /* shadcn aliases onto the planes. `--card` is not one of them any more: it
+       is a plane of its own (above), so shadcn's `bg-card` is the grouped-card
+       grey. */
     --background: var(--ground);
-    --card: var(--surface);
     --card-foreground: var(--foreground);
     --popover: var(--raised);
     --popover-foreground: var(--foreground);
@@ -116,38 +149,51 @@
      light value on the dark theme. The aliases (`--background: var(--ground)`
      and the rest) re-resolve under `.dark` for free and are not repeated. */
   .dark {
-    --ground: 228 28% 7%;
-    --surface: 228 20% 12%;
-    --well: 228 17% 15%;
-    --raised: 228 18% 16%;
-    --border: 228 14% 21%;
-    --border-strong: 228 12% 30%;
+    --ground: 0 0% 0%;                /* #000000 */
+    --sidebar: 240 3% 6%;             /* #0F0F10 */
+    --card: 240 3.4% 11.4%;           /* #1C1C1E */
+    --surface: 240 3.4% 11.4%;        /* #1C1C1E */
+    --well: 240 2.2% 17.6%;           /* #2C2C2E */
+    --raised: 240 2.2% 17.6%;         /* #2C2C2E */
+    --border: 240 1.8% 22.4%;         /* #38383A */
+    --border-strong: 240 1.4% 28.6%;  /* #48484A */
 
-    --foreground: 225 30% 96%;
-    --muted-foreground: 226 14% 68%;
-    --subtle-foreground: 226 10% 54%;
-    --input: 226 10% 49%;
+    --foreground: 0 0% 100%;          /* #FFFFFF */
+    --muted-foreground: 240 3.5% 61%; /* #98989F */
+    --subtle-foreground: 240 1.8% 43.1%; /* #6C6C70 */
+    --input: 240 1.8% 43.1%;          /* #6C6C70 */
 
-    --primary: 225 30% 96%;
-    --primary-foreground: 228 28% 7%;
+    --primary: 0 0% 100%;             /* #FFFFFF */
+    --primary-foreground: 0 0% 0%;    /* #000000 */
 
-    --bubble: 226 30% 23%;
-    --bubble-foreground: 225 30% 96%;
+    --bubble: 240 2.2% 17.6%;         /* #2C2C2E */
+    --bubble-foreground: 0 0% 100%;   /* #FFFFFF */
 
-    --terminal: 228 32% 5%;
-    --focus: 205 100% 62%;
+    --terminal: 240 4.3% 4.5%;        /* #0B0B0C */
+    --focus: 210.1 100% 52%;          /* #0A84FF */
 
-    /* Split by lightness as well as hue, so running and blocked do not
-       collapse into one colour under deuteranopia - the lamp is the thing
-       that says "this one is waiting on YOU". */
-    --st-idle: 226 12% 64%;
-    --st-running: 192 85% 58%;
-    --st-blocked: 330 90% 70%;
-    --st-good: 150 60% 55%;
-    --st-bad: 6 85% 67%;
-    --st-warn: 40 95% 60%;
+    /* iOS's dark system colours as they are. Running and blocked are apart
+       in lightness as well as hue (4.66 vs 8.28 on card), so they do not
+       collapse into one colour under deuteranopia - the dot is the thing that
+       says "this one is waiting on YOU". */
+    --st-idle: 240 3.5% 61%;          /* #98989F */
+    --st-running: 210.1 100% 52%;     /* #0A84FF */
+    --st-running-dot: 210.1 100% 52%; /* #0A84FF */
+    --st-blocked: 36.5 100% 52%;      /* #FF9F0A */
+    --st-blocked-dot: 36.5 100% 52%;  /* #FF9F0A */
+    --st-good: 134.9 63.6% 50.4%;     /* #30D158 */
+    --st-good-dot: 134.9 63.6% 50.4%; /* #30D158 */
+    --st-bad: 3.4 100% 61.4%;         /* #FF453A */
+    --st-warn: 50 100% 52%;           /* #FFD60A */
 
-    --shadow-float: 0 12px 32px -8px hsl(0 0% 0% / 0.6);
+    --syn-keyword: 207.2 61% 58.8%;   /* #569CD6 */
+    --syn-string: 17 47% 64%;         /* #CE9178 */
+    --syn-comment: 101 26% 50%;       /* #73A15E */
+    --syn-number: 99.5 27.9% 73.3%;   /* #B5CEA8 */
+    --syn-function: 60 41.7% 76.5%;   /* #DCDCAA */
+    --syn-default: 0 0% 83%;          /* #D4D4D4 */
+
+    --shadow-float: 0 8px 24px -8px rgb(0 0 0 / 0.6);
 
     --destructive-foreground: var(--ground);
   }
@@ -215,6 +261,27 @@
   .machine { @apply font-mono tabular-nums; }
 }
 
+@layer utilities {
+  /* A hairline: 1px, and half a device pixel's worth less on a 2x or 3x
+     screen, where a 1px CSS border is two or three device pixels and reads
+     heavier than iOS's own separators. Width only, on every side, so it goes
+     beside the side utility that draws the edge: `border-b border-hairline`
+     is wrong (it widens all four sides); `border-hairline` alone on a card,
+     or `border-b-hairline` for one edge. */
+  .border-hairline { border-width: 1px; }
+  .border-t-hairline { border-top-width: 1px; }
+  .border-r-hairline { border-right-width: 1px; }
+  .border-b-hairline { border-bottom-width: 1px; }
+  .border-l-hairline { border-left-width: 1px; }
+  @media (min-resolution: 2dppx) {
+    .border-hairline { border-width: 0.5px; }
+    .border-t-hairline { border-top-width: 0.5px; }
+    .border-r-hairline { border-right-width: 0.5px; }
+    .border-b-hairline { border-bottom-width: 0.5px; }
+    .border-l-hairline { border-left-width: 0.5px; }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   /* Covers the tailwindcss-animate utilities globally rather than editing each
      primitive: ui/dialog.tsx fades, zooms and slides, and its dialogs are the
@@ -235,5 +302,21 @@
   [class*="animate-lamp-"]::before,
   [class*="animate-lamp-"]::after {
     animation: none !important;
+  }
+
+  /* The same for the status dot's pulse: a still dot at its own opacity. */
+  [class*="animate-pulse-dot"] {
+    animation: none !important;
+  }
+
+  /* A working title stops shimmering and reads as plain muted text (Happy
+     drops the animation the same way, theme.css). The gradient is removed
+     and the text fill restored, so a ShimmerText that paints its letters
+     transparent over a clipped gradient cannot turn invisible. */
+  [class*="animate-shimmer"] {
+    animation: none !important;
+    background-image: none !important;
+    color: hsl(var(--muted-foreground)) !important;
+    -webkit-text-fill-color: currentColor !important;
   }
 }

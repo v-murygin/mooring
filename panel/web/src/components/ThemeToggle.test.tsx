@@ -94,7 +94,7 @@ describe('ThemeToggle', () => {
 
     expect(stored()).toBe('light')
     expect(isDark()).toBe(false)
-    expect(themeColor()).toBe('#f2f4f7')
+    expect(themeColor()).toBe('#ffffff')
     expect(screen.getByRole('button', { name: 'Light' })).toHaveAttribute('aria-pressed', 'true')
   })
 
@@ -104,7 +104,7 @@ describe('ThemeToggle', () => {
 
     expect(stored()).toBe('dark')
     expect(isDark()).toBe(true)
-    expect(themeColor()).toBe('#0d0f17')
+    expect(themeColor()).toBe('#000000')
     expect(screen.getByRole('button', { name: 'Dark' })).toHaveAttribute('aria-pressed', 'true')
   })
 
@@ -137,11 +137,11 @@ describe('ThemeToggle', () => {
 
     flipSystem(true)
     expect(isDark()).toBe(true)
-    expect(themeColor()).toBe('#0d0f17')
+    expect(themeColor()).toBe('#000000')
 
     flipSystem(false)
     expect(isDark()).toBe(false)
-    expect(themeColor()).toBe('#f2f4f7')
+    expect(themeColor()).toBe('#ffffff')
   })
 
   it('ignores the OS once light or dark is chosen', () => {

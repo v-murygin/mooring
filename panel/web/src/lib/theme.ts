@@ -17,7 +17,7 @@ const DARK_QUERY = '(prefers-color-scheme: dark)'
 /** The browser chrome behind the page: `--ground` in both themes. The page is
  *  what touches the bar - the phone's app bar and large title sit on the
  *  ground, not on a card - so the bar and the page read as one surface. */
-const THEME_COLOR = { light: '#f2f4f7', dark: '#0d0f17' }
+const THEME_COLOR = { light: '#ffffff', dark: '#000000' }
 
 /** What the owner chose. `system` for anything unset or unrecognised, which
  *  also covers a browser that refuses storage outright - Safari in private

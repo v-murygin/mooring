@@ -3,9 +3,10 @@
 Code in `panel/web` adapted from other projects, with each project's license.
 Every adapted source file starts with an `Adapted from <repo>@<commit> <path> (MIT)` line.
 
-The two fonts at the end are not adapted code: they are font packages used as
-dependencies and redistributed, as their woff2 files, in the built panel
-(`dist/assets`), so their OFL-1.1 notice travels with them.
+The font at the end is not adapted code: it is a font package used as a
+dependency and redistributed, as its woff2 files, in the built panel
+(`dist/assets`), so its OFL-1.1 notice travels with it. The sans face is the
+system UI font and is not shipped.
 
 ## claude-code-viewer
 
@@ -54,14 +55,51 @@ SOFTWARE.
 ## Happy
 
 - Repository: https://github.com/slopus/happy
+- License: MIT (the same `LICENSE` at both commits below; text at the end of this section)
+
+### Test fixtures
+
 - Commit: `8eca0f14ee8833663baa95aab33f57318e35de5e`
-- License: MIT
 
 Files taken, byte-identical, from `packages/happy-cli/src/claude/utils/__fixtures__/`:
 
 - `task_sdk.jsonl` -> `src/chat/__fixtures__/task_sdk.jsonl`
 - `1-continue-run-ls-tool.jsonl` -> `src/chat/__fixtures__/1-continue-run-ls-tool.jsonl`
 - `duplicate-assistant-response.jsonl` -> `src/chat/__fixtures__/duplicate-assistant-response.jsonl`
+
+### The app's look, layout and flows
+
+- Commit: `b5acacffc1a6b1a8643c565e1b8a14aa8369ea81` (2026-11-05), the last commit
+  with the React Native / web app (`packages/happy-app`), removed upstream by
+  `e46a907d2`.
+
+Happy's files are React Native; nothing is copied verbatim into this DOM app,
+but structure, logic and constants are adapted closely, so each file below
+starts with one `Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 <path> (MIT)`
+line per source (a `/* */` comment in CSS). Under `src/chat/render/**` an
+existing claude-code-viewer line stays first and the Happy line goes second.
+
+Upstream prefix `HA` = `packages/happy-app/sources`.
+
+| Here | Adapted from |
+|---|---|
+| `src/index.css` (tokens, reduced-motion shimmer) | `HA/theme.ts`, `HA/theme.css` |
+| `tailwind.config.js` (`pulse-dot`, `shimmer`) | `HA/components/StatusDot.tsx`, `HA/theme.css` |
+| `src/components/ItemGroup.tsx` | `HA/components/ItemGroup.tsx`, `HA/components/Item.tsx` |
+| `src/components/ProjectAvatar.tsx` | `HA/components/entityColor.ts` |
+| `src/components/ShimmerText.tsx` | `HA/components/ShimmerText.web.tsx` |
+| `src/components/Lamp.tsx` | `HA/components/StatusDot.tsx` |
+| `src/lib/listTime.ts` | `HA/utils/sessionListTimestamp.ts` |
+| `src/lib/composerAction.ts` | `HA/components/agentInputPrimaryAction.ts` |
+| `src/lib/attention.ts` | `HA/components/web/FaviconPermissionIndicator.tsx`, `HA/utils/web/faviconGenerator.ts` |
+| `src/components/Sidebar.tsx` | `HA/components/SidebarView.tsx`, `HA/components/SidebarNavigator.tsx` |
+| `src/components/AppNav.tsx` | `HA/components/TabBar.tsx`, `HA/components/SidebarView.tsx` |
+| `src/routes/Sessions.tsx`, `src/components/SessionRow.tsx` | `HA/components/SessionsList.tsx`, `HA/components/FlatSessionRow.tsx`, `HA/utils/flatSessionRowPresentation.ts` |
+| `src/components/SessionInfo.tsx` | `HA/app/(app)/session/[id]/info.tsx` |
+| `src/components/SessionHeader.tsx` | `HA/components/ChatHeaderView.tsx` |
+| `src/components/ControlStrip.tsx`, `src/components/AnswerButtons.tsx` | `HA/components/AgentInput.tsx`, `HA/components/AgentQuestionBanner.tsx`, `HA/components/tools/PermissionFooter.tsx` |
+| `src/routes/NewSession.tsx` | `HA/app/(app)/new/index.tsx` |
+| `src/chat/render/Trace.tsx` | `HA/components/tools/ToolView.tsx` |
 
 ```
 MIT License
@@ -87,16 +125,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Instrument Sans
-
-- Font: Instrument Sans, variable (wght axis), from the npm package
-  `@fontsource-variable/instrument-sans` 5.3.0 (https://fontsource.org/fonts/instrument-sans)
-- Upstream: https://github.com/Instrument/instrument-sans
-- License: SIL Open Font License 1.1
-- Used: imported in `src/main.tsx`; Vite emits the woff2 files into `dist/assets`.
-
-Copyright 2022 The Instrument Sans Project Authors (https://github.com/Instrument/instrument-sans)
-
 ## JetBrains Mono
 
 - Font: JetBrains Mono, variable (wght axis), from the npm package
@@ -107,7 +135,7 @@ Copyright 2022 The Instrument Sans Project Authors (https://github.com/Instrumen
 
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
 
-### SIL Open Font License 1.1 (applies to both fonts above)
+### SIL Open Font License 1.1 (applies to the font above)
 
 ```
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
