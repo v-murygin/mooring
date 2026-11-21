@@ -82,7 +82,7 @@ def _pct(usage, window: str) -> str:
 
 def _account_line(account: dict) -> str:
     label = account.get("alias") or account.get("email") or "-"
-    parts = [f"#{account.get('number')}", esc(ui.short(label, ACCOUNT_TEXT))]
+    parts = [f"#{esc(account.get('number'))}", esc(ui.short(label, ACCOUNT_TEXT))]
     if account.get("active"):
         parts.append("active")
     usage = account.get("usage")

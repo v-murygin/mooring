@@ -137,6 +137,18 @@ def test_a_double_tap_on_switch_posts_once(ctx, core, tg):
     assert len(edits) == 1 and edits[0].startswith("Switching to #3 - sent\n")
 
 
+def test_a_later_switch_from_the_same_card_posts_again(ctx, core, tg):
+    core.reply("GET", "/api/machines", 200, {"machines": [STUDIO]})
+    core.reply("GET", "/api/sessions", 200, {"sessions": []})
+    core.reply("POST", "/api/machines/1/switch-account", 201, {"command_id": "c-1"})
+    bot.handle_update(ctx, press("swc:1:3"))
+    bot.handle_update(ctx, press("sw:1:3"))
+    bot.handle_update(ctx, press("swc:1:3"))
+    bot.handle_update(ctx, press("swc:1:3"))
+    assert len([1 for method, _, _ in core.calls if method == "POST"]) == 2
+    assert [kw["text"] for name, kw in tg.calls if name == "answer_callback"][-1] == "Already sent"
+
+
 def test_cancel_returns_to_the_machine_card(ctx, core, tg):
     core.reply("GET", "/api/machines", 200, {"machines": [STUDIO]})
     core.reply("GET", "/api/sessions", 200, {"sessions": []})

@@ -64,6 +64,10 @@ def handle_switch_callback(ctx, callback: dict) -> None:
     if found is None or (machine_id and not 1 <= int(machine_id) <= nav.ID_MAX):
         ctx.tg.answer_callback(callback["id"], "Unknown button")
         return
+    if match is not None and match[1] == "sw":
+        # A fresh ask: its Switch is a first press even when an earlier one was sent from
+        # this card (a double tap of ONE Switch never passes through here).
+        _switched.discard((ctx.chat_id, callback["message"]["message_id"]))
     if match is not None and match[1] == "swc":
         key = (ctx.chat_id, callback["message"]["message_id"])
         if key in _switched:  # a second tap before the first edit landed

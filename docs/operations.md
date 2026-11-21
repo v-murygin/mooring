@@ -111,7 +111,7 @@ The bot serves the owner's chat only; anything from another chat or user is drop
 - *History* - the machine's recent conversations, read live from the Mac through the panel; Continue starts one as a new platform session (once per card), a conversation already running offers its card, one that ended offers Resume.
 - *Settings* - quiet hours (off, 22-08, 23-07, 00-08; in the window every message arrives without sound) and a level per notification kind: normal, silent or off. Needs input, Failed and Machine not responding never go off. Core applies the settings when it claims a notification, so the screen always shows core's own state.
 
-**Prompts.** Some buttons send a message asking for a reply (a force-reply): type into a session, resume with a message, the tag to update an agent to, and the first message of a new session. The prompt's first line is its whole state, so the reply is routed by reading it back; send the reply to that message. A reply to a session notice types into that session, and a reply to "cs-N has ended." offers to resume it with your text.
+**Prompts.** Some buttons send a message asking for a reply (a force-reply): type into a session, resume with a message, the tag to update an agent to, and the first message of a new session. The prompt's first line is its whole state, so the reply is routed by reading it back; send the reply to that message. A reply to a session notice types into that session, and a reply to an ended session's message gets "cs-N has ended." with [Resume with this message].
 
 **What an error line means.**
 
