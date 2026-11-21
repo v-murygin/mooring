@@ -426,6 +426,17 @@ def test_markers_follow_core_clearing_rules(fake_claude_parent):
         # idle_prompt clears every kind
         ("Notification", fixture("05"), sorted([notify, perm])),
         ("Notification", fixture("25"), []),
+        # /clear clears every kind (core's `_clear_conversation`), from either of its events;
+        # a startup or an exit to the prompt clears nothing
+        ("PermissionRequest", pr_bash, [perm]),
+        ("PreToolUse", pre_ask, sorted([ask, perm])),
+        ("Notification", fixture("18"), sorted([ask, notify, perm])),
+        ("SessionStart", fixture("01"), sorted([ask, notify, perm])),
+        ("SessionEnd", fixture("59"), sorted([ask, notify, perm])),
+        ("SessionEnd", fixture("41"), []),
+        ("PermissionRequest", pr_bash, [perm]),
+        ("Notification", fixture("18"), sorted([notify, perm])),
+        ("SessionStart", fixture("42"), []),
     ]
     for i, (event, payload, expected) in enumerate(steps):
         hook_main_in_process(event, payload)

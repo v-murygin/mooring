@@ -28,7 +28,9 @@ _client = httpx.Client(
 
 
 def call(method: str, path: str, body: dict | None = None, *,
-         token: str | None = None) -> tuple[int, object]:
+         token: str | None = None, read_timeout: float = READ_TIMEOUT) -> tuple[int, object]:
+    """`read_timeout` is longer only for a route core itself holds open (a folder list waits
+    for the machine)."""
     bearer = config.PANEL_TOKEN if token is None else token
     try:
         resp = _client.request(
@@ -36,6 +38,8 @@ def call(method: str, path: str, body: dict | None = None, *,
             f"{config.CORE_URL}{path}",
             json=body,
             headers={"Authorization": f"Bearer {bearer}"},
+            timeout=httpx.Timeout(connect=CONNECT_TIMEOUT, read=read_timeout,
+                                  write=READ_TIMEOUT, pool=READ_TIMEOUT),
         )
     except httpx.HTTPError as exc:
         # Never re-raise the httpx exception itself: its repr can carry the

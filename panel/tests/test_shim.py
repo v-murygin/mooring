@@ -2,6 +2,7 @@
 import json
 import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -19,6 +20,7 @@ class FakeCore:
     def __init__(self):
         self.calls = []
         self.responses = {}  # (method, path-without-query) -> (status, obj)
+        self.delays = {}  # (method, path-without-query) -> seconds before the answer
         self.default = (200, {})
         outer = self
 
@@ -35,9 +37,9 @@ class FakeCore:
                 outer.calls.append(
                     (self.command, self.path, body, self.headers.get("Authorization"))
                 )
-                status, obj = outer.responses.get(
-                    (self.command, self.path.split("?")[0]), outer.default
-                )
+                route = (self.command, self.path.split("?")[0])
+                time.sleep(outer.delays.get(route, 0))
+                status, obj = outer.responses.get(route, outer.default)
                 payload = json.dumps(obj).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
@@ -230,6 +232,15 @@ def test_core_status_codes_pass_through(client, core):
                     json={"marker_id": 1, "choice": "yes", "generation": 0})
     assert r.status_code == 409 and r.json() == {"detail": "not open"}
     assert client.get("/_api/machines/4/folders?path=/x").status_code == 504
+
+
+def test_a_folder_list_core_holds_past_the_usual_timeout_still_answers_504(client, core):
+    # core waits for the machine before its 504: longer than every other call's read timeout
+    route = ("GET", "/api/machines/4/folders")
+    core.responses[route] = (504, {"detail": "machine unreachable"})
+    core.delays[route] = 6
+    r = client.get("/_api/machines/4/folders?path=/x")
+    assert (r.status_code, r.json()) == (504, {"detail": "machine unreachable"})
 
 
 def test_answers_forward_the_other_text(client, core):

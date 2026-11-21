@@ -159,6 +159,25 @@ def clear_oldest_marker(claude_pid: int, kinds: Sequence[str], agent_id: str | N
     return _remove_oldest(matches)
 
 
+def answered_markers(claude_pid: int, spool: Path | None = None) -> list[Path]:
+    """The markers an answer about to be typed closes, as core's consume empties the
+    session's markers: the oldest permission or question marker of that pid and every
+    notify marker (the `permission_prompt` that announced the dialog)."""
+    where = spool or default_dir()
+    dialogs = [(_age_key(path, _read_marker(path) or {}), path)
+               for kind in ("permission", "question")
+               for path in where.glob(f"{claude_pid}.waiting.{kind}.*")]
+    found = list(where.glob(f"{claude_pid}.waiting.notify.*"))
+    if dialogs:
+        found.append(min(dialogs)[1])
+    return found
+
+
+def remove_markers(found: Sequence[Path]) -> None:
+    for path in found:
+        path.unlink(missing_ok=True)
+
+
 def has_markers(claude_pid: int, spool: Path | None = None) -> bool:
     where = spool or default_dir()
     return next(iter(where.glob(f"{claude_pid}.waiting.*")), None) is not None

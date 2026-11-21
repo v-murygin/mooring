@@ -286,6 +286,22 @@ def test_a_dialog_marker_refuses_route_text(panel, agent_side):
     wait_for(lambda: screen(PLATFORM)[-1:] == ["1"], timeout=2)
 
 
+def test_a_deny_answer_then_route_text_is_sent(panel, agent_side):
+    # a Bash dialog as the hook leaves it: its marker and its permission_prompt's
+    spool.set_marker(agent_side.cat_pid, "permission", "k")
+    spool.set_marker(agent_side.cat_pid, "notify", "notify")
+    assert post_input(panel, PLATFORM, {"keys": "4. No", "enter": True}) == (200, {"sent": True})
+    entered(PLATFORM, "4. No")
+    assert post_input(panel, PLATFORM, {"text": "early"}) == (409, {"reason": "dialog_open"})
+
+    # No fires no hook (spike row 6): the agent closes the markers once the keys are typed
+    assert post_input(panel, PLATFORM, {"keys": "4", "expect": "No"}) == (200, {"sent": True})
+    assert list(spool.default_dir().glob(f"{agent_side.cat_pid}.waiting.*")) == []
+    assert post_input(panel, PLATFORM, {"text": "use rg instead"}) == (200, {"sent": True})
+    # `cat` holds the `4` on its line until the route's Enter
+    entered(PLATFORM, "4use rg instead")
+
+
 def test_other_free_text_is_typed_while_the_question_marker_is_open(panel, agent_side):
     spool.set_marker(agent_side.cat_pid, "question", "k")
     before = screen(PLATFORM)

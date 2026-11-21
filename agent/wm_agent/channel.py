@@ -391,8 +391,8 @@ class Channel:
         return self._open.is_set()
 
     def is_running(self):
-        """Is the socket thread alive? What the daemon's alive rule watches: a dead
-        thread means no output reaches the panel until a restart."""
+        """Is the socket thread alive? A probe for tests: the daemon's alive rule
+        watches the channel through its `ExtraThread` progress instead."""
         thread = self._thread
         return thread is not None and thread.is_alive()
 

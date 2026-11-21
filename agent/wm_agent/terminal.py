@@ -14,6 +14,10 @@ Keys frames carry optional guards, checked in this order before anything is type
   or the keys could answer differently from the button pressed (`dialog_changed`).
   The screen is read with `capture-pane -p -e`, dim runs dropped (a dim suggestion in
   the input box is not input) and other escapes stripped; it stays in memory.
+Once an answer's keys (a frame with `expect`) are typed, the agent removes the markers
+that answer closed (`spool.answered_markers`, read before typing), as core's consume
+removed its own: No and Esc fire no hook (spike row 6), so nothing else would reopen
+the guard.
 An acked frame is acked after the last `send_keys` returns, with its result.
 
 Pane bytes are read from each session's pane log (`pane.log_path`), never logged.
@@ -160,11 +164,14 @@ class TerminalService:
             self._ack(frame, "dialog_open")
             return
         expect = frame.get("expect")
+        answered = []
         if expect is not None:
             screen = self._screen(session_id)
             if not isinstance(expect, str) or screen is None or expect not in screen:
                 self._ack(frame, "dialog_changed")
                 return
+            # read before typing, so a dialog the answer lets claude open next keeps its own
+            answered = spool.answered_markers(entry.pane_pid)
         name = self._tmux.session_name(session_id)
         keys = split_keys(text) if expect is not None else [text]
         ok = all(self._tmux.send_keys(name, key) for key in keys)
@@ -172,6 +179,8 @@ class TerminalService:
             if ENTER_GAP_SECONDS:
                 time.sleep(ENTER_GAP_SECONDS)
             ok = self._tmux.send_keys(name, "\r")
+        if ok:
+            spool.remove_markers(answered)
         self._ack(frame, None if ok else "tmux_refused")
 
     def _screen(self, session_id: int) -> str | None:

@@ -41,10 +41,6 @@ class SessionMap:
         with self._lock:
             return self._entries.get(session_id)
 
-    def by_pane_pid(self, pid: int) -> Entry | None:
-        with self._lock:
-            return next((e for e in self._entries.values() if e.pane_pid == pid), None)
-
     def contains(self, session_id: int) -> bool:
         with self._lock:
             return session_id in self._entries

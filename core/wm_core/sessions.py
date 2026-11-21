@@ -350,7 +350,8 @@ def resume(conn, session_id: int, body: dict, actor: str, now: datetime) -> dict
         "permission_mode = %s, origin = CASE WHEN origin = 'external' THEN 'platform' "
         "ELSE origin END, tmux_name = 'cs-' || id, claude_pid = NULL, claude_pid_start = NULL, "
         "last_activity_at = %s WHERE id = %s RETURNING *",
-        (bool(message), model, effort, mode, now, session_id),
+        # the agent starts claude with the message, else the first prompt: either is input
+        (bool(message or prompt), model, effort, mode, now, session_id),
     ).fetchone()
     args = {
         "session_id": session_id, "generation": row["generation"], "cwd": row["cwd"],

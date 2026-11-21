@@ -184,6 +184,56 @@ def test_guarded_text_is_refused_while_a_dialog_marker_is_open(svc, log, smap, f
                         ("control", {"t": "ack", "ack": "a4b", "ok": True})]
 
 
+def _marker_names(pid):
+    return sorted(p.name.split(".")[2] for p in spool.default_dir().glob(f"{pid}.waiting.*"))
+
+
+def test_typed_answer_keys_remove_the_markers_the_answer_closed(svc, log, smap, fake_capture,
+                                                                 fake_tmux):
+    # a Bash dialog and its permission_prompt; No (`4`) and Esc fire no hook (spike row 6)
+    pid = smap.get(7).pane_pid
+    spool.set_marker(pid, "permission", "k1", {"at": "2026-11-20T09:00:00+00:00"})
+    spool.set_marker(pid, "notify", "notify")
+    fake_capture("Do you want to proceed?\n> 1. Yes\n  4. No")
+    # a refused key closes nothing
+    fake_tmux.result = False
+    svc.on_frame({"t": "keys", "session": "7", "text": "4", "expect": "No", "ack": "d0"})
+    assert _marker_names(pid) == ["notify", "permission"]
+    # a label not on screen closes nothing
+    fake_tmux.result = True
+    svc.on_frame({"t": "keys", "session": "7", "text": "4", "expect": "Nope", "ack": "d1"})
+    assert _marker_names(pid) == ["notify", "permission"]
+    # plain keys are not an answer
+    svc.on_frame({"t": "keys", "session": "7", "text": "4", "ack": "d2"})
+    assert _marker_names(pid) == ["notify", "permission"]
+    svc.on_frame({"t": "keys", "session": "7", "text": "4", "expect": "No", "ack": "d3"})
+    assert _marker_names(pid) == []
+    assert log[-1] == ("control", {"t": "ack", "ack": "d3", "ok": True})
+    # so the owner's next instruction is typed
+    svc.on_frame({"t": "keys", "session": "7", "text": "do it differently", "enter": True,
+                  "guard": "prompt", "ack": "d4"})
+    assert log[-1] == ("control", {"t": "ack", "ack": "d4", "ok": True})
+
+
+def test_an_answer_closes_the_oldest_dialog_and_keeps_one_opened_while_typing(
+        svc, log, smap, fake_capture, fake_tmux, monkeypatch):
+    pid = smap.get(7).pane_pid
+    spool.set_marker(pid, "question", "old", {"at": "2026-11-20T09:00:00+00:00"})
+    spool.set_marker(pid, "permission", "newer", {"at": "2026-11-20T09:00:05+00:00"})
+    fake_capture("> 1. Yes")
+    real_send = fake_tmux.send_keys
+
+    def send_and_open_the_next_dialog(name, text):
+        spool.set_marker(pid, "permission", "next")
+        return real_send(name, text)
+
+    monkeypatch.setattr(fake_tmux, "send_keys", send_and_open_the_next_dialog)
+    svc.on_frame({"t": "keys", "session": "7", "text": "1", "expect": "Yes", "ack": "o1"})
+    assert _marker_names(pid) == ["permission", "permission"]
+    assert sorted(p.name.split(".")[3] for p in spool.default_dir().glob(f"{pid}.waiting.*")) \
+        == ["newer", "next"]
+
+
 def test_a_marker_of_another_pane_does_not_guard_this_one(svc, log, smap):
     spool.set_marker(smap.get(8).pane_pid, "question", "k2")
     svc.on_frame({"t": "keys", "session": "7", "text": "go", "enter": True, "guard": "prompt",

@@ -362,14 +362,22 @@ def _subagent(payload: dict) -> dict:
             "agent_type": agent_fields["agent_type"]}
 
 
+def _marker_hooks() -> list[dict]:
+    return [fixture("01"),
+            fixture("07"), fixture("18"), fixture("21"),             # permission
+            fixture("10"), fixture("18"), fixture("54"),             # question
+            fixture("18"), fixture("25"),                            # notify, then idle_prompt
+            _subagent(fixture("10")), fixture("46"),                 # subagent question, Stop
+            _subagent(fixture("54"))]
+
+
+def _spool_kinds(pid: int) -> set[str]:
+    return {p.name.split(".")[2] for p in paths.spool_dir().glob(f"{pid}.waiting.*")}
+
+
 def test_spool_markers_track_core_markers(core_server, owner, paired, real_tmux, agent, work,
                                           scenario, fake_claude):
-    hooks = [fixture("01"),
-             fixture("07"), fixture("18"), fixture("21"),            # permission
-             fixture("10"), fixture("18"), fixture("54"),            # question
-             fixture("18"), fixture("25"),                           # notify, then idle_prompt
-             _subagent(fixture("10")), fixture("46"),                # subagent question, Stop
-             _subagent(fixture("54"))]
+    hooks = _marker_hooks()
     steps = [{"hook": p["hook_event_name"], "payload": p} for p in hooks]
     scenario(gated(steps, work, "markers"))
     agent()
@@ -392,6 +400,40 @@ def test_spool_markers_track_core_markers(core_server, owner, paired, real_tmux,
     assert open_kinds_seen[-1] == []
     assert session_of(owner, sid)["session"]["markers"] == []
     assert list(paths.spool_dir().glob(f"{pane_pid}.waiting.*")) == []
+
+
+def test_every_spool_marker_has_an_open_core_marker(core_server, owner, paired, real_tmux,
+                                                    agent, work, scenario, fake_claude):
+    """The reverse of the test above: a spool marker core no longer holds would refuse every
+    reply and panel message as "a dialog is open". A notify marker announces a dialog core
+    holds under its own kind, so it needs any open dialog marker."""
+    hooks = _marker_hooks() + [
+        fixture("07"), fixture("18"), fixture("41"),                 # /clear: SessionEnd
+        fixture("10"), fixture("18"), fixture("42"),                 # /clear: SessionStart
+    ]
+    steps = [{"hook": p["hook_event_name"], "payload": p} for p in hooks]
+    scenario(gated(steps, work, "reverse"))
+    agent()
+    sid = start_session(owner, paired, work)
+    pane_pid = pane_pid_of(owner, sid)
+    seen = []
+    for index, payload in enumerate(hooks):
+        if index:
+            (work / f"gate-reverse-{index}").touch()
+        wait_hook_done(fake_claude, pane_pid, hook_step_index(index))
+        wait_forwarded(pane_pid, sid)
+        core_kinds = {m["kind"] for m in session_of(owner, sid)["session"]["markers"]}
+        spool_kinds = _spool_kinds(pane_pid)
+        seen.append(sorted(spool_kinds))
+        where = (index, payload["hook_event_name"], sorted(spool_kinds), sorted(core_kinds))
+        for kind in spool_kinds:
+            if kind == "notify":
+                assert core_kinds & {"permission", "question", "elicitation", "notify"}, where
+            else:
+                assert kind in core_kinds, where
+    # both /clear events left a dialog open in the spool before them and none after
+    assert seen[-5:] == [["notify", "permission"], [], ["question"], ["notify", "question"], []]
+    assert session_of(owner, sid)["session"]["markers"] == []
 
 
 # --- transcript text --------------------------------------------------------------------------

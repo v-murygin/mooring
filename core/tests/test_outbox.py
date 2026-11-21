@@ -94,9 +94,21 @@ def test_a_refused_row_is_never_claimed_again(conn):
     assert call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)[1] == {"notification": None}
     call(conn, "POST", f"/api/outbox/{nid}/release", TELEGRAM_TOKEN)
     assert call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)[1] == {"notification": None}
-    status, body = call(conn, "GET", "/api/health", None)
-    assert body["outbox_undelivered"] == 1
     assert call(conn, "POST", "/api/outbox/999/refused", TELEGRAM_TOKEN)[0] == 404
+
+
+def test_health_counts_a_refused_row_as_no_backlog(conn):
+    refused = _queue(conn)
+    call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)
+    call(conn, "POST", f"/api/outbox/{refused}/refused", TELEGRAM_TOKEN)
+    conn.execute("UPDATE notifications SET created_at = now() - interval '9 days' WHERE id = %s",
+                 (refused,))
+    conn.commit()
+    body = call(conn, "GET", "/api/health", None)[1]
+    assert (body["outbox_undelivered"], body["outbox_oldest_age_seconds"]) == (0, None)
+    _queue(conn)
+    body = call(conn, "GET", "/api/health", None)[1]
+    assert body["outbox_undelivered"] == 1 and body["outbox_oldest_age_seconds"] < 60
 
 
 def test_refused_on_a_delivered_row_changes_nothing(conn):

@@ -19,8 +19,6 @@ def test_session_map_lookup_update_and_rebuild():
     sessions = SessionMap()
     sessions.put(_entry(1, 100))
     sessions.put(_entry(2, 200))
-    assert sessions.by_pane_pid(200).session_id == 2
-    assert sessions.by_pane_pid(999) is None
     assert sessions.contains(1) and not sessions.contains(3)
     updated = sessions.update(1, saw_hook=True, transcript_path="/t.jsonl")
     assert updated == sessions.get(1)
@@ -35,7 +33,7 @@ def test_session_map_lookup_update_and_rebuild():
     assert sorted(e.session_id for e in sessions.entries()) == [7, 8]
     seven = sessions.get(7)
     assert seven == Entry(7, 3, 700, "unknown", NOW, False, True, None, None)
-    assert sessions.get(8).generation == 0 and sessions.by_pane_pid(800).session_id == 8
+    assert sessions.get(8).generation == 0 and sessions.get(8).pane_pid == 800
     assert all(e.saw_hook for e in sessions.entries())
     assert sessions.lock_for(5) is sessions.lock_for(5)
     assert sessions.lock_for(5) is not sessions.lock_for(6)

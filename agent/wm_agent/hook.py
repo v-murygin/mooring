@@ -166,7 +166,9 @@ def update_markers(event: str, record: dict, spool: Path | None = None) -> None:
     the marker with its exact call key; only for a tool in `INPUT_CHANGES` with no exact
     match, the oldest of the same agent and tool. An oversize record has no tool, agent or
     call key, and is handled as core handles it: a `PermissionRequest` opens a marker with
-    none, and a `PostToolUse` clears the oldest such one."""
+    none, and a `PostToolUse` clears the oldest such one. `/clear` (`SessionEnd` reason
+    `clear`, `SessionStart` source `clear`) clears every marker of the pid, as core's
+    `_clear_conversation` does."""
     pid = record.get("claude_pid")
     fields = record.get("fields") or {}
     if pid is None:
@@ -196,6 +198,9 @@ def update_markers(event: str, record: dict, spool: Path | None = None) -> None:
     elif event == "UserPromptSubmit":
         if not fields.get("internal"):
             clear_all()
+    elif (event, fields.get("source")) == ("SessionStart", "clear") \
+            or (event, fields.get("reason")) == ("SessionEnd", "clear"):
+        clear_all()
     elif event == "Notification":
         kind = fields.get("notification_type")
         if kind in NOTIFY_SETTERS:

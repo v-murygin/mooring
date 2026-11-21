@@ -324,7 +324,8 @@ def test_a_resume_after_a_start_that_never_ran_carries_the_first_prompt(conn):
     resumed = commands_for(conn, sid)[-1]
     assert (resumed["type"], resumed["args"]["prompt"]) == ("resume", "fix the build")
     assert "message" not in resumed["args"]
-    assert session_row(conn, sid)["prompted"] is False
+    # claude works on that prompt from its start, as the agent's `prompted` says
+    assert session_row(conn, sid)["prompted"] is True
     # a message wins: the prompt is not sent beside it
     claim(conn, mid)
     assert answer(conn, token, str(resumed["id"]), "failed", detail="x")[0] == 200

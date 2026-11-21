@@ -9,7 +9,8 @@ def _health(ctx):
     row = ctx.conn.execute(
         "SELECT count(*) AS n, "
         "EXTRACT(EPOCH FROM (now() - min(created_at)))::int AS age "
-        "FROM notifications WHERE delivered_at IS NULL"
+        # a refused row is never delivered and never sent again (X25): not a backlog
+        "FROM notifications WHERE delivered_at IS NULL AND refused_at IS NULL"
     ).fetchone()
     return 200, {
         "ok": True,

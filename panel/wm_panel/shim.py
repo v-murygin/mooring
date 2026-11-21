@@ -25,6 +25,9 @@ _UUID = re.compile(
 )
 _WATCHDOG_COMMANDS = ("start", "stop", "restart", "update")
 _LIST_PARAMS = ("view", "machine_id", "state", "origin")
+# core waits up to its `FOLDERS_WAIT_SECONDS` (15) for the machine before it answers 504
+# "machine unreachable"; the panel waits longer, so that answer reaches the browser.
+FOLDERS_READ_TIMEOUT = 20.0
 
 
 class BadField(Exception):
@@ -49,9 +52,11 @@ def named_body(fields: dict[str, type], data: dict) -> dict:
     return body
 
 
-async def _proxy(method: str, path: str, body: dict | None = None) -> JSONResponse:
+async def _proxy(method: str, path: str, body: dict | None = None, *,
+                 read_timeout: float = upstream.READ_TIMEOUT) -> JSONResponse:
     try:
-        status, payload = await run_in_threadpool(upstream.call, method, path, body)
+        status, payload = await run_in_threadpool(upstream.call, method, path, body,
+                                                  read_timeout=read_timeout)
     except upstream.UpstreamDown:
         return JSONResponse({"detail": "core unreachable"}, status_code=502)
     except upstream.UpstreamMisconfigured:
@@ -172,7 +177,8 @@ async def switch_account(machine_id: int, request: Request):
 async def list_folders(machine_id: int, request: Request):
     path = request.query_params.get("path")
     query = f"?path={quote(path, safe='')}" if path is not None else ""
-    return await _proxy("GET", f"/api/machines/{machine_id}/folders{query}")
+    return await _proxy("GET", f"/api/machines/{machine_id}/folders{query}",
+                        read_timeout=FOLDERS_READ_TIMEOUT)
 
 
 @router.get("/machines/{machine_id}/watchdog")
