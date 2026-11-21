@@ -285,7 +285,7 @@ own component where 3.2 has one, and the primitive only where it does not.
 | `spinner.tsx` | NO | for the same reason, and it would be the only continuous motion in the app, on a polling screen, decorating the least important moment. `Loading` renders the word |
 | `empty.tsx` | NO | `EmptyState` replaces it - shadcn's `Empty` sets `border-dashed` with no border width, so it draws no border at all, and its `md:p-12` is a landing page |
 | `progress.tsx` | NO | nothing measures a percentage |
-| `tabs.tsx` | YES | the Session screen's tabs (`routes/Session.tsx`); the Terminal tab is `forceMount`ed, because xterm attaches to its container on mount |
+| `tabs.tsx` | YES | the Session screen's Chat and Terminal tabs (`routes/Session.tsx`), both `forceMount`ed: xterm attaches to its container on mount, and the chat's stream lives in its view; and the machine card's Details and History tabs (`routes/Machines.tsx`) |
 | `dropdown-menu.tsx` | NO | nothing has a menu |
 | `scroll-area.tsx` | NO | native overflow is correct on a phone |
 | `item.tsx` | NO | v4-authored; `PanelCard` plus the key/value grid in 4.6 cover its cases |
@@ -899,9 +899,46 @@ and the same writer claim as the Terminal.
   panel, the panel points nowhere.
 - An answer press takes the writer claim first when it is free, so a press that
   cannot type never consumes the question. While another tab holds the claim
-  the buttons are off with "Another tab is typing". A press whose keys did not
+  "Another tab is typing" shows under the buttons, and they stay on: the relay
+  never says when the other tab lets go, so the flag can be stale, and a press
+  whose claim is refused consumes nothing. A press whose keys did not
   arrive reopens the question ("press again"); when core could not reopen it,
   the note says the question is gone and points to the terminal.
+
+### `ChatView.tsx`
+
+The session's conversation, read from its transcript (spec 11.2), over the
+Session screen's one socket. The Session screen shows a Chat tab for every
+session and a Terminal tab only while a platform or local session is live; on a
+phone (`max-width: 767px`) Chat opens first, and the last tab chosen is kept in
+`wm.session.tab`. An external session gets Chat only, the read-only note and no
+`ControlStrip`.
+
+- `lib/chatStream.ts` takes each transcript line once, by file and byte
+  offset, and asks the relay to attach again (`chat-resume` with what it has)
+  when a line went missing - at most once per 2 s while the gap lasts.
+- The list is virtualized (`useVirtualizer` with `measureElement`: rows are
+  measured as drawn) and scrolls in its own `h-[70dvh]` box; it follows the end
+  while the reader is at the end and stays put once they scroll up.
+- The header is the item count, or `Mac offline` in `toneText.warn`, and a
+  `Debug` `Toggle` (kept in `wm.chat.debug`) that shows the entries hidden by
+  default: Claude Code's attachments, `isMeta` entries and the bookkeeping
+  types such as `queue-operation`.
+- `disconnected` is the same `<Notice tone="bad">` as the Terminal's. A resume
+  the relay refused shows `<Notice tone="bad">` asking for a reload, because
+  nothing is attached until then.
+- A slash command's prompt (a message of nothing but Claude Code's tag
+  envelope) and its output are one divider each, as the TUI draws them; a
+  prompt that only quotes such a tag stays a prompt.
+
+### `HistoryTab.tsx`
+
+The machine card's History tab: the Mac's recent conversations (title, folder,
+last activity), asked for once when the tab opens and never polled, since each
+ask makes the Mac read its newest transcripts. A 503 reads `Machine offline`, a
+504 `Machine did not answer - try again`, each a `Notice tone="warn"` with
+Try again. Continue opens New session with the machine and folder fixed and the
+conversation to resume.
 
 ---
 

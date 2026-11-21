@@ -48,6 +48,8 @@ Frames are JSON text.
                             {"t": "agent", "online": bool}
                             {"t": "ack", "ack": <the browser's id>, "ok": bool[, "reason"]}
                             {"t": "chat", ...} verbatim / {"t": "chat-reattach"}
+                            {"t": "chat-error", "reason": "bad_since"} (a `chat-resume`
+                             refused for its `since`; nothing was attached)
 
 `attach` exists because of the one thing only this side knows: a viewer has
 just opened a socket onto a session that may have been silent for ten minutes,
@@ -126,9 +128,16 @@ OFFLINE = {"ok": False, "reason": "offline"}
 # The close code that tells a chat browser to reconnect and resume with its `since`.
 RESUME_CLOSE = 1013
 
-# A `chat-resume`'s `since`: at most this many keys of at most this many characters.
-MAX_SINCE_KEYS = 64
+# A `chat-resume`'s `since`: at most this many keys of at most this many characters,
+# each offset at most MAX_SINCE_OFFSET, and at most MAX_SINCE_JSON_CHARS as the relay
+# re-emits it. The browser names one key per transcript file it has seen, and a session
+# has one file per subagent: real sessions have had over 500. The JSON bound keeps the
+# agent's `chat-attach` under 1 MiB, its client's `max_size` (see MAX_KEYS_CHARS):
+# escaped non-ASCII keys would otherwise pass the other bounds and reach 3 MB.
+MAX_SINCE_KEYS = 4096
 MAX_SINCE_KEY_CHARS = 128
+MAX_SINCE_OFFSET = 2**53 - 1
+MAX_SINCE_JSON_CHARS = 768 * 1024
 
 # How long `request_history` waits for the agent's answer, and the most items kept.
 HISTORY_TIMEOUT_SECONDS = 10.0
@@ -632,8 +641,15 @@ async def _handle_viewer_frame(viewer: Viewer, raw: str) -> None:
         return
 
     if kind == "chat-resume":
-        if "chat" in viewer.streams and "since" in frame and _is_since(frame["since"]):
+        if "chat" not in viewer.streams:
+            return
+        if "since" in frame and _is_since(frame["since"]):
             await _chat_attach(viewer, frame["since"])
+        else:
+            # Said, not dropped: a chat that silently never attaches looks like a quiet
+            # session. The browser says so and the owner reloads.
+            await registry.send_to_viewer(viewer, json.dumps(
+                {"t": "chat-error", "reason": "bad_since"}))
         return
 
     # Unknown kinds are dropped here.
@@ -688,8 +704,9 @@ def _is_since(since) -> bool:
     if since is None:
         return True
     return (isinstance(since, dict) and len(since) <= MAX_SINCE_KEYS
-            and all(len(key) <= MAX_SINCE_KEY_CHARS and type(offset) is int and offset >= 0
-                    for key, offset in since.items()))
+            and all(len(key) <= MAX_SINCE_KEY_CHARS and type(offset) is int
+                    and 0 <= offset <= MAX_SINCE_OFFSET for key, offset in since.items())
+            and len(json.dumps(since)) <= MAX_SINCE_JSON_CHARS)
 
 
 async def _chat_attach(viewer: Viewer, since: dict | None) -> None:

@@ -7,7 +7,7 @@ the fake `uv` and `docker` recorders sit first on PATH for every test in this fi
 import os
 import shutil
 import sys
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -845,11 +845,13 @@ def test_the_heartbeat_carries_the_last_action(wd, core):
 
 # --- the daily docker prune -------------------------------------------------------
 
-def test_the_prune_runs_once_a_day_after_four(wd, launchd, core, clock):
+def test_the_prune_runs_once_a_day_inside_the_four_oclock_hour(wd, launchd, core, clock):
     clock.local = datetime(2026, 10, 11, 3, 59)
     wd.run_pass()
     assert launchd.of("docker") == []
     clock.local = datetime(2026, 10, 11, 4, 0)
+    wd.run_pass()
+    clock.local = datetime(2026, 10, 11, 4, 59)
     wd.run_pass()
     clock.local = datetime(2026, 10, 11, 23, 0)
     wd.run_pass()
@@ -860,7 +862,21 @@ def test_the_prune_runs_once_a_day_after_four(wd, launchd, core, clock):
     clock.local = datetime(2026, 10, 12, 4, 30)
     wd.run_pass()
     assert launchd.of("docker").count(["docker", "system", "prune", "-f"]) == 2
-    assert core.posted("/api/machine/watchdog/heartbeat")[-1]["state"]["last_prune"]["ok"] is True
+    last = core.posted("/api/machine/watchdog/heartbeat")[-1]["state"]["last_prune"]
+    assert last["ok"] is True
+    assert datetime.fromisoformat(last["at"]) == datetime.fromtimestamp(clock.mono, UTC)
+
+
+@pytest.mark.parametrize("hour", [5, 12, 23])
+def test_a_watchdog_started_later_in_the_day_does_not_prune(launchd, core, clock, hour):
+    clock.local = datetime(2026, 11, 21, hour, 41)        # an install or restart at that hour
+    fresh = make(clock, launchd, core)
+    for _ in range(3):
+        fresh.run_pass()
+    assert launchd.of("docker") == []
+    clock.local = datetime(2026, 11, 22, 4, 10)           # the next morning, it does
+    fresh.run_pass()
+    assert ["docker", "system", "prune", "-f"] in launchd.of("docker")
 
 
 def test_a_prune_that_failed_is_reported_failed(wd, launchd, core, clock):

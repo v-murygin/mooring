@@ -99,6 +99,21 @@ describe('buildConversation', () => {
     expect(subagents[0]).toMatchObject({ agentType: 'general-purpose' })
     expect(subagents[0].kind === 'subagent' && subagents[0].children).toHaveLength(2)
     expect(tools(orphan).find((c) => c.id === taskId)!.children).toEqual([])
+
+    // The first frames went out before the meta file named the call: the later
+    // descriptor that names it places the file, whatever arrives after it.
+    const unnamed = { subagent: 'a1', tool_use_id: null, agent_type: null }
+    const named = sub(taskId)
+    const late = { file: unnamed, start: 100000, end: 100100, line: JSON.stringify(
+      { type: 'user', uuid: 'sa-4', isSidechain: true, message: { role: 'user', content: 'More' } }) }
+    for (const [order, expected] of [
+      [named.map((e, i) => (i === 0 ? { ...e, file: unnamed } : e)), named],
+      [[...named, late], [...named, { ...late, file: named[0].file }]],
+    ] as const) {
+      const placed = buildConversation([...main, ...order], { debug: false })
+      expect(placed.some((i) => i.kind === 'subagent')).toBe(false)
+      expect(placed).toEqual(buildConversation([...main, ...expected], { debug: false }))
+    }
   })
 
   it('a malformed line renders as unparsed', () => {

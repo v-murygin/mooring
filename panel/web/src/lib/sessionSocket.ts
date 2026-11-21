@@ -33,6 +33,9 @@ export interface SessionSocket {
   onConnection(cb: (c: Connection) => void): () => void
   onChat(cb: (frame: ChatFrame) => void): () => void
   onChatReattach(cb: () => void): () => void
+  /** The relay refused this tab's `chat-resume` (its `since` is out of bounds):
+   *  nothing is attached until the page is reloaded. */
+  onChatError(cb: () => void): () => void
   resumeChat(since: Record<string, number>): void
   /** Where the chat view stands: read for the `chat-resume` this socket sends
    *  after every open and on every `chat-reattach` (`{}` until it is set). */
@@ -85,6 +88,7 @@ export function openSessionSocket(
   const connL: Listeners<Connection> = new Set()
   const chatL: Listeners<ChatFrame> = new Set()
   const reattachL: Listeners<void> = new Set()
+  const chatErrorL: Listeners<void> = new Set()
   const pending = new Map<string, { resolve: (v: KeysResult) => void; timer: number }>()
   // The relay answers every claim and release with one claim frame, in order;
   // each entry is the answer it waits for (`resolve` is gone once it timed out).
@@ -179,6 +183,9 @@ export function openSessionSocket(
         if (streams.chat) send({ t: 'chat-resume', since: chatSince() })
         emit(reattachL, undefined)
         break
+      case 'chat-error':
+        emit(chatErrorL, undefined)
+        break
     }
   }
 
@@ -256,6 +263,7 @@ export function openSessionSocket(
     onConnection: (cb) => subscribe(connL, cb, () => connection),
     onChat: (cb) => subscribe(chatL, cb),
     onChatReattach: (cb) => subscribe(reattachL, () => cb()),
+    onChatError: (cb) => subscribe(chatErrorL, () => cb()),
     resumeChat(since) { if (isOpen()) send({ t: 'chat-resume', since }) },
     setChatSince(fn) { chatSince = fn },
     close() {

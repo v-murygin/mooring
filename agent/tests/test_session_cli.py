@@ -121,3 +121,18 @@ def test_session_cli_refuses_outside_claude(monkeypatch, tmp_path):
     assert session_cli.meta_main(["a=b"]) == 1
     assert session_cli.report_main(["--status", "done", "--summary-file", str(summary)]) == 1
     assert _lines() == [] and _blobs() == []
+
+
+@pytest.mark.parametrize("flag", ["-h", "--help"])
+def test_help_prints_wm_usage_and_writes_nothing(flag, capsys):
+    assert session_cli.ask_main([flag]) == 0
+    assert capsys.readouterr().out.startswith("usage: wm ask <text...>")
+    assert session_cli.meta_main([flag]) == 0
+    assert capsys.readouterr().out.startswith("usage: wm meta key=value...")
+    assert session_cli.report_main([flag]) == 0      # argparse's own help
+    assert "usage: wm report" in capsys.readouterr().out
+    assert _lines() == [] and _blobs() == []
+    assert not spool.default_dir().exists() or not any(spool.default_dir().iterdir())
+    # only a leading flag is help: in a question it is text
+    assert session_cli.ask_main(["what", "does", "--help", "print?"]) == 0
+    assert _lines()[0]["fields"] == {"text": "what does --help print?"}

@@ -13,7 +13,7 @@ Every 10 seconds, one pass:
   pass) and the heartbeat age core reports in the answer to this process's own beat - and
   a `launchctl kickstart -k` when they say the agent is hung, at most RESTART_BUDGET
   times an hour;
-- once a day after 04:00, a docker prune;
+- once a day between 04:00 and 05:00 local time, a docker prune;
 - its own heartbeat to core.
 
 Every core route this calls may answer 404 on a core deployed before them, and that is
@@ -29,7 +29,7 @@ import sys
 import time
 import tomllib
 import urllib.parse
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
 
@@ -64,6 +64,8 @@ RESTART_GRACE_SECONDS = 120
 CORE_SETTLE_SECONDS = ALIVE_STALE_SECONDS
 RESTART_BUDGET = 3
 RESTART_WINDOW_SECONDS = 3600
+# The prune runs only inside this local hour, once a day: never just because the watchdog
+# started (an install, a restart, an update) later in the day.
 PRUNE_HOUR = 4
 DOCKER_INFO_TIMEOUT_SECONDS = 60
 PRUNE_TIMEOUT_SECONDS = 900
@@ -267,7 +269,7 @@ class Watchdog:
     # -- acting ----------------------------------------------------------------------
 
     def _record(self, action: str, ok: bool, detail: str, actor: str) -> None:
-        self._last_action = {"at": datetime.fromtimestamp(self.wall()).isoformat(),
+        self._last_action = {"at": datetime.fromtimestamp(self.wall(), UTC).isoformat(),
                              "action": action, "ok": ok, "actor": actor,
                              "detail": _tail(detail, 500)}
 
@@ -487,18 +489,21 @@ class Watchdog:
 
     # -- docker ----------------------------------------------------------------------
 
+    def _utc_now(self) -> str:
+        return datetime.fromtimestamp(self.wall(), UTC).isoformat()
+
     def maybe_prune(self) -> None:
         local = self.local_now()
-        if local.hour < PRUNE_HOUR or self._prune_day == local.date():
+        if local.hour != PRUNE_HOUR or self._prune_day == local.date():
             return
         self._prune_day = local.date()
         rc, out = self.run(["docker", "info"], timeout=DOCKER_INFO_TIMEOUT_SECONDS)
         if rc != 0:
-            self._last_prune = {"at": local.isoformat(), "ok": False,
+            self._last_prune = {"at": self._utc_now(), "ok": False,
                                 "detail": "docker is not running - skipped"}
             return
         rc, out = self.run(["docker", "system", "prune", "-f"], timeout=PRUNE_TIMEOUT_SECONDS)
-        self._last_prune = {"at": local.isoformat(), "ok": rc == 0,
+        self._last_prune = {"at": self._utc_now(), "ok": rc == 0,
                             "detail": _tail(f"prune: rc={rc} {out}", 500)}
         log.info("daily docker prune: %s", self._last_prune["detail"])
 

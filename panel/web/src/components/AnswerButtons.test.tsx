@@ -170,25 +170,31 @@ describe('AnswerButtons', () => {
     expect(await screen.findByText('Red - sent')).toBeInTheDocument()
   })
 
-  it('while another tab types the buttons are off and nothing is consumed', async () => {
+  it('while another tab types a press is refused and nothing is consumed', async () => {
     const { ws } = setup({ claimed: false, claimReply: false })
     fireEvent.click(screen.getByRole('button', { name: 'Red' }))
     expect(await screen.findByText('Another tab is typing')).toBeInTheDocument()
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Blue' })).toBeDisabled())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Blue' })).toBeEnabled())
     expect(calls('/answers')).toHaveLength(0)
     expect(keysSent(ws)).toHaveLength(0)
 
-    // The keyboard comes back to this tab: the buttons are live again.
+    // The keyboard comes back to this tab: the note goes.
     ws.push({ t: 'claim', writer: true })
     expect(screen.getByRole('button', { name: 'Blue' })).toBeEnabled()
     expect(screen.queryByText('Another tab is typing')).toBeNull()
   })
 
-  it('a tab whose keyboard was taken shows the buttons off', () => {
-    const { ws } = setup()
-    ws.push({ t: 'claim', writer: false, taken: true })
-    expect(screen.getByRole('button', { name: 'Red' })).toBeDisabled()
+  it('a stale taken flag never blocks a press: the press claims first', async () => {
+    const { ws } = setup({ claimed: false })
+    ws.push({ t: 'claim', writer: false, taken: true })   // the other tab has since gone
     expect(screen.getByText('Another tab is typing')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Red' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Red' }))
+    const frame = await lastKeysFrame(ws)
+    expect(log).toEqual(['claim', 'answer', 'frame'])
+    ws.push({ t: 'ack', ack: frame.ack, ok: true })
+    expect(await screen.findByText('Red - sent')).toBeInTheDocument()
+    expect(screen.queryByText('Another tab is typing')).toBeNull()
   })
 
   it('an unconfirmed send reopens the question to press again', async () => {

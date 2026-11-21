@@ -58,6 +58,16 @@ def test_cli_unknown_subcommand_exits_2(capsys):
     assert "pair" in err and "install" in err and "hook" in err
 
 
+@pytest.mark.parametrize("flag", ["-h", "--help"])
+def test_cli_help_prints_one_line_per_command(flag, capsys):
+    assert cli.main([flag]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "usage:"
+    assert [line.split()[1] for line in out[1:-1]] == list(cli.COMMANDS)
+    assert out[-1].strip() == "wm --version"
+    assert set(cli.USAGE) == set(cli.COMMANDS)
+
+
 def test_cli_reads_sys_argv_when_called_without_arguments(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["wm", "--version"])
     assert cli.main() == 0

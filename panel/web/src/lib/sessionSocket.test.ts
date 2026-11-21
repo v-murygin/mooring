@@ -215,6 +215,17 @@ describe('openSessionSocket', () => {
     socket.close()
   })
 
+  it('a chat-error reaches its listeners', () => {
+    const socket = openSessionSocket('42', { terminal: false, chat: true })
+    let refused = 0
+    socket.onChatError(() => { refused += 1 })
+    const ws = last()
+    ws.open()
+    ws.push({ t: 'chat-error', reason: 'bad_since' })
+    expect(refused).toBe(1)
+    socket.close()
+  })
+
   it('chat-resume is {} before any since function and never sent without chat', () => {
     const plain = openSessionSocket('42', { terminal: true, chat: false })
     const ws = last()

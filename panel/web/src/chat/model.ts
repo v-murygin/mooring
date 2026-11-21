@@ -167,7 +167,9 @@ export function buildConversation(
 }
 
 /** One group per file, main files first (in the order they first appear), each
- *  sorted by `start`: replayed and live frames can arrive in any order. */
+ *  sorted by `start`: replayed and live frames can arrive in any order. A
+ *  subagent's descriptor is its latest one naming a `tool_use_id`: the first
+ *  frames of a file can go out before its meta file names the call. */
 function groupByFile(entries: ChatFrameEntry[]): Group[] {
   const byKey = new Map<string, Group>()
   for (const entry of entries) {
@@ -176,6 +178,8 @@ function groupByFile(entries: ChatFrameEntry[]): Group[] {
     if (!group) {
       group = { file: entry.file, key, entries: [] }
       byKey.set(key, group)
+    } else if ('subagent' in entry.file && entry.file.tool_use_id !== null) {
+      group.file = entry.file
     }
     group.entries.push(entry)
   }

@@ -7,7 +7,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from wm_agent import procs, spool
+from wm_agent import cli, procs, spool
 from wm_agent.hook import base_record
 
 MAX_FILE_BYTES = 64 * 1024
@@ -47,6 +47,8 @@ def _claude_pid(command: str) -> int | None:
 
 
 def ask_main(argv: list[str]) -> int:
+    if cli.asks_for_help(argv):
+        return cli.print_usage("ask")
     text = " ".join(argv)
     if not text.strip():
         _say("usage: wm ask <text...>")
@@ -124,6 +126,8 @@ def report_main(argv: list[str]) -> int:
 
 
 def meta_main(argv: list[str]) -> int:
+    if cli.asks_for_help(argv):
+        return cli.print_usage("meta")
     if not argv:
         _say("usage: wm meta key=value...")
         return 2

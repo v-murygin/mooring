@@ -12,6 +12,10 @@ SID2 = "5d2a9f61-0c3b-4e7a-8d14-7b9e2c6f0a31"
 FIXTURES = Path(__file__).parent / "fixtures" / "transcripts"
 
 
+def ANY(path: Path) -> bool:
+    return True
+
+
 def jl(i: int) -> str:
     return json.dumps({"type": "user", "uuid": f"u{i}", "message": {"role": "user", "content": f"m{i}"}}) + "\n"
 
@@ -80,7 +84,7 @@ def test_cut_lines_report_true_offsets(tmp_path):
     second = b'{"type":"user","uuid":"b"}\n'
     p = tmp_path / f"{SID}.jsonl"
     p.write_bytes(first + second)
-    [(desc, entries)] = Tailer(lambda: p).replay(None)
+    [(desc, entries)] = Tailer(lambda: p, ANY).replay(None)
     assert desc == {"main": SID}
     assert [(e.start, e.end) for e in entries] == [(0, len(first)), (len(first), len(first) + len(second))]
     block = json.loads(entries[0].line)["message"]["content"][0]
@@ -168,7 +172,7 @@ def test_the_newest_file_is_followed_after_clear(tmp_path):
     sub = subdir / "agent-abc.jsonl"
     write_lines(sub, 100, 1)
     current = [p1]
-    tailer = Tailer(lambda: current[0])
+    tailer = Tailer(lambda: current[0], ANY)
     first = tailer.replay(None)
     assert [(d, uuids(e)) for d, e in first] == [
         ({"main": SID}, ["u0", "u1"]),
@@ -199,7 +203,7 @@ def test_replay_without_since_is_the_last_200_per_file(tmp_path):
     subdir.mkdir(parents=True)
     write_lines(subdir / "agent-abc.jsonl", 0, 5)
     ends = line_ends(main)
-    tailer = Tailer(lambda: main)
+    tailer = Tailer(lambda: main, ANY)
     [(mdesc, mentries), (sdesc, sentries)] = tailer.replay(None)
     assert mdesc == {"main": SID} and sdesc["subagent"] == "abc"
     assert len(mentries) == transcript.REPLAY_ENTRIES == 200
@@ -222,7 +226,7 @@ def test_replay_with_since_continues_after_the_offsets(tmp_path):
     other = subdir / "agent-def.jsonl"
     write_lines(other, 0, 3)
     ends = line_ends(main)
-    got = {file_key(d): e for d, e in Tailer(lambda: main).replay(
+    got = {file_key(d): e for d, e in Tailer(lambda: main, ANY).replay(
         {f"main:{SID}": ends[239], "subagent:abc": sub.stat().st_size + 10})}
     assert uuids(got[f"main:{SID}"]) == [f"u{i}" for i in range(240, 250)]
     assert got[f"main:{SID}"][0].start == ends[239]
@@ -238,7 +242,7 @@ def test_replay_with_since_drains_an_older_main_it_names(tmp_path):
     seen_end = line_ends(p1)[0]
     write_lines(p2, 50, 2)
     since = {f"main:{SID}": seen_end, "main:../../escape": 0}
-    tailer = Tailer(lambda: p2)
+    tailer = Tailer(lambda: p2, ANY)
     got = tailer.replay(since)
     assert [(d, uuids(e)) for d, e in got] == [
         ({"main": SID}, ["u1", "u2"]),
@@ -257,7 +261,7 @@ def test_replay_is_bounded_and_poll_carries_the_rest(tmp_path):
             f.write((json.dumps({"type": "user", "uuid": f"u{i}", "pad": pad}) + "\n").encode())
     size = main.stat().st_size
     assert size > 3 * 1024 * 1024
-    tailer = Tailer(lambda: main)
+    tailer = Tailer(lambda: main, ANY)
     [(_, entries)] = tailer.replay({f"main:{SID}": 0})
     assert entries and sum(e.end - e.start for e in entries) <= transcript.REPLAY_MAX_BYTES
     seen = list(entries)
@@ -271,6 +275,136 @@ def test_replay_is_bounded_and_poll_carries_the_rest(tmp_path):
     assert starts[0] == 0 and len(set(starts)) == len(starts) == 3100
     assert all(a.end == b.start for a, b in itertools.pairwise(seen))
     assert seen[-1].end == size
+
+
+def spy_reads(monkeypatch) -> list[tuple[Path, int, int]]:
+    calls = []
+    real = transcript._read_at
+    monkeypatch.setattr(transcript, "_read_at",
+                        lambda path, off, size: calls.append((Path(path), off, size))
+                        or real(path, off, size))
+    return calls
+
+
+def test_replay_and_poll_are_bounded_across_files(tmp_path, monkeypatch):
+    budget = 64 * 1024
+    monkeypatch.setattr(transcript, "PASS_MAX_BYTES", budget)
+    main = tmp_path / f"{SID}.jsonl"
+    write_lines(main, 0, 50)
+    subdir = tmp_path / SID / "subagents"
+    subdir.mkdir(parents=True)
+    pad = "p" * 200
+    subs = []
+    for n in range(40):                                 # ~8 MB in all, 40 files of ~200 KB
+        sub = subdir / f"agent-a{n:02d}.jsonl"
+        with sub.open("wb") as f:
+            for i in range(800):
+                f.write((json.dumps({"type": "user", "uuid": f"s{n}-{i}", "pad": pad})
+                         + "\n").encode())
+        os.utime(sub, (1_000_000 + n, 1_000_000 + n))  # a39 is the newest
+        subs.append(sub)
+    reads = spy_reads(monkeypatch)
+    tailer = Tailer(lambda: main, ANY)
+    first = tailer.replay(None)
+    assert sum(e.end - e.start for _, entries in first for e in entries) <= budget
+    assert first[0][0] == {"main": SID} and len(first[0][1]) == 50   # the main file first
+    assert first[1][0]["subagent"] == "a39"                            # then the newest
+    seen: dict[str, list] = {}
+    for desc, entries in first:
+        seen.setdefault(file_key(desc), []).extend(entries)
+    passes = 0
+    while True:
+        reads.clear()
+        got = tailer.poll(1 << 20)
+        if not got:
+            break
+        passes += 1
+        assert sum(size for path, _, size in reads if path.suffix == ".jsonl") <= budget
+        # plus the partial lines earlier passes read and held
+        assert sum(e.end - e.start for _, entries in got for e in entries) <= budget + 1024
+        for desc, entries in got:
+            seen.setdefault(file_key(desc), []).extend(entries)
+    assert passes > 20                                  # the rest came over many passes
+    assert len(seen) == 41
+    for n, sub in enumerate(subs):
+        entries = seen[f"subagent:a{n:02d}"]
+        assert len(entries) == transcript.REPLAY_ENTRIES          # each file's last 200
+        assert entries[-1].end == sub.stat().st_size
+        assert all(a.end == b.start for a, b in itertools.pairwise(entries))
+    write_lines(main, 50, 1, mode="a")                  # live lines still come through
+    assert [(d, uuids(e)) for d, e in tailer.poll(1 << 20)] == [({"main": SID}, ["u50"])]
+
+
+def test_a_file_readable_refuses_is_never_opened(tmp_path, monkeypatch):
+    p1 = tmp_path / f"{SID}.jsonl"
+    p2 = tmp_path / f"{SID2}.jsonl"
+    write_lines(p1, 0, 2)
+    write_lines(p2, 10, 2)
+    subdir = tmp_path / SID2 / "subagents"
+    subdir.mkdir(parents=True)
+    good, bad = subdir / "agent-good.jsonl", subdir / "agent-bad.jsonl"
+    write_lines(good, 20, 1)
+    write_lines(bad, 30, 1)
+    (subdir / "agent-good.meta.json").write_text(json.dumps({"toolUseId": "toolu_1"}))
+    refused = {p1, bad, subdir / "agent-good.meta.json"}
+    asked = []
+
+    def readable(path):
+        asked.append(path)
+        return path not in refused
+
+    reads = spy_reads(monkeypatch)
+    tailer = Tailer(lambda: p2, readable)
+    got = tailer.replay({f"main:{SID}": 0})             # names p1 as an older main
+    write_lines(bad, 31, 1, mode="a")
+    got += tailer.poll(1 << 20)
+    assert {file_key(d) for d, _ in got} == {f"main:{SID2}", "subagent:good"}
+    assert {"subagent": "good", "tool_use_id": None, "agent_type": None} in [d for d, _ in got]
+    assert refused <= set(asked)
+    assert not {path for path, _, _ in reads} & refused
+
+
+def test_a_file_swapped_for_a_symlink_after_it_was_found_is_not_read(tmp_path):
+    secret = tmp_path / "secret.json"
+    secret.write_text('{"token": "x"}\n')
+    main = tmp_path / f"{SID}.jsonl"
+    write_lines(main, 0, 2)
+    tailer = Tailer(lambda: main, ANY)
+    assert len(tailer.replay(None)[0][1]) == 2
+    main.unlink()
+    main.symlink_to(secret)                             # the cursor's path, now a link
+    assert tailer.poll(1 << 20) == []
+    fifo = tmp_path / f"{SID2}.jsonl"
+    os.mkfifo(fifo)
+    assert Tailer(lambda: fifo, ANY).replay(None) == []  # never blocks on a FIFO
+
+
+def test_poll_reads_a_meta_file_only_with_new_lines_and_until_it_names_the_call(
+        tmp_path, monkeypatch):
+    main = tmp_path / f"{SID}.jsonl"
+    write_lines(main, 0, 1)
+    subdir = tmp_path / SID / "subagents"
+    subdir.mkdir(parents=True)
+    sub = subdir / "agent-abc.jsonl"
+    write_lines(sub, 0, 1)
+    meta = subdir / "agent-abc.meta.json"
+    reads = spy_reads(monkeypatch)
+    tailer = Tailer(lambda: main, ANY)
+    first = {file_key(d): d for d, _ in tailer.replay(None)}
+    assert first["subagent:abc"]["tool_use_id"] is None            # no meta file yet
+    meta.write_text(json.dumps({"toolUseId": "toolu_9", "agentType": "Explore"}))
+    reads.clear()
+    for _ in range(5):
+        assert tailer.poll(1 << 20) == []
+    assert not [r for r in reads if r[0] == meta]                   # nothing new: not read
+    write_lines(sub, 1, 1, mode="a")
+    [(desc, _)] = tailer.poll(1 << 20)
+    assert desc == {"subagent": "abc", "tool_use_id": "toolu_9", "agent_type": "Explore"}
+    reads.clear()
+    write_lines(sub, 2, 1, mode="a")
+    [(desc, _)] = tailer.poll(1 << 20)
+    assert desc["tool_use_id"] == "toolu_9"
+    assert not [r for r in reads if r[0] == meta]                   # kept once complete
 
 
 def test_every_spike_fixture_line_survives_shrink():

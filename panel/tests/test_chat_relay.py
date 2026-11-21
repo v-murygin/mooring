@@ -154,10 +154,12 @@ def test_chat_resume_becomes_a_chat_attach_with_the_session_fields(core, client)
     with contextlib.ExitStack() as stack:
         agent = connect_agent(stack, client, core, 1)
         v, vid = open_viewer(stack, client, "7")
-        for bad in ([1], {"main:x": -1}, {f"k{i}": 1 for i in range(100)}, {"main:x": True},
+        for bad in ([1], {"main:x": -1}, {"main:x": True}, {"main:x": 2**53},
                     {"k" * 129: 1}, "since"):
             v.send_text(json.dumps({"t": "chat-resume", "since": bad}))
+            assert next_frame(v) == {"t": "chat-error", "reason": "bad_since"}
         v.send_text(json.dumps({"t": "chat-resume"}))                  # no since at all
+        assert next_frame(v) == {"t": "chat-error", "reason": "bad_since"}
         v.send_text(json.dumps({"t": "chat-resume", "since": {"main:x": 10}}))
         assert next_frame(agent) == {
             "t": "chat-attach", "session": "7", "viewer": vid, "since": {"main:x": 10},
@@ -172,6 +174,33 @@ def test_chat_resume_becomes_a_chat_attach_with_the_session_fields(core, client)
         assert claim_reply(t) == {"t": "claim", "writer": True}
         t.send_text(json.dumps({"t": "resize", "cols": 80, "rows": 24}))
         assert next_frame(agent) == {"t": "resize", "session": "8", "cols": 80, "rows": 24}
+
+
+def test_a_since_with_a_key_per_subagent_file_reaches_the_agent(core, client):
+    row(core, "7")
+    with contextlib.ExitStack() as stack:
+        agent = connect_agent(stack, client, core, 1)
+        v, _ = open_viewer(stack, client, "7")
+        since = {f"main:{SID}": 123_456} | {
+            f"subagent:a{i:016x}": 2**40 + i for i in range(200)}
+        v.send_text(json.dumps({"t": "chat-resume", "since": since}))
+        assert next_frame(agent)["since"] == since
+        at_cap = {f"subagent:{'a' * 100}{i:06d}": 2**53 - 1
+                  for i in range(relay.MAX_SINCE_KEYS)}
+        v.send_text(json.dumps({"t": "chat-resume", "since": at_cap}))
+        frame = agent.receive_text()
+        assert json.loads(frame)["since"] == at_cap
+        assert len(frame.encode()) < 1024 * 1024        # the agent client's max_size
+
+        # Past a bound the browser is told, and nothing is attached.
+        over = {f"subagent:{i}": 1 for i in range(relay.MAX_SINCE_KEYS + 1)}
+        # each key within the count and length bounds, the whole past the JSON bound
+        escaped = {"\u00e9" * 124 + f"{i:04d}": 1 for i in range(1500)}
+        for bad in (over, escaped):
+            v.send_text(json.dumps({"t": "chat-resume", "since": bad}))
+            assert next_frame(v) == {"t": "chat-error", "reason": "bad_since"}
+        v.send_text(json.dumps({"t": "chat-resume", "since": None}))
+        assert next_frame(agent)["since"] is None         # the next frame: nothing between
 
 
 def test_chat_resume_reads_the_latest_claude_session_id(core, client):

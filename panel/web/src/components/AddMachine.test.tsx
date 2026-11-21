@@ -15,7 +15,9 @@ afterEach(() => {
 describe('AddMachine', () => {
   it('add machine shows the code and the install line once', async () => {
     const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
-      if (url === '/_api/config') return reply({ install_command: 'curl -fsSL https://x/install | sh' })
+      if (url === '/_api/config') {
+        return reply({ install_command: 'git+ssh://git@github.com/o/r.git@v0.1.0#subdirectory=agent' })
+      }
       if (url === '/_api/machines' && init?.method === 'POST') {
         return reply({ machine_id: 9, code: 'ABCD-1234', expires_at: '2026-11-20T12:00:00Z' }, 201)
       }
@@ -29,7 +31,8 @@ describe('AddMachine', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create code' }))
 
     expect(await screen.findByText('ABCD-1234')).toBeInTheDocument()
-    expect(screen.getByText('curl -fsSL https://x/install | sh')).toBeInTheDocument()
+    expect(screen.getByText(
+      "uv tool install 'git+ssh://git@github.com/o/r.git@v0.1.0#subdirectory=agent'")).toBeInTheDocument()
     expect(screen.getByText(`wm pair ABCD-1234 --server ${window.location.origin}`)).toBeInTheDocument()
     expect(screen.getByText('wm install --watchdog')).toBeInTheDocument()
     expect(onAdded).toHaveBeenCalledOnce()

@@ -10,21 +10,34 @@ Name `workflow-murygin-pg`: Coolify project "Personal", environment `production`
 
 ## 2. Deploy key
 
-Coolify > Keys & Tokens > a new deploy key for `v-murygin/workflow-murygin`, added in GitHub > Settings > Deploy keys as read-only. The three apps use the SSH URL `git@github.com:v-murygin/workflow-murygin.git`, branch `main`.
+One read-only deploy key for `v-murygin/workflow-murygin`, made on the owner's Mac and given to both sides:
+
+```bash
+ssh-keygen -t ed25519 -N '' -f ~/.ssh/coolify_workflow_murygin_deploy
+gh repo deploy-key add ~/.ssh/coolify_workflow_murygin_deploy.pub --repo v-murygin/workflow-murygin --title 'coolify (workflow-murygin apps)'
+```
+
+`gh repo deploy-key add` makes a read-only key unless told otherwise. The private half goes into Coolify as a private key (Keys & Tokens > Private Keys, or `POST /api/v1/security/keys`), and each app is created with it (in the API, `POST /api/v1/applications/private-deploy-key`). The three apps use the SSH URL `git@github.com:v-murygin/workflow-murygin.git`, branch `main`.
 
 ## 3. Applications
+
+**DNS first.** `agents.murygin.app` needs its own proxied `A` record in Cloudflare to the server, the same target as `api.murygin.app`. The zone's `*.murygin.app` wildcard is a proxied CNAME to a parking page, so without the record the name still resolves (a `dig` proves nothing) while every request, and Let's Encrypt's HTTP-01 challenge, reaches the parking page: no certificate is issued and HTTPS answers 526. The check: `curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' http://agents.murygin.app/` must not be a 301 to `murygin.app`. A record added after core's first deploy needs one more core deploy, so Traefik asks for the certificate again.
 
 Common to all three: build pack Dockerfile, base directory `/`, dashboard Healthcheck OFF (a dashboard check replaces the Dockerfile `HEALTHCHECK`, and an HTTP check needs `curl` or `wget`, which `python:3.13-slim` lacks; each Dockerfile carries a Python `HEALTHCHECK`), Auto Deploy OFF until OG-11.
 
 | App | Dockerfile path | Ports Exposes | Domain | Network Alias | Watch paths |
 |---|---|---|---|---|---|
-| `workflow-murygin-core` | `/core/Dockerfile` | `8000` | `https://agents.murygin.app/api` | `wm-core` | `core/**, db/**` |
+| `workflow-murygin-core` | `/core/Dockerfile` | `8000` | `https://agents.murygin.app/api` | `wm-core` | `core/**` and `db/**` |
 | `workflow-murygin-telegram` | `/telegram/Dockerfile` | none | none | none | `telegram/**` |
 | `workflow-murygin-panel` | `/panel/Dockerfile` | `8080` | `https://agents.murygin.app` | `wm-panel` | `panel/**` |
 
+Watch paths take one pattern per line, not a comma list.
+
+An app made with no domain still gets an `sslip.io` domain from Coolify: on telegram, empty the Domains field (in the API, `PATCH` the app with `"domains": ""`) and check that the app reads back no domain.
+
 Routing without custom labels:
 
-- Core's domain has a path. Coolify strips a domain path by default, so set **Advanced > Proxy > Path prefixes > "Keep paths as-is"** on core: the request `/api/health` must reach core as `/api/health`.
+- Core's domain has a path. Coolify strips a domain path by default, so set **Advanced > Proxy > Path prefixes > "Keep paths as-is"** on core (in the API, `is_stripprefix_enabled: false`; a new app has it true): the request `/api/health` must reach core as `/api/health`.
 - The more specific path (`/api`) takes priority over the root route of the panel.
 - Panel Ports Exposes is `8080` only. Port 8001 (the internal input route for telegram) is in no domain, so Traefik never routes it; telegram reaches it as `http://wm-panel:8001` on the Docker network.
 - Core binds `0.0.0.0` inside the container (`WM_CORE_HOST` is set in the image, not a Coolify variable).
@@ -41,7 +54,9 @@ and the panel router `Host(`agents.murygin.app`)` to port 8080. Keep the router 
 
 ## 4. Environment
 
-Secret = mark "secret"/hidden in Coolify. `WM_PANEL_TOKEN` and `WM_TELEGRAM_TOKEN` have the same value in every app that lists them.
+Secret = mark "secret"/hidden in Coolify (locked, `is_shown_once` in the API). Every variable is runtime only (not build-time) and literal. `WM_PANEL_TOKEN` and `WM_TELEGRAM_TOKEN` have the same value in every app that lists them.
+
+Coolify adds a preview copy (`is_preview`) of every variable it is given; delete those copies, so each app lists only its production variables.
 
 ### core
 
@@ -105,10 +120,10 @@ The installable PWA meta in the panel depends on spike row 21; a long session is
 
 ## 6. Checks after each deploy
 
-- `curl -sS https://agents.murygin.app/api/health` returns 200 with `"db": "ok"`.
+- `curl -sS https://agents.murygin.app/api/health` returns 200 with `"db": "ok"` (a 526 is the missing DNS record of section 3).
 - Coolify status `running:healthy` for each app.
 - At M2: `curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' https://agents.murygin.app/` is a 302 to `<team>.cloudflareaccess.com`.
 
 ## 7. Order
 
-Database, core, telegram (M1); panel and Access (M2).
+The `agents` DNS record, database, deploy key, core, telegram (M1); panel and Access (M2).

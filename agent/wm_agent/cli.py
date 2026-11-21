@@ -15,6 +15,29 @@ COMMANDS: dict[str, str] = {
     "meta": "wm_agent.session_cli:meta_main",
 }
 
+# One line per command, for `wm --help` and each command's own `-h`/`--help`.
+USAGE: dict[str, str] = {
+    "pair": "wm pair <code> --server <url>  pair this Mac with the platform, once",
+    "install": "wm install [--watchdog] [--alias]  install the hooks and the LaunchAgents",
+    "hook": "wm hook <event>  run by Claude Code's hooks, not by hand",
+    "agent": "wm agent  the agent; launchd runs it",
+    "watchdog": "wm watchdog  the watchdog; launchd runs it",
+    "run": "wm run [claude arguments...]  start claude as a tracked session of this Mac",
+    "ask": "wm ask <text...>  inside a session: ask the owner a question",
+    "report": "wm report --status done|failed --summary-file <file> [--attach <json file>]...",
+    "meta": "wm meta key=value...  inside a session: label it",
+}
+
+
+def asks_for_help(argv: list[str]) -> bool:
+    return argv[:1] in (["-h"], ["--help"])
+
+
+def print_usage(command: str, note: str = "") -> int:
+    """A command's `-h`/`--help`: its usage on stdout, and nothing else done."""
+    print(f"usage: {USAGE[command]}" + (f"\n{note}" if note else ""))
+    return 0
+
 
 def agent_version() -> str:
     metadata = importlib.import_module("importlib.metadata")
@@ -24,9 +47,8 @@ def agent_version() -> str:
         return "0+unknown"
 
 
-def _usage() -> int:
-    print("usage: wm {" + ",".join(COMMANDS) + "} ... | wm --version", file=sys.stderr)
-    return 2
+def _usage() -> str:
+    return "usage:\n" + "".join(f"  {line}\n" for line in USAGE.values()) + "  wm --version"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -34,8 +56,12 @@ def main(argv: list[str] | None = None) -> int:
     if args[:1] == ["--version"]:
         print(f"wm {agent_version()}")
         return 0
+    if asks_for_help(args):
+        print(_usage())
+        return 0
     if not args or args[0] not in COMMANDS:
-        return _usage()
+        print(_usage(), file=sys.stderr)
+        return 2
     module_name, function_name = COMMANDS[args[0]].split(":")
     try:
         return getattr(importlib.import_module(module_name), function_name)(args[1:])

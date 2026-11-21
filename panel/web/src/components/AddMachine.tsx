@@ -56,7 +56,9 @@ function AddMachineForm({ onAdded }: { onAdded: () => void }) {
         </p>
         <p className="text-meta text-muted-foreground">Run these on the new Mac, in order.</p>
         <div className="space-y-2">
-          <CopyLine value={installCommand} label="install command" />
+          {/* The panel's WM_AGENT_INSTALL is a uv requirement (a pinned tag of the
+              repo), quoted: zsh would read its `#subdirectory` as a glob. */}
+          <CopyLine value={installCommand ? `uv tool install '${installCommand}'` : null} label="install command" />
           <CopyLine value={`wm pair ${created.code} --server ${window.location.origin}`} label="pair command" />
           <CopyLine value="wm install --watchdog" label="watchdog command" />
         </div>

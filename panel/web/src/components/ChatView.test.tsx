@@ -30,11 +30,13 @@ const MAIN = { main: 's1' }
 /** A SessionSocket with only the chat half live. */
 function fakeSocket() {
   const chat = new Set<(f: ChatFrame) => void>()
+  const errors = new Set<() => void>()
   const state = { since: (() => ({})) as () => Record<string, number> }
   const resumes: Record<string, number>[] = []
   const socket = {
     onChat: (cb: (f: ChatFrame) => void) => { chat.add(cb); return () => { chat.delete(cb) } },
     onChatReattach: () => () => {},
+    onChatError: (cb: () => void) => { errors.add(cb); return () => { errors.delete(cb) } },
     setChatSince: (fn: () => Record<string, number>) => { state.since = fn },
     resumeChat: (since: Record<string, number>) => { resumes.push(since) },
     onConnection: (cb: (c: 'open') => void) => { cb('open'); return () => {} },
@@ -53,7 +55,8 @@ function fakeSocket() {
   function deliver(frame: ChatFrame) {
     act(() => { for (const cb of [...chat]) cb(frame) })
   }
-  return { socket, push, deliver, state, resumes }
+  const refuse = () => { act(() => { for (const cb of [...errors]) cb() }) }
+  return { socket, push, deliver, refuse, state, resumes }
 }
 
 const user = (uuid: string, content: string) => ({ type: 'user', uuid, message: { role: 'user', content } })
@@ -186,6 +189,29 @@ describe('ChatView', () => {
     expect(screen.getByText('/compact')).toBeInTheDocument()
     expect(screen.getByText('Compacted')).toBeInTheDocument()
     expect(screen.getAllByText('/clear')).toHaveLength(1)
+  })
+
+  it('a prompt that only quotes a command tag stays a prompt', () => {
+    const { socket, push } = fakeSocket()
+    render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    push([
+      user('u1', 'why does the log show <command-name>/x</command-name> here?'),
+      user('u2', '<command-message>review is running</command-message>\n<command-name>/review</command-name>\n<command-args>42</command-args>'),
+    ])
+    expect(screen.getByText('why does the log show <command-name>/x</command-name> here?')).toBeInTheDocument()
+    expect(screen.queryByText('/x')).toBeNull()
+    expect(screen.getByText('/review 42')).toBeInTheDocument()
+  })
+
+  it('a refused resume says so until a frame arrives', () => {
+    const { socket, push, refuse } = fakeSocket()
+    render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    const note = 'This window can no longer follow the conversation - reload the page'
+    expect(screen.queryByText(note)).toBeNull()
+    refuse()
+    expect(screen.getByText(note)).toBeInTheDocument()
+    push([user('u1', 'hi')])
+    expect(screen.queryByText(note)).toBeNull()
   })
 
   it('ai-title reaches onTitle', () => {

@@ -4,12 +4,14 @@ How to run the agent on a Mac and what to do when it misbehaves. The apps, domai
 
 ## Install on a Mac
 
-1. In the panel, Machines > Add machine: name the Mac and create a pairing code (valid 10 minutes, shown once). The dialog shows three lines to copy: the install source, the pair command and the watchdog command.
-2. Install the agent with uv, using the install source the dialog shows (it is the panel's `WM_AGENT_INSTALL`, a pinned release tag of this repo):
+1. In the panel, Machines > Add machine: name the Mac and create a pairing code (valid 10 minutes, shown once). The dialog shows three lines to copy: the install command, the pair command and the watchdog command.
+2. Install the agent with uv. The dialog's install command is this line with the panel's `WM_AGENT_INSTALL` (a pinned release tag of this repo) filled in:
 
    ```bash
-   uv tool install <WM_AGENT_INSTALL>
+   uv tool install '<WM_AGENT_INSTALL>'
    ```
+
+   Keep the quotes: zsh would read the `#subdirectory=agent` part as a glob.
 
 3. Pair, once per machine. The code is single-use:
 
@@ -59,6 +61,8 @@ The Watchdog section of a machine shows its last beat, version and last command,
 
 Independently of the panel, the watchdog restarts an agent whose alive file has gone stale or whose heartbeat core reports as too old, within a restart budget; when the budget is spent it gives up and says so.
 
+Once a day, only between 04:00 and 05:00 local time and only while Docker is running, the watchdog runs `docker system prune -f`, which also removes stopped containers. A Mac asleep through that hour skips the day; installing or restarting the watchdog later in the day never prunes.
+
 ## Remove machine
 
 Machines > Remove > Remove machine. Core drops the machine's token; its sessions stay in the list. On the Mac, run `launchctl bootout gui/$(id -u)/com.murygin.workflow-murygin.agent` (and the same for `.watchdog`) and delete the plists in `~/Library/LaunchAgents/` to stop the jobs; the hook entries in `~/.claude/settings.json` do nothing without a paired agent, and the backups `settings.json.wm-backup-*` stay.
@@ -81,16 +85,16 @@ The tmux server of the platform sessions runs on its own socket `wm`.
 ## Inside a session
 
 - Attach to a platform session in a terminal: `tmux -L wm attach -t cs-<id>` (the id is the session id the panel shows). Detach with the tmux prefix and `d`; do not exit the pane.
-- `wm run [claude arguments]` - start claude through the agent so it is tracked as a platform session of this Mac and attached in your terminal. When the agent is not running or the Mac is not paired it starts the real `claude` directly and says so. With `--alias` the plain `claude` command does this.
+- `wm run [claude arguments]` - start claude through the agent so it is tracked as a platform session of this Mac and attached in your terminal. When the agent is not running or the Mac is not paired it starts the real `claude` directly and says so. With `--alias` the plain `claude` command does this. Every argument goes to claude, except a first `-h` or `--help`: that prints `wm run`'s own usage and starts nothing (so with the alias, `claude --help` does too; `command claude --help` is claude's own help).
 - `wm ask <text>` - from inside a session, ask the owner a question: it arrives as a needs-input message (up to 4000 characters).
 - `wm report --status done|failed --summary-file <file> [--attach <json file>...]` - from inside a session, file the session's one report (summary and JSON attachments; each file up to 64 KB, the whole report under 800 KB).
 - `wm meta key=value...` - from inside a session, attach short labels to it (keys `[a-z][a-z0-9_]{0,31}`, values up to 200 characters).
 
-`wm ask`, `wm report` and `wm meta` find their session by walking up to the nearest claude process and fail with a message when run outside one.
+`wm ask`, `wm report` and `wm meta` find their session by walking up to the nearest claude process and fail with a message when run outside one. Each one, and `wm` itself, prints its usage for `-h` or `--help` and does nothing else.
 
 ## Chat and History
 
-A session's page has a Chat tab and, for sessions started here, a Terminal tab. On a phone the Chat tab opens first; the last tab chosen is remembered in the browser. A session started outside the platform (plain `claude` without `wm run`) is read-only: Chat only, no controls; use `wm run` or Resume in platform to type into it.
+A session's page has a Chat tab and, for live sessions started through the platform or `wm run`, a Terminal tab and the controls; an ended session shows Chat only. On a phone the Chat tab opens first; the last tab chosen is remembered in the browser. A session started outside the platform (plain `claude` without `wm run`) is read-only: Chat only, no controls; use `wm run` or Resume in platform to type into it.
 
 Each machine card has a History tab: the machine's recent conversations (title, folder, last activity), read live from the Mac and never stored on the server. Continue opens the New session form with the machine and folder fixed and the conversation to resume.
 

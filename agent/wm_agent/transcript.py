@@ -5,12 +5,18 @@ no byte before the cursor is read twice, and a file shorter than its cursor star
 Lines are shrunk before they leave (oversized tool results cut, base64 images replaced by a
 placeholder) while `start` and `end` stay the line's true byte offsets in the file.
 
+A `Tailer` reads only files its `readable` predicate accepts (the caller's confinement
+rule), and at most PASS_MAX_BYTES across all its files in one `replay` or `poll`: what a
+call leaves unread, a later `poll` reads from that file's cursor.
+
 Transcript text is never logged here; at most a path, a count or an exception class.
 """
+import errno
 import json
 import logging
 import os
 import re
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +27,9 @@ MAX_TOOL_RESULT = 32 * 1024
 UNPARSED_PREFIX = 64 * 1024
 REPLAY_ENTRIES = 200
 REPLAY_MAX_BYTES = 1024 * 1024
+# The most bytes one `replay` or `poll` reads across every file of a session: a session
+# with hundreds of subagent files would otherwise queue tens of MB in one pass.
+PASS_MAX_BYTES = 4 * 1024 * 1024
 TAIL_BLOCK = 64 * 1024
 META_MAX_BYTES = 64 * 1024
 _AGENT_PREFIX = "agent-"
@@ -35,9 +44,13 @@ class Entry:
 
 
 def _read_at(path: Path, offset: int, size: int) -> bytes:
-    """Reads transcript bytes; a descriptor per call, since files rotate under `/clear`."""
-    fd = os.open(path, os.O_RDONLY)
+    """Reads transcript bytes; a descriptor per call, since files rotate under `/clear`.
+    Never through a symlink and only from a regular file: a file checked when it was
+    found may be replaced afterwards."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file")
         return os.pread(fd, size, offset)
     finally:
         os.close(fd)
@@ -75,13 +88,12 @@ def _subagent_id(path: Path) -> str | None:
 
 def _key_of(path: Path) -> str:
     agent_id = _subagent_id(path)
-    return f"subagent:{agent_id}" if agent_id is not None else f"main:{path.stem}"
+    return file_key({"subagent": agent_id} if agent_id is not None else {"main": path.stem})
 
 
 def _meta(path: Path) -> dict:
     try:
-        with path.open("rb") as f:
-            meta = json.loads(f.read(META_MAX_BYTES))
+        meta = json.loads(_read_at(path, 0, META_MAX_BYTES))
     except (OSError, ValueError):
         return {}
     return meta if isinstance(meta, dict) else {}
@@ -91,11 +103,17 @@ def _text_or_none(value) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def describe(path: Path) -> dict:
+def _anything(path: Path) -> bool:
+    return True
+
+
+def describe(path: Path, readable: Callable[[Path], bool] = _anything) -> dict:
+    """The file's descriptor; a subagent's meta file is read only when `readable`."""
     agent_id = _subagent_id(path)
     if agent_id is None:
         return {"main": path.stem}
-    meta = _meta(path.with_name(f"{_AGENT_PREFIX}{agent_id}.meta.json"))
+    meta_path = path.with_name(f"{_AGENT_PREFIX}{agent_id}.meta.json")
+    meta = _meta(meta_path) if readable(meta_path) else {}
     return {"subagent": agent_id, "tool_use_id": _text_or_none(meta.get("toolUseId")),
             "agent_type": _text_or_none(meta.get("agentType"))}
 
@@ -142,29 +160,21 @@ class FileCursor:
         return entries
 
 
-def tail(path: Path, n: int) -> tuple[list[Entry], int]:
-    size = _size(path)
-    if not size:
-        return [], 0
-    chunks = []
-    pos = size
+def _last_lines_start(path: Path, n: int) -> int:
+    """The offset where the last `n` complete lines begin, found reading backwards one
+    64 KB block at a time (never more in memory); 0 when the file has fewer."""
+    pos = _size(path) or 0
     newlines = 0
-    while pos > 0 and newlines < n + 1:
+    while pos > 0:
         step = min(TAIL_BLOCK, pos)
         pos -= step
         block = _read_at(path, pos, step)
-        chunks.append(block)
-        newlines += block.count(b"\n")
-    buf = b"".join(reversed(chunks))
-    last = buf.rfind(b"\n")
-    if last < 0:
-        return [], 0
-    end = pos + last + 1
-    lines = buf[:last].split(b"\n")
-    if pos > 0 or len(lines) > n:
-        lines = lines[len(lines) - n:] if n > 0 else []
-    start = end - sum(len(line) + 1 for line in lines)
-    return _entries(b"".join(line + b"\n" for line in lines), start), end
+        i = len(block)
+        while (i := block.rfind(b"\n", 0, i)) >= 0:
+            newlines += 1
+            if newlines == n + 1:
+                return pos + i + 1
+    return 0
 
 
 def _dumps(value) -> str:
@@ -242,13 +252,44 @@ Batch = list[tuple[dict, list[Entry]]]
 
 
 class Tailer:
-    """Follows one session: its newest main file and that file's subagents."""
+    """Follows one session: its newest main file and that file's subagents.
 
-    def __init__(self, resolve_main: Callable[[], Path | None]):
+    Every file is checked with `readable` before it is first read (the main file, an
+    older main `since` names, each subagent file and its meta file); a file it refuses
+    is never opened. One call reads at most PASS_MAX_BYTES across all files: `replay`
+    spends it on the older mains `since` names, then the main file, then the subagent
+    files newest first, and `poll` on the files being drained, the main file, then the
+    subagent files in turn. A file the budget did not reach keeps its cursor, so a later
+    `poll` reads it from there and nothing is lost or read twice."""
+
+    def __init__(self, resolve_main: Callable[[], Path | None],
+                 readable: Callable[[Path], bool]):
         self._resolve_main = resolve_main
+        self._readable = readable
         self._main: Path | None = None
         self._cursors: dict[str, FileCursor] = {}
         self._draining: list[tuple[FileCursor, int]] = []   # older files, read to a set end once
+        self._descriptors: dict[Path, dict] = {}
+        self._turn = 0                                      # the subagent file `poll` starts at
+
+    def _discover(self, main: Path, known: dict[str, FileCursor] | None = None
+                  ) -> dict[str, Path]:
+        """`discover`, less what `readable` refuses; a file in `known` is not asked
+        again (its reads go through `_read_at`, which never follows a link)."""
+        known = known or {}
+        return {key: path for key, path in discover(main).items()
+                if key in known or self._readable(path)}
+
+    def _describe(self, path: Path) -> dict:
+        """`describe`, kept once complete: a subagent's meta can name its `tool_use_id`
+        only after its first lines, so an incomplete one is read again next time."""
+        known = self._descriptors.get(path)
+        if known is not None:
+            return known
+        descriptor = describe(path, self._readable)
+        if "main" in descriptor or descriptor["tool_use_id"] is not None:
+            self._descriptors[path] = descriptor
+        return descriptor
 
     def _drain_later(self, cursor: FileCursor) -> None:
         target = _size(cursor.path) or 0
@@ -263,9 +304,34 @@ class Tailer:
             if sid == key or sid == main.stem or not _SESSION_ID.fullmatch(sid):
                 continue
             path = main.parent / f"{sid}.jsonl"
-            if path.is_file():
+            if self._readable(path):
                 found.append(path)
         return found
+
+    @staticmethod
+    def _read(cursor: FileCursor, limit: int) -> tuple[list[Entry], int]:
+        """The cursor's next entries and the bytes that read took (a reset reads from 0)."""
+        before = cursor.position
+        entries = cursor.read(limit)
+        after = cursor.position
+        return entries, after - before if after >= before else after
+
+    @staticmethod
+    def _newest_first(files: dict[str, Path]) -> list[tuple[str, Path]]:
+        def mtime(path: Path) -> float:
+            try:
+                return os.stat(path).st_mtime
+            except OSError:
+                return 0.0
+        return sorted(files.items(), key=lambda item: mtime(item[1]), reverse=True)
+
+    @staticmethod
+    def _tail_start(path: Path) -> int:
+        try:
+            return _last_lines_start(path, REPLAY_ENTRIES)
+        except OSError as exc:
+            log.debug("transcript tail failed: %s %s", path, type(exc).__name__)
+            return 0
 
     def replay(self, since: dict[str, int] | None) -> Batch:
         main = self._resolve_main()
@@ -275,65 +341,73 @@ class Tailer:
         if main is None:
             return []
         since = since or {}
-        current = discover(main)
-        out: Batch = []
+        budget = PASS_MAX_BYTES
+        current = self._discover(main)
+        out: list[tuple[Path, list[Entry]]] = []
         for older in self._older_mains(main, since):
-            for key, path in discover(older).items():
+            for key, path in self._discover(older).items():
                 if key in since and key not in current:
                     cursor = FileCursor(path, _start_offset(path, since[key]))
-                    out.append((describe(path), cursor.read(REPLAY_MAX_BYTES)))
+                    entries, used = self._read(cursor, min(REPLAY_MAX_BYTES, budget))
+                    budget -= used
+                    out.append((path, entries))
                     self._drain_later(cursor)
-        for key, path in current.items():
-            if key in since:
-                cursor = FileCursor(path, _start_offset(path, since[key]))
-                entries = cursor.read(REPLAY_MAX_BYTES)
-            else:
-                entries, cursor = self._last_entries(path)
+        main_key = _key_of(main)
+        ordered = [(main_key, current[main_key])] if main_key in current else []
+        ordered += self._newest_first({k: p for k, p in current.items() if k != main_key})
+        for key, path in ordered:
+            # A file absent from `since` starts at its last REPLAY_ENTRIES lines.
+            offset = (_start_offset(path, since[key]) if key in since
+                      else self._tail_start(path))
+            cursor = FileCursor(path, offset)
+            entries, used = self._read(cursor, min(REPLAY_MAX_BYTES, budget))
+            budget -= used
             self._cursors[key] = cursor
-            out.append((describe(path), entries))
+            out.append((path, entries))
         return self._shrunk(out)
-
-    @staticmethod
-    def _last_entries(path: Path) -> tuple[list[Entry], FileCursor]:
-        entries, end = tail(path, REPLAY_ENTRIES)
-        kept: list[Entry] = []
-        total = 0
-        for entry in entries:
-            total += entry.end - entry.start
-            if total > REPLAY_MAX_BYTES:
-                break
-            kept.append(entry)
-        if kept:
-            offset = kept[-1].end
-        else:
-            offset = entries[0].start if entries else end
-        return kept, FileCursor(path, offset)
 
     def poll(self, max_bytes: int) -> Batch:
         main = self._resolve_main()
         if main is not None and main != self._main:
             if self._main is not None:
-                for key, path in discover(self._main).items():
+                for key, path in self._discover(self._main, self._cursors).items():
                     self._cursors.setdefault(key, FileCursor(path))
                 for cursor in self._cursors.values():
                     self._drain_later(cursor)
             self._main = main
-            self._cursors = {key: FileCursor(path) for key, path in discover(main).items()}
+            self._cursors = {key: FileCursor(path) for key, path in self._discover(main).items()}
         elif self._main is not None:
-            for key, path in discover(self._main).items():
+            for key, path in self._discover(self._main, self._cursors).items():
                 self._cursors.setdefault(key, FileCursor(path))
-        out: Batch = []
+        budget = PASS_MAX_BYTES
+        out: list[tuple[Path, list[Entry]]] = []
         still = []
         for cursor, target in self._draining:
-            out.append((describe(cursor.path), cursor.read(min(max_bytes, target - cursor.position))))
+            entries, used = self._read(cursor, min(max_bytes, budget, target - cursor.position))
+            budget -= used
+            out.append((cursor.path, entries))
             if cursor.position < target:
                 still.append((cursor, target))
         self._draining = still
-        for cursor in self._cursors.values():
-            out.append((describe(cursor.path), cursor.read(max_bytes)))
+        main_key = _key_of(self._main) if self._main is not None else None
+        if main_key in self._cursors:
+            cursor = self._cursors[main_key]
+            entries, used = self._read(cursor, min(max_bytes, budget))
+            budget -= used
+            out.append((cursor.path, entries))
+        others = [c for key, c in self._cursors.items() if key != main_key]
+        if others:
+            first = self._turn % len(others)
+            for i, cursor in enumerate(others[first:] + others[:first]):
+                if budget <= 0:
+                    # The next poll starts with the first file this one did not reach.
+                    self._turn = first + i
+                    break
+                entries, used = self._read(cursor, min(max_bytes, budget))
+                budget -= used
+                out.append((cursor.path, entries))
         return self._shrunk(out)
 
-    @staticmethod
-    def _shrunk(batch: Batch) -> Batch:
-        return [(desc, [Entry(e.start, e.end, shrink(e.line)) for e in entries])
-                for desc, entries in batch if entries]
+    def _shrunk(self, batch: list[tuple[Path, list[Entry]]]) -> Batch:
+        return [(self._describe(path), [Entry(e.start, e.end, shrink(e.line)) for e in entries])
+                for path, entries in batch if entries]

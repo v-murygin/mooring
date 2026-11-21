@@ -326,6 +326,70 @@ def test_chat_attach_never_reads_outside_the_projects_dir(tmp_path, monkeypatch)
     assert reads == []
 
 
+def test_a_planted_symlink_beside_the_main_file_is_never_read(tmp_path, monkeypatch):
+    secret = tmp_path / "credentials.json"
+    secret.write_text(json.dumps({"token": "SENTINEL-SECRET-91c2"}) + "\n")
+    main = project_file(tmp_path, "/work/project", SID)
+    append_lines(main, 0, 2)
+    subdir = main.parent / SID / "subagents"
+    subdir.mkdir(parents=True)
+    (subdir / "agent-x.jsonl").symlink_to(secret)        # a subagent file out of projects
+    real_sub = subdir / "agent-y.jsonl"
+    append_lines(real_sub, 10, 1)
+    (subdir / "agent-y.meta.json").symlink_to(secret)    # its meta, out of projects
+    older = main.parent / f"{SID2}.jsonl"
+    older.symlink_to(secret)                             # an older main `since` names
+    reads = []
+    real_read = transcript._read_at
+    monkeypatch.setattr(transcript, "_read_at",
+                        lambda path, offset, size: reads.append(Path(path)) or real_read(
+                            path, offset, size))
+    ch = RecordingChannel()
+    svc = ChatService(ch, SessionMap(), FakeExternal())
+    svc.on_frame(attach_frame(since={f"main:{SID2}": 0, "subagent:x": 0}))
+    for _ in range(3):
+        svc.tick()
+    with open(secret, "a") as f:
+        f.write("{}\n")
+    svc.tick()
+    assert "SENTINEL-SECRET-91c2" not in json.dumps(ch.frames)
+    assert [f["file"] for f in ch.frames] == [
+        {"main": SID}, {"subagent": "y", "tool_use_id": None, "agent_type": None}]
+    assert {p.name for p in reads} <= {f"{SID}.jsonl", "agent-y.jsonl"}
+    assert secret not in reads and older not in reads
+
+
+def test_a_heavy_session_goes_out_over_many_passes_with_progress_per_frame(tmp_path):
+    main = project_file(tmp_path, "/work/project", SID)
+    append_lines(main, 0, 20)
+    subdir = main.parent / SID / "subagents"
+    subdir.mkdir(parents=True)
+    subs = [subdir / f"agent-a{n:02d}.jsonl" for n in range(24)]
+    for sub in subs:                                     # 24 files of ~400 KB, ~9.6 MB in all
+        append_lines(sub, 0, 200, size=2000)
+    ch = RecordingChannel()
+    svc = ChatService(ch, SessionMap(), FakeExternal())
+    svc.on_frame(attach_frame())
+    per_pass, progress = [], []
+    for _ in range(200):
+        before = len(ch.frames)
+        svc.tick(lambda: progress.append(len(ch.frames)))
+        per_pass.append(len(ch.frames) - before)
+        if per_pass[-1] == 0 and len(per_pass) > 1:
+            break
+    assert max(per_pass) <= wm_agent.chat.FRAMES_PER_PASS
+    assert sum(1 for n in per_pass if n) > 5             # spread over many passes
+    for n in range(1, len(ch.frames) + 1):               # progress after every frame sent
+        assert n in progress
+    by_file = collections.defaultdict(list)
+    for frame in ch.frames:
+        by_file[transcript.file_key(frame["file"])].extend(frame["entries"])
+    assert len(by_file[f"main:{SID}"]) == 20
+    for n in range(24):
+        entries = by_file[f"subagent:a{n:02d}"]
+        assert len(entries) == 200 and entries[0]["start"] == 0 and contiguous(entries)
+
+
 def test_a_malformed_attach_is_dropped(tmp_path):
     main = project_file(tmp_path, "/work/project", SID)
     append_lines(main, 0, 3)
@@ -477,7 +541,7 @@ def test_run_ticks_and_reports_progress_until_stopped(tmp_path, monkeypatch):
     monkeypatch.setattr(wm_agent.chat, "CHAT_POLL_SECONDS", 0.01)
     svc = ChatService(RecordingChannel(), SessionMap(), FakeExternal())
     ticks = collections.Counter()
-    monkeypatch.setattr(svc, "tick", lambda: ticks.update(["tick"]) or 1 / 0)
+    monkeypatch.setattr(svc, "tick", lambda on_progress: ticks.update(["tick"]) or 1 / 0)
     stop = threading.Event()
     thread = threading.Thread(target=svc.run, args=(stop, lambda: ticks.update(["progress"])))
     thread.start()

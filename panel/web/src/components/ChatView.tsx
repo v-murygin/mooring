@@ -58,11 +58,14 @@ function asFrame(frame: ChatFrame): Parameters<ChatStream['push']>[0] | null {
 const COMMAND_NAME = /<command-name>([^<]*)<\/command-name>/
 const COMMAND_ARGS = /<command-args>([^<]*)<\/command-args>/
 const COMMAND_STDOUT = /^\s*<local-command-stdout>([\s\S]*)<\/local-command-stdout>\s*$/
+/** Nothing but tag elements (`command-name`, `command-message`, `command-args`,
+ *  `skill-format`, in either order): a prompt that only quotes a tag is text. */
+const TAGS_ONLY = /^\s*(?:<([a-z][a-z-]*)>[\s\S]*?<\/\1>\s*)+$/
 
 /** A slash command's prompt is Claude Code's tag envelope, and its output a
  *  second one: each becomes one divider, as the TUI draws them. */
 function commandLabel(text: string): string | null | undefined {
-  const name = COMMAND_NAME.exec(text)
+  const name = TAGS_ONLY.test(text) ? COMMAND_NAME.exec(text) : null
   if (name) {
     const command = name[1].trim()
     const args = COMMAND_ARGS.exec(text)?.[1].trim()
@@ -134,6 +137,7 @@ export function ChatView({ socket, origin, onTitle }: {
   const [debug, setDebug] = useState(readDebug)
   const [connection, setConnection] = useState<Connection>('connecting')
   const [online, setOnline] = useState(true)
+  const [refused, setRefused] = useState(false)
 
   useEffect(() => {
     socket.setChatSince(() => stream.since())
@@ -143,7 +147,9 @@ export function ChatView({ socket, origin, onTitle }: {
         if (!parsed) return
         stream.push(parsed)
         setCount(stream.entries().length)
+        setRefused(false)
       }),
+      socket.onChatError(() => setRefused(true)),
       socket.onConnection(setConnection),
       socket.onAgent(setOnline),
     ]
@@ -200,6 +206,9 @@ export function ChatView({ socket, origin, onTitle }: {
       </div>
       {connection === 'closed' && (
         <Notice tone="bad">disconnected - the session keeps going; this window is reconnecting</Notice>
+      )}
+      {refused && (
+        <Notice tone="bad">This window can no longer follow the conversation - reload the page</Notice>
       )}
       <div
         ref={scroller}

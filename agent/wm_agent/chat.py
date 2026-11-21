@@ -5,11 +5,16 @@
 scanned on the channel thread. Up frames go through `Channel.send_reliable`, which never
 drops: a frame it refuses stays pending and is the first thing the next pass sends, and
 the attachment reads nothing more until it has gone. A refused send ends the pass.
+One pass sends at most FRAMES_PER_PASS frames per attachment and reports progress after
+each one, and the tailer reads a bounded amount per pass, so a session with hundreds of
+subagent files is sent over many passes and the alive rule never sees a stalled loop.
 
-An attachment reads only a `.jsonl` file that lies, after `realpath`, under
-`<config dir>/projects`, and only for a `claude_session_id` shaped as a UUID; anything
-else drops it with one log line naming the session id. Nothing here logs a transcript
-line, a title or a cwd, and nothing here calls core.
+An attachment is made only for a `claude_session_id` shaped as a UUID whose main file
+lies, after `realpath`, under `<config dir>/projects` and ends in `.jsonl`; anything
+else drops it with one log line naming the session id. Its tailer then reads only what
+`_readable` accepts - the main file, older main files, subagent files and their meta
+files alike. Nothing here logs a transcript line, a title or a cwd, and nothing here
+calls core.
 
   down: {"t": "chat-attach", "session", "viewer", "since", "cwd", "claude_session_id"}
         {"t": "chat-detach", "session", "viewer"}
@@ -25,6 +30,7 @@ import json
 import logging
 import os
 import re
+import stat
 import threading
 from collections.abc import Callable
 from datetime import datetime
@@ -43,6 +49,7 @@ log = logging.getLogger("wm.chat")
 CHAT_POLL_SECONDS = 0.25
 CHAT_FRAME_MAX_BYTES = 256 * 1024
 SEND_TIMEOUT_SECONDS = 5.0
+FRAMES_PER_PASS = 8
 HISTORY_LIMIT = 50
 HISTORY_KEYS = ("claude_session_id", "cwd", "title", "last_at")
 MAX_VIEWER_CHARS = 128
@@ -68,8 +75,8 @@ class _Attachment:
 
 class ChatService:
     def __init__(self, channel: Channel, session_map: SessionMap, external: ExternalTracker,
-                 tailer_factory: Callable[[Callable[[], Path | None]], transcript.Tailer]
-                 = transcript.Tailer,
+                 tailer_factory: Callable[[Callable[[], Path | None], Callable[[Path], bool]],
+                                          transcript.Tailer] = transcript.Tailer,
                  scan: Callable[[int], list[dict]] = history.scan) -> None:
         self._channel = channel
         self._map = session_map
@@ -105,25 +112,27 @@ class ChatService:
     def run(self, stop: threading.Event, on_progress: Callable[[], None]) -> None:
         while not stop.is_set():
             try:
-                self.tick()
+                self.tick(on_progress)
             except Exception as error:  # noqa: BLE001 - one failed pass must not end it
                 log.error("a chat pass raised %s", type(error).__name__)
             on_progress()
             stop.wait(CHAT_POLL_SECONDS)
 
-    def tick(self) -> None:
-        """One pass: the queued requests, then every attachment."""
+    def tick(self, on_progress: Callable[[], None] = lambda: None) -> None:
+        """One pass: the queued requests, then every attachment. `on_progress` runs after
+        each request and each frame sent."""
         with self._lock:
             work = list(self._inbox)
             self._inbox.clear()
             epoch = self._epoch
         for item in work:
             self._handle(item, epoch)
+            on_progress()
         with self._lock:
             attached = list(self._attachments.items())
         for key, att in attached:
             try:
-                if not self._advance(key, att):
+                if not self._advance(key, att, on_progress):
                     return
             except Exception as error:  # noqa: BLE001 - one attachment must not stop the rest
                 log.warning("chat for session %s dropped: %s", att.session_id,
@@ -145,7 +154,7 @@ class ChatService:
         try:
             att.path = self._resolve(att)
             if att.path is not None:
-                att.tailer = self._tailer_factory(lambda: att.path)
+                att.tailer = self._tailer_factory(lambda: att.path, _readable)
                 att.pending.extend(_frames(session, viewer, att.tailer.replay(since)))
         except Exception as error:  # noqa: BLE001 - a failed attach drops only itself
             log.warning("chat attach for session %s failed: %s", att.session_id,
@@ -159,8 +168,10 @@ class ChatService:
             else:
                 self._attachments[key] = att
 
-    def _advance(self, key: tuple[str, str], att: _Attachment) -> bool:
-        """Send what is pending, else poll and send. False when a send was refused."""
+    def _advance(self, key: tuple[str, str], att: _Attachment,
+                 on_progress: Callable[[], None]) -> bool:
+        """Send what is pending, else poll and send: at most FRAMES_PER_PASS frames, the
+        rest next pass. False when a send was refused."""
         if not att.pending:
             path = self._resolve(att)
             if path is None:
@@ -169,13 +180,16 @@ class ChatService:
             att.path = path
             att.pending.extend(_frames(att.session, att.viewer,
                                        att.tailer.poll(CHAT_FRAME_MAX_BYTES)))
-        while att.pending:
+        for _ in range(FRAMES_PER_PASS):
+            if not att.pending:
+                break
             with self._lock:
                 if self._attachments.get(key) is not att:
                     return True
             if not self._channel.send_reliable(att.pending[0], SEND_TIMEOUT_SECONDS):
                 return False
             att.pending.popleft()
+            on_progress()
         return True
 
     def _drop(self, key: tuple[str, str], att: _Attachment) -> None:
@@ -215,12 +229,27 @@ class ChatService:
                                                 "items": items}), SEND_TIMEOUT_SECONDS)
 
 
-def _confined(path: str | Path) -> Path | None:
+def _confined(path: str | Path, suffixes: tuple[str, ...] = (".jsonl",)) -> Path | None:
+    """The realpath of `path` when it lies under `<config dir>/projects` and ends in one
+    of `suffixes`, else None."""
     root = os.path.realpath(claude_paths.config_dir() / "projects")
     real = os.path.realpath(path)
-    if not real.endswith(".jsonl") or os.path.commonpath([root, real]) != root:
+    if not real.endswith(suffixes) or os.path.commonpath([root, real]) != root:
         return None
     return Path(real)
+
+
+def _readable(path: Path) -> bool:
+    """THE rule for every file a chat tailer opens: confined as above (a transcript or a
+    subagent's meta file) and, after realpath, a regular file. A planted symlink out of
+    the projects dir, a FIFO or a directory is never read."""
+    real = _confined(path, (".jsonl", ".meta.json"))
+    if real is None:
+        return False
+    try:
+        return stat.S_ISREG(os.stat(real).st_mode)
+    except OSError:
+        return False
 
 
 def _request(frame: dict) -> tuple | None:

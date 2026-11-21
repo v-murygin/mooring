@@ -21,7 +21,9 @@ type Note = { tone: 'bad' | 'warn' | 'idle'; text: string }
  *
  *  A press takes the writer claim first, when it is free: a press that could
  *  not type its keys would still consume the question. While another tab holds
- *  the claim the buttons are off. Then it consumes the question in core - the
+ *  the claim a note says so, and the buttons stay on: the `taken` flag can be
+ *  stale (the relay never says when the other tab let go), and a refused claim
+ *  consumes nothing. Then it consumes the question in core - the
  *  compare-and-set that makes a double tap or a press losing to Telegram "no
  *  longer open" - and only then types core's keys, as ONE acked frame carrying
  *  `expect`: the agent types them only while that label is on screen, because a
@@ -76,7 +78,7 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
     const markerId = marker.id
     try {
       // Refused: another tab holds the keyboard, and the claim state now says
-      // so beside the disabled buttons. Nothing was consumed.
+      // so beside the buttons. Nothing was consumed.
       if (!(await socket.claim())) return
       let reply: { keys: string; expect: string }
       try {
@@ -120,7 +122,7 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
   }
 
   if (offer.buttons.length === 0 && !note) return null
-  const disabled = busy || !online || claim.taken
+  const disabled = busy || !online
 
   return (
     <div className="space-y-3">

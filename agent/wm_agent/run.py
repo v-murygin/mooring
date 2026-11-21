@@ -3,7 +3,7 @@ import os
 import sys
 import time
 
-from wm_agent import config, paths, tmux
+from wm_agent import cli, config, paths, tmux
 from wm_agent.http import CoreClient, CoreUnreachable
 
 ALIVE_FRESH_SECONDS = 60
@@ -50,6 +50,11 @@ def _exec_claude(argv: list[str], reason: str) -> int:
 
 
 def main(argv: list[str]) -> int:
+    if cli.asks_for_help(argv):
+        # Nothing registered and no claude started. With `alias claude='wm run'`,
+        # `claude --help` lands here too; `command claude --help` is claude's own.
+        return cli.print_usage("run", "Every argument goes to claude. For claude's own help: "
+                                      "command claude --help")
     reason = _agent_is_up()
     creds = config.load_credentials() if reason is None else None
     if reason is None and creds is None:
