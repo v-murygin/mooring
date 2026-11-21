@@ -5,9 +5,22 @@ import type { ChatFrame, SessionSocket } from '@/lib/sessionSocket'
 
 // jsdom has no layout, so the real virtualizer would draw nothing. This one
 // hands back every item and records what it was asked for.
-const { virtualizerCalls } = vi.hoisted(() => ({
+const { virtualizerCalls, builds, paints } = vi.hoisted(() => ({
   virtualizerCalls: [] as Array<{ count: number; measureElement?: unknown }>,
+  builds: { count: 0 },
+  // Animation frames, run only when a test says the browser painted.
+  paints: [] as Array<() => void>,
 }))
+vi.mock('@/chat/model', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/chat/model')>()
+  return {
+    ...real,
+    buildConversation: (...args: Parameters<typeof real.buildConversation>) => {
+      builds.count += 1
+      return real.buildConversation(...args)
+    },
+  }
+})
 vi.mock('@tanstack/react-virtual', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-virtual')>()),
   useVirtualizer: (opts: { count: number; measureElement?: unknown; getItemKey?: (i: number) => unknown }) => {
@@ -52,11 +65,19 @@ function fakeSocket() {
     })
     deliver({ t: 'chat', file, entries })
   }
-  function deliver(frame: ChatFrame) {
+  function receive(frame: ChatFrame) {
     act(() => { for (const cb of [...chat]) cb(frame) })
   }
+  function deliver(frame: ChatFrame) {
+    receive(frame)
+    paint()
+  }
   const refuse = () => { act(() => { for (const cb of [...errors]) cb() }) }
-  return { socket, push, deliver, refuse, state, resumes }
+  return { socket, push, deliver, receive, refuse, state, resumes }
+}
+
+function paint() {
+  act(() => { for (const cb of paints.splice(0)) cb() })
 }
 
 const user = (uuid: string, content: string) => ({ type: 'user', uuid, message: { role: 'user', content } })
@@ -66,6 +87,9 @@ const reply = (uuid: string, text: string) => ({
 
 beforeEach(() => {
   virtualizerCalls.length = 0
+  paints.length = 0
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => paints.push(() => cb(0)))
+  vi.stubGlobal('cancelAnimationFrame', () => {})
   // Node's own `localStorage` global shadows jsdom's and is unusable here.
   const store = new Map<string, string>()
   vi.stubGlobal('localStorage', {
@@ -217,6 +241,30 @@ describe('ChatView', () => {
     expect(screen.getByText('/compact')).toBeInTheDocument()
     expect(screen.getByText('see <command-name>/y</command-name> in the log')).toBeInTheDocument()
     expect(screen.queryByText('/y')).toBeNull()
+  })
+
+  it('frames arriving together cause one rebuild, and the view is the same', () => {
+    const lines = Array.from({ length: 50 }, (_, i) => user(`u${i}`, `message ${i}`))
+    const batched = fakeSocket()
+    const { container } = render(<ChatView socket={batched.socket} origin="platform" onTitle={() => {}} />)
+    const before = builds.count
+    let offset = 0
+    for (const line of lines) {
+      const text = JSON.stringify(line)
+      batched.receive({ t: 'chat', file: MAIN, entries: [{ start: offset, end: offset + text.length + 1, line: text }] })
+      offset += text.length + 1
+    }
+    expect(builds.count).toBe(before)                   // nothing drawn before the paint
+    paint()
+    expect(builds.count).toBe(before + 1)
+    const drawn = container.textContent
+    cleanup()
+
+    const single = fakeSocket()
+    const again = render(<ChatView socket={single.socket} origin="platform" onTitle={() => {}} />)
+    single.push(lines)
+    expect(again.container.textContent).toBe(drawn)
+    expect(drawn).toContain('message 49')
   })
 
   it('a refused resume says so until a frame arrives', () => {

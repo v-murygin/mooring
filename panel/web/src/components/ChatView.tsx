@@ -18,6 +18,16 @@ const DEBUG_KEY = 'wm.chat.debug'
 /** How close to the end, in px, still counts as reading the end. */
 const PINNED_SLACK = 48
 
+/** The next paint, or a timer where there is none (jsdom without a visual mode). */
+function nextFrame(cb: () => void): () => void {
+  if (typeof requestAnimationFrame === 'function') {
+    const id = requestAnimationFrame(() => cb())
+    return () => cancelAnimationFrame(id)
+  }
+  const id = window.setTimeout(cb, 16)
+  return () => window.clearTimeout(id)
+}
+
 function readDebug(): boolean {
   try {
     return localStorage.getItem(DEBUG_KEY) === '1'
@@ -126,6 +136,10 @@ function shown(items: ConversationItem[], debug: boolean): ConversationItem[] {
  *  line once and asks to re-attach when one went missing. The view also
  *  resumes once on mount, for a socket that opened before it was there.
  *
+ *  Frames are taken as they arrive but drawn at most once per animation frame:
+ *  a replay is hundreds of frames, and each draw rebuilds the whole
+ *  conversation.
+ *
  *  The list is virtualized - a long session is thousands of rows - with each
  *  row measured as drawn, and it scrolls inside its own box. It follows the
  *  end while the reader is at the end, and stays put once they scroll up. */
@@ -143,12 +157,17 @@ export function ChatView({ socket, origin, onTitle }: {
 
   useEffect(() => {
     socket.setChatSince(() => stream.since())
+    let cancelDraw: (() => void) | null = null
+    const draw = () => {
+      cancelDraw = null
+      setCount(stream.entries().length)
+    }
     const offs = [
       socket.onChat((frame) => {
         const parsed = asFrame(frame)
         if (!parsed) return
         stream.push(parsed)
-        setCount(stream.entries().length)
+        cancelDraw ??= nextFrame(draw)
         setRefused(false)
       }),
       socket.onChatError(() => setRefused(true)),
@@ -158,6 +177,7 @@ export function ChatView({ socket, origin, onTitle }: {
     socket.resumeChat(stream.since())
     return () => {
       for (const off of offs) off()
+      cancelDraw?.()
       socket.setChatSince(() => ({}))
     }
   }, [socket, stream])
