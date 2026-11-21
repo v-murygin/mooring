@@ -33,9 +33,13 @@ bytes travel encoded and are decoded once, in the terminal that renders them.
 
   up   (this daemon -> panel -> viewers): {"t": "out", "session": ..., "b64": ...}
   up   (this daemon -> panel -> ONE viewer): the same, plus "viewer": <id>
+  up   (this daemon -> panel):            {"t": "ack", ...} and other control frames
   down (viewer -> panel -> this daemon):  {"t": "keys", "session": ..., "text": ...}
                                           {"t": "resize", "session": ..., "cols": ..., "rows": ...}
   down (panel -> this daemon):            {"t": "attach", "session": ..., "viewer": <id>}
+
+Down frames dispatch by `t` to the function registered for that kind with `handle`;
+a kind nobody registered is dropped.
 
 `attach` is the panel's, not a browser's: the relay knows when a viewer opens a
 terminal socket and this daemon does not, and the replay of a session's tail
@@ -117,6 +121,11 @@ NO_PANEL = ("no panel channel configured; sessions run but are not watchable "
 # browser, and the panel refuses the empty string, so a missing token is a
 # refused handshake rather than an anonymous keyboard.
 TOKEN_HEADER = "X-WM-Machine-Token"
+
+# The longest the socket thread goes without calling its progress function: the
+# receive timeout is the batch interval, and every backoff sleep is cut into steps
+# of at most this.
+PROGRESS_STEP_SECONDS = 5.0
 
 
 def encode_out(session, data, viewer=None):
@@ -215,8 +224,8 @@ class Channel:
     """The daemon's end of the panel socket: frames up, commands down.
 
     Everything public here is safe to call from any thread and none of it
-    blocks: `send_frame` appends under a lock, `on_command` assigns, `start` and
-    `stop` move a thread. The socket is touched only by `_run` and what it
+    blocks: `send_frame` and `send_control` append under a lock, `handle` and
+    `on_progress` assign, `start` and `stop` move a thread. The socket is touched only by `_run` and what it
     calls.
     """
 
@@ -248,7 +257,9 @@ class Channel:
         self._direct = collections.deque()
         # session -> bytes the bound cost it, until the next frame says so.
         self._dropped = {}
-        self._command = None
+        self._handlers = {}
+        self._progress = None
+        self._progress_failed = False
         self._stopping = threading.Event()
         self._open = threading.Event()
         self._thread = None
@@ -302,11 +313,33 @@ class Channel:
                 self._direct.popleft()
             self._direct.append(frame)
 
-    def on_command(self, fn):
-        """Register the sink for frames coming DOWN. Called on this class's own
-        thread, so whatever it does must not block for long: it delays the next
-        batch of output, though nothing else in the daemon."""
-        self._command = fn
+    def send_control(self, frame):
+        """Queue one control frame (an ack) up. Same contract as `send_frame`: never
+        blocks, never raises, may drop. It goes on the direct queue, so it is sent
+        before the next batch of output. A frame that does not encode is dropped."""
+        if not self.url or not isinstance(frame, dict):
+            return
+        try:
+            text = json.dumps(frame)
+        except (TypeError, ValueError):
+            return
+        with self._lock:
+            while len(self._direct) >= self.queue_limit:
+                self._direct.popleft()
+            self._direct.append(text)
+
+    def handle(self, kind, fn):
+        """Register the function for down frames whose `t` is `kind`; a second
+        registration for the same kind replaces the first. Called on this class's
+        own thread, so it must not block for long: it delays the next batch of
+        output, though nothing else in the daemon."""
+        self._handlers[kind] = fn
+
+    def on_progress(self, fn):
+        """Register the function this class's own loop calls at least every
+        PROGRESS_STEP_SECONDS whatever its state - connected and idle, connecting,
+        or backing off - so a loop stuck anywhere stops calling it."""
+        self._progress = fn
 
     def is_open(self):
         """Is there a live socket right now? A hint, never a gate on work: by
@@ -361,12 +394,13 @@ class Channel:
         """
         delays = backoff_delays()
         while not self._stopping.is_set():
+            self._tick()
             opened = time.monotonic()
             try:
                 conn = self._connect(self.url, self._token)
             except _SWALLOWED as error:
                 self._note_failure(error)
-                self._stopping.wait(next(delays))
+                self._backoff(next(delays))
                 continue
             self._note_open()
             try:
@@ -383,7 +417,34 @@ class Channel:
                 # That was a working window, not a flap: start the ladder again
                 # so the next real outage reconnects in a second.
                 delays = backoff_delays()
-            self._stopping.wait(next(delays))
+            self._backoff(next(delays))
+
+    def _wait(self, seconds):
+        """Sleep up to `seconds`, waking at `stop()`; True once stopping."""
+        return self._stopping.wait(seconds)
+
+    def _backoff(self, seconds):
+        """A reconnect delay, in steps of at most PROGRESS_STEP_SECONDS with a
+        progress call after each."""
+        left = seconds
+        while left > 0:
+            step = min(left, PROGRESS_STEP_SECONDS)
+            if self._wait(step):
+                return
+            left -= step
+            self._tick()
+
+    def _tick(self):
+        fn = self._progress
+        if fn is None:
+            return
+        try:
+            fn()
+        except _SWALLOWED:
+            if not self._progress_failed:
+                self._progress_failed = True
+                log.exception("the channel's progress function raised; further "
+                              "failures are not logged")
 
     def _pump(self, conn):
         """Send what is queued, then wait for a command, and repeat.
@@ -396,6 +457,7 @@ class Channel:
         current batch to be written has waited for one `send`.
         """
         while not self._stopping.is_set():
+            self._tick()
             self._flush(conn)
             try:
                 raw = conn.recv(timeout=self.interval)
@@ -453,7 +515,7 @@ class Channel:
         return batch
 
     def _deliver(self, raw):
-        """Hand one command frame to the registered sink.
+        """Hand one down frame to the function registered for its kind.
 
         Everything unparseable is dropped in silence. The panel rebuilds every
         frame it forwards (`relay._handle_viewer_frame`), so a frame that does
@@ -464,14 +526,14 @@ class Channel:
         is the window. The traceback is logged once per connection so a handler
         that fails on every keystroke does not write one per keystroke.
         """
-        handler = self._command
-        if handler is None:
-            return
         try:
             frame = json.loads(raw)
         except (TypeError, ValueError):
             return
         if not isinstance(frame, dict) or not isinstance(frame.get("t"), str):
+            return
+        handler = self._handlers.get(frame["t"])
+        if handler is None:
             return
         try:
             handler(frame)

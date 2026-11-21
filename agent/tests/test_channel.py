@@ -338,7 +338,7 @@ def test_a_command_reaches_the_handler(no_backoff):
                                           "text": "ls\r"})])
     ch = channel.Channel("wss://x/ws", "tok", connect=lambda url, token: sock,
                          interval=0.01)
-    ch.on_command(seen.append)
+    ch.handle("keys", seen.append)
     try:
         ch.start()
         assert _until(lambda: seen)
@@ -358,7 +358,7 @@ def test_garbage_from_the_panel_is_ignored(no_backoff, raw):
     sock = _FakeSocket(inbox=[raw, json.dumps({"t": "keys", "session": "cs-1"})])
     ch = channel.Channel("wss://x/ws", "tok", connect=lambda url, token: sock,
                          interval=0.01)
-    ch.on_command(seen.append)
+    ch.handle("keys", seen.append)
     try:
         ch.start()
         assert _until(lambda: seen)
@@ -380,7 +380,7 @@ def test_a_handler_that_raises_does_not_take_the_window_down(no_backoff):
                               json.dumps({"t": "keys", "session": "cs-1"})])
     ch = channel.Channel("wss://x/ws", "tok", connect=lambda url, token: sock,
                          interval=0.01)
-    ch.on_command(handler)
+    ch.handle("keys", handler)
     try:
         ch.start()
         assert _until(lambda: len(seen) == 2)
@@ -492,7 +492,7 @@ def test_the_real_socket_carries_the_token_and_the_frames():
     port = server.socket.getsockname()[1]
     commands = []
     ch = channel.Channel(f"ws://127.0.0.1:{port}", "the-token", interval=0.01)
-    ch.on_command(commands.append)
+    ch.handle("keys", commands.append)
     try:
         ch.start()
         assert ready.wait(5)

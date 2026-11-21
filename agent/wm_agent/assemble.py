@@ -33,9 +33,10 @@ log = logging.getLogger("wm.assemble")
 # empty map turns every platform session's events into external ones.
 PANES_RETRY_SECONDS = 1.0
 PANES_WAIT_SECONDS = 30.0
-# The channel thread's progress step; its bound is CHANNEL_BOUND_SECONDS.
-CHANNEL_STEP_SECONDS = 5.0
+# How long the channel's loop and the terminal stream may each go without progress.
 CHANNEL_BOUND_SECONDS = 90.0
+TERMINAL_BOUND_SECONDS = 30.0
+TERMINAL_FRAMES = ("keys", "resize", "attach")
 LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_BACKUPS = 3
 NOT_PAIRED = "not paired - run wm pair"
@@ -76,21 +77,15 @@ def _rebuild(session_map: SessionMap, list_panes: Callable[[], list[PaneInfo] | 
     log.info("session map rebuilt with %d pane(s)", len(panes))
 
 
-def _drop_frame(frame: dict) -> None:
-    log.debug("panel frame %s dropped", frame.get("t"))
-
-
 def run_channel(channel: Channel) -> Callable[[threading.Event, Callable[[], None]], None]:
-    """The channel as an extra daemon thread: progress every few seconds while the
-    channel's own thread is alive, so a dead channel thread stops the alive file."""
+    """The channel as an extra daemon thread: its progress is reported by the channel's
+    own loop (`Channel.on_progress`), so a loop stuck anywhere stops the alive file."""
 
     def run(stop: threading.Event, on_progress: Callable[[], None]) -> None:
+        channel.on_progress(on_progress)
         channel.start()
         try:
-            while not stop.is_set():
-                if channel.is_running():
-                    on_progress()
-                stop.wait(CHANNEL_STEP_SECONDS)
+            stop.wait()
         finally:
             channel.stop()
 
@@ -108,6 +103,7 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
     from wm_agent.forwarder import Forwarder
     from wm_agent.http import CoreClient
     from wm_agent.session_map import SessionMap
+    from wm_agent.terminal import TerminalService
 
     client = CoreClient(creds.server, creds.token)
     session_map = SessionMap()
@@ -118,14 +114,17 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
     forwarder = Forwarder(client, paths.spool_dir(), paths.offsets_path(), attributor)
     handlers = make_handlers(CommandContext(config, session_map, cswap, paths.spool_dir()))
     channel = Channel(panel_ws_url(creds.server), creds.token)
-    channel.on_command(_drop_frame)
+    terminal = TerminalService(channel, session_map)
+    for kind in TERMINAL_FRAMES:
+        channel.handle(kind, terminal.on_frame)
     components = Components(
         client, handlers, tmux.list_panes, session_map, forwarder, external,
         lambda now: startup.check(session_map, now),
         lambda: heartbeat_accounts(cswap),
         lambda: folders.recent_folders(config.roots),
         cswap.version, config,
-        [ExtraThread("channel", CHANNEL_BOUND_SECONDS, run_channel(channel))],
+        [ExtraThread("channel", CHANNEL_BOUND_SECONDS, run_channel(channel)),
+         ExtraThread("terminal", TERMINAL_BOUND_SECONDS, terminal.stream_panes)],
     )
     return Daemon(components, timings=timings or Timings())
 
