@@ -1,5 +1,5 @@
-"""The scheduler thread: every TICK_SECONDS, the machine down and back alerts and the expiry of
-stale commands and watchdog commands.
+"""The scheduler thread: every TICK_SECONDS, the machine down and back alerts, the expiry of
+stale commands, the automatic worktree cleanup and the expiry of watchdog commands.
 
 Connection model: the loop holds no database connection. Each pass opens its own
 `with db.connect() as conn:` (non-autocommit), runs the tick on it and commits once, so a stalled
@@ -12,7 +12,7 @@ import time
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from . import commands, db, http, watchdog
+from . import commands, db, http, sessions, watchdog
 
 # A machine's heartbeat older than this is an outage the owner is told about. The agent beats
 # every 15 s, so this is a machine that is asleep, off or offline, not a restart.
@@ -158,8 +158,8 @@ def _log_error(log, what, err):
 def run_tick(conn, now: datetime, state: dict, log=print) -> None:
     """One tick's database work on `conn`; the caller commits.
 
-    Three savepoints, each logged and skipped on failure so the others still run: the machine
-    alerts, the command expiry, the watchdog command expiry. The alerts run on a copy of `state`
+    Four savepoints, each logged and skipped on failure so the others still run: the machine
+    alerts, the command expiry, the worktree cleanup, the watchdog command expiry. The alerts run on a copy of `state`
     that is merged back only once their savepoint is released - into the nested `down` dict in
     place, so the copy `scheduler_loop` takes is what keeps a tick that fails at its commit from
     keeping its announcements.
@@ -184,6 +184,11 @@ def run_tick(conn, now: datetime, state: dict, log=print) -> None:
             commands.expire_stale(conn, now)
     except Exception as err:  # noqa: BLE001 - one failing step must not stop the others
         _log_error(log, "command expiry", err)
+    try:
+        with conn.transaction():
+            sessions.queue_worktree_cleanup(conn, now)
+    except Exception as err:  # noqa: BLE001 - one failing step must not stop the others
+        _log_error(log, "worktree cleanup", err)
     try:
         with conn.transaction():
             watchdog.expire_stale(conn)

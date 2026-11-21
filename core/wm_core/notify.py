@@ -155,11 +155,14 @@ def restarted(machine_name: str, count: int, machine_id: int, boot_time: datetim
 
 
 def command_not_done(machine_name: str, command: dict) -> Notice | None:
-    """A `stop` or `switch_account` that never ran: expired unclaimed, claimed with no answer
-    (C2 marks it `failed` with no `result`), or answered `failed` by the agent."""
+    """A `stop`, `switch_account` or `worktree_remove` that never ran: expired unclaimed,
+    claimed with no answer (C2 marks it `failed` with no `result`), or answered `failed` by the
+    agent."""
     status = command["status"]
     if command["type"] == "stop":
         title = f"Stop of cs-{command['session_id']} not done"
+    elif command["type"] == "worktree_remove":
+        title = f"Worktree removal of cs-{command['session_id']} not done"
     elif command["type"] == "switch_account":
         title = f"Switch of {machine_name} to #{command['args']['account']} not done"
     else:

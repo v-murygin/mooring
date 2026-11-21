@@ -17,7 +17,7 @@ import logging
 import re
 import threading
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from psycopg.types.json import Jsonb
 
@@ -35,13 +35,19 @@ OFFLINE_STATE = "unknown - machine offline"
 EXPIRED_START = "The machine did not pick up the start (machine unreachable)."
 LOST_START = "The machine did not answer the start and does not list the session."
 FAILED_START = "The start failed."
+# D3: an ended session's worktree is offered to the agent for removal this long after the end;
+# a removal that got no answer (machine asleep, no result) is offered again after the retry.
+WORKTREE_CLEANUP_AFTER = timedelta(hours=24)
+WORKTREE_CLEANUP_RETRY = timedelta(hours=1)
 
 _STARTS = ("start", "resume")
 _LIVE = ("running", "needs_input", "idle")
-_NOT_DONE = ("stop", "switch_account")
+_NOT_DONE = ("stop", "switch_account", "worktree_remove")
 _ID_MAX = 2**31 - 1
 # The list carries no report bodies (up to 64 KB each, attachments more); the detail route does.
 _LIST_OMITS = ("report", "report_attachments")
+_TEXT_MAX = 4096
+_WORKTREE_KEYS = ("path", "branch", "repo")
 
 # (session_id, generation) -> consecutive non-null snapshots that omitted it.
 _absences: dict[tuple[int, int], int] = {}
@@ -96,6 +102,22 @@ def _resume_from(body: dict) -> str | None:
         return str(uuid.UUID(value))
     except (TypeError, ValueError, AttributeError):
         raise http.HttpError(400, "resume_from must be a UUID") from None
+
+
+def _fork_from(body: dict) -> int | None:
+    value = body.get("fork_from")
+    if value is not None and not _is_int(value):
+        raise http.HttpError(400, "fork_from must be an integer")
+    return value
+
+
+def _worktree_flag(body: dict) -> bool:
+    value = body.get("worktree")
+    if value is None:
+        return False
+    if not isinstance(value, bool):
+        raise http.HttpError(400, "worktree must be true or false")
+    return value
 
 
 def _pid(value) -> int | None:
@@ -181,7 +203,7 @@ def _locked_row(conn, session_id: int) -> dict:
 def _insert(conn, machine_id: int, origin: str, cwd: str, claude_session_id: str, *,
             created_by: str, now: datetime, title: str | None = None, model: str | None = None,
             effort: str | None = None, permission_mode: str | None = None,
-            prompted: bool = False) -> int:
+            prompted: bool = False, forked_from: int | None = None) -> int:
     """A `starting` platform or local row in platform tmux as `cs-<id>`."""
     session_id = conn.execute(
         "SELECT nextval(pg_get_serial_sequence('sessions', 'id')) AS id"
@@ -189,10 +211,10 @@ def _insert(conn, machine_id: int, origin: str, cwd: str, claude_session_id: str
     conn.execute(
         "INSERT INTO sessions (id, machine_id, origin, title, cwd, model, effort, "
         "permission_mode, claude_session_id, tmux_name, generation, state, prompted, created_by, "
-        "last_activity_at) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 'starting', %s, %s, %s)",
+        "last_activity_at, forked_from) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 'starting', %s, %s, %s, %s)",
         (session_id, machine_id, origin, title, cwd, model, effort, permission_mode,
-         claude_session_id, f"cs-{session_id}", prompted, created_by, now),
+         claude_session_id, f"cs-{session_id}", prompted, created_by, now, forked_from),
     )
     return session_id
 
@@ -261,13 +283,43 @@ def apply_effect(conn, session_id: int, effect: states.Effect, event_id: str | N
 # --- create, stop, resume, register -----------------------------------------------------------
 
 
+def _require_features(conn, machine_id: int) -> None:
+    """409 for a machine whose agent predates fork, worktree and worktree_remove (spec 2.3)."""
+    row = conn.execute(
+        "SELECT name, agent_version FROM machines WHERE id = %s", (machine_id,)
+    ).fetchone()
+    if not machines.supports_features(row["agent_version"]):
+        raise http.HttpError(
+            409, f"{row['name']} runs agent {row['agent_version'] or 'unknown'}; "
+                 f"update it to {machines.AGENT_FEATURES_VERSION} first")
+
+
+def _fork_source(conn, source_id: int, machine_id: int) -> dict:
+    row = conn.execute(
+        "SELECT id, machine_id, cwd, title, claude_session_id FROM sessions WHERE id = %s",
+        (source_id,),
+    ).fetchone() if 0 < source_id <= _ID_MAX else None
+    if row is None:
+        raise http.HttpError(404, "not found")
+    if row["machine_id"] != machine_id:
+        raise http.HttpError(400, "fork_from is a session of another machine")
+    if not row["claude_session_id"]:
+        raise http.HttpError(409, "This session has no conversation to fork")
+    return row
+
+
 def create(conn, body: dict, actor: str, now: datetime) -> dict:
-    """A `starting` platform row and its `start` command, in the caller's transaction."""
+    """A `starting` platform row and its `start` command, in the caller's transaction.
+
+    A fork (`fork_from`, a session id) takes its folder and conversation from the source row;
+    a `cwd` in the body is ignored. A fork and a worktree need an agent of 0.4.0 or later."""
     http.refuse_nul(body)
     machine_id = body.get("machine_id")
     if not _is_int(machine_id):
         raise http.HttpError(400, "machine_id must be an integer")
-    cwd = _required_text(body, "cwd")
+    fork_from = _fork_from(body)
+    worktree = _worktree_flag(body)
+    cwd = _required_text(body, "cwd") if fork_from is None else None
     model = _required_text(body, "model")
     effort = _choice(body, "effort", EFFORTS, required=True)
     mode = _choice(body, "permission_mode", PERMISSION_MODES, required=True)
@@ -275,15 +327,25 @@ def create(conn, body: dict, actor: str, now: datetime) -> dict:
     title = _optional_text(body, "title")
     switch_to = _account(body)
     resume_from = _resume_from(body)
+    if fork_from is not None and resume_from is not None:
+        raise http.HttpError(400, "fork_from cannot be combined with resume_from")
     active = 0 < machine_id <= _ID_MAX and conn.execute(
         "SELECT 1 FROM machines WHERE id = %s AND state = 'active'", (machine_id,)
     ).fetchone()
     if not active:
         raise http.HttpError(404, "not found")
+    source = _fork_source(conn, fork_from, machine_id) if fork_from is not None else None
+    if source is not None:
+        cwd = source["cwd"]
+        if title is None:
+            title = f"{source['title'] or 'cs-' + str(source['id'])} (fork)"
+    if source is not None or worktree:
+        _require_features(conn, machine_id)
     claude_session_id = resume_from or str(uuid.uuid4())
     session_id = _insert(
         conn, machine_id, "platform", cwd, claude_session_id, created_by=actor, now=now,
         title=title, model=model, effort=effort, permission_mode=mode, prompted=bool(prompt),
+        forked_from=fork_from,
     )
     args = {
         "session_id": session_id, "generation": 0, "origin": "platform", "cwd": cwd,
@@ -294,6 +356,10 @@ def create(conn, body: dict, actor: str, now: datetime) -> dict:
         args["switch_to"] = switch_to
     if resume_from is not None:
         args["resume_from"] = resume_from
+    if source is not None:
+        args["fork_from"] = source["claude_session_id"]
+    if worktree:
+        args["worktree"] = True
     command_id = commands.insert(conn, machine_id, "start", args, session_id=session_id,
                                  requested_by=actor)
     return {"session_id": session_id, "command_id": command_id}
@@ -337,6 +403,10 @@ def resume(conn, session_id: int, body: dict, actor: str, now: datetime) -> dict
     row = _locked_row(conn, session_id)
     if row["state"] != "ended":
         raise http.HttpError(409, "The session is still running")
+    if row["worktree"] and "removed_at" in row["worktree"]:
+        raise http.HttpError(409, "Its worktree was removed - Duplicate it instead")
+    if _removal_open(conn, session_id):
+        raise http.HttpError(409, "Its worktree is being removed - try again in a minute")
     model, effort, mode = model or row["model"], effort or row["effort"], mode or row["permission_mode"]
     if not (model and effort and mode):
         # an external or `wm run` row has none of its own; the agent refuses a resume without
@@ -349,6 +419,8 @@ def resume(conn, session_id: int, body: dict, actor: str, now: datetime) -> dict
         "needs_input_kind = NULL, markers = '[]', prompted = %s, model = %s, effort = %s, "
         "permission_mode = %s, origin = CASE WHEN origin = 'external' THEN 'platform' "
         "ELSE origin END, tmux_name = 'cs-' || id, claude_pid = NULL, claude_pid_start = NULL, "
+        # back in the lists; a worktree kept by the automatic cleanup is checked again later
+        "archived_at = NULL, worktree = worktree - 'kept_at' - 'has_changes', "
         "last_activity_at = %s WHERE id = %s RETURNING *",
         # the agent starts claude with the message, else the first prompt: either is input
         (bool(message or prompt), model, effort, mode, now, session_id),
@@ -368,6 +440,134 @@ def resume(conn, session_id: int, body: dict, actor: str, now: datetime) -> dict
                                  requested_by=actor)
     _record(conn, session_id, "core.resumed", {"generation": row["generation"]}, now)
     return {"session_id": session_id, "command_id": command_id}
+
+
+# --- archive and worktree removal -------------------------------------------------------------
+
+
+def _with_machine(conn, row: dict, now: datetime) -> dict:
+    return serialize_session(row, _machine_rows(conn, [row["machine_id"]])[row["machine_id"]], now)
+
+
+def archive(conn, session_id: int, now: datetime) -> dict:
+    """Hide an ended session from the lists; archiving it again keeps the first time."""
+    row = _locked_row(conn, session_id)
+    if row["state"] != "ended":
+        raise http.HttpError(409, "A running session cannot be archived")
+    if row["archived_at"] is None:
+        row = conn.execute(
+            "UPDATE sessions SET archived_at = %s WHERE id = %s RETURNING *", (now, session_id)
+        ).fetchone()
+        _record(conn, session_id, "core.archived", {}, now)
+    return {"session": _with_machine(conn, row, now)}
+
+
+def unarchive(conn, session_id: int, now: datetime) -> dict:
+    row = _locked_row(conn, session_id)
+    if row["archived_at"] is not None:
+        row = conn.execute(
+            "UPDATE sessions SET archived_at = NULL WHERE id = %s RETURNING *", (session_id,)
+        ).fetchone()
+        _record(conn, session_id, "core.unarchived", {}, now)
+    return {"session": _with_machine(conn, row, now)}
+
+
+def archive_ended(conn, body: dict, now: datetime) -> dict:
+    """Archive every ended, not yet archived session (of one machine when `machine_id` is
+    given); one `core.archived` event per row."""
+    machine_id = body.get("machine_id")
+    if machine_id is not None and not _is_int(machine_id):
+        raise http.HttpError(400, "machine_id must be an integer")
+    where, params = "state = 'ended' AND archived_at IS NULL", []
+    if machine_id is not None:
+        if not 0 < machine_id <= _ID_MAX:
+            return {"archived": 0}
+        where += " AND machine_id = %s"
+        params.append(machine_id)
+    ids = [r["id"] for r in conn.execute(
+        f"SELECT id FROM sessions WHERE {where} ORDER BY id FOR UPDATE", params
+    ).fetchall()]
+    if ids:
+        conn.execute("UPDATE sessions SET archived_at = %s WHERE id = ANY(%s)", (now, ids))
+    for session_id in ids:
+        _record(conn, session_id, "core.archived", {}, now)
+    return {"archived": len(ids)}
+
+
+def _removal_open(conn, session_id: int) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM machine_commands WHERE session_id = %s AND type = 'worktree_remove' "
+        "AND status IN ('pending', 'claimed')",
+        (session_id,),
+    ).fetchone() is not None
+
+
+def _removal_args(session_id: int, worktree: dict, *, auto: bool) -> dict:
+    args = {"session_id": session_id, "path": worktree["path"], "repo": worktree["repo"]}
+    if auto:
+        # D3: the agent removes it only when clean and its branch has nothing beyond its base
+        args.update(auto=True, branch=worktree["branch"])
+        if "base" in worktree:
+            args["base"] = worktree["base"]
+    return args
+
+
+def request_worktree_remove(conn, session_id: int, actor: str, now: datetime) -> dict:
+    """Queue the owner's removal of an ended session's worktree; the branch stays."""
+    row = _locked_row(conn, session_id)
+    worktree = row["worktree"]
+    if row["state"] != "ended":
+        raise http.HttpError(409, "The session is still running")
+    if not worktree:
+        raise http.HttpError(409, "This session has no worktree")
+    if "removed_at" in worktree:
+        raise http.HttpError(409, "Its worktree was already removed")
+    if _removal_open(conn, session_id):
+        raise http.HttpError(409, "Its worktree removal is already queued")
+    _require_features(conn, row["machine_id"])
+    command_id = commands.insert(
+        conn, row["machine_id"], "worktree_remove",
+        _removal_args(session_id, worktree, auto=False), session_id=session_id,
+        requested_by=actor,
+    )
+    return {"command_id": command_id}
+
+
+def queue_worktree_cleanup(conn, now: datetime) -> int:
+    """D3: offer the agent the worktree of each session ended WORKTREE_CLEANUP_AFTER ago that
+    is neither removed nor kept, on an online machine whose agent knows the command. The agent
+    removes it only when it is clean and its branch has no commits beyond its base, and answers
+    `failed` with `data.has_changes` otherwise; that answer marks it kept (`on_command_result`).
+    No removal is open for the row, and none was queued in the last WORKTREE_CLEANUP_RETRY, so a
+    machine that never answers is asked again hourly, not every tick. Returns the count."""
+    rows = conn.execute(
+        "SELECT s.id, s.machine_id, s.worktree, m.agent_version FROM sessions s "
+        "  JOIN machines m ON m.id = s.machine_id "
+        " WHERE s.state = 'ended' AND s.ended_at <= %(ended)s AND s.worktree IS NOT NULL "
+        "   AND NOT s.worktree ? 'removed_at' AND NOT s.worktree ? 'kept_at' "
+        "   AND m.state = 'active' AND m.last_seen_at >= %(seen)s "
+        "   AND NOT EXISTS (SELECT 1 FROM machine_commands c "
+        "                    WHERE c.session_id = s.id AND c.type = 'worktree_remove' "
+        "                      AND (c.status IN ('pending', 'claimed') "
+        "                           OR c.created_at > %(retry)s)) "
+        " ORDER BY s.id FOR UPDATE OF s SKIP LOCKED",
+        {
+            "ended": now - WORKTREE_CLEANUP_AFTER,
+            "seen": now - timedelta(seconds=machines.ONLINE_SECONDS),
+            "retry": now - WORKTREE_CLEANUP_RETRY,
+        },
+    ).fetchall()
+    queued = 0
+    for row in rows:
+        if not machines.supports_features(row["agent_version"]):
+            continue
+        commands.insert(
+            conn, row["machine_id"], "worktree_remove",
+            _removal_args(row["id"], row["worktree"], auto=True), session_id=row["id"],
+            requested_by="scheduler",
+        )
+        queued += 1
+    return queued
 
 
 def register(conn, machine_id: int, body: dict, now: datetime) -> dict:
@@ -429,7 +629,14 @@ def external_rows(conn, machine_id: int) -> list[dict]:
 # --- machine commands -------------------------------------------------------------------------
 
 
+def _automatic(command: dict) -> bool:
+    return command["type"] == "worktree_remove" and (command.get("args") or {}).get("auto") is True
+
+
 def _command_not_done(conn, command: dict) -> None:
+    if _automatic(command):
+        # D3: the cleanup tells no one; a kept worktree shows as kept on the row instead
+        return
     session_id = command.get("session_id")
     if session_id is not None:
         conn.execute("SELECT 1 FROM sessions WHERE id = %s FOR UPDATE", (session_id,))
@@ -450,8 +657,44 @@ def _current_start(conn, command: dict) -> dict | None:
     return row
 
 
+def _worktree_result(conn, command: dict, now: datetime) -> None:
+    """A removal that ran marks the worktree removed; an automatic one the agent refused marks
+    it kept, with `has_changes` when that was the reason, so the cleanup leaves it alone."""
+    data = (command.get("result") or {}).get("data") or {}
+    if command["status"] == "done":
+        mark = {"removed_at": now.isoformat()}
+    elif _automatic(command):
+        mark = {"kept_at": now.isoformat()}
+        if data.get("has_changes") is True:
+            mark["has_changes"] = True
+    else:
+        return
+    conn.execute(
+        "UPDATE sessions SET worktree = worktree || %s WHERE id = %s AND worktree IS NOT NULL",
+        (Jsonb(mark), command["session_id"]),
+    )
+
+
+def _text(value) -> str | None:
+    return value if isinstance(value, str) and 0 < len(value) <= _TEXT_MAX else None
+
+
+def _result_worktree(value) -> dict | None:
+    """`{path, branch, repo}` (and `base` when the agent sends one) of strings, else None."""
+    if not isinstance(value, dict):
+        return None
+    out = {k: _text(value.get(k)) for k in _WORKTREE_KEYS}
+    if None in out.values():
+        return None
+    if _text(value.get("base")) is not None:
+        out["base"] = value["base"]
+    return out
+
+
 def on_command_result(conn, command: dict, now: datetime) -> None:
     """C2's `record_result` hook, for a result applied to a claimed command."""
+    if command["type"] == "worktree_remove" and command.get("session_id") is not None:
+        _worktree_result(conn, command, now)
     if command["type"] in _NOT_DONE:
         if command["status"] == "failed":
             _command_not_done(conn, command)
@@ -461,12 +704,17 @@ def on_command_result(conn, command: dict, now: datetime) -> None:
         return
     if command["status"] == "done":
         data = (command.get("result") or {}).get("data") or {}
+        # a worktree start reports the folder claude runs in and the worktree it made
+        fresh = command["type"] == "start"
+        worktree = _result_worktree(data.get("worktree")) if fresh else None
         conn.execute(
             "UPDATE sessions SET pane_pid = COALESCE(%s, pane_pid), "
             "start_result_at = COALESCE(start_result_at, %s), "
             "state = CASE WHEN state = 'starting' THEN 'running' ELSE state END, "
+            "cwd = COALESCE(%s, cwd), worktree = COALESCE(%s, worktree), "
             "last_activity_at = %s WHERE id = %s",
-            (_pid(data.get("pane_pid")), now, now, row["id"]),
+            (_pid(data.get("pane_pid")), now, _text(data.get("cwd")) if fresh else None,
+             Jsonb(worktree) if worktree is not None else None, now, row["id"]),
         )
         if row["state"] == "starting":
             _record(conn, row["id"], "core.running",
@@ -625,13 +873,17 @@ def _machine_rows(conn, machine_ids) -> dict[int, dict]:
     return {r["id"]: r for r in rows}
 
 
-_VIEWS = {"active": "s.state <> 'ended'", "ended": "s.state = 'ended'", "all": "true"}
+_ARCHIVED = "s.state = 'ended' AND s.archived_at IS NOT NULL"
+_VIEWS = {
+    "active": "s.state <> 'ended'", "ended": "s.state = 'ended' AND s.archived_at IS NULL",
+    "all": "s.archived_at IS NULL", "archived": _ARCHIVED,
+}
 
 
 def _list_route(ctx):
     view = ctx.query.get("view", "active")
     if view not in _VIEWS:
-        raise http.HttpError(400, "view must be active, ended or all")
+        raise http.HttpError(400, "view must be active, ended, all or archived")
     where, params = [_VIEWS[view]], []
     if "machine_id" in ctx.query:
         try:
@@ -639,9 +891,14 @@ def _list_route(ctx):
         except ValueError:
             raise http.HttpError(400, "machine_id must be an integer") from None
         if not 0 < machine_id <= _ID_MAX:
-            return 200, {"sessions": []}
+            return 200, {"sessions": [], "archived_count": 0}
         where.append("s.machine_id = %s")
         params.append(machine_id)
+    # every archived row, whatever the other filters, except the machine
+    archived_count = ctx.conn.execute(
+        f"SELECT count(*) AS n FROM sessions s WHERE {' AND '.join([_ARCHIVED, *where[1:]])}",
+        params,
+    ).fetchone()["n"]
     for key, allowed in (("state", STATES), ("origin", ORIGINS)):
         if key in ctx.query:
             if ctx.query[key] not in allowed:
@@ -656,7 +913,7 @@ def _list_route(ctx):
     found = _machine_rows(ctx.conn, [r["machine_id"] for r in rows])
     listed = [{k: v for k, v in r.items() if k not in _LIST_OMITS} for r in rows]
     return 200, {"sessions": [serialize_session(r, found[r["machine_id"]], ctx.now)
-                              for r in listed]}
+                              for r in listed], "archived_count": archived_count}
 
 
 def _get_route(ctx):
@@ -670,8 +927,11 @@ def _get_route(ctx):
         "ORDER BY at DESC, id DESC LIMIT %s",
         (session_id, EVENTS_SHOWN),
     ).fetchall()
+    out = serialize_session(row, machine_row, ctx.now)
+    # what a Duplicate prefills; null for a row no `start` with a prompt began
+    out["start_prompt"] = _first_prompt(ctx.conn, session_id)
     return 200, {
-        "session": serialize_session(row, machine_row, ctx.now),
+        "session": out,
         "events": list(reversed(recent)),
         "answer": answers.offer(row),
     }
@@ -690,6 +950,23 @@ def _resume_route(ctx):
                        ctx.now)
 
 
+def _archive_route(ctx):
+    return 200, archive(ctx.conn, http.path_id(ctx.params["id"]), ctx.now)
+
+
+def _unarchive_route(ctx):
+    return 200, unarchive(ctx.conn, http.path_id(ctx.params["id"]), ctx.now)
+
+
+def _archive_ended_route(ctx):
+    return 200, archive_ended(ctx.conn, ctx.body, ctx.now)
+
+
+def _worktree_remove_route(ctx):
+    return 201, request_worktree_remove(
+        ctx.conn, http.path_id(ctx.params["id"]), ctx.principal.actor, ctx.now)
+
+
 def _register_route(ctx):
     return 201, register(ctx.conn, ctx.principal.machine_id, ctx.body, ctx.now)
 
@@ -704,6 +981,13 @@ ROUTES = [
     http.Route("GET", re.compile(r"/api/sessions/(?P<id>\d+)"), "read", _get_route),
     http.Route("POST", re.compile(r"/api/sessions/(?P<id>\d+)/stop"), "owner", _stop_route),
     http.Route("POST", re.compile(r"/api/sessions/(?P<id>\d+)/resume"), "owner", _resume_route),
+    http.Route("POST", re.compile(r"/api/sessions/(?P<id>\d+)/archive"), "owner", _archive_route),
+    http.Route(
+        "POST", re.compile(r"/api/sessions/(?P<id>\d+)/unarchive"), "owner", _unarchive_route),
+    http.Route("POST", re.compile(r"/api/sessions/archive-ended"), "owner", _archive_ended_route),
+    http.Route(
+        "POST", re.compile(r"/api/sessions/(?P<id>\d+)/worktree/remove"), "owner",
+        _worktree_remove_route),
     http.Route("POST", re.compile(r"/api/machine/sessions"), "machine", _register_route),
     http.Route("GET", re.compile(r"/api/machine/external-sessions"), "machine", _external_route),
 ]

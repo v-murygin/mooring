@@ -13,6 +13,8 @@ PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 PAIR_CODE_LEN = 8
 PAIR_TTL_SECONDS = 600
 ONLINE_SECONDS = 60
+# The first agent with fork, worktree and worktree_remove (spec 2.3).
+AGENT_FEATURES_VERSION = "0.4.0"
 
 NAME_MAX = 100
 # The only account keys a heartbeat may store; anything else cswap prints
@@ -190,6 +192,17 @@ def record_heartbeat(conn, machine_id: int, body: dict, now: datetime) -> None:
 
 def is_online(last_seen_at: datetime | None, now: datetime) -> bool:
     return last_seen_at is not None and (now - last_seen_at).total_seconds() <= ONLINE_SECONDS
+
+
+def _version(value) -> tuple[int, int, int] | None:
+    found = re.match(r"(\d+)\.(\d+)\.(\d+)", value) if isinstance(value, str) else None
+    return tuple(int(part) for part in found.groups()) if found else None
+
+
+def supports_features(agent_version: str | None) -> bool:
+    """An agent that knows the 0.4.0 start args and commands (spec 2.3); unknown reads as no."""
+    found = _version(agent_version)
+    return found is not None and found >= _version(AGENT_FEATURES_VERSION)
 
 
 def serialize_machine(row: dict, now: datetime) -> dict:

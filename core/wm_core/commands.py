@@ -13,9 +13,12 @@ from psycopg.types.json import Jsonb
 
 from . import db, http, sessions
 
-COMMAND_TYPES = ("start", "stop", "resume", "switch_account", "list_dir")
+COMMAND_TYPES = ("start", "stop", "resume", "switch_account", "list_dir", "worktree_remove")
 PENDING_TTL_SECONDS = 60
-CLAIMED_TIMEOUTS = {"start": 90, "resume": 90, "stop": 90, "switch_account": 90, "list_dir": 15}
+CLAIMED_TIMEOUTS = {
+    "start": 90, "resume": 90, "stop": 90, "switch_account": 90, "list_dir": 15,
+    "worktree_remove": 60,
+}
 CLAIM_WAIT_MAX_SECONDS = 25
 FOLDERS_WAIT_SECONDS = 15
 

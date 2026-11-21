@@ -362,6 +362,48 @@ def test_the_tick_calls_both_expiries(conn, monkeypatch):
     assert calls == [("commands", conn, NOW), ("watchdog", conn)]
 
 
+def test_the_tick_queues_the_worktree_cleanup_in_its_own_savepoint(conn, monkeypatch):
+    calls = []
+
+    def failing(c, now):
+        calls.append(("cleanup", c, now))
+        raise RuntimeError("cleanup failed")
+
+    monkeypatch.setattr(
+        scheduler.commands, "expire_stale", lambda c, now: calls.append(("commands", c, now))
+    )
+    monkeypatch.setattr(scheduler.sessions, "queue_worktree_cleanup", failing)
+    monkeypatch.setattr(scheduler.watchdog, "expire_stale", lambda c: calls.append(("watchdog", c)))
+    logs = []
+    _tick(conn, NOW, {}, logs.append)
+    assert calls == [("commands", conn, NOW), ("cleanup", conn, NOW), ("watchdog", conn)]
+    assert any("worktree cleanup error" in line for line in logs)
+
+
+def test_the_tick_offers_a_day_old_worktree_for_removal(conn):
+    from wm_core import http, sessions
+
+    machine_id, _ = make_machine(conn, "Studio")
+    now = http.utcnow()
+    conn.execute("UPDATE machines SET last_seen_at = %s, agent_version = '0.4.0' WHERE id = %s",
+                 (now, machine_id))
+    session_id = conn.execute(
+        "INSERT INTO sessions (machine_id, origin, cwd, claude_session_id, generation, state, "
+        "created_by, ended_at, worktree) VALUES (%s, 'platform', '/r', gen_random_uuid(), 0, "
+        "'ended', 'test', %s, %s) RETURNING id",
+        (machine_id, now - sessions.WORKTREE_CLEANUP_AFTER - timedelta(minutes=1),
+         '{"path": "/r/.claude/worktrees/cs-1", "branch": "wm/cs-1", "repo": "/r"}'),
+    ).fetchone()["id"]
+    conn.commit()
+    logs = []
+    _tick(conn, now, {}, logs.append)
+    row = conn.execute("SELECT type, args, requested_by FROM machine_commands "
+                       "WHERE session_id = %s", (session_id,)).fetchone()
+    conn.rollback()
+    assert (row["type"], row["args"]["auto"], row["requested_by"], logs) == (
+        "worktree_remove", True, "scheduler", [])
+
+
 def test_the_tick_expires_a_stale_pending_machine_command(conn):
     from wm_core import commands, http
 
