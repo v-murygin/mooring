@@ -1,3 +1,4 @@
+import { ArrowUp, ChevronRight, Folder } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { ApiError } from '@/api/client'
@@ -49,31 +50,34 @@ export function FolderPicker({ machineId, start, onPick }: {
 
   const up = parentOf(path)
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center gap-2">
         <Button variant="outline" size="sm" type="button" disabled={up === null}
           onClick={() => up !== null && setPath(up)}>
+          <ArrowUp aria-hidden="true" strokeWidth={1.75} />
           Up
         </Button>
-        <span className="machine min-w-0 break-words text-body">{path}</span>
+        <span className="machine min-w-0 flex-1 break-all rounded-sm bg-well px-2 py-1 text-meta">{path}</span>
       </div>
       {error && <Notice>{error}</Notice>}
       {!error && entries === null && <Loading what="Listing" level="block" />}
       {entries !== null && entries.length === 0 && <EmptyState>Nothing in this folder.</EmptyState>}
       {entries !== null && entries.length > 0 && (
-        <ul className="space-y-1">
+        <ul className="max-h-72 divide-y divide-border overflow-y-auto overscroll-contain rounded-md border border-border">
           {entries.map((entry) => (
             <li key={entry.name}>
-              <Button variant="ghost" size="sm" type="button" className="w-full justify-between"
+              <Button variant="ghost" type="button" className="h-11 w-full justify-start rounded-none px-3"
                 onClick={() => setPath(join(path, entry.name))}>
-                <span className="machine">{entry.name}</span>
-                {entry.git && <span className="text-eyebrow text-muted-foreground">git</span>}
+                <Folder aria-hidden="true" strokeWidth={1.75} className="text-muted-foreground" />
+                <span className="machine min-w-0 flex-1 truncate text-left">{entry.name}</span>
+                {entry.git && <span className="rounded-sm bg-well px-1.5 text-caption text-muted-foreground">git</span>}
+                <ChevronRight aria-hidden="true" strokeWidth={1.75} className="text-muted-foreground" />
               </Button>
             </li>
           ))}
         </ul>
       )}
-      <Button size="sm" type="button" onClick={() => onPick(path)}>Use this folder</Button>
+      <Button type="button" onClick={() => onPick(path)}>Use this folder</Button>
     </div>
   )
 }

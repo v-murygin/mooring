@@ -4,6 +4,7 @@ import { watchdogCommand, watchdogStatus, type Machine, type WatchdogCommand } f
 import { Age } from '@/components/Age'
 import { Confirm } from '@/components/Confirm'
 import { Field } from '@/components/Field'
+import { Lamp } from '@/components/Lamp'
 import { Loading } from '@/components/Loading'
 import { Notice } from '@/components/Notice'
 import { Section } from '@/components/Section'
@@ -53,25 +54,30 @@ export function WatchdogSection({ machine }: { machine: Pick<Machine, 'id' | 'na
   const beat = data?.heartbeat ?? null
   const last = data?.commands[0] ?? null
   const tagOk = TAG.test(tag.trim())
+  // Same threshold as the Age beside it: two minutes without a beat is stale.
+  const stale = beat !== null && Date.now() - Date.parse(beat.at) >= 2 * 60000
   return (
     <Section title="Watchdog" as="h3" boxed={false}>
-      <div className="space-y-3 rounded-md border border-border bg-well p-2">
+      <div className="flex flex-col gap-3 rounded-md border border-border p-3">
         {error && !data && <Notice>{error.message}</Notice>}
         {!error && !data && <Loading what="Reading the watchdog" level="block" />}
         {data && (
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-body">
+          <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-1 text-body">
             <dt className="text-muted-foreground">Last beat</dt>
-            <dd>{beat ? <Age iso={beat.at} warnAfterMin={2} /> : 'never'}</dd>
+            <dd className="flex items-center gap-2">
+              <Lamp tone={beat ? (stale ? 'warn' : 'good') : 'idle'} hollow={!beat} />
+              {beat ? <Age iso={beat.at} warnAfterMin={2} /> : 'never'}
+            </dd>
             <dt className="text-muted-foreground">Version</dt>
             <dd className="machine">{beat ? beat.version : '-'}</dd>
             <dt className="text-muted-foreground">Last command</dt>
             <dd className="machine">{last ? `${last.command} - ${last.status}` : '-'}</dd>
           </dl>
         )}
-        <div className="flex flex-wrap gap-2">
+        <div className="inline-flex max-w-full gap-1 self-start rounded-md bg-well p-1">
           {CONFIRMED.map((command) => (
-            <Button key={command} variant="outline" size="sm" disabled={busy}
-              onClick={() => setConfirming(command)}>
+            <Button key={command} variant="ghost" size="sm" disabled={busy}
+              className="hover:bg-surface" onClick={() => setConfirming(command)}>
               {noun[command]}
             </Button>
           ))}
@@ -84,7 +90,7 @@ export function WatchdogSection({ machine }: { machine: Pick<Machine, 'id' | 'na
                 autoCapitalize="off" spellCheck={false} onChange={(e) => setTag(e.target.value)} />
             </Field>
           </div>
-          <Button type="submit" variant="outline" size="sm" disabled={!tagOk || busy}>Update</Button>
+          <Button type="submit" variant="soft" disabled={!tagOk || busy}>Update</Button>
         </form>
         {outcome && <Notice tone="idle">{outcome}</Notice>}
         {failed && <Notice>{failed}</Notice>}

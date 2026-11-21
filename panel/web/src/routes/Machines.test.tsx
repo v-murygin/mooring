@@ -98,7 +98,43 @@ describe('Machines', () => {
     fireEvent.mouseDown(within(cards[0]).getByRole('tab', { name: 'History' }), { button: 0 })
     expect(await within(cards[0]).findByText('Old talk')).toBeInTheDocument()
     expect(historyCalls().map(([u]) => u)).toEqual(['/_api/machines/4/history'])
-    expect(within(cards[0]).queryByText('Last heartbeat')).toBeNull()
-    expect(within(cards[1]).getByText('Last heartbeat')).toBeInTheDocument()
+    // Changed query: "Last heartbeat" moved into the card header (shown on both tabs),
+    // so "Roots" is now the marker of the Details tab being mounted or not.
+    expect(within(cards[0]).queryByText('Roots')).toBeNull()
+    expect(within(cards[1]).getByText('Roots')).toBeInTheDocument()
+  })
+
+  it('stats tiles show sessions, agent and cswap with its auto state', async () => {
+    stub()
+    renderMachines()
+    await screen.findByText('studio')
+    const card = screen.getAllByRole('listitem').filter((li) => li.querySelector('h2'))[0]
+    expect(within(card).getByText('Sessions').nextElementSibling).toHaveTextContent('2')
+    expect(within(card).getByText('Agent').nextElementSibling).toHaveTextContent('v0.1.0')
+    expect(within(card).getByText('cswap').nextElementSibling).toHaveTextContent('0.29.0')
+    expect(within(card).getByText('not running')).toBeInTheDocument()
+    expect(within(card).getByText(/^heartbeat/)).toBeInTheDocument()
+  })
+
+  it('usage is a meter per window and Switch keeps its long name', async () => {
+    stub()
+    renderMachines()
+    await screen.findByText('studio')
+    const card = screen.getAllByRole('listitem').filter((li) => li.querySelector('h2'))[0]
+    expect(within(card).getByRole('meter', { name: '5 h usage' })).toHaveAttribute('aria-valuenow', '12')
+    expect(within(card).getByRole('meter', { name: '7 d usage' })).toHaveAttribute('aria-valuenow', '40')
+    const sw = within(card).getByRole('button', { name: 'Switch to #2 - work' })
+    expect(sw).toHaveTextContent(/^Switch$/)
+  })
+
+  it('Remove is a quiet button, the filled one is the confirm', async () => {
+    stub()
+    renderMachines()
+    await screen.findByText('laptop')
+    const remove = screen.getAllByRole('button', { name: 'Remove' })[1]
+    expect(remove.className).not.toContain('bg-destructive')
+    expect(remove.className).toContain('text-st-bad')
+    fireEvent.click(remove)
+    expect(screen.getByRole('button', { name: 'Remove machine' }).className).toContain('bg-destructive')
   })
 })

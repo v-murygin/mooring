@@ -1,3 +1,4 @@
+import { Plus } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
 
 import { addMachine, getConfig } from '@/api/machines'
@@ -47,27 +48,28 @@ function AddMachineForm({ onAdded }: { onAdded: () => void }) {
 
   if (created) {
     return (
-      <div className="space-y-3">
+      <div className="flex flex-col gap-3">
         <p className="text-body">
-          Pairing code <span className="machine font-medium">{created.code}</span>, valid until{' '}
+          Pairing code{' '}
+          <span className="machine rounded-sm bg-well px-1.5 py-0.5 font-semibold">{created.code}</span>, valid until{' '}
           <time dateTime={created.expires_at} className="machine">
             {new Date(created.expires_at).toLocaleString()}
           </time>. It is not shown again.
         </p>
         <p className="text-meta text-muted-foreground">Run these on the new Mac, in order.</p>
-        <div className="space-y-2">
+        <div className="flex flex-col gap-2">
           {/* The panel's WM_AGENT_INSTALL is a uv requirement (a pinned tag of the
               repo), quoted: zsh would read its `#subdirectory` as a glob. */}
-          <CopyLine value={installCommand ? `uv tool install '${installCommand}'` : null} label="install command" />
-          <CopyLine value={`wm pair ${created.code} --server ${window.location.origin}`} label="pair command" />
-          <CopyLine value="wm install --watchdog" label="watchdog command" />
+          <CopyLine value={installCommand ? `uv tool install '${installCommand}'` : null} label="install command" block />
+          <CopyLine value={`wm pair ${created.code} --server ${window.location.origin}`} label="pair command" block />
+          <CopyLine value="wm install --watchdog" label="watchdog command" block />
         </div>
       </div>
     )
   }
 
   return (
-    <form onSubmit={submit} className="space-y-3">
+    <form onSubmit={submit} className="flex flex-col gap-3">
       <Field label="Name" htmlFor="machine-name">
         <Input id="machine-name" value={name} autoComplete="off" autoCapitalize="off"
           spellCheck={false} onChange={(e) => setName(e.target.value)} />
@@ -83,7 +85,10 @@ export function AddMachine({ onAdded }: { onAdded: () => void }) {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline">Add machine</Button>
+        <Button>
+          <Plus aria-hidden="true" strokeWidth={1.75} />
+          Add machine
+        </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>

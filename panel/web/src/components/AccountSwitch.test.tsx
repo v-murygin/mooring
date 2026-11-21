@@ -51,6 +51,43 @@ describe('AccountSwitch', () => {
     expect(JSON.parse(posts[0][1].body)).toEqual({ account: 2 })
   })
 
+  it('rows: every account is a row, the Switch button keeps its long name and the same confirm flow', async () => {
+    const withUsage = {
+      ...machine,
+      accounts: {
+        ...machine.accounts,
+        accounts: [
+          { ...machine.accounts.accounts[0], usage: { fiveHour: { pct: 12 }, sevenDay: { pct: 91 } } },
+          machine.accounts.accounts[1],
+        ],
+      },
+    }
+    const onSwitched = vi.fn()
+    const fetchMock = vi.fn().mockImplementation(async (url: string) =>
+      url.includes('/commands/')
+        ? reply({ command: { id: 'c', type: 'switch_account', status: 'done', detail: null } })
+        : reply({ command_id: 'c' }, 201))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<AccountSwitch machine={withUsage} onSwitched={onSwitched} rows />)
+    expect(screen.getByText('active')).toBeInTheDocument()
+    expect(screen.getByText('12%')).toBeInTheDocument()
+    expect(screen.getAllByRole('meter')).toHaveLength(2)
+    const button = screen.getByRole('button', { name: 'Switch to #2 - work' })
+    expect(button).toHaveTextContent(/^Switch$/)
+    // Only the non-active account gets a button.
+    expect(screen.getAllByRole('button')).toHaveLength(1)
+    fireEvent.click(button)
+    fireEvent.click(screen.getByRole('button', { name: 'Switch' }))
+    await waitFor(() => expect(onSwitched).toHaveBeenCalledOnce())
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+  })
+
+  it('AccountSelect has a visible Account label', () => {
+    render(<AccountSelect machine={machine} value={1} onChange={() => {}} />)
+    expect(screen.getByText('Account')).toBeVisible()
+    expect(screen.getByLabelText('Account')).toHaveTextContent('Keep #1')
+  })
+
   it('AccountSelect shows the warning only for another account', () => {
     const { rerender } = render(<AccountSelect machine={machine} value={1} onChange={() => {}} />)
     expect(screen.queryByText(/Switching studio/)).toBeNull()

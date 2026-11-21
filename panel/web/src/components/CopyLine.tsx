@@ -1,3 +1,4 @@
+import { Check, Copy } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -13,9 +14,11 @@ import { toneText } from '@/lib/tone'
  *  The clipboard promise is awaited. It used to be dropped on the floor, so a
  *  browser that refused the write looked exactly like a browser that made it -
  *  and the owner pasted the previous thing into a shell. A refusal now says so. */
-export function CopyLine({ value, label }: {
+export function CopyLine({ value, label, block = false }: {
   value: string | null
   label?: string
+  /** A full-width mono well (a command to paste); the default is an inline value. */
+  block?: boolean
 }) {
   const [state, setState] = useState<'ready' | 'copied' | 'refused'>('ready')
   // The revert has to be cancellable: these render inside a polling list, so a
@@ -42,18 +45,28 @@ export function CopyLine({ value, label }: {
   }
 
   return (
-    <span className="inline-flex flex-wrap items-baseline gap-2">
-      <span className="machine min-w-0 break-words text-body">{oneLine}</span>
+    <span className={cn('flex flex-wrap items-center gap-2', block ? 'w-full' : 'inline-flex max-w-full')}>
+      <span
+        className={cn(
+          'machine min-w-0 break-all text-meta',
+          block ? 'flex-1 rounded-md bg-well px-2.5 py-2' : 'rounded-sm bg-well px-1.5 py-0.5',
+        )}
+      >
+        {oneLine}
+      </span>
       {safe ? (
         <Button
-          variant="link"
+          variant="soft"
           size="sm"
-          className="h-auto p-0 text-meta"
+          className="shrink-0"
           // The state is in the name as well as in the word, so the answer
           // reaches a reader who is not looking at the button they just pressed.
           aria-label={state === 'copied' ? 'copied' : label ? `copy ${label}` : 'copy'}
           onClick={copy}
         >
+          {state === 'copied'
+            ? <Check aria-hidden="true" strokeWidth={1.75} />
+            : <Copy aria-hidden="true" strokeWidth={1.75} />}
           {state === 'copied' ? 'Copied' : 'Copy'}
         </Button>
       ) : (

@@ -85,6 +85,49 @@ describe('NewSession', () => {
       { model: 'opus', effort: 'high', permission_mode: 'auto' })
   })
 
+  it('recent folder rows do not overflow: the button text is the full path', async () => {
+    const long = '/Users/someone/Development/projects/personal/some-very-long-parent/another-long-folder/workflow-murygin'
+    const fetchMock = vi.fn().mockImplementation(async (url: string) =>
+      url === '/_api/machines'
+        ? reply({ machines: [{ ...machines[1], recent_folders: [long] }] })
+        : reply({}, 404))
+    vi.stubGlobal('fetch', fetchMock)
+    renderAt('/new?machine=4')
+    const row = await screen.findByRole('button', { name: long })
+    // Leaf and parent are spans of ONE string: nothing is added, nothing is lost.
+    expect(row.textContent).toBe(long)
+    expect(row).toHaveAttribute('aria-pressed', 'false')
+    // The row can shrink (min-w-0, wraps or truncates) instead of forcing the page wider.
+    expect(row.querySelector('.min-w-0')).not.toBeNull()
+    expect(row.className).toContain('w-full')
+    fireEvent.click(row)
+    expect(row).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('the account select has a visible label, and Start session is the last control', async () => {
+    stub()
+    renderAt('/new?machine=4')
+    await screen.findByLabelText('Account')
+    expect(screen.getByText('Account')).toBeVisible()
+    const order = [...document.querySelectorAll('form label, form button')]
+    expect(order.at(-1)).toHaveTextContent('Start session')
+  })
+
+  it('Browse opens the folder picker in a sheet on a phone', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string) =>
+      url === '/_api/machines' ? reply({ machines })
+        : url.startsWith('/_api/machines/4/folders') ? reply({ path: '~/Development', entries: [{ name: 'app', git: true }] })
+          : reply({}, 404))
+    vi.stubGlobal('fetch', fetchMock)
+    renderAt('/new?machine=4')
+    fireEvent.click(await screen.findByRole('button', { name: 'Browse' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Choose a folder' })
+    fireEvent.click(await within(dialog).findByRole('button', { name: /app/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Use this folder' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByText('~/Development/app')).toBeInTheDocument()
+  })
+
   it('offline machines are disabled and online ones come first', async () => {
     stub()
     renderAt('/new')

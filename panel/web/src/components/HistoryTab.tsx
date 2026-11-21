@@ -52,7 +52,7 @@ export function HistoryTab({ machineId }: { machineId: number }) {
   if (state.phase === 'loading') return <Loading level="block" what="Asking the machine" />
   if (state.phase === 'failed') {
     return (
-      <div className="space-y-2">
+      <div className="flex flex-col items-start gap-2">
         <Notice tone="warn">{state.message}</Notice>
         <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
       </div>
@@ -65,14 +65,14 @@ export function HistoryTab({ machineId }: { machineId: number }) {
     + `&resume_from=${encodeURIComponent(item.claude_session_id)}`,
   )
   return (
-    <ul className="divide-y divide-border">
+    <ul className="divide-y divide-border rounded-md border border-border">
       {state.items.map((item) => {
         const cwd = item.cwd
         return (
           <li key={item.claude_session_id}
-            className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2 first:pt-0 last:pb-0">
-            <div className="min-w-0 flex-1 space-y-1">
-              <p className="break-words text-body">
+            className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-3">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <p className="break-words text-body font-medium">
                 {item.title ?? <span className="text-muted-foreground">Untitled</span>}
               </p>
               <p className="flex flex-wrap items-baseline gap-x-3 text-meta">
@@ -83,7 +83,7 @@ export function HistoryTab({ machineId }: { machineId: number }) {
               </p>
             </div>
             {cwd && (
-              <Button size="sm" variant="outline" aria-label={`Continue ${item.title ?? 'Untitled'}`}
+              <Button size="sm" variant="soft" aria-label={`Continue ${item.title ?? 'Untitled'}`}
                 onClick={() => resume({ ...item, cwd })}>
                 Continue
               </Button>

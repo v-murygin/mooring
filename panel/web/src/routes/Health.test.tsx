@@ -20,6 +20,32 @@ describe('Health', () => {
     expect(screen.getByText('studio')).toBeInTheDocument()
   })
 
+  it('an outbox that is not empty and old gets the warn rail, a young one does not', async () => {
+    const serve = (undelivered: number, age: number | null) => vi.stubGlobal('fetch', vi.fn().mockImplementation(
+      async () => new Response(JSON.stringify({
+        core: { ok: true, db: 'ok', outbox_undelivered: undelivered, outbox_oldest_age_seconds: age },
+        machines: [],
+      }), { status: 200 })))
+    serve(3, 301)
+    const { unmount } = render(<Health />)
+    const tile = (await screen.findByText('undelivered')).closest('section')!
+    expect(tile.className).toContain('border-l-st-warn')
+    unmount()
+    serve(3, 299)
+    render(<Health />)
+    expect((await screen.findByText('undelivered')).closest('section')!.className).not.toContain('border-l-st-warn')
+  })
+
+  it('core is a lamp and a sentence; not ok is said in words', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify({
+      core: { ok: false, db: 'down', outbox_undelivered: 0, outbox_oldest_age_seconds: null },
+      machines: [],
+    }), { status: 200 })))
+    render(<Health />)
+    expect(await screen.findByRole('heading', { name: 'core not ok' })).toBeInTheDocument()
+    expect(screen.getByText('down')).toBeInTheDocument()
+  })
+
   it('an unreadable machine list is not an empty one', async () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify({
       core: { ok: true, db: 'ok', outbox_undelivered: 0, outbox_oldest_age_seconds: null },

@@ -59,4 +59,12 @@ describe('CopyLine', () => {
     render(<CopyLine value={null} />)
     expect(screen.getByText('-').className).toContain('text-subtle')
   })
+
+  it('block draws the value in a full-width mono well', () => {
+    render(<CopyLine value="wm install --watchdog" label="watchdog command" block />)
+    const value = screen.getByText('wm install --watchdog')
+    expect(value.className).toContain('bg-well')
+    expect(value.parentElement?.className).toContain('w-full')
+    expect(screen.getByRole('button', { name: 'copy watchdog command' })).toHaveTextContent('Copy')
+  })
 })
