@@ -10,35 +10,35 @@ import type { Connection, SessionSocket } from '@/lib/sessionSocket'
 
 const FONT = '"JetBrains Mono Variable", ui-monospace, Menlo, monospace'
 
-/** The terminal's colours (spec 6.5), the same in both themes: a terminal is
+/** The terminal's colours (spec 6.6), the same in both themes: a terminal is
  *  dark, and a light one would re-colour every ANSI sequence. The background
- *  is `--terminal` as the browser computes it (228 32% 5% is #090A11), so the
- *  frame's padding and xterm's own canvas are one colour. Bright variants are
- *  the base colour +10% lightness, except bright black: +10% of #1B1E2A is
- *  #2F3449, 1.6:1 on this background, and bright black is what dim and
- *  secondary text is drawn in - so it is the dark theme's subtle grey. */
+ *  is `--terminal` (#0B0B0C), so the frame's padding and xterm's own canvas
+ *  are one colour; the cursor is the dark theme's focus blue. The ANSI colours
+ *  are iOS's dark system colours, the brights their increased-contrast
+ *  variants. Bright black is what dim and secondary text is drawn in, so it is
+ *  iOS's system grey (6.0:1 here), not a shade a little above black. */
 const THEME: ITheme = {
-  background: '#090A11',
-  foreground: '#E6E8EF',
-  cursor: '#39CBEF',
-  cursorAccent: '#090A11',
-  selectionBackground: '#39CBEF33',
-  black: '#1B1E2A',
-  red: '#F27263',
-  green: '#47D18C',
-  yellow: '#FAB938',
-  blue: '#6AA8FF',
-  magenta: '#C792EA',
-  cyan: '#39CBEF',
-  white: '#C9CCD6',
-  brightBlack: '#7E8395',
-  brightRed: '#F69D92',
-  brightGreen: '#70DBA6',
-  brightYellow: '#FBCB6A',
-  brightBlue: '#9DC6FF',
-  brightMagenta: '#DDBDF2',
-  brightCyan: '#68D7F3',
-  brightWhite: '#E6E7EC',
+  background: '#0B0B0C',
+  foreground: '#E5E5EA',
+  cursor: '#0A84FF',
+  cursorAccent: '#0B0B0C',
+  selectionBackground: '#0A84FF4D',
+  black: '#2C2C2E',
+  red: '#FF453A',
+  green: '#30D158',
+  yellow: '#FFD60A',
+  blue: '#0A84FF',
+  magenta: '#BF5AF2',
+  cyan: '#64D2FF',
+  white: '#D1D1D6',
+  brightBlack: '#8E8E93',
+  brightRed: '#FF6961',
+  brightGreen: '#30DB5B',
+  brightYellow: '#FFD426',
+  brightBlue: '#409CFF',
+  brightMagenta: '#DA8FFF',
+  brightCyan: '#70D7FF',
+  brightWhite: '#FFFFFF',
 }
 
 /** One tmux pane, live, over the screen's `SessionSocket`.
@@ -180,7 +180,7 @@ export function Terminal({ socket, claimStrip = true }: { socket: SessionSocket;
   }, [claimed])
 
   return (
-    // The pane fills its tab (spec 6.5): a column whose last child, the
+    // The pane fills its tab (spec 6.6): a column whose last child, the
     // frame, takes the height that is left. The heading is for a screen
     // reader - the tab above already says "Terminal" on screen.
     //
@@ -214,7 +214,8 @@ export function Terminal({ socket, claimStrip = true }: { socket: SessionSocket;
       {phase === 'closed' && (
         <Notice tone="bad">disconnected - the session keeps going; this window is reconnecting</Notice>
       )}
-      {/* Dark in both themes. The frame takes the height that is left, with a
+      {/* Dark in both themes, edge to edge: no border, the near-black
+          is the frame (spec 6.6). The frame takes the height that is left, with a
           floor so the pane never fits itself to nothing where its parent has
           no height to give; xterm's container is laid over the frame's
           padding box, because a percentage height inside a box sized only by
@@ -222,7 +223,7 @@ export function Terminal({ socket, claimStrip = true }: { socket: SessionSocket;
           xterm attached to it on mount. The phone floor is low on purpose:
           with a question and the composer up, the dock leaves the tab a few
           lines, and a taller floor would run the pane under the dock. */}
-      <div className="relative min-h-20 flex-1 rounded-lg border border-border bg-terminal md:min-h-64">
+      <div className="relative min-h-20 flex-1 rounded-lg bg-terminal md:min-h-64">
         <div ref={containerRef} className="absolute inset-2" />
       </div>
     </section>

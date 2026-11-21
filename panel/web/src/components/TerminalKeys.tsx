@@ -36,14 +36,13 @@ export function TerminalKeys({ onKey, disabled }: {
   disabled?: boolean
 }) {
   return (
-    // One row that scrolls sideways INSIDE the dock (spec 6.3), so the keys
+    // One row that scrolls sideways INSIDE the dock (spec 6.4), so the keys
     // cost one line of a phone screen rather than three. The row scrolls and
     // the page never does: `overflow-x-auto` keeps the overflow in here, and
     // the negative margin lets the row run to the dock's edges, so a key cut
     // at the edge says there is more. The row's own padding puts the first
-    // and last key back on the dock's content line. Each key carries a
-    // hairline: on the dark dock a well over `--raised` is one shade apart
-    // (15% / 16% lightness), so the fill alone draws no key at all.
+    // and last key back on the dock's content line. Each key is one of
+    // Happy's chips: a `--well` pill, 44px tall under a finger (spec 8).
     <div className="-mx-3 flex gap-1.5 overflow-x-auto overscroll-x-contain px-3 scrollbar-none">
       {KEYS.map((key) => (
         <Button
@@ -51,7 +50,7 @@ export function TerminalKeys({ onKey, disabled }: {
           size="sm"
           variant="soft"
           aria-label={key.name}
-          className="h-9 min-w-11 shrink-0 rounded-sm border border-border px-2.5 font-mono text-meta"
+          className="min-w-8 shrink-0 rounded-full px-3 font-mono font-normal coarse:min-w-11"
           disabled={disabled}
           onClick={() => onKey(key.bytes)}
         >

@@ -233,4 +233,32 @@ describe('AnswerButtons', () => {
     expect(bodyOf(calls('/reopen')[0])).toEqual({ generation: 3 })
     expect(keysSent(ws)).toHaveLength(1)
   })
+
+  it('the pressed answer stays marked while the others dim', async () => {
+    const { ws } = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Blue' }))
+    const blue = screen.getByRole('button', { name: 'Blue' })
+    const red = screen.getByRole('button', { name: 'Red' })
+    expect(blue).toHaveAttribute('data-picked')
+    expect(blue.querySelector('svg')).not.toBeNull()
+    expect(red).not.toHaveAttribute('data-picked')
+    expect(red).toHaveClass('opacity-50')
+    const frame = await lastKeysFrame(ws)
+    ws.push({ t: 'ack', ack: frame.ack, ok: true })
+    expect(await screen.findByText('Blue - sent')).toBeInTheDocument()
+    // Sent: the mark stays until the next question replaces this one.
+    expect(screen.getByRole('button', { name: 'Blue' })).toHaveAttribute('data-picked')
+    expect(screen.getByRole('button', { name: 'Red' })).toHaveClass('opacity-50')
+  })
+
+  it('a press that did not go through takes the mark back', async () => {
+    reopenReply = { reopened: true }
+    const { ws } = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Red' }))
+    const frame = await lastKeysFrame(ws)
+    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'offline' })
+    expect(await screen.findByText('Not sent - press again')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Red' })).not.toHaveAttribute('data-picked')
+    expect(screen.getByRole('button', { name: 'Blue' })).not.toHaveClass('opacity-50')
+  })
 })

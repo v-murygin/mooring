@@ -1,5 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowUp, Keyboard, KeyboardOff, WifiOff } from 'lucide-react'
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/AgentInput.tsx (MIT)
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/AgentQuestionBanner.tsx (MIT)
+
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  ArrowUp, CircleHelp, Keyboard, KeyboardOff, ListChecks, ShieldQuestion, Square, WifiOff, type LucideIcon,
+} from 'lucide-react'
 
 import type { SessionDetail } from '@/api/sessions'
 import { AnswerButtons } from '@/components/AnswerButtons'
@@ -8,8 +13,9 @@ import { Notice } from '@/components/Notice'
 import { TerminalKeys } from '@/components/TerminalKeys'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { primaryAction } from '@/lib/composerAction'
 import type { ClaimState, Connection, SessionSocket } from '@/lib/sessionSocket'
-import { toneRail, toneText } from '@/lib/tone'
+import { statusLabel, statusTone, toneText } from '@/lib/tone'
 import { cn } from '@/lib/utils'
 
 /** The waiting kinds the message box is off for, as a Telegram reply is refused
@@ -27,6 +33,9 @@ const DIALOG_HINT = 'Off while a dialog is open - typing here would answer it'
 const DIALOG_OPEN = 'Not sent - a dialog is open. Answer it with the buttons or in the terminal'
 const NOT_CONFIRMED = 'Not confirmed - check the terminal before sending again'
 
+/** The Esc key's bytes: what the Esc key chip sends, and what Interrupt sends. */
+const ESC = '\x1b'
+
 /** The relay drops a keys frame longer than this (`relay.MAX_KEYS_CHARS`). */
 const MAX_TEXT = 8192
 
@@ -40,49 +49,107 @@ const MAX_ROWS = 6
 const CLAMP_LINES = 6
 const CLAMP_CHARS = 360
 
-/** Who holds the keyboard, and the one control that changes it (spec 6.3, the
- *  claim strip). The dock and the terminal both show it, from the same frame
+/** The answer card's icon, by what core is waiting on (spec 3.5). A kind with
+ *  no icon of its own (notify, startup, quota, one core adds later) gets the
+ *  orange lamp, which pings once as the card lands. */
+const KIND_ICON: Record<string, LucideIcon> = {
+  permission: ShieldQuestion,
+  question: CircleHelp,
+  ask: CircleHelp,
+  elicitation: ListChecks,
+}
+
+/** The status row's word for a live session's state (spec 6.4, Happy's
+ *  status row). A state this map has never heard of prints as the chips
+ *  print it. */
+const STATE_WORD: Record<string, string> = {
+  running: 'working',
+  needs_input: 'waiting for you',
+  idle: 'idle',
+  starting: 'starting',
+}
+
+/** Who holds the keyboard, and the one control that changes it. The dock and
+ *  (where a screen asks for it) the terminal both show it, from the same frame
  *  of the same socket, so they say it in the same words: this component is
  *  where those words live.
  *
- *  The words are lower case in the source because tests read them; the strip
+ *  `status` is what sits on the row's left: the dock puts the session's state
+ *  there (Happy's status row), so the state and the claim read as one line.
+ *
+ *  The words are lower case in the source because tests read them; the row
  *  draws them in sentence case with `first-letter:uppercase`, which changes
  *  the look and not the text. */
-export function KeyboardClaim({ writer, taken, offline = false, canClaim, onClaim, onRelease }: {
+export function KeyboardClaim({ writer, taken, canClaim, onClaim, onRelease, status }: {
   writer: boolean
   taken: boolean
-  offline?: boolean
   canClaim: boolean
   onClaim: () => void
   onRelease: () => void
+  status?: ReactNode
 }) {
   const word = writer ? 'you have the keyboard' : taken ? 'another viewer took the keyboard' : 'read only'
   const tone = writer ? toneText.good : taken ? toneText.warn : 'text-muted-foreground'
   const Icon = writer ? Keyboard : KeyboardOff
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-meta">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-        {offline && (
-          <span className={cn('inline-flex items-center gap-1.5 font-medium', toneText.warn)}>
-            <WifiOff aria-hidden="true" strokeWidth={1.75} className="size-4 shrink-0" />
-            <span>Mac offline</span>
-          </span>
-        )}
-        <span className={cn('inline-flex items-center gap-1.5', tone)}>
+    <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-caption">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">{status}</div>
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+        <span className={cn('inline-flex min-w-0 items-center gap-1.5', tone)}>
           <Icon aria-hidden="true" strokeWidth={1.75} className="size-4 shrink-0" />
           <span className="inline-block first-letter:uppercase">{word}</span>
         </span>
+        {writer ? (
+          // "Release keyboard" and not "Release", so the two states of the one
+          // control read as a pair rather than as two controls.
+          <Button size="sm" variant="ghost" onClick={onRelease}>Release keyboard</Button>
+        ) : (
+          <Button size="sm" variant="outline" disabled={!canClaim} onClick={onClaim}>
+            Claim keyboard
+          </Button>
+        )}
       </div>
-      {writer ? (
-        // "Release keyboard" and not "Release", so the two states of the one
-        // control read as a pair rather than as two controls.
-        <Button size="sm" variant="ghost" onClick={onRelease}>Release keyboard</Button>
-      ) : (
-        <Button size="sm" variant="outline" disabled={!canClaim} onClick={onClaim}>
-          Claim keyboard
-        </Button>
-      )}
     </div>
+  )
+}
+
+/** The left of the status row: the Mac being unreachable outranks the socket
+ *  being down, which outranks the session's own state - both make that state
+ *  a stale reading. */
+function SessionStatus({ state, offline, connection }: {
+  state: string
+  offline: boolean
+  connection: Connection
+}) {
+  if (offline) {
+    return (
+      <span className={cn('inline-flex items-center gap-1.5', toneText.warn)}>
+        <WifiOff aria-hidden="true" strokeWidth={1.75} className="size-4 shrink-0" />
+        <span>Mac offline</span>
+      </span>
+    )
+  }
+  if (connection === 'closed') {
+    return (
+      <span className="inline-flex items-center gap-2 text-muted-foreground">
+        <Lamp tone="idle" hollow />
+        <span>reconnecting</span>
+      </span>
+    )
+  }
+  const tone = statusTone(state)
+  return (
+    <span
+      data-state={state}
+      className={cn('inline-flex items-center gap-2', tone === 'idle' ? 'text-muted-foreground' : toneText[tone])}
+    >
+      <Lamp
+        tone={tone}
+        hollow={state === 'starting'}
+        motion={state === 'running' || state === 'starting' ? 'breathe' : 'none'}
+      />
+      <span>{STATE_WORD[state] ?? statusLabel(state)}</span>
+    </span>
   )
 }
 
@@ -107,8 +174,8 @@ function Question({ text }: { text: string }) {
   )
 }
 
-/** The controls under every tab of a platform or local session (spec 11.2):
- *  a message box, the quick keys and the answer buttons. All of it goes as
+/** The controls under every tab of a platform or local session (spec 11.5):
+ *  the answer buttons, the quick keys and a message box. All of it goes as
  *  keys frames on the screen's one socket, under the same writer claim as
  *  the terminal - so claiming here and claiming in the terminal are one act.
  *
@@ -117,9 +184,11 @@ function Question({ text }: { text: string }) {
  *  confirm, and the box is off while core says one is. A newline typed in the
  *  box stays a newline in Claude Code's input (spike row 20).
  *
- *  Drawn as the dock (spec 6.3): the claim strip, then the attention card when
- *  core is waiting, the composer and the keys row for the writer. One
- *  `section` and no positioning of its own - the Session frame places it. */
+ *  Drawn as the dock (spec 6.4, Happy's AgentInput): the answer card when core
+ *  is waiting, the status row with the claim, then for the writer the keys
+ *  row and the composer, whose one round button sends, or interrupts a
+ *  working session while the box is empty. One `section` and no positioning
+ *  of its own - the Session frame places it. */
 export function ControlStrip({ socket, detail, onAnswered }: {
   socket: SessionSocket
   detail: SessionDetail
@@ -148,6 +217,12 @@ export function ControlStrip({ socket, detail, onAnswered }: {
   const question = marker?.text
   const offline = !online
   const reason = answer.reason === IN_PANEL ? IN_TERMINAL : answer.reason
+  const kind = marker?.kind ?? session.needs_input_kind ?? ''
+  const KindIcon: LucideIcon | undefined = KIND_ICON[kind]
+  const token = marker?.tool_name || kind
+  const action = primaryAction({
+    hasText: text !== '', writer: claim.writer, dialog, offline, working: session.state === 'running',
+  })
   // One row per typed line, from the text alone; the dialog hint is long
   // enough to wrap on a phone, so it gets two.
   const rows = Math.min(MAX_ROWS, Math.max(dialog && !text ? 2 : 1, text.split('\n').length))
@@ -164,6 +239,13 @@ export function ControlStrip({ socket, detail, onAnswered }: {
     if (el.scrollHeight > el.clientHeight) el.style.height = `${el.scrollHeight}px`
   }, [text, rows, claim.writer])
 
+  // Every key leaves through here - the chips and Interrupt alike - into the
+  // socket's own claim gate, which drops it unless this tab is the writer on
+  // an open connection.
+  function sendKey(bytes: string) {
+    socket.sendKeys(bytes)
+  }
+
   async function send(e?: { preventDefault(): void }) {
     e?.preventDefault()
     if (!text || sending || dialog) return
@@ -176,24 +258,19 @@ export function ControlStrip({ socket, detail, onAnswered }: {
   }
 
   return (
-    <section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-2 p-3">
+    <section
+      aria-labelledby={headingId}
+      className="mx-auto flex w-full min-w-0 max-w-[800px] flex-col gap-2 px-3 pb-safe pt-2"
+    >
       {!asking && <h2 id={headingId} className="sr-only">Controls</h2>}
-      <KeyboardClaim
-        writer={claim.writer}
-        taken={claim.taken}
-        offline={offline}
-        canClaim={!offline && connection === 'open'}
-        onClaim={() => { void socket.claim() }}
-        onRelease={() => socket.release()}
-      />
-      {/* The attention card. It stays mounted after the answer, because
-          AnswerButtons keeps its "sent" or "no longer open" note readable
-          across the refetch that ends the wait. When nothing in it shows, it
-          takes its gap back (`-mb-2` while no child has content). The tint is
-          the `/10` that measures 4.94:1 for the signal text over `--raised`
-          (DESIGN.md 2.2), not a chip's `/15`.
+      {/* The answer card (Happy's question banner and permission footer). It
+          stays mounted after the answer, because AnswerButtons keeps its
+          "sent" or "no longer open" note readable across the refetch that
+          ends the wait. When nothing in it shows, it takes its gap back
+          (`-mb-2` while no child has content). The orange edge is spent here
+          because this is the one thing on the screen waiting on the owner.
 
-          The live region is the heading and the question only, and it is
+          The live region is the heading row and the question only, and it is
           there before the question is, so a new question is announced once
           when it lands. The answer buttons sit outside it: their notes are
           `Notice`s with their own status / alert role, and inside a polite
@@ -201,16 +278,28 @@ export function ControlStrip({ socket, detail, onAnswered }: {
       <div
         className={cn(
           '[&:not(:has(>:not(:empty)))]:-mb-2',
-          asking && cn('flex flex-col gap-3 rounded-lg bg-st-blocked/10 p-3', toneRail.blocked),
+          asking && 'flex flex-col gap-3 rounded-lg border border-st-blocked/40 bg-surface p-3',
         )}
       >
-        <div aria-live="polite" className={cn(asking && 'flex flex-col gap-3')}>
+        <div aria-live="polite" className={cn(asking && 'flex flex-col gap-2')}>
           {asking && (
             <>
-              <h2 id={headingId} className={cn('flex items-center gap-2 text-meta font-semibold', toneText.blocked)}>
-                <Lamp tone="blocked" motion="ping" />
-                Needs your answer
-              </h2>
+              <div className="flex min-w-0 items-center gap-2">
+                {KindIcon
+                  ? <KindIcon aria-hidden="true" strokeWidth={1.75} className={cn('size-4 shrink-0', toneText.blocked)} />
+                  : <Lamp tone="blocked" motion="ping" />}
+                <h2 id={headingId} className={cn('shrink-0 text-meta font-semibold', toneText.blocked)}>
+                  Needs your answer
+                </h2>
+                {token && (
+                  <span
+                    translate="no"
+                    className="min-w-0 truncate rounded-sm bg-well px-1.5 py-0.5 font-mono text-caption font-normal text-muted-foreground"
+                  >
+                    {token}
+                  </span>
+                )}
+              </div>
               {question && <Question key={marker?.id} text={question} />}
             </>
           )}
@@ -220,13 +309,25 @@ export function ControlStrip({ socket, detail, onAnswered }: {
           <p className="text-body text-muted-foreground">{reason}</p>
         )}
       </div>
+      <KeyboardClaim
+        writer={claim.writer}
+        taken={claim.taken}
+        canClaim={!offline && connection === 'open'}
+        onClaim={() => { void socket.claim() }}
+        onRelease={() => socket.release()}
+        status={<SessionStatus state={session.state} offline={offline} connection={connection} />}
+      />
       {claim.writer && (
         <>
+          <TerminalKeys onKey={sendKey} disabled={offline} />
           <form onSubmit={(e) => { void send(e) }} className="flex flex-col gap-2">
             <label htmlFor={messageId} className="sr-only">Message</label>
+            {/* Happy's composer: one card, the box on top and the action row
+                under it. `--surface` is white on the light ground and the
+                card grey on the dark one, as the spec draws it. */}
             <div
               className={cn(
-                'flex items-end gap-1 rounded-xl border border-input bg-surface p-1.5',
+                'flex flex-col rounded-lg border border-border bg-surface px-1.5 pb-1.5 pt-1',
                 'has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-ring has-[textarea:focus-visible]:ring-offset-2 has-[textarea:focus-visible]:ring-offset-background',
                 (dialog || offline) && 'opacity-60',
               )}
@@ -240,7 +341,7 @@ export function ControlStrip({ socket, detail, onAnswered }: {
                 placeholder={dialog ? DIALOG_HINT : 'Message'}
                 aria-describedby={dialog ? hintId : undefined}
                 disabled={offline || dialog || sending}
-                className="max-h-[9.75rem] min-h-0 flex-1 resize-none border-0 bg-transparent px-2 py-1.5 focus-visible:ring-0 focus-visible:ring-offset-0 disabled:opacity-100"
+                className="max-h-[9.75rem] min-h-0 resize-none border-0 bg-transparent px-2 py-1.5 text-base focus-visible:ring-0 focus-visible:ring-offset-0 disabled:opacity-100"
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => {
                   // A plain Enter is a newline in the box, as it is in Claude
@@ -248,22 +349,45 @@ export function ControlStrip({ socket, detail, onAnswered }: {
                   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(e)
                 }}
               />
-              <Button
-                type="submit"
-                size="icon"
-                aria-label="Send"
-                className="size-9 shrink-0 rounded-full coarse:size-11"
-                disabled={offline || dialog || sending || !text}
-              >
-                <ArrowUp aria-hidden="true" strokeWidth={1.75} />
-              </Button>
+              <div className="flex items-center justify-between gap-2 pl-1">
+                {/* A hint for a keyboard, so only where there is a mouse:
+                    a phone has no Cmd key to press. */}
+                <span className="hidden items-center gap-1.5 rounded-full bg-well px-2.5 py-1 text-caption font-normal text-muted-foreground [@media(pointer:fine)]:inline-flex">
+                  <Keyboard aria-hidden="true" strokeWidth={1.75} className="size-3.5 shrink-0" />
+                  Cmd+Enter to send
+                </span>
+                {action === 'interrupt' ? (
+                  // The Esc key's bytes, through the same gate as the Esc
+                  // chip: Claude Code stops the turn on Esc.
+                  <Button
+                    type="button"
+                    variant="pill"
+                    size="icon"
+                    aria-label="Interrupt"
+                    className="ml-auto size-9 shrink-0 coarse:size-11"
+                    onClick={() => sendKey(ESC)}
+                  >
+                    <Square aria-hidden="true" strokeWidth={1.75} className="fill-current" />
+                  </Button>
+                ) : (
+                  <Button
+                    type="submit"
+                    variant="pill"
+                    size="icon"
+                    aria-label="Send"
+                    className="ml-auto size-9 shrink-0 coarse:size-11"
+                    disabled={action !== 'send' || sending}
+                  >
+                    <ArrowUp aria-hidden="true" strokeWidth={1.75} />
+                  </Button>
+                )}
+              </div>
             </div>
             {/* The placeholder says it on screen; this says it to a screen
                 reader, which does not reliably read a placeholder. */}
             {dialog && <p id={hintId} className="sr-only">{DIALOG_HINT}</p>}
             {note && <Notice tone="warn">{note}</Notice>}
           </form>
-          <TerminalKeys onKey={(bytes) => { socket.sendKeys(bytes) }} disabled={offline} />
         </>
       )}
     </section>

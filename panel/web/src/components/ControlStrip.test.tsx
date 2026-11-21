@@ -196,4 +196,59 @@ describe('ControlStrip', () => {
     expect(await screen.findByText('Not confirmed - check the terminal before sending again'))
       .toBeInTheDocument()
   })
+
+  it('Interrupt sends Esc while the session runs and the box is empty', () => {
+    const { ws } = setup()
+    ws.push({ t: 'claim', writer: true })
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Interrupt' }))
+    // Exactly the Esc chip's frame: the same bytes through the same gate.
+    expect(ws.sent.at(-1)).toEqual({ t: 'keys', text: '\x1b' })
+    fireEvent.click(screen.getByRole('button', { name: 'Esc' }))
+    expect(ws.sent.at(-1)).toEqual(ws.sent.at(-2))
+
+    // A session that is not working has nothing to interrupt.
+    cleanup()
+    FakeWebSocket.instances = []
+    const idle = setup(detail({ state: 'idle', display_state: 'idle' }))
+    idle.ws.push({ t: 'claim', writer: true })
+    expect(screen.queryByRole('button', { name: 'Interrupt' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+  })
+
+  it('typing turns Interrupt back into Send', () => {
+    const { ws } = setup()
+    ws.push({ t: 'claim', writer: true })
+    expect(screen.getByRole('button', { name: 'Interrupt' })).toBeEnabled()
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'and then' } })
+    expect(screen.queryByRole('button', { name: 'Interrupt' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    // The message went as the guarded frame; no Esc was typed.
+    expect(keysSent(ws)).toEqual([
+      { t: 'keys', text: 'and then', enter: true, guard: 'prompt', ack: expect.any(String) },
+    ])
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: '' } })
+    expect(screen.getByRole('button', { name: 'Interrupt' })).toBeInTheDocument()
+  })
+
+  it('the status row says working / waiting for you / Mac offline', () => {
+    const { ws } = setup()
+    expect(screen.getByText('working')).toBeInTheDocument()
+    ws.push({ t: 'agent', online: false })
+    expect(screen.getByText('Mac offline')).toBeInTheDocument()
+    expect(screen.queryByText('working')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Claim keyboard' })).toBeDisabled()
+    cleanup()
+    FakeWebSocket.instances = []
+
+    setup(detail(
+      { state: 'needs_input', display_state: 'needs_input', needs_input_kind: 'permission',
+        markers: [{ id: 7, kind: 'permission', tool_name: 'Bash', text: 'Run ls?' }] },
+      { buttons: [{ choice: 'allow', label: 'Yes' }], reason: null },
+    ))
+    expect(screen.getByText('waiting for you')).toBeInTheDocument()
+    // The card names what is asking, outside the heading that names the dock.
+    expect(screen.getByText('Bash')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Needs your answer' })).toBeInTheDocument()
+  })
 })

@@ -1,4 +1,8 @@
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/tools/PermissionFooter.tsx (MIT)
+// Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/tools/views/InlineQuestionForm.tsx (MIT)
+
 import { useEffect, useId, useRef, useState } from 'react'
+import { Check } from 'lucide-react'
 
 import { ApiError } from '@/api/client'
 import { answer, reopenAnswer, type SessionDetail } from '@/api/sessions'
@@ -7,6 +11,7 @@ import { Notice } from '@/components/Notice'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type { ClaimState, SessionSocket } from '@/lib/sessionSocket'
+import { cn } from '@/lib/utils'
 
 const NOT_OPEN = 'This question is no longer open'
 const CHANGED = 'The dialog on screen changed - answer in the terminal'
@@ -34,7 +39,14 @@ type Note = { tone: 'bad' | 'warn' | 'idle'; text: string }
  *
  *  "Other..." asks for the text first; its keys only select the free-text
  *  option, and the text and Enter follow as two plain frames only after the
- *  agent acked the selection. */
+ *  agent acked the selection.
+ *
+ *  Drawn as Happy's permission footer: a column of quiet buttons, full width
+ *  on a phone and right-aligned at their own width from md. The pressed one
+ *  is marked (`data-picked`, a check) and the others dim, while the press is
+ *  in flight and, once it was sent, until the next question replaces this
+ *  one; a press that did not go through takes the mark back, because nothing
+ *  was answered. */
 export function AnswerButtons({ socket, detail, onAnswered }: {
   socket: SessionSocket
   detail: SessionDetail
@@ -49,6 +61,8 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
   const [note, setNote] = useState<Note | null>(null)
   const [otherOpen, setOtherOpen] = useState(false)
   const [otherText, setOtherText] = useState('')
+  // The choice of the press in flight, or of the one that was sent.
+  const [picked, setPicked] = useState<string | null>(null)
   const [online, setOnline] = useState(true)
   const [claim, setClaim] = useState<ClaimState>({ writer: false, taken: false })
   const otherId = useId()
@@ -62,6 +76,7 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
     setNote(null)
     setOtherOpen(false)
     setOtherText('')
+    setPicked(null)
   }
 
   useEffect(() => {
@@ -74,6 +89,8 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
     inFlight.current = true
     setBusy(true)
     setNote(null)
+    setPicked(choice)
+    let sent = false
     const { id, generation } = session
     const markerId = marker.id
     try {
@@ -98,6 +115,7 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
         if (text !== undefined && !(socket.sendKeys(text) && socket.sendKeys('\r'))) {
           setNote({ tone: 'warn', text: TEXT_NOT_SENT })
         } else {
+          sent = true
           setNote({ tone: 'idle', text: `${text ?? label} - sent` })
           setOtherOpen(false)
           setOtherText('')
@@ -117,6 +135,7 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
     } finally {
       inFlight.current = false
       setBusy(false)
+      if (!sent) setPicked(null)
       onAnswered()
     }
   }
@@ -127,34 +146,47 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
   return (
     <div className="flex flex-col gap-3">
       {offer.buttons.length > 0 && (
-        // Stacked full-width on a phone, where a thumb wants a whole row per
-        // answer; a wrapping row from md, where the pointer is a mouse.
-        <div className="flex flex-col gap-2 md:flex-row md:flex-wrap">
-          {offer.buttons.map((button, index) => (
-            <Button
-              key={button.choice}
-              variant="outline"
-              disabled={disabled}
-              aria-expanded={button.choice === 'other' ? otherOpen : undefined}
-              className="h-auto min-h-12 justify-start gap-3 whitespace-normal bg-surface px-3 py-2 text-left md:min-h-10 md:coarse:min-h-11"
-              onClick={() => {
-                if (button.choice === 'other') setOtherOpen(true)
-                else void deliver(button.choice, button.label)
-              }}
-            >
-              {/* The position a thumb counts by, as the dialog numbers it on
-                  screen. Decoration: the button's name is its label alone. */}
-              {button.choice !== 'other' && index < 9 && (
-                <span
-                  aria-hidden="true"
-                  className="num inline-flex size-6 shrink-0 items-center justify-center rounded-sm bg-well text-caption text-muted-foreground"
-                >
-                  {index + 1}
-                </span>
-              )}
-              <span className="min-w-0 break-words">{button.label}</span>
-            </Button>
-          ))}
+        // A column: full width on a phone, where a thumb wants a whole row
+        // per answer; right-aligned at the buttons' own width from md, as
+        // Happy lays its footer out on a tablet.
+        <div className="flex flex-col gap-2 md:items-end">
+          {offer.buttons.map((button, index) => {
+            const isPicked = picked === button.choice
+            return (
+              <Button
+                key={button.choice}
+                variant="quiet"
+                disabled={disabled}
+                data-picked={isPicked || undefined}
+                aria-expanded={button.choice === 'other' ? otherOpen : undefined}
+                className={cn(
+                  'w-full justify-start gap-3 px-3 text-left md:w-auto md:max-w-full',
+                  isPicked && 'bg-well disabled:opacity-100',
+                  picked !== null && !isPicked && 'opacity-50',
+                )}
+                onClick={() => {
+                  if (button.choice === 'other') setOtherOpen(true)
+                  else void deliver(button.choice, button.label)
+                }}
+              >
+                {/* The position a thumb counts by, as the dialog numbers it on
+                    screen. Decoration: the button's name is its label alone. */}
+                {button.choice !== 'other' && index < 9 && (
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'num inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-caption text-muted-foreground',
+                      isPicked ? 'bg-surface' : 'bg-well',
+                    )}
+                  >
+                    {index + 1}
+                  </span>
+                )}
+                <span className="min-w-0 break-words">{button.label}</span>
+                {isPicked && <Check aria-hidden="true" strokeWidth={1.75} className="ml-auto shrink-0" />}
+              </Button>
+            )
+          })}
         </div>
       )}
       {claim.taken && offer.buttons.length > 0 && (
