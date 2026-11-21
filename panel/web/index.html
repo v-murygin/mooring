@@ -2,14 +2,22 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>workflow-murygin</title>
-    <meta name="theme-color" content="#0a0a0b" />
+    <meta name="theme-color" content="#0d0f17" />
     <!-- The manifest sits behind Access, so it is fetched with credentials. -->
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
+    <!-- black-translucent puts the page under the status bar; viewport-fit=cover
+         above exposes the safe-area insets the bars pad themselves with. -->
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Agents" />
+    <!-- Under /assets/ because the panel server serves only /assets/*, the
+         manifest and the SPA routes (wm_panel/main.py). -->
+    <link rel="icon" href="/assets/icons/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/assets/icons/icon-32.png" sizes="32x32" type="image/png" />
+    <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
     <script>
       // Before first paint, so there is no flash. `class="dark"` came OFF <html>
       // in the same change - it was hardcoded, which is what made the light
@@ -26,7 +34,7 @@
           window.matchMedia('(prefers-color-scheme: dark)').matches)
         if (dark) document.documentElement.classList.add('dark')
         document.querySelector('meta[name=theme-color]')
-          .setAttribute('content', dark ? '#0a0a0b' : '#ffffff')
+          .setAttribute('content', dark ? '#0d0f17' : '#f2f4f7')
       } catch (e) {}
     </script>
   </head>

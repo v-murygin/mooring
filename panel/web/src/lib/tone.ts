@@ -52,22 +52,51 @@ export const toneTint: Record<Tone, string> = {
   warn: 'bg-st-warn/15',
 }
 
-/** Outline chip: border in the tone, text in the tone.
+/** The state pill: a /15 tint in the tone with the text in the tone. The tint
+ *  is the chip's whole shell - no outline - so it is measured as text on its
+ *  own tint: >= 4.62:1 light and >= 4.85:1 dark over `--ground` and over
+ *  `--surface` (DESIGN.md 2.2).
  *
- *  `/70`, not `/50`. A chip outline is a non-text visual indicator and WCAG
- *  1.4.11 wants 3:1 against what surrounds it. At /50 the outlines measured
- *  2.0-2.4:1 in light - a border that looks like a printing error rather than a
- *  border. /70 is the first step where every tone clears 3:1 on both `--surface`
- *  and `--well`, in both themes. `idle` uses the full-strength `--st-idle` for
- *  the same reason: `border-border-strong` cannot reach 3:1 at any alpha
- *  without changing the token. */
+ *  `idle` is NOT an idle-tinted pill: a grey tint on every calm chip is a page
+ *  of grey lozenges. It is the well fill with the idle text, which reads as "a
+ *  label", not as a state. The text stays `text-st-idle` rather than
+ *  `text-muted-foreground` (the same grey to within two lightness points) so
+ *  every chip's colour still comes from its tone - 4.84:1 light, 5.86:1 dark on
+ *  the well.
+ *
+ *  Over `--raised` in dark the /15 tint is thinner than its measurement: `bad`
+ *  measures 4.32:1 there. A pill on a floating layer (dock, sheet) in a status
+ *  tone sits on a `--surface` element inside it, or is the attention card's
+ *  `/10` (4.94:1). */
 export const toneChip: Record<Tone, string> = {
-  idle: 'border-st-idle/70 text-st-idle',
-  running: 'border-st-running/70 text-st-running',
-  blocked: 'border-st-blocked/70 text-st-blocked',
-  good: 'border-st-good/70 text-st-good',
-  bad: 'border-st-bad/70 text-st-bad',
-  warn: 'border-st-warn/70 text-st-warn',
+  idle: 'bg-well text-st-idle',
+  running: 'bg-st-running/15 text-st-running',
+  blocked: 'bg-st-blocked/15 text-st-blocked',
+  good: 'bg-st-good/15 text-st-good',
+  bad: 'bg-st-bad/15 text-st-bad',
+  warn: 'bg-st-warn/15 text-st-warn',
+}
+
+/** THE LAMP's fill - a solid dot in the tone. A session's state at a glance;
+ *  `blocked` (signal magenta) lights only when it waits on you. */
+export const toneFill: Record<Tone, string> = {
+  idle: 'bg-st-idle',
+  running: 'bg-st-running',
+  blocked: 'bg-st-blocked',
+  good: 'bg-st-good',
+  bad: 'bg-st-bad',
+  warn: 'bg-st-warn',
+}
+
+/** The lamp's halo, drawn behind the dot and animated (or not) by `Lamp`.
+ *  Decoration beside a word, so it owes no contrast of its own. */
+export const toneHalo: Record<Tone, string> = {
+  idle: 'bg-st-idle/35',
+  running: 'bg-st-running/35',
+  blocked: 'bg-st-blocked/35',
+  good: 'bg-st-good/35',
+  bad: 'bg-st-bad/35',
+  warn: 'bg-st-warn/35',
 }
 
 /** The one word-to-tone map: a session state, the display state core reports
@@ -85,5 +114,18 @@ export function statusTone(status: string | null | undefined): Tone {
     case 'done': return 'good'
     case 'failed': return 'bad'
     default: return 'idle'
+  }
+}
+
+/** The word a state chip prints. Two raw values read badly as words -
+ *  `needs_input` and core's `unknown - machine offline` - and are shortened;
+ *  everything else, a word this file has never heard of included, prints
+ *  verbatim. The raw value stays on the element (`data-state`), so nothing that
+ *  reads the state loses it. */
+export function statusLabel(status: string): string {
+  switch (status) {
+    case 'needs_input': return 'needs input'
+    case 'unknown - machine offline': return 'machine offline'
+    default: return status
   }
 }

@@ -2,6 +2,11 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import App from './App'
+// The two variable fonts (wght axis), before index.css so the @font-face rules
+// exist when the stylesheet names the families. Vite bundles the woff2 files
+// into dist/assets; nothing is fetched from a CDN.
+import '@fontsource-variable/instrument-sans'
+import '@fontsource-variable/jetbrains-mono'
 import './index.css'
 import { applyTheme, readTheme } from './lib/theme'
 

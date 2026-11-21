@@ -1,254 +1,237 @@
-# Panel design system
+# Panel design system - "Switchboard"
 
 The design rules for `panel/web`. The values themselves live in three files -
-`src/index.css` (the tokens), `tailwind.config.js` (the scale and the colour
+`src/index.css` (the tokens), `tailwind.config.js` (the scales and the colour
 names) and `src/lib/tone.ts` (every status colour class) - and this document
-says why they are what they are and what a screen may do with them. Where it
-states a rule, the rule is the answer: a screen does not re-decide it.
+says what they are and what a screen may do with them. Where it states a rule,
+the rule is the answer: a screen does not re-decide it.
+
+Behaviour is not this document's: API calls, socket frames, guards, refusals
+and test-pinned copy follow the platform spec (sections 10-11) and do not move
+for a look.
 
 ---
 
-## 1. The direction
+## 1. Direction
 
-This is an INSTRUMENT PANEL for Claude Code sessions that run on a set of Macs.
-Its world is session ids, machine names, state words, paths and a terminal. Its
-audience is one person checking between other work, usually on a phone. The
-page has one job: **is anything waiting on me, and is anything wrong.**
+A remote **switchboard** for Claude Code agents on the owner's Macs. One owner,
+mostly on an iPhone between other things, sometimes an iPad, a desktop with a
+terminal open. The primary job: **see what is waiting on me, answer it, keep
+typing to an agent.**
 
-Nine decisions follow from that, and they are settled:
+Settled decisions:
 
-1. **Elevation is the structure.** Three named steps - `ground` (the page),
-   `surface` (a card on the page), `well` (a block inset inside a card). When a
-   card's fill equals the page's, a card is invisible and the only filled boxes
-   are error tints - so "this box has a background" reads as "something is
-   wrong". The ladder fixes both.
-2. **One status scale, six roles**: `idle`, `running`, `blocked`, `good`,
-   `bad`, `warn`. Defined once as theme variables. No app file names a raw
-   Tailwind palette colour.
-3. **Typography is the personality and it is not a webfont.** The panel is
-   served from its own container with no CDN. Human sentences are the system UI
-   stack; every machine value - session id, machine name, pid, sha, path,
-   count, duration - is mono with `tabular-nums`. That split is the whole type
-   treatment. One `h1` per screen. Scale is 12 / 13 / 14 / 16 / 20.
-4. **Layout**: one column, two frame widths - `max-w-3xl` for what is read,
-   `max-w-6xl` for what is scanned across - a 4px spacing scale, the card is the
-   unit.
-5. **The signature is a STATUS RAIL** - a 3px coloured gutter down the left
-   edge of any card or row that carries state, drawn from the status scale. A
-   calm row draws NO left edge at all, so a coloured rail is the only vertical
-   accent anywhere in the panel and a quiet page is genuinely bare. One glance
-   down a page says where the trouble is. Everything else stays quiet so this
-   can be loud - in particular a card carries state on its EDGE and never on
-   its fill. Spend the boldness here and nowhere else.
-6. **Glyphs are decoration.** A glyph sits in a chip shell with a semantic
-   colour, marked `aria-hidden`, and the word beside it carries the meaning.
-   One glyph never carries two readings on one page.
-7. **Motion: almost none.** Colour and opacity at 120ms. `prefers-reduced-motion`
-   honoured globally.
-8. **Light theme.** Three states - light, dark, system - default system,
-   persisted in `localStorage`, applied before first paint, with `color-scheme`
-   and the `theme-color` meta kept in agreement. The control lives on Settings.
-9. **Copy**: one helper line at most per control, and only where the effect is
-   genuinely surprising. Sentence case. A control says what pressing it does.
+1. **The lamp is the one bold element.** Every session is a line and its state
+   is a lamp. Calm lines are graphite and quiet; a running line's lamp breathes
+   cyan; a line waiting on the owner lights **signal magenta**. One glance at
+   any screen answers "is anything waiting on me".
+2. **Magenta means "waiting on you" and nothing else** (2.6).
+3. **Everything else is disciplined**: ink-navy graphite neutrals, flat
+   surfaces with hairlines, shadows only on what floats, one sans and one mono,
+   sentence-case copy.
+4. **Elevation is the structure**: ground / surface / well, plus raised for
+   floating layers (2.1).
+5. **One status scale, six roles**, chosen by what the reader must do (2.4).
+6. **Type**: Instrument Sans for every sentence, label and number; JetBrains
+   Mono only for paths, ids, code and the terminal (3).
+7. **Radius has a hierarchy** - 6 / 10 / 14 / 20 - and cards cast no shadow (4).
+8. **Motion is small and purposeful**: the lamp, sheets, a press. No route
+   transitions, no scroll-linked motion, no hover lifts (4.3).
+9. **Light and dark**, default system, persisted, applied before first paint
+   (`src/lib/theme.ts` + the inline script in `index.html`, which must agree on
+   key, query and theme-color values).
+
+What was avoided on purpose: a near-black page with one acid accent used for
+everything (the ground is a blue ink `#0D0F17`, and the accent is reserved for
+one meaning); the SaaS card kit (no card shadows, a radius hierarchy instead);
+mono on every label; all-caps eyebrows.
 
 ---
 
-## 2. Tokens
+## 2. Colour
 
-### 2.1 Contrast targets, and what the chosen values measure
+All colour tokens are HSL triplets in `src/index.css`, wrapped by
+`tailwind.config.js` as `hsl(var(--x) / <alpha-value>)`.
 
-Every figure below is the WORST of the three elevation planes - `--ground`,
-`--surface`, `--well` - not the best one. `--well` is a first-class text
-background (agent prose, nested forms, every `Notice`) and is measured like the
-other two.
+### 2.1 Tokens
 
-| what | target | worst of ground / surface / well |
-|---|---|---|
-| body text (`--foreground`) | >= 7:1 | 12.67:1 light, 15.20:1 dark |
-| secondary text (`--muted-foreground`) | >= 4.5:1 | 4.91:1 light, 6.21:1 dark |
-| every status colour as text | >= 4.5:1 | 4.91:1 light, 5.34:1 dark |
-| a status colour as text on its own `/15` tint | >= 4.5:1 | 4.54:1 light, 4.84:1 dark |
-| `--foreground` on a `/15` tint | >= 7:1 | 13.17:1 light, 12.38:1 dark |
-| `--muted-foreground` on a `/15` tint | >= 4.5:1 | 5.11:1 light, 5.06:1 dark |
-| a `toneChip` border (`/70`) against what it sits on | >= 3:1 | 3.30:1 light, 3.53:1 dark |
-| `--subtle-foreground` | >= 3:1 only | 3.66:1 light, 4.04:1 dark |
-| one elevation step (ground->surface, surface->well) | 1.11 - 1.35:1 | 1.189 / 1.345 light, 1.122 / 1.116 dark |
-| ground -> well, the two planes that can touch | >= 1.13:1 | 1.131 light, 1.252 dark |
+| token | dark HSL | dark hex | light HSL | light hex | use |
+|---|---|---|---|---|---|
+| `--ground` | 228 28% 7% | #0D0F17 | 225 25% 96% | #F2F4F7 | page |
+| `--surface` | 228 20% 12% | #181B25 | 0 0% 100% | #FFFFFF | card, row, pane |
+| `--well` | 228 17% 15% | #20222D | 225 20% 90% | #E0E3EB | inset block inside a card, code, tool detail |
+| `--raised` | 228 18% 16% | #212430 | 0 0% 100% | #FFFFFF | floating: sheet, popover, dialog, dock, tab bar (with `shadow-float`) |
+| `--border` | 228 14% 21% | #2E313D | 225 16% 87% | #D9DBE3 | hairlines |
+| `--border-strong` | 228 12% 30% | - | 225 12% 76% | - | hover edge, pressed segment |
+| `--foreground` | 225 30% 96% | #F2F3F8 | 228 30% 11% | #141724 | body text |
+| `--muted-foreground` | 226 14% 68% | #A2A7B9 | 226 12% 38% | #555B6D | secondary text |
+| `--subtle-foreground` | 226 10% 54% | #7E8395 | 226 9% 48% | #6F7585 | redundant text only |
+| `--input` | 226 10% 49% | #707689 | 226 10% 47% | #6C7184 | boundary of every transparent control |
+| `--primary` | 225 30% 96% | - | 228 30% 11% | - | primary button fill (ink, not a colour) |
+| `--primary-foreground` | 228 28% 7% | - | 0 0% 100% | - | |
+| `--bubble` | 226 30% 23% | #29314C | 228 32% 18% | #1F253D | owner's chat bubble |
+| `--bubble-foreground` | 225 30% 96% | - | 0 0% 100% | - | |
+| `--terminal` | 228 32% 5% | #090A11 | 228 32% 5% | #090A11 | xterm and Bash output, both themes |
+| `--focus` | 205 100% 62% | - | 210 100% 42% | - | focus ring only |
+| `--st-idle` | 226 12% 64% | #989DAE | 226 10% 40% | #5C6170 | idle, ended, labels that are not states |
+| `--st-running` | 192 85% 58% | #39CBEF | 196 90% 28% | #076588 | the machine has it |
+| `--st-blocked` | 330 90% 70% | #F76EB3 | 330 72% 40% | #AF1D66 | waiting on YOU - the signal magenta |
+| `--st-good` | 150 60% 55% | #47D18C | 152 72% 25% | #126E43 | measured and passed |
+| `--st-bad` | 6 85% 67% | #F27263 | 4 74% 40% | #B1251B | failed |
+| `--st-warn` | 40 95% 60% | #FAB938 | 32 92% 28% | #894C06 | degraded, offline, stale |
 
-`--subtle-foreground` is the ONLY token below 4.5:1. It may be used only for
-text that is redundant - a `-` placeholder, a unit suffix beside a number that
-is already stated, a path echoed under a value. It may never carry a fact on
-its own, which is why `Field`'s `hint` is `--muted-foreground` and not this: a
-form hint is the rule for the control beside it, and a rule is a fact. If you
-are reaching for `--subtle-foreground` to make something quieter, use
-`--muted-foreground` and a smaller size instead.
+`--shadow-float`: dark `0 12px 32px -8px hsl(0 0% 0% / 0.6)`, light
+`0 10px 30px -10px hsl(228 30% 11% / 0.22)`.
 
-**Two rules that fall out of the arithmetic, and both are load-bearing.**
+shadcn aliases point at the ladder: `--background: var(--ground)`,
+`--card: var(--surface)`, `--popover: var(--raised)`,
+`--secondary` / `--muted` / `--accent: var(--well)`,
+`--destructive: var(--st-bad)`, **`--ring: var(--focus)`** (it used to be
+`--st-running`, which made every focused control look like a running session).
+Every literal in `:root` is restated under `.dark`; an alias re-resolves for
+free and is not repeated.
 
-1. A tinted block is drawn on `--surface` or on `--ground`, never on top of
-   `--well`. A tint composited over the well fill drops tone text to 3.7-4.1:1
-   in light. So a toned `Well` DROPS `bg-well` and lets the tint be its fill -
-   see 2.5. That is also why 4.3 says a well always sits inside a card.
-2. `bad` and `warn` are 2.2 dE2000 apart under deuteranopia in LIGHT, which is
-   the same colour. There is no triplet that separates them while keeping both
-   above 4.5:1 and keeping warn recognisably amber. So **no `bad` / `warn`
-   distinction may rest on colour alone, anywhere.** Every one of them carries
-   its own glyph and its own word: `StateChip` has a `glyph` prop and puts the
-   label in a plain span, and a list of `✓ / ✗` rows gives each row an `sr-only`
-   word. If you are drawing a `bad` or a `warn` and there is no word beside it,
-   the drawing is wrong.
+The ladder does not point the same way in both themes, deliberately: in dark it
+climbs (ground -> surface -> well, each lighter); in light the card is the
+brightest plane and the well is darker than the page.
 
-### 2.2 The elevation ladder (`src/index.css`)
+### 2.2 Measured contrast
 
-shadcn's variables are HSL triplets, because `tailwind.config.js` wraps each one
-in `hsl()`; an `oklch()` literal there renders every primitive colourless.
+WCAG 2.x relative luminance, computed from the HSL values above. Every figure
+is the WORST of `--ground`, `--surface` and `--well` unless the row says
+otherwise.
 
-`ground` / `surface` / `well` are the real names, plus `--border` and
-`--border-strong`; the shadcn variables (`--background`, `--card`, `--popover`,
-`--secondary`, `--muted`, `--accent`) are aliases onto them, so the primitives
-inherit the ladder for free. `--destructive` is `--st-bad` and `--ring` is
-`--st-running`.
+| pair | dark | light | target |
+|---|---|---|---|
+| `--foreground` | 14.26 | 13.89 | >= 7 |
+| `--muted-foreground` | 6.60 | 5.29 | >= 4.5 |
+| every status colour as text | >= 5.53 (bad) | >= 4.84 (idle) | >= 4.5 |
+| status text on its own `/15` tint, over ground and over surface (non-idle) | >= 4.85 (bad) | >= 4.62 (good) | >= 4.5 |
+| idle chip (`text-st-idle` on `--well`) | 5.86 | 4.84 | >= 4.5 |
+| `--foreground` on any `/15` tint | >= 11.29 | >= 12.63 | >= 7 |
+| `--input` boundary | 3.50 | 3.76 | >= 3 |
+| `--focus` ring, worst of the four planes | 6.38 | 4.01 | >= 3 |
+| `--subtle-foreground` | 4.20 | 3.60 | redundant text only |
+| bubble text | 11.55 | 15.10 | >= 7 |
+| signal on its `/10` tint over `--raised` (attention card) | 4.94 | 5.57 | >= 4.5 |
+| ladder steps ground->surface / surface->well / ground->well | 1.115 / 1.089 / 1.214 | 1.104 / 1.284 / 1.162 | separable; borders carry the rest |
 
-The ladder does not point the same way in both themes, deliberately. In DARK it
-climbs: ground L* 2.6 -> surface 8.4 -> well 13.3, each step about 1.12:1. In
-LIGHT the card is the brightest plane and the well is DARKER than the page:
-93.2 -> 100.0 -> 88.5. That is what a light interface looks like, and the
-alternative - a well brighter than a white card - does not exist. What is held
-equal across the themes is that all three planes are separable, including the
-two that can touch: ground -> well is 1.131:1 in light and 1.252:1 in dark. At
-about 1.05:1 a well sitting on the page vanishes in light while staying obvious
-in dark.
+Known thin spot: a status `/15` tint over `--raised` in dark measures 4.32
+(bad) and 4.43 (idle). A status pill on a floating layer sits on a `--surface`
+element inside it, or uses the attention card's `/10`.
 
-The six status colours are each dark enough (light) or light enough (dark) to
-clear 4.5:1 as text on their OWN `/15` tint over `--ground`, the thinnest
-combination the panel draws. In dark, `running` and `blocked` are split by
-LIGHTNESS and not only by hue (56% and 84%): at 62% and 72% they were 1.3
-dE2000 apart under deuteranopia, the same colour, and a session's rail is the
-only thing that says "this one is waiting on YOU". `good` sits at 58% against
-`bad` for the same reason.
+### 2.3 Rules for colour
 
-`--input` is the boundary of every transparent control (Input, Textarea, the
-`outline` button, Toggle), so it is the "visual boundary of a user interface
-component" WCAG 1.4.11 wants at 3:1, on the worst plane. `--border-strong` is
-decoration beside a fill and a word and owes no 3:1.
-
-Two global rules also live there: `* { transition-duration: 120ms }`, and a
-`prefers-reduced-motion` block that cuts every animation and transition to
-0.01ms (the dialogs fade, zoom and slide, and they open often).
-
-`.machine` is the type split as one class - `font-mono tabular-nums` - for every
-machine value and nothing else. `tabular-nums` is half the point: a column of
-counts that jitters row to row is a column nobody scans.
-
-### 2.3 `tailwind.config.js` - the scale and the colour names
-
-- **Font families are named explicitly** - the system UI stack for `sans`, the
-  system mono stack for `mono` - rather than left to Tailwind's default, because
-  the panel is served with no CDN and leaving it implicit invites a webfont.
-- **Five font sizes, each with its line height**: `eyebrow` 12, `meta` 13,
-  `body` 14, `lead` 16, `title` 20. `text-lg` and `text-2xl` and up are not on
-  the scale and are not used; 12px is the floor, so no `text-[11px]`.
 - **Every colour entry carries `/ <alpha-value>`.** Without it an opacity
-  modifier on a theme colour has nothing to inject alpha into and a tint
-  renders SOLID.
-- **Opacity modifiers are multiples of five.** Tailwind's own scale is 0-100 in
-  steps of five, and `/12` compiles to nothing: no rule is emitted and the tint
-  silently vanishes. Two symptoms, two causes: a tint rendering solid means
-  `<alpha-value>` is missing; a tint rendering as nothing means the opacity is
-  off the scale.
+  modifier has nothing to inject alpha into and a tint renders SOLID.
+- **Opacity modifiers are multiples of five.** Tailwind's scale is 0-100 in
+  steps of five; `/12` emits no rule and the tint silently vanishes.
+- **A tint is never composited over `--well`.** Status text on a tint over the
+  well fill drops under 4.5:1; `Well` drops `bg-well` when it is toned.
+- **`bad` and `warn` are never told apart by colour alone** - glyph + word.
+- **`--subtle-foreground` never carries a fact.** Only text redundant beside
+  something already on screen: a `-` placeholder, a unit beside a stated
+  number, a path echoed under a value. The answer to "I want this quieter" is
+  `--muted-foreground` one size down, not a fourth grey.
+- **`--input` is the boundary of every transparent control** (Input, Textarea,
+  Select trigger, `outline` button, Toggle, the Switch's unchecked track) -
+  WCAG 1.4.11 wants 3:1. `--border-strong` is decoration and owes nothing.
+- **`--primary` is ink**, never a hue: no brand colour competes with the status
+  scale.
+- **`--terminal` is dark in both themes.**
 
-### 2.4 What each status role means, and the mapping
+### 2.4 Status roles and the mapping
 
 A role is chosen by **what the reader must do**, never by the word's mood.
 
-| role | means | rail / text | tint |
-|---|---|---|---|
-| `idle` | nothing is happening and nothing is wrong | `--st-idle` | none, and no rail either |
-| `running` | the machine has it, or is coming for it | `--st-running` | `/15` |
-| `blocked` | it is waiting on YOU | `--st-blocked` | `/15` |
-| `good` | measured and it passed | `--st-good` | `/15` |
-| `bad` | it failed, or you cannot go on until you look | `--st-bad` | `/15` |
-| `warn` | degraded, unverified, or not everything was checked | `--st-warn` | `/15` |
+| role | means |
+|---|---|
+| `idle` | nothing is happening and nothing is wrong |
+| `running` | the machine has it, or is coming for it |
+| `blocked` | it is waiting on YOU |
+| `good` | measured and it passed |
+| `bad` | it failed, or you cannot go on until you look |
+| `warn` | degraded, unverified, offline or stale |
 
-One alpha for all five tints, and it is `/15`.
+**There is no seventh hue.** A label that is not a state (origin, account) is
+`idle`.
 
-**There is no seventh hue.** A label that is not a state - where something came
-from, which account a session runs on - is `idle`, and its text in mono is the
-whole signal. A seventh colour beside six status colours reads as a seventh
-status.
+**Nothing on any screen picks its own colour.** A word not listed here is
+`idle`; a screen that draws a new word adds its row.
 
-**The mapping. Nothing on any screen picks its own colour.** A screen that draws
-a word not listed here adds its row; a word with no row is `idle`.
+| word | role |
+|---|---|
+| session `starting`, `running` | `running` |
+| session `needs_input` | `blocked` |
+| session `idle`, `ended` | `idle` |
+| session `unknown - machine offline` | `warn` |
+| machine `online` | `good` |
+| machine `offline` | `warn` |
+| report or command `done` | `good` |
+| report or command `failed` | `bad` |
+| `Age` past `warnAfterMin` | `warn` |
+| CopyLine "not copyable" | `warn` |
+| every refusal from core | `bad` |
+| "asked for" confirmations | `idle` |
+| Banner `unreachable` / `misconfigured` | `bad` |
+| Banner `stale` | `warn` |
+| keyboard `You have the keyboard` | `good` |
+| keyboard `Another viewer took the keyboard` (also a refused claim) | `warn` |
+| socket disconnected / `Reconnecting…` | `bad` |
+| `Mac offline` | `warn` |
+| Controls notes `Not sent - press again`, `Not confirmed ...`, a dialog refusal | `warn` |
+| Controls note `the question is gone` | `bad` |
+| usage meter < 70% / 70-89% / >= 90% | ink (`bg-foreground/70`) / `warn` / `bad` |
 
-| word | role | why |
-|---|---|---|
-| session `starting`, `running` | `running` | the machine has it |
-| session `needs_input` | `blocked` | it is waiting on you - the one state the page exists to surface |
-| session `idle` | `idle` | nothing is happening and nothing is wrong |
-| session `ended` | `idle` | over; a failure says so in its own word beside it |
-| session `unknown - machine offline` | `warn` | core has not heard from the machine, so the state is not known |
-| machine `online` | `good` | its agent is heard from |
-| machine `offline` | `warn` | its sessions cannot be reached until it is back |
-| report or command `done` | `good` | it finished and said so |
-| report `failed` | `bad` | the session said it did not get there |
-| command `failed` | `bad` | the request did not happen |
-| `Age` past `warnAfterMin` | `warn` | a "running" that has not moved is not progress |
-| `Age` null | `idle` | |
-| CopyLine "not copyable" | `warn` | |
-| every refusal from core | `bad` | see `Notice`, 3.2 |
-| "asked for" confirmations | `idle` | nothing went wrong and nothing waits on you |
-| Banner `unreachable` / `misconfigured` | `bad` | |
-| Banner `stale` | `warn` | |
-| Terminal `you have the keyboard` | `good` | |
-| Terminal `another viewer took the keyboard` | `warn` | also when this tab's claim was refused: someone else has it |
-| Terminal `disconnected` | `bad` | |
-| Controls `Mac offline` | `warn` | the agent's socket is down; nothing can be typed |
-| Controls notes `Not sent - press again`, `Not confirmed ...`, a dialog refusal | `warn` | it can still be done, here or in the terminal |
-| Controls note `the question is gone` | `bad` | this press cannot be repeated; the owner must look at the terminal |
-| `EnabledMark` on / off | none | a switch that is on has not passed anything |
+### 2.5 `src/lib/tone.ts` - the only place a status colour class is written
 
-### 2.5 `src/lib/tone.ts` - the only place a colour class is written
+| export | draws |
+|---|---|
+| `toneText` | text in the tone |
+| `toneRail` | `border-l-[3px]` in the tone; `idle` draws NOTHING (`border-l-0`) |
+| `toneTint` | `bg-st-<t>/15`, for a block whose whole subject is the state; `idle` none |
+| `toneChip` | the state pill: `bg-st-<t>/15 text-st-<t>`; `idle` = `bg-well text-st-idle` |
+| `toneFill` | `bg-st-<t>` - the lamp's dot |
+| `toneHalo` | `bg-st-<t>/35` - the lamp's halo |
+| `statusTone(word)` | the mapping in 2.4 for session, report and command words |
+| `statusLabel(word)` | the chip word: `needs_input` -> `needs input`, `unknown - machine offline` -> `machine offline`, everything else verbatim |
 
-Four maps from `Tone` to a class string, and every screen and component takes
-its colour from one of them:
+A tint never stands alone - it always has a rail, a chip or a word with it. The
+raw state value stays on the element as `data-state`.
 
-- **`toneText`** - text in a status colour.
-- **`toneRail`** - THE SIGNATURE: `border-l-[3px]` in the tone. `idle` draws
-  NOTHING (`border-l-0`) - not a grey rail, not the plain border. A 2px grey
-  edge against 1px on the other three sides of every calm card is an asymmetry
-  with no meaning, and a rail on every row is a rail on nothing. At 3px it
-  reads as an edge of the object rather than a stripe drawn near it.
-- **`toneTint`** - `bg-st-<tone>/15`, for a block whose whole subject is the
-  state. Never on its own: a tint always has a rail, a chip or a word with it.
-  A tint is composited over what is BEHIND it, so it is never put on top of
-  `bg-well`; `Well` drops `bg-well` when it is toned.
-- **`toneChip`** - an outline chip: border in the tone at `/70`, text in the
-  tone. `/70` and not `/50`: a chip outline is a non-text indicator and WCAG
-  1.4.11 wants 3:1 against what surrounds it, and `/70` is the first step where
-  every tone clears that on `--surface` and `--well` in both themes.
+### 2.6 The magenta rule
 
-Word-to-tone functions live beside the maps, one per vocabulary, so every screen
-that shows the same word paints it the same.
+`--st-blocked` (signal magenta) is spent ONLY on "waiting on you":
 
-### 2.6 No raw palette class
+- the lamp of a `needs_input` session,
+- the `needs input` chip,
+- the attention card's rail and tint, and a needs-input row's rail and
+  question line,
+- the "Needs you" group heading count.
+
+Never on buttons, links, focus rings, syntax colours, the wordmark's text or
+emphasis of any other kind. A screen that wants emphasis for anything else
+uses weight or size. No row tint in magenta: a tint on several rows turns the
+list magenta. The brand mark's lamp is the only magenta without that meaning -
+it is literally the lamp.
+
+### 2.7 No raw palette class
 
 No app file names a raw Tailwind palette colour (`zinc-`, `rose-`, `amber-`,
-`sky-`, `violet-`, `emerald-`, `red-`). Copied code converts by this table and
-by nothing else - choosing between `text-muted-foreground` and `text-subtle` by
-feel is how two screens end up with two designs, and a `text-zinc-400` is
-unreadable on a white card.
+`sky-`, `violet-`, `emerald-`, `red-`) and there are no `dark:` colour
+overrides. Copied code converts by this table and nothing else:
 
 | raw | becomes |
 |---|---|
 | `text-zinc-100` `text-zinc-200` `text-zinc-300` | `text-foreground` |
 | `text-zinc-400` `text-zinc-500` | `text-muted-foreground` |
-| `text-zinc-600` | `text-subtle`, UNLESS it carries a fact - then `text-muted-foreground` (2.1) |
+| `text-zinc-600` | `text-subtle`, UNLESS it carries a fact - then `text-muted-foreground` |
 | `border-zinc-700` `border-zinc-800` `border-zinc-900` `border-zinc-300` | `border-border` |
 | `border-zinc-500` `border-zinc-600` | `border-border-strong` |
 | `bg-zinc-100` | `bg-primary` |
 | `bg-zinc-950` | `bg-surface` |
 | `text-zinc-900` | `text-primary-foreground` |
-| any status-looking hue | look the word up in 2.4; if it is not there, it is `toneText.idle` |
+| any status-looking hue | look the word up in 2.4; if it is not there, it is `idle` |
 
 **The check: `grep -rnE 'zinc-|rose-|amber-|sky-|violet-|emerald-|red-'
 src/routes src/components --include='*.tsx' | grep -v components/ui/` prints
@@ -256,724 +239,363 @@ nothing.**
 
 ---
 
-## 3. Component inventory
+## 3. Type
 
-### 3.1 The shadcn primitives
+Two self-hosted variable fonts, imported in `src/main.tsx` from their
+`@fontsource-variable` packages (5.3.0, OFL-1.1, notices in `THIRD_PARTY.md`)
+and bundled by Vite into `dist/assets`. No CDN at runtime. The system stacks
+stay behind them in `tailwind.config.js`, so a failed load still renders;
+`font-display: swap` comes with the packages.
 
-`src/components/ui/` holds the generated primitives. A screen uses the panel's
-own component where 3.2 has one, and the primitive only where it does not.
+- **Instrument Sans Variable** (`font-sans`, the body default): every sentence,
+  label, title and number. Weights 400 / 500 / 600 / 700 (650 for `title`).
+- **JetBrains Mono Variable** (`font-mono`, the `.machine` class): paths,
+  session ids (`cs-412`), shas, tool names and arguments, code, diffs, the
+  terminal.
 
-| file | used | for |
+**The split.** `.machine` (mono + tabular-nums) is for mono values only. Machine
+NAMES, durations, counts, percentages and versions are sans with the `num`
+utility (tabular-nums). Every `.machine` value carries `translate="no"`.
+
+**The scale** (`fontSize`, rem at a 16px root; 12px is the floor):
+
+| key | size / line | weight | tracking | use |
+|---|---|---|---|---|
+| `caption` | 0.75 / 1rem | 500 | +0.01em | tab bar labels, timestamps, counts in chips |
+| `meta` | 0.8125 / 1.125rem | 400-500 | | row second line, field hints, tool args |
+| `body` | 0.9375 / 1.375rem | 400 | | default UI text (15px) |
+| `prose` | 0.9375 / 1.5rem | 400 | | assistant markdown, report |
+| `lead` | 1.0625 / 1.5rem | 600 | | row title, card title |
+| `title` | 1.375 / 1.75rem | 650 | -0.01em | Session title, sheet title, desktop page title |
+| `display` | 1.75 / 2.125rem | 700 | -0.02em | phone large title on root screens |
+
+Weights are baked into the keys that name one; 400 is left to inherit so a
+size class never undoes a `font-semibold` parent. `eyebrow` is a temporary
+alias of `caption` until `grep -rn "text-eyebrow" src` is empty, then it is
+removed. `text-lg`, `text-2xl` and up are not on the scale and are not used.
+
+Rules:
+
+- **Dynamic Type**: on iOS / iPadOS `html { font: -apple-system-body }` (inside
+  `@supports (font: -apple-system-body) and (-webkit-touch-callout: default)`)
+  sets the root from the owner's text-size setting - 17px at the default - and
+  every rem follows. The touch-callout test keeps macOS Safari, which resolves
+  `-apple-system-body` to 13px, on the 16px root. All sizes are rem; no text
+  container has a fixed height.
+- `text-wrap: balance` on titles, `pretty` on prose.
+- Inputs are at least 1rem (16px) so iOS does not zoom on focus.
+- No all-caps eyebrows. Sentence case everywhere.
+- One `h1` per screen.
+
+---
+
+## 4. Space, radius, elevation, motion
+
+### 4.1 Space
+
+Tailwind's 4px scale. Page gutter `px-4` (< 768), `px-6` (768+), `px-8`
+(1280+). Card padding `p-4`; row padding `px-4 py-3`; between sections `gap-6`
+(phone) / `gap-8` (desktop). New stacks are `flex flex-col gap-*`. `gap-*`
+needs a flex or grid parent - on a block parent it silently produces 0px, so a
+block parent uses `space-y-*`. No component owns an outer margin; the gap
+belongs to the screen's stack.
+
+### 4.2 Radius and elevation
+
+| radius | value | for |
 |---|---|---|
-| `button.tsx` | YES | every action |
-| `input.tsx` | YES | every single-line field |
-| `textarea.tsx` | YES | every multi-line field (a prompt, an answer) |
-| `select.tsx` | YES | a choice from a known list (a model, a machine) |
-| `switch.tsx` | YES | a state toggle that is not a form checkbox |
-| `checkbox.tsx` | NO | `switch` covers the booleans |
-| `label.tsx` | YES | inside `Field` |
-| `table.tsx` | YES | every table |
-| `dialog.tsx` | YES | `Confirm` |
-| `alert.tsx` | YES | `Banner` |
-| `badge.tsx` | NO | `StateChip` draws the chip shell itself (see 3.2) |
-| `card.tsx` | NO | `PanelCard` replaces it - shadcn's `p-6` and `rounded-xl` are wrong for this density |
-| `separator.tsx` | YES | a rule inside a card |
-| `tooltip.tsx` | NO | a tooltip cannot be reached on touch or on a disabled control, which is every case the panel would want one for. Render the sentence |
-| `collapsible.tsx` | NO | it unmounts closed content; `Disclosure` keeps it mounted (3.2) |
-| `popover.tsx` | YES | `Field`'s `help` |
-| `skeleton.tsx` | NO | a loading state is one honest line of text; a shimmer implies a shape that is not known yet |
-| `spinner.tsx` | NO | for the same reason, and it would be the only continuous motion in the app, on a polling screen, decorating the least important moment. `Loading` renders the word |
-| `empty.tsx` | NO | `EmptyState` replaces it - shadcn's `Empty` sets `border-dashed` with no border width, so it draws no border at all, and its `md:p-12` is a landing page |
-| `progress.tsx` | NO | nothing measures a percentage |
-| `tabs.tsx` | YES | the Session screen's Chat and Terminal tabs (`routes/Session.tsx`), both `forceMount`ed: xterm attaches to its container on mount, and the chat's stream lives in its view; and the machine card's Details and History tabs (`routes/Machines.tsx`) |
-| `dropdown-menu.tsx` | NO | nothing has a menu |
-| `scroll-area.tsx` | NO | native overflow is correct on a phone |
-| `item.tsx` | NO | v4-authored; `PanelCard` plus the key/value grid in 4.6 cover its cases |
-| `field.tsx` | NO | v4-authored and container-query driven; `Field` in 3.2 matches the forms |
-| `button-group.tsx` | NO | action rows wrap, they do not group |
-| `toggle.tsx` / `toggle-group.tsx` | NO | `Toggle` in 3.2 is an `aria-pressed` button |
+| `rounded-sm` | 6px | chips' inner tokens, keys, inline code |
+| `rounded-md` | 10px | buttons, inputs, tool rows, code blocks |
+| `rounded-lg` | 14px | cards, panes, terminal frame, attention card |
+| `rounded-xl` | 20px | sheets, dialogs, bubbles, composer |
+| `rounded-full` | - | lamps, avatars, state pills |
 
-**The button axis, and it is the only one.** No coloured `warning` variant: a
-filled coloured button is the loudest control in the panel, and decision 5
-spends the boldness on the rail.
+- **Cards are flat**: `bg-surface border border-border`. No card shadow, ever.
+- **Only floating layers cast a shadow** (`shadow-float`): sheet, popover,
+  dialog, dock, tab bar, the jump-to-latest button. They sit on `bg-raised`.
+- The tab bar and the phone dock are `bg-raised/90 backdrop-blur-xl` plus a
+  top hairline.
+- A well never contains a well. A third level is a second card.
 
-| variant | means | for example |
+### 4.3 Motion
+
+| token | value |
+|---|---|
+| `duration-fast` / `duration-base` / `duration-slow` | 120 / 180 / 260ms |
+| `ease-out` | cubic-bezier(0.22, 1, 0.36, 1) - replaces Tailwind's own `ease-out` |
+| `ease-sheet` | cubic-bezier(0.32, 0.72, 0, 1) |
+| `animate-lamp-breathe` | 2.4s ease-in-out infinite; halo opacity .55 -> 0, scale 1 -> 1.9 |
+| `animate-lamp-ping` | 0.9s once, when a session enters `needs_input` |
+| `animate-sheet-in` / `animate-sheet-out` | translateY 100% <-> 0, 260ms sheet |
+| `animate-fade-in` | 120ms |
+
+- Animate transform and opacity only.
+- Button press `active:scale-[0.98]`, 80ms. Expand / collapse
+  `grid-template-rows 0fr -> 1fr`, 180ms out.
+- No route transitions, no scroll-linked motion, no hover lifts on rows.
+- The global `*` rule animates colour and opacity at 120ms and names its
+  property list on purpose: the initial `all` would animate every re-layout on
+  screens that repoll.
+- **Reduced motion**: every animation and transition is cut (the block at the
+  end of `index.css`), and any element whose class contains `animate-lamp-`
+  (and its `::before` / `::after`) gets `animation: none` - the lamp is a still
+  dot with a still halo.
+
+### 4.4 Variants and safe areas
+
+- `coarse:` = `@media (pointer: coarse)` - a finger, not a width. 44pt targets
+  key off it.
+- `standalone:` = `@media (display-mode: standalone)`.
+- `pt-safe` = `max(env(safe-area-inset-top), 0px)`, `pb-safe` =
+  `max(env(safe-area-inset-bottom), 8px)`, `pl-safe` / `pr-safe` for landscape.
+  They need `viewport-fit=cover` (in `index.html`). iOS 26.1 standalone PWAs
+  can read the top inset as 0, so every bar keeps its own 52px minimum: a 0
+  inset degrades to "bar under the status bar", never to overlapping text.
+- `num` = tabular-nums; `scrollbar-none` hides a horizontal scroller's bar
+  (filter pills, key row).
+- `body`: `touch-action: manipulation`, tap highlight transparent (each
+  control has a visible `:active`), and `overscroll-behavior: none` on `html`
+  only under `(pointer: fine)`. Scrollers and sheets carry
+  `overscroll-contain` themselves.
+
+---
+
+## 5. Icons and the brand mark
+
+lucide-react only, stroke 1.75, `size-4` in text, `size-5` in the tab bar and
+rail, always `aria-hidden` beside a word. **No emoji in the UI.**
+
+| meaning | icon |
+|---|---|
+| Sessions / Machines / Health / Settings / New session | `MessagesSquare` / `Server` / `HeartPulse` / `Settings2` / `Plus` |
+| origin platform / local / external | `Cloud` / `SquareTerminal` / `ExternalLink` |
+| machine, folder, model, account | `Monitor`, `Folder`, `Cpu`, `UserRound` |
+| offline / stale | `WifiOff` / `History` |
+| report done / failed | `CircleCheck` / `CircleX` |
+| warn | `TriangleAlert` |
+| tools: Bash, Read, Edit/Write/MultiEdit, Grep/Glob, Task/Agent, TodoWrite, WebFetch/WebSearch, mcp__*, AskUserQuestion, other | `SquareTerminal`, `FileText`, `FilePen`, `Search`, `Bot`, `ListChecks`, `Globe`, `Plug`, `MessageCircleQuestion`, `Wrench` |
+| thinking | `Brain` |
+| claim / release keyboard | `Keyboard` / `KeyboardOff` |
+| send / jump to latest | `ArrowUp` / `ArrowDown` |
+
+**The mark**: a rounded-square tile with a prompt chevron `>` and a magenta
+lamp at its lower right - "the agent is waiting on you" as a glyph. Wordmark
+"workflow" in Instrument Sans 650 beside it on the rail / sidebar only.
+
+Icon files live in `public/assets/icons/` (the panel server serves only
+`/assets/*`, the manifest and the SPA routes, `wm_panel/main.py`):
+
+- `icon.svg` is the source for `icon-32.png`, `icon-192.png`, `icon-512.png`
+  (purpose `any`): the tile on a transparent canvas.
+- `icon-maskable-512.png` and `apple-touch-icon.png` (180) are full-bleed
+  `#0d0f17` with the chevron and lamp, no tile, inside the 80% safe zone. Their
+  source:
+
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#0d0f17"/><g transform="translate(256 256) scale(1.2) translate(-256 -256)"><path d="M168 192 L240 256 L168 320" fill="none" stroke="#f2f3f8" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/><circle cx="332" cy="308" r="30" fill="#f76eb3"/><circle cx="332" cy="308" r="54" fill="none" stroke="#f76eb3" stroke-opacity=".35" stroke-width="10"/></g></svg>
+```
+
+- Rasterise on macOS with `sips -s format png -z <n> <n> <file>.svg --out <file>.png`.
+
+**PWA**: `manifest.webmanifest` - name `workflow-murygin`, short name `Agents`,
+standalone, `start_url` and `scope` `/`, background and theme `#0D0F17`, icons
+192 + 512 (`any`) and 512 (`maskable`). `index.html` carries
+`viewport-fit=cover`, `apple-mobile-web-app-title` "Agents", the icon links and
+status bar style `black-translucent`. `theme-color` is `--ground` in both
+themes (`#0d0f17` / `#f2f4f7`), in `THEME_COLOR` and in the inline script.
+
+---
+
+## 6. Layout
+
+Breakpoints are Tailwind's: `md` 768, `lg` 1024, `xl` 1280.
+
+```
+iPhone  <768              iPad portrait 768-1023      >=1024                     >=1280 Session
++------------------+     +----+-------------+        +----+-------+--------+    +----+------+--------+------+
+| title / app bar  |     |rail| one pane    |        |rail| list  | detail |    |rail| list | chat   | insp |
+| content          |     | 72 | list OR     |        | 72 | 340   |        |    | 72 | 360  |        | 320  |
+|                  |     |    | detail      |        |    |       |        |    |    |      | dock   |      |
++------------------+     +----+-------------+        +----+-------+--------+    +----+------+--------+------+
+| tab bar 56 + safe|
++------------------+
+```
+
+- **One `<nav aria-label="Primary">`**, restyled by breakpoint, so the DOM has
+  one copy of each link. `< md`: fixed bottom tab bar `h-14 pb-safe`, five
+  equal items (icon over `caption` label), New session as a 44px ink circle in
+  the middle; hidden on `/sessions/:id` and `/new`, which show a back chevron.
+  `md+`: a 72px left rail, mark at the top, New session under it, Settings at
+  the bottom; active tile `bg-well rounded-lg`.
+- **Skip link** "Skip to content" first in the DOM, visible on focus.
+- **Split view (lg+)** on `/` and `/sessions/:id`: list pane 340px (360 at xl),
+  own scroll, right hairline; the selected row has `aria-current="page"` and
+  `bg-well`. `/` at lg+ shows "Pick a session" in the detail pane.
+- **Inspector (xl+)** on `/sessions/:id`: a 320px right column - the same
+  element that is the collapsible "Session details" block below xl. One
+  element, two placements, never two copies.
+- **Page widths** for non-split screens: forms and reading `max-w-2xl`, grids
+  `max-w-6xl`. Left-aligned inside the frame on md+.
+- **No horizontal page scroll** at 320 and up: `break-words` on prose and free
+  text, `overflow-x-auto` on tables, code and scrollable rows.
+- **The Session frame** is `h-dvh` flex with the dock as the last flex child,
+  so the dock rides above the iOS keyboard; the chat scrolls in its own
+  `flex-1 min-h-0` region (no fixed heights, no double scroll).
+
+---
+
+## 7. Components
+
+| component | file | look |
 |---|---|---|
-| `default` | the primary next step | Start session, Save |
-| `outline` | reversible secondary | Resume, Claim keyboard, Release keyboard, Turn on / Turn off, Edit |
-| `destructive` | irreversible, or destroys work | Stop session, Remove machine |
-| `ghost` | dismissal only | Cancel |
-| `link` | a text-only control | copy, load more, show all N lines |
-
-**The variant column is a button's draw when it is not the primary decision.**
-A screen whose state is waiting on one decision puts that decision FIRST and
-draws it `default` whatever the table says - "the primary next step", decided
-by the state rather than written per button. The one exception is a
-`destructive` action, which keeps its outline draw when it is first too,
-because `destructive` means "do not press this by accident" and being first is
-emphasis enough.
-
-`destructive` is drawn as an OUTLINE and not a fill:
-`border-destructive/70 text-destructive hover:bg-destructive/10` in place of
-`ui/button`'s `bg-destructive`. Those are the buttons you must not press by
-ACCIDENT, not the ones you are steered towards, and a filled coloured button
-outshouts the rail. `Confirm`'s own confirm button stays FILLED - by then
-pressing it IS the intent.
-
-Sizes: `default` (h-9) for a screen's action row and every form submit; `sm`
-(h-8) everywhere else; a smaller size only inside a table row or a list row.
-
-**`badge.tsx`, if it is ever used.** Its generated `variant` axis defaults to a
-SOLID pill (`bg-primary text-primary-foreground`), and a second `cva` axis does
-NOT unset the first - so a `tone` axis added beside it still renders a solid
-near-black or near-white pill with coloured text. The axis to give it is
-`tone`, with `toneChip`'s six strings spelled out (a `ui/` file does not import
-`src/lib/tone.ts`), `text-eyebrow font-medium`, and the `variant` axis DELETED,
-not defaulted away. That is the shell `StateChip` draws today.
-
-**`alert.tsx`**: `Banner` colours it with `toneChip` and `toneTint` and keeps
-`text-foreground` for the body rather than the tone, which is what holds the
-body above 12:1 on its own tint. A `Banner` renders on `--ground` and its tint
-is measured there.
-
-### 3.2 The panel's own components
-
-Every one lives in `src/components/` unless stated. The doc comment in each
-file is part of the design: it records why the component draws what it draws.
-
-#### `PageShell` and `PageHeader` (`PageShell.tsx`)
-
-```tsx
-export function PageShell({ width = 'narrow', children }: {
-  width?: 'narrow' | 'wide'
-  children: React.ReactNode
-}): JSX.Element
-
-export function PageHeader({ title, titleHidden, meta, back, nav, children }: {
-  title: string
-  titleHidden?: boolean       // sr-only h1, see 4.4
-  meta?: React.ReactNode      // the mono strip: session id, machine, model
-  back?: { to: string; label: string }
-  nav?: React.ReactNode       // sibling-screen links
-  children?: React.ReactNode  // chips
-}): JSX.Element
-```
-
-`mx-auto w-full px-4 py-4`, and TWO widths - the only prop, and there is no
-third value:
-
-    narrow  max-w-3xl   prose, forms, a session's detail - a measure that
-                        stays readable. The default.
-    wide    max-w-6xl   a grid compared across, such as one column per
-                        machine.
-
-The rule is by SHAPE, not by route: content that is READ runs narrow, content
-that is SCANNED ACROSS runs wide. One width for every route keeps the frame
-still between screens, but 768px on a grid whose whole job is being scanned
-across makes it unusable. What stops the drift is that the choice is made once
-here, out of two named values, rather than as a `max-w` typed at each call
-site.
-
-`PageShell` owns NO vertical rhythm - it is a block container and its children
-are spaced by the screen with `space-y-6` (`space-y-8` on a screen that composes
-other screens). See 4.1. It is emitted exactly once per ROUTE and never by a
-screen composed inside another one: a shell in both places nests the padding
-inside itself for a visibly narrower, double-padded body.
-
-`PageHeader` emits the one `<h1 className="text-title">` for the screen.
-Nothing else on a screen may be an `h1`. Its `back` link carries a chevron,
-because a bare underlined `#42` is the drawing every link to a session uses to
-go DEEPER.
-
-```tsx
-<PageShell>
-  <PageHeader
-    title="Session"
-    back={{ to: '/', label: 'Sessions' }}
-    meta={<span className="machine text-meta text-muted-foreground">{machine}</span>}
-  />
-  …
-</PageShell>
-```
-
-#### `Section` and `SectionLabel` (`Section.tsx`)
-
-```tsx
-export function Section({ title, as = 'h2', tone, boxed = true, action, children }: {
-  title: string
-  as?: 'h2' | 'h3'
-  tone?: Tone               // draws the status rail on the surface
-  boxed?: boolean           // false = eyebrow over loose content, no surface
-  action?: React.ReactNode  // right-aligned control on the eyebrow line
-  children: React.ReactNode
-}): JSX.Element
-
-export function SectionLabel({ children, as = 'h2' }: {
-  children: React.ReactNode
-  as?: 'h2' | 'h3' | 'legend' | 'span'
-}): JSX.Element
-```
-
-`SectionLabel` is `text-eyebrow font-medium uppercase tracking-wide
-text-muted-foreground` - the eyebrow carries meaning, so it is not
-`--subtle-foreground`. `Section` renders `SectionLabel` + `<PanelCard
-tone={tone}>` when `boxed`; `boxed={false}` is an eyebrow over a list of cards,
-where a container around them would nest two identical drawings at the same
-rung of the ladder.
-
-**`Section` owns no margin, and neither does `PanelCard`.** Section-to-section
-spacing is `space-y-6` on the parent, always. A component carrying its own
-`mb-6` doubles up wherever a parent already spaces its children.
-
-```tsx
-<Section title="Terminal">…</Section>
-<Section title="History" action={<Button variant="link" size="sm">Show all</Button>}>…</Section>
-<Section title="Needs your answer" tone="blocked">…</Section>
-```
-
-#### `Disclosure` (`Disclosure.tsx`)
-
-A `Section` that can be folded shut. A screen that RANKS its blocks needs a way
-to say "second" that is not "further down the page".
-
-```tsx
-export function Disclosure({ title, as = 'h2', summary, tone, boxed = true,
-                             defaultOpen = false, action, children }: {
-  title: string
-  as?: 'h2' | 'h3'
-  summary?: React.ReactNode   // "History (24)" - what is inside, said outside
-  tone?: Tone
-  boxed?: boolean
-  defaultOpen?: boolean       // latches open on a rising edge, see the file
-  action?: React.ReactNode    // a control on the heading line, OUTSIDE the trigger
-  children: React.ReactNode
-}): JSX.Element
-```
-
-It is the SAME DRAWING as `Section`, one step folded - same `<section>`, same
-`space-y-2`, same eyebrow, same `PanelCard` under it - so a page that mixes the
-two does not read as two design languages. The heading wraps a real `<button>`
-with `aria-expanded` and `aria-controls`, and the button fills the heading row,
-because a chevron alone is a 16px target on a phone. `action` sits outside that
-trigger: a button inside a button is not a thing the DOM has.
-
-- **The panel stays MOUNTED when closed**, hidden by the `hidden` attribute -
-  out of the accessibility tree and the tab order, still in the DOM. That is
-  why `ui/collapsible` is not used: it unmounts, and a folded section whose
-  children poll would stop fetching the moment it folded, a behaviour change
-  dressed as a hierarchy change. The known cost is that the browser's own find
-  does not reach a closed panel.
-- **A `summary` is drawn OPEN as well as closed.** It is a fact about the
-  section either way, and hiding it on open would shift the title sideways.
-- **Collapsing is a LAYOUT decision and never a data one** - folded content is
-  still fetched and still rendered.
-
-Motion is the chevron and nothing else; there is no height animation.
-
-#### `PanelCard` and `Well` (`Surface.tsx`)
-
-```tsx
-export function PanelCard({ tone, as = 'div', className, children, ...rest }: {
-  tone?: Tone
-  as?: 'div' | 'li' | 'section' | 'form'
-  className?: string
-  children: React.ReactNode
-} & React.HTMLAttributes<HTMLElement>): JSX.Element
-
-export function Well({ tone, className, children }: {
-  tone?: Tone
-  className?: string
-  children: React.ReactNode
-}): JSX.Element
-```
-
-- `PanelCard`: `rounded-lg border border-border bg-surface p-3` plus
-  `toneRail[tone]`, and **no tint, ever**.
-- `Well`: `rounded-md border border-border p-2` plus `toneRail[tone]`, with
-  `bg-well` when there is NO tone and `toneTint[tone]` INSTEAD of `bg-well`
-  when there is one. A well never contains another well.
-
-Two rules in one sentence: **a card carries state on its edge, a well carries
-it on its fill.** A list where every card carries a tone would otherwise be a
-page of filled colour blocks with a hairline beside each one, and a 3px edge
-next to a filled panel of the same hue is not a signature. The `bg-well` / tint
-swap is measured, not a style choice: a tint over the well fill drops tone text
-to 3.7-4.1:1 in light; the same tint on the card's `--surface` measures
-5.4-5.7:1.
-
-#### `EmptyState` (`EmptyState.tsx`)
-
-```tsx
-export function EmptyState({ children }: { children: React.ReactNode }): JSX.Element
-```
-
-`rounded-md border border-border bg-well px-3 py-6 text-center text-meta
-text-muted-foreground`. No dash, no `action`, and it never takes a tone: an
-empty result must never look like a failure - "nothing waiting on you" is the
-panel's most dangerous screen if a refusal can produce the same drawing. The
-border is measured, not decoration: `bg-well` over `--ground` is a 1.13:1 step
-in light, so without the border the block is not there in light.
-
-```tsx
-<EmptyState>Nothing waiting on you.</EmptyState>
-```
-
-#### `Field` (`Field.tsx`)
-
-```tsx
-export function Field({ label, hint, help, htmlFor, children }: {
-  label: string
-  hint?: string                 // one short line under the control
-  help?: React.ReactNode        // popover content beside the label, for rules
-  htmlFor?: string
-  children: React.ReactNode
-}): JSX.Element
-```
-
-The label is `text-body text-muted-foreground`, the hint `text-meta
-text-muted-foreground` under the control - NOT `text-subtle`, because a hint is
-a fact (2.1). `help` renders a small `?` trigger beside the label that opens
-`ui/popover`: that is where a rule goes (which roots a session's folder must
-sit under), as opposed to a consequence, which is the hint. The trigger is a
-SIBLING of the label: a button inside a label is also a click on the labelled
-control. A label's text is what `getByLabelText` reads, so it is a contract,
-not copy.
-
-#### `Loading` (`Loading.tsx`)
-
-```tsx
-export function Loading({ what = 'Loading', level = 'page' }: {
-  what?: string
-  level?: 'page' | 'block'
-}): JSX.Element
-```
-
-`role="status"` + `aria-live="polite"` and the word, alone. `page` is
-`text-body text-muted-foreground p-4`; `block` is `text-meta
-text-muted-foreground`. No spinner and no skeleton (3.1).
-
-#### The status rail
-
-There is no `<Rail>` element. A rail is always an edge of something that already
-exists, so it is the `tone` prop on `PanelCard`, `Section` and `Disclosure`,
-implemented by `toneRail`.
-
-A rail goes on a card or row whose subject IS a state - a session in a list, a
-block that needs an answer, a refusal - and nowhere else. A rail on every block
-is a rail on nothing. A container is not a state and has no rail, and neither
-does anything whose state is a switch: an `EnabledMark` row that is on has not
-passed anything and one that is off has not failed.
-
-**A rail is never the only carrier of something the words do not say.** If a
-session's rail is `blocked` because it needs input, a `blocked` `StateChip`
-reading `needs input` sits beside it. Both, not either.
-
-#### `StateChip` (`StateChip.tsx`)
-
-```tsx
-export function StateChip({ label, tone, glyph }: {
-  label: string
-  tone: Tone
-  glyph?: string              // rendered aria-hidden; the label carries meaning
-}): JSX.Element
-```
-
-One concept, one drawing: a short state word in its status colour, outlined
-rather than filled. The label is a VALUE the machine reported - a session
-state, a machine's `online` / `offline`, a command's `failed` - and never a
-sentence the panel wrote. A clause goes in a plain toned span beside the chip
-(`<span className={toneText.warn}>no heartbeat for 3 min</span>`), so the
-panel's commentary and core's value stay distinguishable, and only one of the
-two is a string the reader can search a log for.
-
-#### `Notice` (`Notice.tsx`)
-
-```tsx
-export function Notice({ tone = 'bad', children }: {
-  tone?: 'bad' | 'warn' | 'idle'
-  children: React.ReactNode
-}): JSX.Element
-```
-
-core's own refusal, read back to the owner. `bad` and `warn` render
-`role="alert"`; `idle` (a confirmation such as "stop asked for") renders
-`role="status" aria-live="polite"`. The drawing is `Well tone={tone}` +
-`text-body whitespace-pre-wrap break-words`: core writes multi-line refusals and
-they are rendered verbatim, never paraphrased. A state that is `running` is not
-a Notice - `Notice`'s tones cannot express it; it is an inline line in
-`toneText.running`.
-
-#### `EnabledMark` (`EnabledMark.tsx`)
-
-```tsx
-export function EnabledMark({ enabled, name }: {
-  enabled: boolean
-  name: string
-}): JSX.Element
-```
-
-Whether a named switch is on: `<span aria-hidden="true">{enabled ? '🟢' : '⚪'}</span>`
-+ `<span className="sr-only">{enabled ? 'on' : 'off'}</span>` +
-`<span className="machine">{name}</span>`. The word is `on` / `off` because the
-control that changes it reads Turn on / Turn off - a second vocabulary for one
-state reads as a second state. No rail and no tone (see the status rail).
-
-#### `Toggle` (`Toggle.tsx`)
-
-```tsx
-export function Toggle({ pressed, onToggle, children, size = 'default' }: {
-  pressed: boolean
-  onToggle: () => void
-  children: React.ReactNode
-  size?: 'default' | 'sm'
-}): JSX.Element
-```
-
-`<Button variant="outline" aria-pressed={pressed}>`, pressed drawn with
-`aria-pressed:` variants filling `primary` with a `border-primary`. It must be
-`aria-pressed:` and not `data-[pressed]:`: Tailwind compiles the latter to a
-`[data-pressed]` selector that this component never sets, so the pressed state
-would draw identically to the unpressed one. The fill is `primary` and not
-`well`, because ground -> well is at the just-noticeable difference. The
-accessible name keeps its identifying words in both states: a caller APPENDS a
-tick rather than substituting one.
-
-#### `theme.ts` + `ThemeToggle` (`src/lib/theme.ts`, `ThemeToggle.tsx`)
-
-Decision 8 is the owner's requirement: three states, defaulting to system,
-persisted, applied before first paint, with the control on Settings. A
-media-query-only palette cannot express "I want light right now on a dark-set
-phone", which is the case the control exists for.
-
-```ts
-export type ThemeChoice = 'light' | 'dark' | 'system'
-export function readTheme(): ThemeChoice
-export function applyTheme(choice: ThemeChoice): void   // sets .dark, color-scheme, theme-color
-```
-
-`applyTheme` writes the `wm-theme` key, toggles `.dark` on the root and sets
-the `theme-color` meta to `#ffffff` or `#0a0a0b`. The inline script in
-`index.html` applies the same choice before first paint, with the same key, the
-same query and the same two values. `ThemeToggle` is a three-pill `Toggle`
-group (Light / Dark / System) that keeps exactly one pressed, and lives in a
-`Section title="Panel"` at the bottom of Settings.
-
-### 3.3 The atoms
-
-#### `StatusChip.tsx`
-
-```tsx
-export function StatusChip({ status }: { status: string }): JSX.Element
-// <StateChip label={status} tone={statusTone(status)} glyph={GLYPH[status] ?? '❔'} />
-```
-
-A status word with its glyph and its colour. In one grey, with the whole signal
-offloaded onto an emoji, `failed` and `done` are typographically identical - and
-an emoji is the one part of a page a reader can be blind to.
-
-#### `Age.tsx`
-
-```tsx
-export function Age({ iso, warnAfterMin }: {
-  iso: string | null
-  warnAfterMin?: number
-}): JSX.Element
-```
-
-Time since a value last changed - a session's last activity, a machine's last
-heartbeat.
-
-- null renders `<span className="text-subtle">-</span>` (a redundant
-  placeholder, which is exactly what `--subtle-foreground` is for).
-- past the threshold: `toneText.warn`; otherwise `text-muted-foreground`.
-- a `<time dateTime={iso}>`, so the exact instant is in the DOM.
-- **No `title` attribute.** A title is unreachable on touch, and the stated
-  reader is on a phone. Where correlating with a log line matters, the screen
-  renders the absolute `HH:mm` in `text-subtle` after the duration, visibly.
-  **No `title` attribute carries a fact anywhere in the panel.**
-- `machine`, so durations line up in a column.
-
-The "Xh Ym" shape is deliberate - not `Intl.RelativeTimeFormat`, which says
-"2 hours ago" where the reader is counting minutes against a threshold. It
-lives in `src/lib/age.ts` as `durationLabel`.
-
-#### `CopyLine.tsx`
-
-```tsx
-export function CopyLine({ value, label }: {
-  value: string | null
-  label?: string
-}): JSX.Element
-```
-
-- `aria-label={label ? \`copy ${label}\` : 'copy'}`: a column of a dozen
-  "copy, button" names none of them.
-- the clipboard promise is awaited: on success the button says `Copied` for
-  1.5s; on rejection a `role="alert"` line in `toneText.warn` says the browser
-  refused. A refused write that looks like a success is how the previous value
-  ends up pasted into a shell.
-- a value with a line break is not copyable, and says so in `toneText.warn`.
-
-#### `Banner.tsx`
-
-Fail visibly rather than serve stale data quietly: `unreachable` and
-`misconfigured` are `bad`, `stale` is `warn`, each unmistakable for an empty
-list. It owns no outer margin (4.1).
+| `Lamp` | `components/Lamp.tsx` | `size-2` / `size-2.5` dot, `toneFill`, halo pseudo-element in `toneHalo`; `breathe` for starting/running, still halo for needs_input (+ `ping` on arrival), hollow ring for ended and machine offline; `aria-hidden` |
+| `StatusChip` | `components/StatusChip.tsx` | `rounded-full px-2 h-6 text-caption font-medium`, `toneChip`, Lamp sm + `statusLabel` word, raw value in `data-state` |
+| `StateChip` | `components/StateChip.tsx` | the same pill; an optional lucide icon instead of the lamp |
+| `Button` | `ui/button.tsx` | radius md, `font-medium`; `sm` h-8, `default` h-10, `lg` h-12, `icon` size-10, and h-11 / size-11 on `coarse:`; variants `default` (ink), `outline`, `ghost`, `soft` (`bg-well`), `destructive` (outline in bad); focus `ring-2 ring-ring ring-offset-2` |
+| `Segmented` | `components/Segmented.tsx` | `bg-well rounded-md p-1` track of `aria-pressed` buttons |
+| `Tabs` | `ui/tabs.tsx` | the segmented look for Radix Tabs |
+| `Sheet` | `ui/sheet.tsx` | bottom sheet `< md` (`rounded-t-xl`, grabber, `max-h-[85dvh]`, `pb-safe`), right drawer 420px `md+`; always a title |
+| `Dialog` / `Confirm` | `ui/dialog.tsx`, `components/Confirm.tsx` | `bg-raised rounded-xl shadow-float`, docks to the bottom `< md`; the destructive confirm is the one filled red button in the app |
+| `Section` | `components/Section.tsx` | sentence-case heading `text-lead font-semibold`, optional right action, then a card |
+| `PanelCard` / `Well` | `components/Surface.tsx` | radius lg / md; toned cards keep the 3px rail, tints only on wells (never over `bg-well`) |
+| `Notice` | `components/Notice.tsx` | toned well with a leading icon; `role=alert` vs `status` split kept |
+| `Banner` | `components/Banner.tsx` | slim full-width bar, `rounded-lg`, tint + 3px rail + icon; never looks like an empty list |
+| `EmptyState` | `components/EmptyState.tsx` | centred, icon in a 40px `bg-well rounded-lg` tile, one sentence, optional action; never toned |
+| `Loading` | `components/Loading.tsx`, `ui/skeleton.tsx` | known-shape lists show static skeleton rows (`bg-well`, no shimmer) with `role=status`; everything else one line `Loading…` |
+| `Field` | `components/Field.tsx` | label `text-meta font-medium text-muted-foreground` above, control, hint below |
+
+Every component keeps its doc comment: it records why the component draws what
+it draws.
+
+**The button axis.** `default` = the primary next step (decided by the state:
+the decision a screen waits on goes first and is drawn `default`, except a
+destructive action, which keeps its outline); `outline` = reversible secondary;
+`soft` = quiet secondary; `ghost` = dismissal; `destructive` = irreversible,
+drawn as an outline because it must not be pressed by accident. No coloured
+warning variant.
+
+**Primitives not used**: `tooltip` (unreachable on touch and on a disabled
+control - render the sentence), `collapsible` (unmounts closed content -
+`Disclosure` / native `details` keep it mounted), `empty` (draws no border),
+`badge` (StateChip draws the shell), `card` (PanelCard), `scroll-area` (native
+overflow is right on a phone), `item`, `field`, `button-group`, `progress`,
+`dropdown-menu`, `checkbox`.
+
+Global states every screen handles: loading, core unreachable / misconfigured /
+stale (`Banner`), empty (`EmptyState`), a refusal (`Notice`), an offline Mac
+(warn lamp + "machine offline" wherever that Mac's data shows).
+
+### 7.1 Session state language
+
+| display state | lamp | motion | chip word | list group |
+|---|---|---|---|---|
+| `starting` | running, hollow | breathe | starting | Running |
+| `running` | running, solid | breathe | running | Running |
+| `needs_input` | signal, solid + halo | ping once on arrival | needs input | Needs you (rail + question line) |
+| `idle` | idle, solid | none | idle | Other |
+| `ended` | idle, hollow | none | ended | Other (title muted) |
+| `unknown - machine offline` | warn, hollow | none | machine offline (+ `WifiOff`) | stays in its group |
+| report `done` / `failed` | good / bad | none | done / failed (+ icon) | Session only |
+
+Grouping is presentation only: the list is exactly what core returned, split in
+place with core's order kept inside each group. An empty group is not drawn.
 
 ---
 
-## 4. Layout and spacing
+## 8. Accessibility
 
-### 4.1 The scale
-
-4px, and every gap is one of these. Nothing arbitrary, no `gap-5`, no `p-2.5`.
-
-| step | class | used for |
-|---|---|---|
-| 4px | `gap-1` `p-1` | glyph to word, chip internals |
-| 8px | `gap-2` `p-2` | inside a well; row to row in a list |
-| 12px | `gap-3` `p-3` | inside a card; button to button |
-| 16px | `gap-4` `p-4` | card to card; page padding |
-| 24px | `gap-6` `space-y-6` | section to section |
-| 32px | `gap-8` `space-y-8` | composed screen to composed screen |
-
-The last step is why a screen that composes two others reads as two: the gap
-between the composed screens is 32px, the gap between sections inside one of
-them 24px.
-
-**`gap-*` needs a flex or grid parent. Most lists are block containers, and
-`PageShell` is one - so on a block parent the class is `space-y-*`, and `gap-8`
-there silently produces 0px.** Both spellings are in the table for that reason.
-
-No component owns an outer margin - not `Section`, `PanelCard`, `PageShell` or
-`Banner`. The gap belongs to the screen's `space-y-*`.
-
-### 4.2 The page shell
-
-```
-<nav>                         flex flex-wrap, full width, one rule under it
-<main id="main">
-  <PageShell>                 mx-auto w-full px-4 py-4, max-w-3xl or max-w-6xl
-    <div className="space-y-6">   space-y-8 on a screen that composes others
-      <PageHeader>            h1 text-title, then meta, then nav links
-      <Section>…</Section>
-```
-
-Two widths, chosen by shape and not by route (3.2): 3xl for what is read, 6xl
-for what is scanned across. On a route change `<main>` takes focus, so a
-keyboard reader lands at the top of the new content.
-
-### 4.3 What a card is, and what goes in a well
-
-A **card** (`PanelCard`) is an object on the page: `bg-surface`,
-`border border-border`, `rounded-lg`, `p-3`. A session in a list, a machine, a
-block that needs an answer, a section's contents.
-
-A **well** (`Well`) is a block inset INSIDE a card: `bg-well`,
-`border border-border`, `rounded-md`, `p-2` - and when it carries a tone, the
-tint replaces `bg-well` so the tone text is measured against the card it sits
-on. "Inside a card" is a hard requirement, not a description: it is what holds a
-toned well above 4.5:1. Use it for exactly these:
-
-1. agent-authored prose (a session's report, a question it asked)
-2. a nested form that appears inside a row
-3. a refusal or confirmation message (`Notice`)
-
-A well never contains a well. If you want a third level, you want a second card.
-
-### 4.4 Heading levels
-
-One `h1` per screen, emitted by `PageHeader`. A screen composed inside another
-keeps its `h2` title and its inner sections drop to `h3`, so the outline does
-not read as a row of sibling sections.
-
-`PageHeader`'s `titleHidden` renders the `h1` `sr-only` for a screen whose name
-the nav already prints 40px above with `aria-current="page"`: a visible one
-would say it twice, but the screen still cannot start its outline at h2.
-
-### 4.5 375px
-
-- The page body never scrolls sideways. `break-words` on every prose block and
-  every free-text table cell; `overflow-x-auto` on every table wrapper; a code
-  block or raw JSON scrolls inside its own box.
-- The nav wraps: `flex flex-wrap gap-x-4 gap-y-1`.
-- An action row wraps to two rows of `size="default"` buttons rather than
-  shrinking. 36px is the floor for anything a thumb presses; a smaller button
-  is for a control inside a table row, and only there.
-- Inputs stay `text-base` below `md` - `ui/input.tsx` already does this:
-  anything under 16px makes iOS Safari zoom the page on focus.
-- A multi-column grid becomes one card per row below `md`, with its column
-  labels repeated inline as `SectionLabel`s - a header row that is
-  `hidden md:block` leaves a phone with unlabelled blocks.
-
-### 4.6 The key/value grid - a pattern, not a component
-
-```tsx
-<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-body">
-  <dt className="text-muted-foreground">cwd</dt>
-  <dd className="min-w-0 break-words">…</dd>
-</dl>
-```
-
-Each screen writes it once. A label column sized to its content, not to half
-the frame, keeps a value next to its label. Two users do not pay for a file, an
-import, a doc comment and a test to save one grid class string.
+- WCAG 2.2 AA: text pairs measured in 2.2; non-text boundaries and the focus
+  ring >= 3:1; magenta is never the only carrier (always a word).
+- Targets >= 44x44 on `coarse:` for every control outside running text, >= 8px
+  apart.
+- Focus `focus-visible:ring-2 ring-ring ring-offset-2`, never removed; sticky
+  bars never cover the focused element (`scroll-padding-bottom` on the
+  scroller).
+- Landmarks: one `nav[aria-label=Primary]`, `main#main` (focus on route
+  change), the inspector `aside[aria-label="Session details"]`, the dock a
+  `section[aria-labelledby]`.
+- The attention card is `aria-live="polite"`.
+- Zoom: no `maximum-scale`. `lang="en"`.
 
 ---
 
-## 5. Copy
+## 9. Copy
 
-1. **Sentence case for every label the app owns.** Buttons, headings, column
-   heads, placeholders: `Turn off`, not `turn off`.
-2. **A control says what pressing it does**, in the words of the outcome, not
-   the mechanism it touches: `Stop session`, not `Send stop command`.
-3. **One helper line per control, at most**, and only where the effect is
-   genuinely surprising. Everything that is a rule rather than a consequence
-   goes in a `Field help` popover.
-4. **No shouted words.** Capitals are a source-comment habit. The comments keep
-   them; the screen does not.
-5. **Machine values are `<span className="machine">`, never backticks.** JSX
-   renders a literal backtick.
-6. **One noun per thing.** a session, a machine (or "the Mac"), core, the
-   panel, Telegram - one word each, everywhere.
-7. **An empty state names its own emptiness, and points at the fix only when
-   the fix is not already on screen.** "No sessions yet" under a visible New
-   session button needs nothing more.
-8. **Never paraphrase core.** Every refusal is read back verbatim; only the
-   fallback for "no answer at all" is ours.
+1. **Sentence case** for every label the app owns.
+2. **A control says what pressing it does**, in the words of the outcome:
+   `Stop session`, not `Send stop command`.
+3. **One helper line per control at most**, only where the effect is
+   genuinely surprising.
+4. **No shouted words.**
+5. **Mono values are `<span className="machine">`**, never backticks.
+6. **One noun per thing**: a session, a machine (or "the Mac"), core, the
+   panel, Telegram.
+7. **An empty state names its own emptiness**, and points at the fix only when
+   the fix is not already on screen.
+8. **Never paraphrase core.** Every refusal is read back verbatim.
+9. Visible copy changes from the redesign are limited to: `needs input`,
+   `machine offline`, "Session details", "Pick a session", "Jump to latest",
+   "Skip to content", "Reconnecting…", "Show all" / "Show more", "Browse
+   folders…", "Starting…".
 
 ---
 
-## 6. Components that carry behaviour
+## 10. Components that carry behaviour
 
-### `Confirm.tsx`
+The look of these follows sections 6-7; their behaviour does not move.
 
-The one confirmation shape in the panel. `typed` makes it the stronger kind -
-the confirm button stays disabled until the owner types that exact string - and
-it is not a second pattern, because two confirmation dialogs in one panel is how
-a reader stops reading either. A typed confirmation catches a misclick; it is
-not a security control. `destructive` is the OTHER question ("this cannot be
-taken back") and each call site states it. The typed field is a `<form>` whose
-confirm button is `type="submit"`, so Enter works, and a digits-only challenge
-raises the numeric keyboard. Cancel is `ghost`.
-
-### `Terminal.tsx` and `TerminalKeys.tsx`
-
-One tmux pane, live, over the Session screen's one socket
-(`lib/sessionSocket.ts`), which the screen opens on mount and closes on unmount.
-The socket reconnects with backoff, and never silently: from the first drop
-until a retry opens, the Terminal shows `disconnected`, because a dead channel
-must never look like a quiet session. A reconnect holds no writer claim until
-the owner claims again.
-
-- The header is a `Section` eyebrow with a right-aligned status cluster:
-  `you have the keyboard` in `toneText.good`, `another viewer took the
-  keyboard` in `toneText.warn`, read-only in `text-muted-foreground`;
-  `connecting` is `<Loading level="block">` and `disconnected` is
-  `<Notice tone="bad">`. A blank black rectangle looks the same whether the
-  session is quiet or the socket is gone, so that difference stays on screen.
-- `Claim keyboard` / `Release keyboard` read as a pair. Keys and resizes are
-  claim-gated: the pane is SHARED, and a resize reflows every viewer's screen.
-- The box is `h-64 rounded-md border border-border bg-black p-1` - black,
-  because a terminal is black, but a rung of the ladder rather than the only
-  filled block on the screen.
-- The container div is never conditionally unmounted and never wrapped in a
-  collapsing primitive: xterm attaches to it on mount.
-- `TerminalKeys` is a row of `Button size="sm" variant="outline"` with an
-  `aria-label` each, through the same claim check as typed keys.
-
-### `ControlStrip.tsx` and `AnswerButtons.tsx`
-
-The controls under every tab of a platform or local session, on the same socket
-and the same writer claim as the Terminal.
-
-- The message box sends the text and Enter as ONE acked frame with
-  `guard: "prompt"`: the agent refuses it while a dialog is open, because Enter
-  would confirm the dialog's highlighted default. The box is off, with its
-  reason under it, while core says the session waits on a dialog or a menu
-  (`permission`, `question`, `elicitation`, `notify`, `startup`, `quota` - the
-  kinds a Telegram reply is refused for); the quick keys stay, since they answer
-  the startup and usage-limit menus. An agent refusal is shown as a note and the
-  text stays in the box.
-- core's "Answer in the panel" is shown as "Answer in the terminal": inside the
-  panel, the panel points nowhere.
-- An answer press takes the writer claim first when it is free, so a press that
-  cannot type never consumes the question. While another tab holds the claim
-  "Another tab is typing" shows under the buttons, and they stay on: the relay
-  never says when the other tab lets go, so the flag can be stale, and a press
-  whose claim is refused consumes nothing. A press whose keys did not
-  arrive reopens the question ("press again"); when core could not reopen it,
-  the note says the question is gone and points to the terminal.
-
-### `ChatView.tsx`
-
-The session's conversation, read from its transcript (spec 11.2), over the
-Session screen's one socket. The Session screen shows a Chat tab for every
-session and a Terminal tab only while a platform or local session is live; on a
-phone (`max-width: 767px`) Chat opens first, and the last tab chosen is kept in
-`wm.session.tab`. An external session gets Chat only, the read-only note and no
-`ControlStrip`.
-
-- `lib/chatStream.ts` takes each transcript line once, by file and byte
-  offset, and asks the relay to attach again (`chat-resume` with what it has)
-  when a line went missing - at most once per 2 s while the gap lasts.
-- The list is virtualized (`useVirtualizer` with `measureElement`: rows are
-  measured as drawn) and scrolls in its own `h-[70dvh]` box; it follows the end
-  while the reader is at the end and stays put once they scroll up.
-- The header is the item count, or `Mac offline` in `toneText.warn`, and a
-  `Debug` `Toggle` (kept in `wm.chat.debug`) that shows the entries hidden by
-  default: Claude Code's attachments, `isMeta` entries and the bookkeeping
-  types such as `queue-operation`.
-- `disconnected` is the same `<Notice tone="bad">` as the Terminal's. A resume
-  the relay refused shows `<Notice tone="bad">` asking for a reload, because
-  nothing is attached until then.
-- A slash command's prompt (a message of nothing but Claude Code's tag
-  envelope) and its output are one divider each, as the TUI draws them; a
-  prompt that only quotes such a tag stays a prompt.
-
-### `HistoryTab.tsx`
-
-The machine card's History tab: the Mac's recent conversations (title, folder,
-last activity), asked for once when the tab opens and never polled, since each
-ask makes the Mac read its newest transcripts. A 503 reads `Machine offline`, a
-504 `Machine did not answer - try again`, each a `Notice tone="warn"` with
-Try again. Continue opens New session with the machine and folder fixed and the
-conversation to resume.
+- **`Confirm`** - the one confirmation shape. `typed` keeps the confirm button
+  disabled until the exact string is typed (a misclick guard, not a security
+  control); `destructive` is stated per call site; the typed field is a form
+  so Enter works; Cancel is `ghost`.
+- **`Terminal` / `TerminalKeys`** - one tmux pane over the Session screen's one
+  socket. A drop shows `disconnected` until a retry opens; a reconnect holds no
+  writer claim. Keys and resizes are claim-gated. The container div is never
+  conditionally unmounted or wrapped in a collapsing primitive (xterm attaches
+  on mount). Each key keeps its `aria-label`.
+- **`ControlStrip` / `AnswerButtons`** - the message box sends text and Enter
+  as one acked frame with `guard: "prompt"` and is off while a dialog or menu
+  is open; quick keys stay. core's "Answer in the panel" shows as "Answer in
+  the terminal". An answer press claims first; a refused claim consumes
+  nothing; a press whose keys did not arrive reopens the question.
+- **`ChatView`** - the transcript over the same socket, each line once by file
+  and offset, re-attach on a gap at most once per 2s. Virtualized, follows the
+  end while the reader is at the end. Chat opens first on a phone; the last
+  tab is kept in `wm.session.tab`; Debug is kept in `wm.chat.debug`.
+- **`HistoryTab`** - asked for once when opened, never polled; 503 / 504 read
+  as warn Notices with Try again.
 
 ---
 
-## 7. What not to change
+## 11. What not to change
 
-### 7.1 Frozen
+### 11.1 Frozen
 
-- **The doc comments.** They are load-bearing and deliberate. Keep every
-  comment whose subject survives a change; where a change makes a claim false,
-  UPDATE the claim - do not delete the comment and do not leave it lying.
-- **Everything is rendered as TEXT**: no `dangerouslySetInnerHTML` anywhere.
-- **`aria-pressed` on every toggle** - the tests read it, and colour alone must
-  not carry state.
+- **The doc comments.** Keep every comment whose subject survives a change;
+  where a change makes a claim false, update the claim.
+- **Everything is rendered as text**: no `dangerouslySetInnerHTML`.
+- **`aria-pressed` on every toggle** - tests read it, and colour alone must not
+  carry state.
 - **Accessible names and label text that tests read.** Change the label and the
   test in the same commit, or neither.
-- **The SPA enumeration.** Every route in `App.tsx` has its own entry in
+- **The SPA enumeration.** Every route in `App.tsx` has its entry in
   `wm_panel/main.py`; `panel/tests/test_main.py` compares the two.
+- **No Prettier**, ever. Short dash `-` only.
 
-### 7.2 The traps
+### 11.2 The traps
 
-1. **Disabled submits stay disabled.** A disabled button needs a reason a
-   screen reader reaches: answer it with an always-rendered `aria-describedby`
-   line, not by enabling the button.
-2. **A closed `ui/collapsible` removes its children from the DOM**, so a test
-   that fills a form without opening anything breaks. `Disclosure` keeps them.
-3. **Radix `Select` does not answer `fireEvent.change`.** A test that changes a
-   select by label needs a native `<select>` given the primitive's class string.
-4. **`Terminal`'s container div must stay mounted** - xterm attaches to the ref
-   on mount and `Terminal.test.tsx` drives real frames through it.
-5. **Opacity modifiers**: a tint rendering SOLID means a colour lost its
-   `<alpha-value>`; a tint rendering as NOTHING means the opacity is not a
-   multiple of five (2.3).
-6. **`empty.tsx` draws no border** - `border-dashed` with no border width.
+1. **Disabled submits stay disabled**, with an always-rendered
+   `aria-describedby` reason.
+2. **A closed `ui/collapsible` removes its children from the DOM**; use
+   `Disclosure` or `details`.
+3. **Radix `Select` does not answer `fireEvent.change`**; a test that changes a
+   select by label needs a native `<select>`.
+4. **`Terminal`'s container div must stay mounted.**
+5. **Opacity modifiers**: a tint rendering SOLID lost its `<alpha-value>`; a
+   tint rendering as NOTHING is off the by-five scale.
+6. **`ease-out` is the panel's curve**, not Tailwind's default.
 7. **`text-lg` is not on the scale**, and nor is anything under 12px.
-8. **`getAllByRole('link')` counts every link in the document**, including ones
-   a route component renders, so a screen that hoists its header above its
-   loading early-return changes a link count a test may read. A loading branch
-   returns `<Loading />` alone.
+8. **`getAllByRole('link')` counts every link in the document**; a loading
+   branch returns `<Loading />` alone.
+9. **`-apple-system-body` is iOS-only by its `@supports` guard**; dropping the
+   touch-callout test shrinks the panel to 13px on macOS Safari.

@@ -9,79 +9,98 @@
 :root { color-scheme: light; }
 :root.dark { color-scheme: dark; }
 
-body { @apply bg-ground text-foreground antialiased; }
-
 /* shadcn's variables as HSL triplets, because tailwind.config.js wraps each one
    in hsl(). The generator emitted oklch() literals, which hsl() cannot parse -
    every primitive would have rendered colourless.
 
-   THE THREE-STEP LADDER is the addition. `--card` used to equal `--background`
-   in dark, so a card was a 1px hairline on its own colour and nesting depth was
-   unreadable. ground / surface / well are the real names; the shadcn variables
-   are aliases onto them so the primitives inherit the ladder for free.
+   THE LADDER. ground (the page) / surface (a card, row or pane) / well (a block
+   inset inside a card) are the real names, plus `raised` for what floats; the
+   shadcn variables are aliases onto them so the primitives inherit the ladder
+   for free.
 
-   The ladder does not point the same way in both themes, and that is deliberate
-   rather than an oversight. In DARK it climbs: ground L* 2.6 -> surface 8.4 ->
-   well 13.3, each step about 1.12:1. In LIGHT the card is the brightest plane
-   and the well is DARKER than the page: 93.2 -> 100.0 -> 88.5. That is what a
-   light interface actually looks like, and the alternative - a well brighter
-   than a white card - does not exist. What is held equal across the themes is
-   that all three planes are separable, including the two that can touch:
-   ground -> well is 1.131:1 in light and 1.252:1 in dark. Revision 1 had light
-   ground -> well at 1.049:1, which is below the just-noticeable difference, so
-   a well sitting on the page vanished in light and was obvious in dark. */
+   The ladder does not point the same way in both themes, and that is
+   deliberate. In DARK it climbs: ground -> surface -> well, each a little
+   lighter. In LIGHT the card is the brightest plane and the well is DARKER than
+   the page. That is what a light interface looks like; a well brighter than a
+   white card does not exist. What is held across the themes is that all three
+   planes are separable, measured (DESIGN.md 2.2): ground -> surface 1.104 light
+   / 1.115 dark, surface -> well 1.284 / 1.089, ground -> well 1.162 / 1.214.
+   Where a step is thin the hairline carries the rest.
+
+   Every contrast figure quoted in this file is the WORST of ground / surface /
+   well, WCAG 2.x relative luminance. */
 @layer base {
   :root {
     /* elevation */
-    --ground: 240 12% 93%;
+    --ground: 225 25% 96%;
     --surface: 0 0% 100%;
-    --well: 240 9% 88%;
-    --border: 240 6% 84%;
-    --border-strong: 240 6% 72%;
+    --well: 225 20% 90%;
+    /* Floating layers: sheet, popover, dialog, dock, tab bar. In light it is
+       the card's white, separated by `--shadow-float` and a hairline. */
+    --raised: 0 0% 100%;
+    --border: 225 16% 87%;
+    --border-strong: 225 12% 76%;
 
     /* text */
-    --foreground: 240 10% 12%;
-    --muted-foreground: 240 5% 38%;
+    --foreground: 228 30% 11%;
+    --muted-foreground: 226 12% 38%;
 
-    /* The one token in the file below 4.5:1, deliberately, and the only one.
-       Worst of the three planes, which is what DESIGN.md 2.1 measures: light
-       4.93:1 on `--surface` but 4.15:1 on `--ground` and 3.66:1 on `--well`;
-       dark 5.06 ground / 4.51 surface / 4.04 well. So it is NOT safe anywhere
-       and never was - the plane it lands on does not rescue it.
+    /* The one text token below 4.5:1, deliberately: 3.60:1 light, 4.20:1 dark.
+       It is NOT safe on any plane. What keeps it legal is the usage rule: it may
+       carry only text that is redundant beside something already on screen - a
+       `-` placeholder, a path echoed under a value, the absolute clock beside
+       the duration it restates - and never a fact of its own. That is why
+       `Field`'s hint is `--muted-foreground` and not this. The answer to "I
+       want this quieter" is `--muted-foreground` one size down, not a fourth
+       grey. */
+    --subtle-foreground: 226 9% 48%;
 
-       What keeps that legal is the usage rule, not the plane: it may carry only
-       text that is redundant beside something already on screen - a `-`
-       placeholder, a path echoed under a value, the absolute clock printed
-       beside the duration it restates - and never a fact of its own. That is
-       why `Field`'s hint is `--muted-foreground` and not this.
+    /* The boundary of every transparent control - Input, Textarea, a Select
+       trigger, the `outline` button, Toggle, the Switch's unchecked track.
+       Those are `bg-transparent`, so this border is the only thing on screen
+       that says a control is there: WCAG 1.4.11 wants 3:1. 3.76:1 light,
+       3.50:1 dark. It is NOT `--border-strong`, which is decoration (a hover
+       edge, a pressed segment) beside a fill and a word and owes nothing. */
+    --input: 226 10% 47%;
 
-       It is not lifted to 4.5:1 because there is nowhere to lift it TO.
-       `--muted-foreground` itself clears only 4.91:1 on its own worst plane, so
-       the first subtle that passes is 240 5% 40% - two points of lightness off
-       muted, which is a third tier nobody can see. 41% does not even get there
-       (4.39:1 on `--well`). The answer to "I want this quieter" is
-       `--muted-foreground` one size down, not a fourth grey. */
-    --subtle-foreground: 240 5% 46%;
+    /* Ink, not a colour. The primary button is foreground-on-ground inverted;
+       no brand hue competes with the status scale. */
+    --primary: 228 30% 11%;
+    --primary-foreground: 0 0% 100%;
 
-    /* The six status roles - see DESIGN.md 2.4 for what each one means. Every
-       one of these is dark enough to clear 4.5:1 as text on its OWN /15 tint
-       over `--ground`, which is the thinnest combination the panel ships; the
-       lighter values revision 1 used cleared it only on `--surface`. */
-    --st-idle: 240 5% 38%;
-    --st-running: 205 85% 31%;
-    --st-blocked: 265 62% 48%;
-    --st-good: 150 78% 22%;
-    --st-bad: 358 70% 40%;
-    --st-warn: 35 90% 27%;
+    /* The owner's chat bubble - the one filled text block that is not a
+       state. Text 15.10:1. */
+    --bubble: 228 32% 18%;
+    --bubble-foreground: 0 0% 100%;
+
+    /* xterm and Bash output. The same near-black in both themes: a terminal is
+       dark, and a light terminal would re-colour every ANSI sequence. */
+    --terminal: 228 32% 5%;
+
+    /* The focus ring and nothing else. It used to be `--st-running`, which made
+       every focused control look like a running session. 4.01:1 light,
+       6.38:1 dark, worst of the four planes. */
+    --focus: 210 100% 42%;
+
+    /* The six status roles - see DESIGN.md 2.4 for what each one means. Each
+       clears 4.5:1 as text on every plane, and on its own /15 tint over ground
+       and over surface (DESIGN.md 2.2). --st-blocked is the signal magenta and
+       is spent ONLY on "waiting on you". */
+    --st-idle: 226 10% 40%;
+    --st-running: 196 90% 28%;
+    --st-blocked: 330 72% 40%;
+    --st-good: 152 72% 25%;
+    --st-bad: 4 74% 40%;
+    --st-warn: 32 92% 28%;
+
+    --shadow-float: 0 10px 30px -10px hsl(228 30% 11% / 0.22);
 
     /* shadcn aliases onto the ladder */
     --background: var(--ground);
     --card: var(--surface);
     --card-foreground: var(--foreground);
-    --popover: var(--surface);
+    --popover: var(--raised);
     --popover-foreground: var(--foreground);
-    --primary: 240 10% 12%;
-    --primary-foreground: 0 0% 100%;
     --secondary: var(--well);
     --secondary-foreground: var(--foreground);
     --muted: var(--well);
@@ -89,86 +108,81 @@ body { @apply bg-ground text-foreground antialiased; }
     --accent-foreground: var(--foreground);
     --destructive: var(--st-bad);
     --destructive-foreground: 0 0% 100%;
-    /* `--input` is NOT `--border-strong` any more, and the split is the whole
-       point. Input, Textarea, ui/select's trigger, the `outline` button and
-       Toggle are all `bg-transparent`, so this border is the only thing on
-       screen that says a control is there - which makes it the "visual
-       boundary of a user interface component" WCAG 1.4.11 wants at 3:1, and
-       the Switch spends the same token as its unchecked track FILL. Riding
-       `--border-strong` it measured 2.07:1 in light and 1.83:1 in dark: a
-       boundary at roughly half the required contrast, on every functional
-       control in the panel, while the decorative chip outlines beside them
-       passed.
-
-       These two triplets clear 3:1 on the WORST of the three elevation planes,
-       which is the measurement 2.1 requires and the one that was never run
-       here - light 3.24:1 on `--well` / 3.66 ground / 4.35 surface, dark 3.11:1
-       on `--well` / 3.47 surface / 3.89 ground. `--well` is the binding plane in
-       both themes because a nested form is one of the four things a `Well`
-       holds. It also drags the Switch's unchecked track up from 1.75:1 to
-       3.66:1 against its own thumb in light, 2.05:1 to 3.89:1 in dark.
-
-       `--border-strong` keeps its old value on purpose. Its two remaining
-       readers - a card's hover edge and Toggle's pressed border - are
-       decoration sitting beside a fill and a word, and neither is the sole
-       carrier of anything, so neither owes 3:1. */
-    --input: 240 6% 50%;
-    --ring: var(--st-running);
-    --radius: 0.5rem;
+    --ring: var(--focus);
   }
 
+  /* Every literal above is restated here, including the ones that are only
+     re-pointed aliases in light: a literal left out of this block paints the
+     light value on the dark theme. The aliases (`--background: var(--ground)`
+     and the rest) re-resolve under `.dark` for free and are not repeated. */
   .dark {
-    /* THE DARK LADDER IS WIDER THAN THE LIGHT ONE ON PURPOSE, and revision 1
-       got this backwards. It set surface 10% and well 14%, which measures 1.12
-       and 1.12 against the ground - while light measured 1.19 and 1.34 rendered.
-       Equal-looking numbers on paper, and a third of the separation on screen:
-       near black, a step of four lightness points is almost nothing to the eye,
-       because perception is compressed down there and the +0.05 term in the
-       contrast formula flatters ratios it does not earn.
-       So the dark steps are cut wider - 1.21 and 1.31 - and that is what makes
-       a card look like a card and a well look inset rather than painted on.
-       Text still clears everything: body 15.7:1 on surface and 12.0:1 on well,
-       muted 6.41:1 and 4.90:1.
-       The borders move up with them. At the old 20% the border and the new well
-       were the same colour, so a bordered block inside a card drew its own edge
-       away. */
-    --ground: 240 10% 4%;
-    --surface: 240 6% 13%;
-    --well: 240 5% 21%;
-    --border: 240 5% 27%;
-    --border-strong: 240 5% 36%;
+    --ground: 228 28% 7%;
+    --surface: 228 20% 12%;
+    --well: 228 17% 15%;
+    --raised: 228 18% 16%;
+    --border: 228 14% 21%;
+    --border-strong: 228 12% 30%;
 
-    --foreground: 0 0% 98%;
-    --muted-foreground: 240 5% 65%;
-    --subtle-foreground: 240 4% 52%;
+    --foreground: 225 30% 96%;
+    --muted-foreground: 226 14% 68%;
+    --subtle-foreground: 226 10% 54%;
+    --input: 226 10% 49%;
 
-    /* running and blocked are split by LIGHTNESS, not only by hue. At 62% and
-       72% they were 1.3 dE2000 apart under deuteranopia - the same colour - and
-       a session's rail is the only thing that says "this one is waiting on
-       YOU". At 56% and 84% they are 15.5 dE apart under deuteranopia and 9.6
-       under protanopia. good moves 52% -> 58% for the same reason against bad. */
-    --st-idle: 240 5% 65%;
-    --st-running: 205 85% 56%;
-    --st-blocked: 265 82% 84%;
-    --st-good: 150 62% 58%;
-    --st-bad: 358 78% 68%;
-    --st-warn: 40 92% 60%;
+    --primary: 225 30% 96%;
+    --primary-foreground: 228 28% 7%;
 
-    --primary: 0 0% 98%;
-    --primary-foreground: 240 6% 10%;
-    --destructive: var(--st-bad);
-    --destructive-foreground: 240 10% 4%;
-    /* This override is REQUIRED, where the other dark entries are choices.
-       `--input` used to be `var(--border-strong)`, so it re-resolved under
-       `.dark` for free; now that it is a literal, leaving it out would paint
-       the light border on the dark theme. See the note in `:root`. */
-    --input: 240 5% 45%;
-    --ring: var(--st-running);
+    --bubble: 226 30% 23%;
+    --bubble-foreground: 225 30% 96%;
+
+    --terminal: 228 32% 5%;
+    --focus: 205 100% 62%;
+
+    /* Split by lightness as well as hue, so running and blocked do not
+       collapse into one colour under deuteranopia - the lamp is the thing
+       that says "this one is waiting on YOU". */
+    --st-idle: 226 12% 64%;
+    --st-running: 192 85% 58%;
+    --st-blocked: 330 90% 70%;
+    --st-good: 150 60% 55%;
+    --st-bad: 6 85% 67%;
+    --st-warn: 40 95% 60%;
+
+    --shadow-float: 0 12px 32px -8px hsl(0 0% 0% / 0.6);
+
+    --destructive-foreground: var(--ground);
   }
 }
 
 @layer base {
   * { @apply border-border; }
+
+  /* Dynamic Type. iOS Safari then sets the root size from the owner's text-size
+     setting (17px at the default size) and every rem follows. The second test
+     keeps it to iOS / iPadOS: macOS Safari also knows `-apple-system-body` but
+     resolves it to 13px, which would shrink the whole panel on a desktop.
+     `font` is a shorthand, so the line height preflight set is restored. */
+  @supports (font: -apple-system-body) and (-webkit-touch-callout: default) {
+    html {
+      font: -apple-system-body;
+      line-height: 1.5;
+    }
+  }
+
+  body {
+    @apply bg-ground font-sans text-foreground antialiased;
+    /* No double-tap zoom delay; pinch zoom stays (no maximum-scale anywhere). */
+    touch-action: manipulation;
+    /* The grey flash iOS paints on a tap is replaced by each control's own
+       visible :active state. */
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Rubber-band on the whole page only where a mouse or trackpad drives it.
+     On a phone it stays, so iOS pull gestures behave as everywhere else; the
+     chat scroller and the sheets carry `overscroll-contain` themselves. */
+  @media (pointer: fine) {
+    html { overscroll-behavior: none; }
+  }
 
   /* The panel is a tool. Colour and opacity, nothing else, and only this fast.
      `transition-property` is named rather than left alone on purpose: its
@@ -185,9 +199,9 @@ body { @apply bg-ground text-foreground antialiased; }
 }
 
 @layer components {
-  /* THE TYPE SPLIT, as one class. Every machine value in this panel - session
-     id, machine name, pid, sha, path, count, byte figure, duration - gets this
-     and nothing else does. tabular-nums is half the point: a column of counts that
+  /* Mono values only: paths, session ids, shas, tool names and arguments,
+     code. Machine NAMES, durations and counts are sans with the `num` utility
+     (tabular-nums) instead. tabular-nums stays here too: a column of ids that
      jitters row to row is a column nobody scans. */
   .machine { @apply font-mono tabular-nums; }
 }
@@ -201,5 +215,16 @@ body { @apply bg-ground text-foreground antialiased; }
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  /* The lamp is a still dot with a still halo. Shortening its animation is not
+     enough: a 0.01ms run would still flash the halo to its first frame and
+     back on every state change. Matched by class substring so it holds however
+     the halo is drawn - the element itself or a `before:` / `after:`
+     pseudo-element. */
+  [class*="animate-lamp-"],
+  [class*="animate-lamp-"]::before,
+  [class*="animate-lamp-"]::after {
+    animation: none !important;
   }
 }

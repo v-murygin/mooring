@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { statusTone, toneRail, toneTint } from './tone'
+import { statusLabel, statusTone, toneChip, toneFill, toneHalo, toneRail, toneTint } from './tone'
 
 describe('the status scale', () => {
   it('maps each session state to one tone', () => {
@@ -41,5 +41,30 @@ describe('the status scale', () => {
       const alpha = Number(tint.split('/')[1])
       expect(alpha % 5).toBe(0)
     }
+  })
+
+  it('lights the lamp in the tone, with a halo on an emitted alpha', () => {
+    expect(toneFill.blocked).toBe('bg-st-blocked')
+    expect(toneFill.running).toBe('bg-st-running')
+    expect(toneFill.idle).toBe('bg-st-idle')
+    for (const halo of Object.values(toneHalo)) {
+      expect(Number(halo.split('/')[1]) % 5).toBe(0)
+    }
+  })
+
+  it('draws a state chip as a tinted pill, and idle as a plain label', () => {
+    // The tint is the chip's whole shell - no outline. Idle gets the well, not
+    // a grey tint, so a calm list is not a column of grey lozenges.
+    expect(toneChip.blocked).toBe('bg-st-blocked/15 text-st-blocked')
+    expect(toneChip.idle).toBe('bg-well text-st-idle')
+  })
+
+  it('prints a state as a word, shortening only the two raw values', () => {
+    expect(statusLabel('needs_input')).toBe('needs input')
+    expect(statusLabel('unknown - machine offline')).toBe('machine offline')
+    expect(statusLabel('running')).toBe('running')
+    expect(statusLabel('ended')).toBe('ended')
+    // A word nobody has heard of still reads, verbatim.
+    expect(statusLabel('invented-last-week')).toBe('invented-last-week')
   })
 })
