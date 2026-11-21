@@ -1,0 +1,95 @@
+import { useEffect, useState, type FormEvent } from 'react'
+
+import { addMachine, getConfig } from '@/api/machines'
+import { CopyLine } from '@/components/CopyLine'
+import { Field } from '@/components/Field'
+import { Notice } from '@/components/Notice'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+
+type Created = { code: string; expires_at: string }
+
+/** Lives only while the dialog is open: closing unmounts it, and the code with
+ *  it. Core shows the code once, so nothing here is kept for a later look. */
+function AddMachineForm({ onAdded }: { onAdded: () => void }) {
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [created, setCreated] = useState<Created | null>(null)
+  const [installCommand, setInstallCommand] = useState<string | null>(null)
+
+  useEffect(() => {
+    let current = true
+    getConfig().then(
+      (config) => { if (current) setInstallCommand(config.install_command) },
+      () => {},
+    )
+    return () => { current = false }
+  }, [])
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await addMachine(name.trim())
+      setCreated({ code: result.code, expires_at: result.expires_at })
+      onAdded()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add the machine')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (created) {
+    return (
+      <div className="space-y-3">
+        <p className="text-body">
+          Pairing code <span className="machine font-medium">{created.code}</span>, valid until{' '}
+          <time dateTime={created.expires_at} className="machine">
+            {new Date(created.expires_at).toLocaleString()}
+          </time>. It is not shown again.
+        </p>
+        <p className="text-meta text-muted-foreground">Run these on the new Mac, in order.</p>
+        <div className="space-y-2">
+          <CopyLine value={installCommand} label="install command" />
+          <CopyLine value={`wm pair ${created.code} --server ${window.location.origin}`} label="pair command" />
+          <CopyLine value="wm install --watchdog" label="watchdog command" />
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-3">
+      <Field label="Name" htmlFor="machine-name">
+        <Input id="machine-name" value={name} autoComplete="off" autoCapitalize="off"
+          spellCheck={false} onChange={(e) => setName(e.target.value)} />
+      </Field>
+      {error && <Notice>{error}</Notice>}
+      <Button type="submit" disabled={busy || !name.trim()}>Create code</Button>
+    </form>
+  )
+}
+
+export function AddMachine({ onAdded }: { onAdded: () => void }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="outline">Add machine</Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Add machine</DialogTitle>
+          <DialogDescription>Name the Mac, then pair it with the code.</DialogDescription>
+        </DialogHeader>
+        {open && <AddMachineForm onAdded={onAdded} />}
+      </DialogContent>
+    </Dialog>
+  )
+}

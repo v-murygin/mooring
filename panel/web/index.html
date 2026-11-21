@@ -5,6 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>workflow-murygin</title>
     <meta name="theme-color" content="#0a0a0b" />
+    <!-- The manifest sits behind Access, so it is fetched with credentials. -->
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <script>
       // Before first paint, so there is no flash. `class="dark"` came OFF <html>
       // in the same change - it was hardcoded, which is what made the light

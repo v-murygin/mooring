@@ -59,6 +59,15 @@ def create_app(web_dir: Path = WEB_DIR) -> FastAPI:
     def spa(session_id: str | None = None):
         return FileResponse(index)
 
+    # The manifest is fetched with credentials (crossorigin="use-credentials" in
+    # index.html) because it sits behind Access like every other path. A browser
+    # only treats it as a web app manifest by this media type.
+    @app.get("/manifest.webmanifest")
+    def manifest():
+        return FileResponse(
+            web_dir / "manifest.webmanifest", media_type="application/manifest+json"
+        )
+
     if (web_dir / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=web_dir / "assets"), name="assets")
     return app

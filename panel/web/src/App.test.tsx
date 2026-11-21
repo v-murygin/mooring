@@ -44,14 +44,4 @@ describe('the routes', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Sessions' })).toBeInTheDocument()
   })
 
-  it.each([
-    ['/new', 'New session', 'P5'],
-    ['/machines', 'Machines', 'P5'],
-    ['/health', 'Health', 'P5'],
-    ['/settings', 'Settings', 'P5'],
-  ])('%s renders its stub', async (path, title, task) => {
-    open(path)
-    expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument()
-    expect(screen.getByText(`Arrives with task ${task}`)).toBeInTheDocument()
-  })
 })

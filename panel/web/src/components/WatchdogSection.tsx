@@ -1,0 +1,103 @@
+import { useState } from 'react'
+
+import { watchdogCommand, watchdogStatus, type Machine, type WatchdogCommand } from '@/api/machines'
+import { Age } from '@/components/Age'
+import { Confirm } from '@/components/Confirm'
+import { Field } from '@/components/Field'
+import { Loading } from '@/components/Loading'
+import { Notice } from '@/components/Notice'
+import { Section } from '@/components/Section'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { usePoll } from '@/usePoll'
+
+/** What core's `watchdog.status` returns (the client types it `unknown`). */
+interface WatchdogStatus {
+  heartbeat: { at: string; age_seconds: number; version: string; pid: number } | null
+  commands: { id: number; command: string; status: string; requested_at: string; detail: string | null }[]
+}
+
+// core's TAG_RE: update takes a release tag, never a branch name.
+const TAG = /^v[0-9]+\.[0-9]+\.[0-9]+$/
+
+const CONFIRMED: Exclude<WatchdogCommand, 'update'>[] = ['start', 'stop', 'restart']
+const noun: Record<string, string> = { start: 'Start', stop: 'Stop', restart: 'Restart' }
+
+/** The watchdog on one machine: its beat, its last command, and the four
+ *  commands. Rendered only for a machine whose `has_watchdog` is true. */
+export function WatchdogSection({ machine }: { machine: Pick<Machine, 'id' | 'name'> }) {
+  const { data, error, refresh } = usePoll(
+    () => watchdogStatus(machine.id) as Promise<WatchdogStatus>, [machine.id])
+  const [confirming, setConfirming] = useState<Exclude<WatchdogCommand, 'update'> | null>(null)
+  const [tag, setTag] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [outcome, setOutcome] = useState<string | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+
+  async function send(command: WatchdogCommand, withTag?: string) {
+    setConfirming(null)
+    setBusy(true)
+    setOutcome(null)
+    setFailed(null)
+    try {
+      await watchdogCommand(machine.id, command, withTag)
+      setOutcome(`${noun[command] ?? 'Update'} requested`)
+      refresh()
+    } catch (err) {
+      setFailed(err instanceof Error ? err.message : 'The request failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const beat = data?.heartbeat ?? null
+  const last = data?.commands[0] ?? null
+  const tagOk = TAG.test(tag.trim())
+  return (
+    <Section title="Watchdog" as="h3" boxed={false}>
+      <div className="space-y-3 rounded-md border border-border bg-well p-2">
+        {error && !data && <Notice>{error.message}</Notice>}
+        {!error && !data && <Loading what="Reading the watchdog" level="block" />}
+        {data && (
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-body">
+            <dt className="text-muted-foreground">Last beat</dt>
+            <dd>{beat ? <Age iso={beat.at} warnAfterMin={2} /> : 'never'}</dd>
+            <dt className="text-muted-foreground">Version</dt>
+            <dd className="machine">{beat ? beat.version : '-'}</dd>
+            <dt className="text-muted-foreground">Last command</dt>
+            <dd className="machine">{last ? `${last.command} - ${last.status}` : '-'}</dd>
+          </dl>
+        )}
+        <div className="flex flex-wrap gap-2">
+          {CONFIRMED.map((command) => (
+            <Button key={command} variant="outline" size="sm" disabled={busy}
+              onClick={() => setConfirming(command)}>
+              {noun[command]}
+            </Button>
+          ))}
+        </div>
+        <form className="flex flex-wrap items-end gap-2"
+          onSubmit={(e) => { e.preventDefault(); if (tagOk && !busy) void send('update', tag.trim()) }}>
+          <div className="min-w-32 flex-1">
+            <Field label="Tag" htmlFor={`wd-tag-${machine.id}`} hint="A release tag, e.g. v0.2.0">
+              <Input id={`wd-tag-${machine.id}`} className="machine" value={tag} autoComplete="off"
+                autoCapitalize="off" spellCheck={false} onChange={(e) => setTag(e.target.value)} />
+            </Field>
+          </div>
+          <Button type="submit" variant="outline" size="sm" disabled={!tagOk || busy}>Update</Button>
+        </form>
+        {outcome && <Notice tone="idle">{outcome}</Notice>}
+        {failed && <Notice>{failed}</Notice>}
+      </div>
+      {confirming && (
+        <Confirm
+          title={`${noun[confirming]} the watchdog on ${machine.name}?`}
+          detail={`The watchdog is what keeps the agent on ${machine.name} running.`}
+          confirmLabel={`${noun[confirming]} watchdog`}
+          onConfirm={() => void send(confirming)}
+          onCancel={() => setConfirming(null)}
+        />
+      )}
+    </Section>
+  )
+}

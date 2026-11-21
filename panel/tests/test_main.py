@@ -30,6 +30,18 @@ def test_browser_paths_are_refused_until_access_is_configured(web_dir):
         assert r.json() == {"detail": "Access not configured"}
 
 
+def test_the_manifest_is_served_as_a_web_manifest(monkeypatch, web_dir):
+    (web_dir / "manifest.webmanifest").write_text('{"name": "workflow-murygin"}')
+    # Behind Access: with no assertion (the verifier is not configured) it is refused.
+    refused = TestClient(main.create_app(web_dir)).get("/manifest.webmanifest")
+    assert refused.status_code == 403
+    monkeypatch.setattr(access, "install", lambda app: None)
+    r = TestClient(main.create_app(web_dir)).get("/manifest.webmanifest")
+    assert r.status_code == 200
+    assert r.headers["content-type"].split(";")[0] == "application/manifest+json"
+    assert r.json() == {"name": "workflow-murygin"}
+
+
 def test_healthz_answers(web_dir):
     assert TestClient(main.create_app(web_dir)).get("/healthz").json() == {"ok": True}
 
@@ -39,7 +51,7 @@ def _spa_paths_from_main():
     return {
         _normalise(m)
         for m in re.findall(r'@app\.get\("([^"]+)"\)', text)
-        if m != "/healthz"
+        if m not in ("/healthz", "/manifest.webmanifest")  # not SPA pages
     }
 
 

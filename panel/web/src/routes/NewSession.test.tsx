@@ -1,0 +1,151 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+
+import { NewSession } from './NewSession'
+
+const accounts = {
+  active: 1, auto_running: false,
+  accounts: [
+    { number: 1, email: 'a@x', alias: null, active: true, usage: null, login_expires_at: null },
+    { number: 2, email: 'b@x', alias: 'work', active: false, usage: null, login_expires_at: null },
+  ],
+}
+const machines = [
+  { id: 3, name: 'old', online: false, accounts: null, recent_folders: [], non_ended_sessions: 0 },
+  { id: 4, name: 'studio', online: true, accounts, recent_folders: ['/work/a', '/work/b'], non_ended_sessions: 3 },
+]
+
+function reply(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status })
+}
+
+function stub(create: () => Response = () => reply({ session_id: 42, command_id: 'c' }, 201)) {
+  const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) =>
+    url === '/_api/machines' ? reply({ machines })
+      : url === '/_api/sessions' && init?.method === 'POST' ? create()
+        : reply({}, 404))
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+function renderAt(url: string) {
+  return render(
+    <MemoryRouter initialEntries={[url]}>
+      <Routes>
+        <Route path="/new" element={<NewSession />} />
+        <Route path="/sessions/:id" element={<p>session page</p>} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+const created = (m: ReturnType<typeof vi.fn>) =>
+  JSON.parse(m.mock.calls.find(([u, i]) => u === '/_api/sessions' && i?.method === 'POST')![1].body)
+
+beforeEach(() => {
+  // Radix Select reads these; jsdom has neither.
+  Element.prototype.scrollIntoView = () => {}
+  Element.prototype.hasPointerCapture = () => false
+  Element.prototype.releasePointerCapture = () => {}
+  // Node's own `localStorage` global shadows jsdom's and is unusable here.
+  const store = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v) },
+    removeItem: (k: string) => { store.delete(k) },
+    clear: () => store.clear(),
+  })
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe('NewSession', () => {
+  it('new session remembers options per folder', async () => {
+    localStorage.setItem('wm-new-session:4:/work/a',
+      JSON.stringify({ model: 'sonnet', effort: 'low', permission_mode: 'plan' }))
+    const fetchMock = stub()
+    renderAt('/new?machine=4')
+    fireEvent.click(await screen.findByRole('button', { name: '/work/b' }))
+    expect(screen.getByLabelText('Model')).toHaveTextContent(/opus/i)
+    expect(screen.getByLabelText('Effort')).toHaveTextContent('high')
+    expect(screen.getByLabelText('Permission mode')).toHaveTextContent('auto')
+    fireEvent.click(screen.getByRole('button', { name: '/work/a' }))
+    expect(screen.getByLabelText('Model')).toHaveTextContent(/sonnet/i)
+    expect(screen.getByLabelText('Effort')).toHaveTextContent('low')
+    expect(screen.getByLabelText('Permission mode')).toHaveTextContent('plan')
+
+    fireEvent.click(screen.getByRole('button', { name: '/work/b' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+    await screen.findByText('session page')
+    expect(created(fetchMock)).toMatchObject({ cwd: '/work/b', model: 'opus', effort: 'high', permission_mode: 'auto' })
+    expect(JSON.parse(localStorage.getItem('wm-new-session:4:/work/b')!)).toEqual(
+      { model: 'opus', effort: 'high', permission_mode: 'auto' })
+  })
+
+  it('offline machines are disabled and online ones come first', async () => {
+    stub()
+    renderAt('/new')
+    const trigger = await screen.findByLabelText('Machine')
+    await waitFor(() => expect(trigger).toHaveTextContent('studio'))
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    const options = await screen.findAllByRole('option')
+    expect(options.map((o) => o.textContent)).toEqual(['studio', 'old - offline'])
+    expect(options[1]).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('switch warning names the count', async () => {
+    stub()
+    renderAt('/new?machine=4')
+    const trigger = await screen.findByLabelText('Account')
+    expect(screen.queryByText(/Switching studio/)).toBeNull()
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    const listbox = await screen.findByRole('listbox')
+    fireEvent.click(within(listbox).getByRole('option', { name: /#2/ }))
+    expect(await screen.findByText(/also switches its 3 other running sessions/)).toBeInTheDocument()
+  })
+
+  it('prefill from the query', async () => {
+    stub()
+    renderAt('/new?machine=4&prompt=fix%20the%20build')
+    expect(await screen.findByLabelText('Prompt')).toHaveValue('fix the build')
+    expect(screen.getByLabelText('Machine')).toHaveTextContent('studio')
+  })
+
+  it('resume prefill fixes the machine and folder and sends resume_from', async () => {
+    const fetchMock = stub()
+    renderAt('/new?resume_from=abc-123&machine=4&cwd=%2Fwork%2Fa')
+    await screen.findByLabelText('Prompt')
+    expect(screen.getByText('/work/a')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Browse' })).toBeNull()
+    expect(screen.getByLabelText('Machine')).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+    await screen.findByText('session page')
+    expect(created(fetchMock)).toMatchObject({ machine_id: 4, cwd: '/work/a', resume_from: 'abc-123' })
+  })
+
+  it('submit creates and navigates, a refusal shows core detail', async () => {
+    const fetchMock = stub()
+    renderAt('/new?machine=4')
+    fireEvent.click(await screen.findByRole('button', { name: '/work/a' }))
+    fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'go' } })
+    fireEvent.change(screen.getByLabelText(/Title/), { target: { value: 'try' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+    await screen.findByText('session page')
+    expect(created(fetchMock)).toEqual({
+      machine_id: 4, cwd: '/work/a', model: 'opus', effort: 'high', permission_mode: 'auto',
+      prompt: 'go', title: 'try',
+    })
+  })
+
+  it('a refusal shows core detail and stays', async () => {
+    stub(() => reply({ detail: 'machine has no free slot' }, 409))
+    renderAt('/new?machine=4')
+    fireEvent.click(await screen.findByRole('button', { name: '/work/a' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+    expect(await screen.findByText('machine has no free slot')).toBeInTheDocument()
+    expect(screen.queryByText('session page')).toBeNull()
+  })
+})
