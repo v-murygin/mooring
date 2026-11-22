@@ -515,13 +515,15 @@ phone <768                     tablet 768-1279                          desktop 
   toggled by the header's info button; below 1280 Session info is a Sheet
   (bottom sheet `< 768`, right drawer 420 from 768). One element, two
   placements, never two copies.
-- **One `<nav aria-label="Primary">`**, five links in this DOM order: Sessions,
-  Machines, Health, Settings, New session. `< 768` on root routes it is the
-  floating bottom bar: a capsule (`bg-raised/80 backdrop-blur-xl rounded-full
-  shadow-float h-14`) with Sessions / Machines / Settings (Health is in
-  Settings on the phone), and a separate 56px round ink New session button.
-  `768+` it is the sidebar footer: Machines / Health / Settings as 36px icon
-  buttons, New session as the `pill`.
+- **One `<nav aria-label="Primary">`**, six links in this DOM order: Sessions,
+  Machines, Schedules, Health, Settings, New session. `< 768` on root routes it
+  is the floating bottom bar: a capsule (`bg-raised/80 backdrop-blur-xl
+  rounded-full shadow-float h-14`) with Sessions / Machines / Settings
+  (Schedules and Health are in Settings > System on the phone), and a separate
+  56px round ink New session button. `768+` it is the sidebar footer:
+  Machines / Schedules / Health / Settings as icon buttons (28px with no gap
+  for a mouse, 44px under a coarse pointer), New session as the `pill`, worded
+  only where the footer has room (`AppNav.tsx`).
 - **Skip link** "Skip to content" first in the DOM, visible on focus.
 - **Readable widths**: chat, dock, grouped lists and forms
   `max-w-[800px] mx-auto` inside the main panel.

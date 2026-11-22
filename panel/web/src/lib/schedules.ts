@@ -70,19 +70,22 @@ export function runTone(status: RunStatus | null | undefined): Tone {
   }
 }
 
-/** What a schedule is doing now. A `once` that reached its due is stored
- *  `enabled: false`: it is finished, not paused - unless its run is still
- *  waiting for the Mac, when it will yet start. A run by hand before the
- *  due (Run now) does not finish it: `last_run` carries no `manual`, so its
- *  due is compared with the rule's own date and time. */
+/** What a schedule is doing now. A disabled `once` whose time has passed
+ *  (on its own clock) is finished, not paused: Resume could only answer
+ *  "That time has passed" - unless its run is still waiting for the Mac, when
+ *  it will yet start. The same rule as the Telegram card's, so both fronts
+ *  name the same state; a once paused (or run by hand) before its time is
+ *  paused. */
 export type ScheduleState = 'on' | 'paused' | 'finished' | 'waiting'
 
-export function scheduleState(s: Pick<Schedule, 'enabled' | 'recurrence' | 'last_run' | 'tz'>): ScheduleState {
+export function scheduleState(
+  s: Pick<Schedule, 'enabled' | 'recurrence' | 'last_run' | 'tz'>, now: number = Date.now(),
+): ScheduleState {
   if (s.enabled) return 'on'
   const r = s.recurrence
-  if (r.kind === 'once' && s.last_run) {
-    if (s.last_run.status === 'waiting') return 'waiting'
-    if (stamp(s.last_run.due_at, s.tz) >= `${r.date} ${r.time}`) return 'finished'
+  if (r.kind === 'once') {
+    if (s.last_run?.status === 'waiting') return 'waiting'
+    if (stamp(new Date(now).toISOString(), s.tz) >= `${r.date} ${r.time}`) return 'finished'
   }
   return 'paused'
 }

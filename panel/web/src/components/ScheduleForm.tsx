@@ -172,13 +172,11 @@ function draftFromSession(src: SessionDetail['session']): Partial<Draft> {
 }
 
 /** The whole body, or null until the form names a machine and a folder.
- *  `switch_to` is null for "keep the active account"; a machine whose
- *  accounts are not known yet keeps whatever was chosen. An edit sends it only
- *  when the owner changed the account (see `changesOf`). */
-function bodyOf(d: Draft, machineId: number | null, machine: Machine | undefined): ScheduleBody | null {
+ *  `switch_to` is the account picked, or null for "Keep the current account":
+ *  a schedule runs later, on whatever account the Mac is on then, so the
+ *  Mac's account today plays no part. */
+function bodyOf(d: Draft, machineId: number | null): ScheduleBody | null {
   if (machineId === null || !d.cwd) return null
-  const active = machine?.accounts?.active
-  const switchTo = d.account === null || (active != null && d.account === active) ? null : d.account
   return {
     name: d.name.trim(),
     machine_id: machineId,
@@ -188,7 +186,7 @@ function bodyOf(d: Draft, machineId: number | null, machine: Machine | undefined
     model: d.model,
     effort: d.effort,
     permission_mode: d.permission_mode,
-    switch_to: switchTo,
+    switch_to: d.account,
     worktree: d.worktree,
     recurrence: recurrenceOf(d.when),
     tz: d.tz,
@@ -205,19 +203,14 @@ const SIMPLE = [
 /** Only what differs from the stored schedule. Never `enabled`: a `once`
  *  that has run is stored disabled, and a whole-form save would read as a
  *  pause and cancel its waiting run. Clearing the title or the account switch
- *  is an explicit null.
- *
- *  The account is compared with the stored `switch_to`, never with the Mac's
- *  current account: a schedule's own run leaves the Mac on its account, and
- *  "keep the active one" must not then read as a change. It is sent only
- *  when the owner picked another account (or another machine). */
-function changesOf(s: Schedule, body: ScheduleBody, account: number | null): Partial<ScheduleBody> {
+ *  is an explicit null. */
+function changesOf(s: Schedule, body: ScheduleBody): Partial<ScheduleBody> {
   const out: Record<string, unknown> = {}
   for (const key of SIMPLE) {
     if (body[key] !== s[key]) out[key] = body[key]
   }
   if ((body.title ?? null) !== s.title) out.title = body.title ?? null
-  if (account !== s.switch_to && (body.switch_to ?? null) !== s.switch_to) out.switch_to = body.switch_to ?? null
+  if ((body.switch_to ?? null) !== s.switch_to) out.switch_to = body.switch_to ?? null
   if (canonicalRule(body.recurrence) !== canonicalRule(s.recurrence)) out.recurrence = body.recurrence
   return out as Partial<ScheduleBody>
 }
@@ -393,8 +386,8 @@ export function ScheduleForm({ schedule, upcoming, onSaved }: {
   const ordered: Machine[] = machines ? [...machines].sort((a, b) => Number(b.online) - Number(a.online)) : []
   const machineId = draft.machineId ?? ordered.find((m) => m.online)?.id ?? null
   const machine = ordered.find((m) => m.id === machineId)
-  const body = bodyOf(draft, machineId, machine)
-  const changes = schedule && body ? changesOf(schedule, body, draft.account) : null
+  const body = bodyOf(draft, machineId)
+  const changes = schedule && body ? changesOf(schedule, body) : null
   const dirty = changes !== null && Object.keys(changes).length > 0
   // An empty day list is core's "every day": not what Selected days means.
   const noDays = draft.when.repeat === 'days' && draft.when.days.length === 0
@@ -507,7 +500,8 @@ export function ScheduleForm({ schedule, upcoming, onSaved }: {
             {machine.accounts && machine.accounts.active !== null && (
               <Row tile={<UserRound aria-hidden="true" strokeWidth={1.75} />} className="py-2.5">
                 <div className="min-w-0 flex-1">
-                  <AccountSelect machine={machine} value={draft.account} onChange={(n) => set('account', n)} />
+                  <AccountSelect machine={machine} value={draft.account} onChange={(n) => set('account', n)}
+                    onKeep={() => set('account', null)} />
                 </div>
               </Row>
             )}

@@ -242,7 +242,7 @@ describe('ScheduleForm', () => {
 
     type('Name', 'Release notes v2')
     type('Title', '')
-    await pick('Account', /Keep #1/)
+    await pick('Account', 'Keep the current account')
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')).toHaveLength(1))
     // A done once is stored disabled: a whole-form save would read as a pause
@@ -262,6 +262,32 @@ describe('ScheduleForm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')).toHaveLength(1))
     expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')[0]).toEqual({ name: 'Renamed' })
+  })
+
+  it('edit: "Keep the current account" clears a stored switch even while the Mac is on that account', async () => {
+    const fetchMock = stub()
+    renderAt('/schedules/1', { ...SCHEDULE, machine_id: 5, machine_name: 'mini', cwd: '/work/m', switch_to: 2 })
+    await screen.findByLabelText('Name')
+    expect(screen.getByLabelText('Account')).toHaveTextContent('#2 - work - active now')
+    await pick('Account', 'Keep the current account')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')).toHaveLength(1))
+    expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')[0]).toEqual({ switch_to: null })
+  })
+
+  it("a new schedule keeps the current account unless one is picked, the Mac's own included", async () => {
+    const fetchMock = stub()
+    renderAt('/schedules/new')
+    await screen.findByLabelText('Name')
+    type('Name', 'x')
+    type('Prompt', 'y')
+    fireEvent.click(screen.getByRole('button', { name: '/work/a' }))
+    expect(screen.getByLabelText('Account')).toHaveTextContent('Keep the current account')
+    await pick('Account', '#1 - a@x - active now')
+    expect(screen.queryByText(/Switching studio/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(bodies(fetchMock, '/_api/schedules')).toHaveLength(1))
+    expect(bodies(fetchMock, '/_api/schedules')[0].switch_to).toBe(1)
   })
 
   it("edit: times are on the schedule's own clock, from its stored upcoming while the rule is unchanged", async () => {

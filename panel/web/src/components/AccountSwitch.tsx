@@ -33,35 +33,48 @@ function pct(usage: Account['usage'], window: 'fiveHour' | 'sevenDay'): number |
   return typeof value === 'number' ? value : null
 }
 
+const KEEP = 'keep'
+
 /** The account choice for a new or resumed session: the active account first
- *  as "Keep #N", the warning under the select when another one is picked. */
+ *  as "Keep #N", the warning under the select when another one is picked.
+ *
+ *  With `onKeep` (a schedule, which runs later on whatever account the Mac is
+ *  on then) the first item is "Keep the current account" (`value` null), and
+ *  every account, the active one too, is an explicit switch. */
 export function AccountSelect({
-  machine, value, onChange,
+  machine, value, onChange, onKeep,
 }: {
   machine: SwitchMachine
   value: number | null
   onChange: (account: number) => void
+  onKeep?: () => void
 }) {
   const id = useId()
   const accounts = machine.accounts
   if (!accounts || accounts.active === null) return null
   const { active } = accounts
-  const others = accounts.accounts.filter((a) => a.number !== active)
-  const chosen = value ?? active
+  const keep = onKeep !== undefined
+  const listed = keep ? accounts.accounts : accounts.accounts.filter((a) => a.number !== active)
+  const chosen = value ?? (keep ? null : active)
   return (
     <Field label="Account" htmlFor={id}>
-      <Select value={String(chosen)} onValueChange={(v) => onChange(Number(v))}>
+      <Select value={chosen === null ? KEEP : String(chosen)}
+        onValueChange={(v) => (v === KEEP ? onKeep?.() : onChange(Number(v)))}>
         <SelectTrigger id={id} aria-label="Account" className="w-fit max-w-full self-start rounded-full">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value={String(active)}>Keep #{active}</SelectItem>
-          {others.map((a) => (
-            <SelectItem key={a.number} value={String(a.number)}>{label(a)}</SelectItem>
+          {keep
+            ? <SelectItem value={KEEP}>Keep the current account</SelectItem>
+            : <SelectItem value={String(active)}>Keep #{active}</SelectItem>}
+          {listed.map((a) => (
+            <SelectItem key={a.number} value={String(a.number)}>
+              {keep && a.number === active ? `${label(a)} - active now` : label(a)}
+            </SelectItem>
           ))}
         </SelectContent>
       </Select>
-      {chosen !== active && (
+      {chosen !== null && chosen !== active && (
         <p className="text-meta text-muted-foreground">
           {switchWarning(machine.name, chosen, machine.non_ended_sessions)}
         </p>

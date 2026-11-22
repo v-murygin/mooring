@@ -164,12 +164,23 @@ describe('ScheduleRuns', () => {
 
   it('a once run by hand before its time and then paused is paused, not finished', () => {
     stub(() => reply({}, 404))
+    // Its time is still ahead (a fixed far date, so the test does not age).
     renderRuns(detail({
-      enabled: false, next_run_at: null, recurrence: { kind: 'once', date: '2026-11-30', time: '09:00' },
+      enabled: false, next_run_at: null, recurrence: { kind: 'once', date: '2099-11-30', time: '09:00' },
       last_run: { status: 'started', due_at: '2026-11-21T15:00:00Z', session_id: 42, reason: null },
     }, [run(1, { due_at: '2026-11-21T15:00:00Z', manual: true, session_id: 42 })]))
     expect(screen.getByText('Paused')).toBeInTheDocument()
     expect(screen.queryByText('Finished')).toBeNull()
+  })
+
+  it('a once paused before its time is finished once the time has passed, as Telegram says', () => {
+    stub(() => reply({}, 404))
+    renderRuns(detail({
+      enabled: false, next_run_at: null, recurrence: { kind: 'once', date: '2026-11-14', time: '09:00' },
+      last_run: null,
+    }, []))
+    expect(screen.getByText('Finished')).toBeInTheDocument()
+    expect(screen.queryByText('Paused')).toBeNull()
   })
 
   it('Delete confirms', async () => {
