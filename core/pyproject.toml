@@ -2,7 +2,10 @@
 name = "wm-core"
 version = "0.5.0"
 requires-python = ">=3.13"
-dependencies = ["psycopg[binary]>=3.2,<4"]
+dependencies = [
+    "cryptography>=46,<47",
+    "psycopg[binary]>=3.2,<4",
+]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.8"]

@@ -4,7 +4,7 @@ import hmac
 import os
 from dataclasses import dataclass
 
-SCOPES = frozenset({"public", "read", "owner", "machine", "watchdog"})
+SCOPES = frozenset({"public", "read", "owner", "machine", "watchdog", "bot"})
 
 
 @dataclass(frozen=True)
@@ -16,9 +16,10 @@ class Principal:
 
 PUBLIC = Principal("anonymous", frozenset({"public"}), None)
 
+# Only the telegram front reads the bot token and reports on the bot (scope `bot`).
 _FRONTS = (
-    ("WM_PANEL_TOKEN", "panel"),
-    ("WM_TELEGRAM_TOKEN", "telegram"),
+    ("WM_PANEL_TOKEN", "panel", frozenset({"owner", "read"})),
+    ("WM_TELEGRAM_TOKEN", "telegram", frozenset({"owner", "read", "bot"})),
 )
 
 
@@ -30,13 +31,13 @@ def resolve(conn, authorization: str | None) -> Principal | None:
     """
     if not authorization:
         return None
-    for env, actor in _FRONTS:
+    for env, actor, scopes in _FRONTS:
         token = os.environ.get(env, "")
         if not token:
             continue
         try:
             if hmac.compare_digest(authorization, f"Bearer {token}"):
-                return Principal(actor, frozenset({"owner", "read"}), None)
+                return Principal(actor, scopes, None)
         except TypeError:
             # http.server decodes headers as latin-1; a non-ASCII header makes
             # compare_digest raise. Unauthorized, not a 500.

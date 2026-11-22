@@ -15,6 +15,14 @@ def test_front_tokens_get_owner_and_read(conn):
     assert auth.resolve(conn, f"Bearer {TELEGRAM_TOKEN}").actor == "telegram"
 
 
+def test_telegram_front_has_the_bot_scope_and_the_panel_does_not(conn):
+    assert auth.resolve(conn, f"Bearer {TELEGRAM_TOKEN}").scopes == frozenset(
+        {"owner", "read", "bot"})
+    assert "bot" not in auth.resolve(conn, f"Bearer {PANEL_TOKEN}").scopes
+    _, token = make_machine(conn, "m1", has_watchdog=True)
+    assert "bot" not in auth.resolve(conn, f"Bearer {token}").scopes
+
+
 def test_an_unknown_bearer_is_401(conn, monkeypatch):
     assert call(conn, "POST", "/api/outbox/claim", "nope") == (401, {"detail": "unauthorized"})
     monkeypatch.setenv("WM_PANEL_TOKEN", "")

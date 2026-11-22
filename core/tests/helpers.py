@@ -7,6 +7,10 @@ from wm_core import api, http
 
 PANEL_TOKEN = "panel-test-token"
 TELEGRAM_TOKEN = "telegram-test-token"
+# 32 bytes of base64url (unpadded), for WM_SECRET_KEY.
+SECRET_KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+BOT_ID = 123456789
+BOT_TOKEN = f"{BOT_ID}:AAHtestTokenValue_0123456789-abcdefgh"
 
 
 def make_machine(conn, name: str, *, has_watchdog: bool = False) -> tuple[int, str]:
@@ -82,3 +86,10 @@ def assert_other_machine_refused(
     assert status < 500, f"machine B got {status} on machine A's route"
     assert _digest(conn, a_id) == before, "machine A's rows changed"
     return status
+
+
+def save_bot(conn, token: str = BOT_TOKEN, username: str = "mybot") -> tuple[int, dict]:
+    """PUT the bot as the panel does after its getMe check."""
+    bot_id = int(token.split(":")[0])
+    return call(conn, "PUT", "/api/telegram/bot", PANEL_TOKEN,
+                {"token": token, "bot_id": bot_id, "username": username})

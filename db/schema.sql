@@ -286,3 +286,39 @@ CREATE INDEX IF NOT EXISTS idx_schedule_runs_schedule ON schedule_runs (schedule
 
 -- The schedule a session was started by.
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS schedule_id int REFERENCES schedules(id);
+
+-- Telegram: the owner's own bot, set up in the panel. One row; its existence means a bot was
+-- configured here once, so the service's env pair is never used again. `token_enc` is the one
+-- encrypted secret in the database: nonce(12) || ciphertext || tag, AES-256-GCM, key in core's
+-- env (wm_core/secrets.py).
+CREATE TABLE IF NOT EXISTS telegram_bot (
+  id              int PRIMARY KEY CHECK (id = 1),
+  state           text NOT NULL CHECK (state IN ('active','removed')),
+  source          text NOT NULL CHECK (source IN ('panel','env_import')),
+  bot_id          bigint,
+  username        text,
+  token_enc       bytea,
+  token_sha256    text,
+  version         int NOT NULL DEFAULT 1,
+  status          jsonb,
+  updated_at      timestamptz NOT NULL DEFAULT now()
+);
+-- The private chats linked to the bot; each has the owner's full control.
+CREATE TABLE IF NOT EXISTS telegram_chats (
+  chat_id    bigint PRIMARY KEY,
+  title      text NOT NULL,
+  muted      boolean NOT NULL DEFAULT false,
+  linked_at  timestamptz NOT NULL DEFAULT now(),
+  linked_by  text NOT NULL
+);
+-- One-time link codes, stored only as sha256. A replaced code is kept, expired, for an hour so
+-- the per-chat hourly cap counts it.
+CREATE TABLE IF NOT EXISTS telegram_link_codes (
+  code_sha256 text PRIMARY KEY,
+  chat_id     bigint NOT NULL,
+  title       text NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  expires_at  timestamptz NOT NULL
+);
+-- The one chat a notice is for (link, unlink, test); NULL is every linked chat.
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS chat_id bigint;

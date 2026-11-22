@@ -10,6 +10,8 @@ from . import (
     push,
     schedules,
     sessions,
+    telegram_bot,
+    telegram_chats,
     tgsettings,
     watchdog,
 )
@@ -24,6 +26,8 @@ ROUTES = (
     + answers.ROUTES
     + watchdog.ROUTES
     + tgsettings.ROUTES
+    + telegram_bot.ROUTES
+    + telegram_chats.ROUTES
     + push.ROUTES
     + schedules.ROUTES
 )
