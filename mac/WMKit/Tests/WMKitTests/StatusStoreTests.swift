@@ -66,6 +66,28 @@ struct StatusStoreTests {
         #expect(store.agentFile == .fresh)
     }
 
+    @Test func aStopFromElsewhereRemovesTheFileAndWmStatusIsAskedAtOnce() async throws {
+        let fake = try statusWm()
+        let store = store(fake)
+        try writeStatusFile()
+        store.start()
+        defer { store.stop() }
+        #expect(await eventually { store.wm?.jobs.agent.running == true && store.agentFile == .fresh })
+        var stopped = try ContractFiles.object("wm-status-v1.json")
+        var jobs = stopped["jobs"] as! [String: Any]
+        var agent = jobs["agent"] as! [String: Any]
+        agent.merge(["running": false, "loaded": false, "enabled": false, "pid": NSNull()]) { $1 }
+        jobs["agent"] = agent
+        stopped["jobs"] = jobs
+        stopped["agent"] = NSNull()
+        try fake.answer(String(decoding: ContractFiles.json(stopped), as: UTF8.self), as: "status.json")
+
+        try FileManager.default.removeItem(at: state.file("status.json"))
+
+        #expect(await eventually(timeout: .seconds(2)) { store.agentFile == .stopped })
+        #expect(store.agentFileMissingSince == nil)
+    }
+
     @Test func aStaleFileIsOlderThan30Seconds() throws {
         var alive = true
         let store = store(nil, alive: { _ in alive })

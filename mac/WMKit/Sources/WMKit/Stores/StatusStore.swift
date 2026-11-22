@@ -64,6 +64,8 @@ public final class StatusStore {
     /// The `wm ctl` on its way.
     public private(set) var ctlRunning: CtlAction?
     public private(set) var lastOwnerAction: Date?
+    /// Since when `status.json` has been missing while launchd runs the agent.
+    public private(set) var agentFileMissingSince: Date?
 
     public var menuOpen = false {
         didSet { if menuOpen != oldValue { visibilityChanged(opened: menuOpen) } }
@@ -78,7 +80,7 @@ public final class StatusStore {
     @ObservationIgnored private var client: WmClient?
     @ObservationIgnored private let relocate: (() -> WmClient?)?
     @ObservationIgnored private let stateDir: URL
-    @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored let now: () -> Date
     @ObservationIgnored private let isAlive: (Int) -> Bool
     @ObservationIgnored private var watcher: DirectoryWatcher?
     @ObservationIgnored private var fileLoop: Task<Void, Never>?
@@ -90,6 +92,7 @@ public final class StatusStore {
     @ObservationIgnored private var refreshApplied = 0
     @ObservationIgnored private var wmAvailability: WmAvailability = .unknown
     @ObservationIgnored private var filesAreNewer = false
+    @ObservationIgnored private var hadAgentFile = false
 
     /// `relocate` looks for wm again while there is no client, so a wm installed while the
     /// app runs is found.
@@ -198,9 +201,15 @@ public final class StatusStore {
         case .unreadable, nil: update(\.watchdog, nil)
         }
         filesAreNewer = newer
-        update(\.agentFile, AgentFileState.evaluate(
+        let hadAgent = hadAgentFile
+        hadAgentFile = agent != nil
+        let file = AgentFileState.evaluate(
             agentReading, job: wm?.jobs.agent, now: now(), isAlive: isAlive
-        ))
+        )
+        update(\.agentFile, file)
+        update(\.agentFileMissingSince, file == .missing ? (agentFileMissingSince ?? now()) : nil)
+        // The file goes with the agent: `wm status` says whether it was stopped or restarted.
+        if hadAgent, agent == nil, started { Task { await refresh() } }
         publishAvailability()
     }
 

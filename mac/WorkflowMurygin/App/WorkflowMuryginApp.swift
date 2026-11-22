@@ -27,6 +27,7 @@ struct WorkflowMuryginApp: App {
                 .services(services)
         } label: {
             MenuBarLabel()
+                .services(services)
         }
         .menuBarExtraStyle(.window)
 
@@ -37,8 +38,12 @@ struct WorkflowMuryginApp: App {
 
         #if DEBUG
         Window(AppIdentity.name, id: MenuWindow.id) {
-            MenuContent()
-                .services(services)
+            VStack(spacing: 0) {
+                MenuBarLabel()
+                    .padding(8)
+                MenuContent()
+            }
+            .services(services)
         }
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
