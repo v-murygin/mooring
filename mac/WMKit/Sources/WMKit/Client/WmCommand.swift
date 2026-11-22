@@ -18,12 +18,6 @@ public enum WmCommand: Equatable, Hashable, Sendable {
     case prepareCswap
     case pair(code: String, server: String)
     case install(watchdog: Bool)
-    /// A `/bin/zsh -c` script with the same environment; with `toolDir`, the only commands that
-    /// are not wm.
-    case shell(script: String)
-    /// `uv tool dir` through the same shell: where uv keeps its tools. It answers at once, so it
-    /// gets a short wall of its own.
-    case toolDir
 
     /// The arguments after the program.
     public var argv: [String] {
@@ -41,8 +35,6 @@ public enum WmCommand: Equatable, Hashable, Sendable {
         case .prepareCswap: ["tools", "prepare", "cswap", "--json"]
         case .pair(let code, let server): ["pair", code, "--server", server, "--json"]
         case .install(let watchdog): watchdog ? ["install", "--watchdog"] : ["install"]
-        case .shell(let script): ["-c", script]
-        case .toolDir: ["-c", "uv tool dir"]
         }
     }
 
@@ -50,10 +42,10 @@ public enum WmCommand: Equatable, Hashable, Sendable {
     public var timeout: Duration {
         switch self {
         case .status, .configGet, .configSet: .seconds(10)
-        case .doctor, .tools, .pair, .toolDir: .seconds(30)
+        case .doctor, .tools, .pair: .seconds(30)
         case .ctl(.update): .seconds(960)
         case .ctl: .seconds(60)
-        case .toolsRun, .shell: .seconds(960)
+        case .toolsRun: .seconds(960)
         case .prepareCswap: .seconds(150)
         case .install: .seconds(120)
         }
@@ -67,7 +59,7 @@ public enum WmCommand: Equatable, Hashable, Sendable {
     /// The output is read line by line as it comes: JSON Lines, or text for the owner.
     public var streams: Bool {
         switch self {
-        case .toolsRun, .install, .shell: true
+        case .toolsRun, .install: true
         default: false
         }
     }
@@ -75,7 +67,7 @@ public enum WmCommand: Equatable, Hashable, Sendable {
     /// The answer is one JSON object on stdout; otherwise stdout is text for the owner.
     var answersJSON: Bool {
         switch self {
-        case .install, .shell, .toolDir: false
+        case .install: false
         default: true
         }
     }
@@ -99,8 +91,6 @@ public enum WmCommand: Equatable, Hashable, Sendable {
         case .prepareCswap: "tools prepare cswap"
         case .pair: "pair"
         case .install: "install"
-        case .shell: "shell"
-        case .toolDir: "uv tool dir"
         }
     }
 }

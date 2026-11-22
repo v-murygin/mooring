@@ -327,7 +327,7 @@ struct StatusStoreTests {
         await config.load()
         await tools.checkCswap()
 
-        let said = "This agent is older than the app and has no JSON commands - update the agent"
+        let said = "This agent is older than the app and has no JSON commands - update it from the panel's Watchdog section"
         #expect(doctor.problem == said)
         #expect(tools.problem == said)
         #expect(config.problem == said)
@@ -356,7 +356,7 @@ struct StatusStoreTests {
 
     @Test(arguments: [
         ("newer", "This agent is newer than the app - update the app"),
-        ("older", "This agent is older than the app and has no JSON commands - update the agent"),
+        ("older", "This agent is older than the app and has no JSON commands - update it from the panel's Watchdog section"),
     ])
     func anAgentThatChangesContractWhileTheAppRunsKeepsNoStaleControls(change: String, said: String) async throws {
         let fake = try contractWm()

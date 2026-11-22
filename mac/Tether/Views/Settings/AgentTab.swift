@@ -11,7 +11,6 @@ struct AgentTab: View {
     @State private var asking: AgentConfirm?
     @State private var ctlResult: CtlResult?
     @State private var pendingRun: ConfirmedRun?
-    @State private var preparingUpdate = false
     @State private var updateProblem: String?
 
     @State private var ctlFrom: CtlOrigin?
@@ -374,6 +373,11 @@ struct AgentTab: View {
                 Label(message, systemImage: "exclamationmark.circle")
                     .foregroundStyle(.secondary)
             }
+            if case .agentOlder(_, preContract: true) = verdict, let message = versionMessage(verdict) {
+                Label(message, systemImage: "exclamationmark.circle")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let title = actions.restartToRunTitle {
                 LabeledContent {
                     Button(restartAsks ? title + "…" : title, action: restart)
@@ -386,20 +390,11 @@ struct AgentTab: View {
             }
             if let update = actions.update {
                 LabeledContent {
-                    HStack(spacing: 8) {
-                        if preparingUpdate {
-                            ProgressView()
-                                .controlSize(.small)
-                        }
-                        Button(update.title) { startUpdate(update) }
-                            .disabled(locked || preparingUpdate)
-                            .lockedHelp(lockReason)
-                    }
+                    Button(update.title) { startUpdate(update) }
+                        .disabled(locked)
+                        .lockedHelp(lockReason)
                 } label: {
                     Text(updateLine(update))
-                    if update.preContract {
-                        Text("This agent has no JSON commands yet. The app shows the install line first.")
-                    }
                 }
                 if let problem = updateProblem {
                     Label(problem, systemImage: "xmark.octagon.fill")
@@ -432,25 +427,7 @@ struct AgentTab: View {
     private func startUpdate(_ update: AgentUpdate) {
         updateProblem = nil
         let title = "Update the agent to \(update.target.tag)"
-        guard update.preContract else {
-            Task { await runner.run(.ctl(.update(tag: update.target.tag)), title: title) }
-            return
-        }
-        preparingUpdate = true
-        Task {
-            let prepared = await BootstrapUpdate.prepare(status: status, version: update.target)
-            preparingUpdate = false
-            switch prepared {
-            case .success(let plan):
-                pendingRun = ConfirmedRun(
-                    confirm: plan.confirm(update.target),
-                    command: .shell(script: plan.command),
-                    title: title
-                )
-            case .failure(let problem):
-                updateProblem = problem.message
-            }
-        }
+        Task { await runner.run(.ctl(.update(tag: update.target.tag)), title: title) }
     }
 
     // MARK: Repair and install

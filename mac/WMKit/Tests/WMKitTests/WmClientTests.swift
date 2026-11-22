@@ -324,8 +324,6 @@ struct WmClientTests {
              ["pair", "ABCD2345", "--server", "https://agents.murygin.app", "--json"], .seconds(30)),
             (.install(watchdog: true), ["install", "--watchdog"], .seconds(120)),
             (.install(watchdog: false), ["install"], .seconds(120)),
-            (.shell(script: "true"), ["-c", "true"], .seconds(960)),
-            (.toolDir, ["-c", "uv tool dir"], .seconds(30)),
         ]
         for (command, argv, timeout) in table {
             #expect(command.argv == argv)
@@ -333,23 +331,24 @@ struct WmClientTests {
         }
         let streaming = table.map(\.0).filter(\.streams)
         #expect(streaming == [.toolsRun(tool: "uv", action: "update"), .install(watchdog: true),
-                              .install(watchdog: false), .shell(script: "true")])
+                              .install(watchdog: false)])
         #expect(WmCommand.configSet(key: "roots", json: "[]").joinKey
             != WmCommand.configSet(key: "roots", json: #"["/a"]"#).joinKey)
     }
 
-    @Test func theShellCommandRunsAZshScriptWithTheSameEnv() async throws {
-        let fake = try FakeWm("exit 0")
+    @Test func everyCommandRunsTheWmFileItWasGiven() async throws {
+        let fake = try FakeWm("echo '{}'")
         let wm = client(fake)
 
-        let outcome = await wm.run(.shell(script: "print -r -- \"$ZSH_NAME $LANG\" && print -r -- other >&2"))
+        _ = await wm.run(.status)
+        _ = await wm.run(.doctor)
+        _ = await wm.run(.ctl(.update(tag: "v0.6.0")))
+        for await _ in wm.stream(.install(watchdog: true)) {}
+        for await _ in wm.stream(.toolsRun(tool: "uv", action: "update")) {}
 
-        guard case .answer(let data, exit: 0) = outcome else {
-            Issue.record("expected an answer, got \(outcome)")
-            return
-        }
-        #expect(String(decoding: data, as: UTF8.self) == "zsh en_US.UTF-8\nother\n")
-        #expect(fake.calls().isEmpty)
-        #expect(WmCommand.shell(script: "true").timeout == .seconds(960))
+        #expect(fake.calls() == [
+            "status|--json|", "doctor|--json|", "ctl|update|v0.6.0|--json|", "install|--watchdog|",
+            "tools|run|uv|update|--json|",
+        ])
     }
 }

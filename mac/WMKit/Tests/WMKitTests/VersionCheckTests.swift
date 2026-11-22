@@ -17,12 +17,20 @@ struct VersionCheckTests {
         #expect(VersionCheck.verdict(app: app, running: nil, onDisk: nil, availability: .unknown) == .same)
     }
 
-    @Test func preContractAgentOffersUpdate() {
+    @Test func aPreContractAgentPointsToThePanelAndHasNoUpdateButton() {
         let verdict = VersionCheck.verdict(app: app, running: nil, onDisk: nil, availability: .preContract)
         #expect(verdict == .agentOlder(target: app, preContract: true))
+        #expect(verdict.updateAgentTitle == nil)
         #expect(
-            verdict.message(app: app, running: nil, onDisk: nil) == "The agent is older than this app (0.5.0)"
+            verdict.message(app: app, running: nil, onDisk: nil)
+                == "This agent is older than the app and has no JSON commands - update it from the panel's Watchdog section"
         )
+    }
+
+    @Test func anOlderAgentWithTheJsonCommandsHasTheUpdateButton() {
+        #expect(VersionVerdict.agentOlder(target: SemVer(0, 6, 0), preContract: false).updateAgentTitle == "Update Agent")
+        #expect(VersionVerdict.same.updateAgentTitle == nil)
+        #expect(VersionVerdict.appOlder(agent: SemVer(0, 6, 0)).updateAgentTitle == nil)
     }
 
     @Test func anOlder05AgentOffersWmCtlUpdate() {
@@ -69,25 +77,24 @@ struct VersionCheckTests {
         let hidden: [WmCommand] = [
             .ctl(.update(tag: "v0.6.0")), .install(watchdog: true), .toolsRun(tool: "tmux", action: "update"),
             .configSet(key: "roots", json: "[]"), .prepareCswap, .pair(code: "ABCD1234", server: "https://x"),
-            .doctor, .tools, .shell(script: "true"),
+            .doctor, .tools,
         ]
         #expect(kept.allSatisfy { VersionCheck.allows($0, availability: .newerContract) })
         #expect(hidden.allSatisfy { !VersionCheck.allows($0, availability: .newerContract) })
         #expect(hidden.allSatisfy { VersionCheck.allows($0, availability: .ready) })
     }
 
-    @Test func anAgentWithoutTheJsonCommandsTakesOnlyItsUpdate() {
-        let taken: [WmCommand] = [.status, .shell(script: "true"), .toolDir]
+    @Test func anAgentWithoutTheJsonCommandsTakesOnlyStatus() {
         let refused: [WmCommand] = [
             .doctor, .tools, .configGet, .configSet(key: "roots", json: "[]"), .prepareCswap,
             .ctl(.start), .ctl(.update(tag: "v0.5.0")), .install(watchdog: true),
             .toolsRun(tool: "tmux", action: "update"), .pair(code: "ABCD2345", server: "https://x"),
         ]
 
-        #expect(taken.allSatisfy { VersionCheck.allows($0, availability: .preContract) })
+        #expect(VersionCheck.allows(.status, availability: .preContract))
         for command in refused {
             #expect(VersionCheck.refusal(command, availability: .preContract)
-                == "This agent is older than the app and has no JSON commands - update the agent")
+                == "This agent is older than the app and has no JSON commands - update it from the panel's Watchdog section")
         }
     }
 

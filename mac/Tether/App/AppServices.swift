@@ -105,12 +105,9 @@ final class AppServices {
                 stateDir: stateDir, client: locate(), isAlive: StatusStore.processIsAlive, relocate: locate
             )
         case .fixture(let fixture):
-            // The fake wm also answers the shell command, so a fixture runs nothing real.
             let locate = {
                 FileManager.default.isExecutableFile(atPath: fixture.wm.path)
-                    ? WmClient(
-                        wm: fixture.wm, home: home, user: NSUserName(), sshAuthSock: nil, shell: fixture.wm
-                    )
+                    ? WmClient(wm: fixture.wm, home: home, user: NSUserName(), sshAuthSock: nil)
                     : nil
             }
             let frozen = FixtureClock.read(stateDir: fixture.stateDir)

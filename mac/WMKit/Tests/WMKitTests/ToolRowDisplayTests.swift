@@ -114,14 +114,14 @@ struct ToolRowDisplayTests {
         #expect(rows[1].action == nil)
     }
 
-    @Test func anAgentWithoutTheJsonCommandsOffersItsUpdateOnTheWmRow() {
+    @Test func aPreContractAgentRowHasNoAction() {
         let rows = ToolRowDisplay.derived(
             doctor: nil, wm: nil, verdict: .agentOlder(target: SemVer(0, 5, 0), preContract: true), cli: "wm"
         )
 
         #expect(rows[1].value == "older than 0.5.0")
-        #expect(rows[1].action == .updateAgent)
-        #expect(VersionVerdict.agentOlder(target: SemVer(0, 5, 0), preContract: true).updateAgentTitle == "Update Agent…")
+        #expect(rows[1].status == .missingOptional)
+        #expect(rows[1].action == nil)
     }
 
     @Test func anOlderAgentOffersTheUpdate() throws {

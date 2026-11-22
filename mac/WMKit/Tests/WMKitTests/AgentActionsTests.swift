@@ -136,16 +136,18 @@ struct AgentActionsTests {
         let actions = AgentActions.versionActions(
             app: SemVer(0, 6, 0), agent: try agent(), wm: try wm(), availability: .ready
         )
-        #expect(actions.update == AgentUpdate(target: SemVer(0, 6, 0), preContract: false))
+        #expect(actions.update == AgentUpdate(target: SemVer(0, 6, 0)))
         #expect(actions.update?.title == "Update Agent to v0.6.0")
         #expect(actions.restartToRun == nil)
 
-        let old = AgentActions.versionActions(app: SemVer(0, 5, 0), agent: nil, wm: nil, availability: .preContract)
-        #expect(old.update == AgentUpdate(target: SemVer(0, 5, 0), preContract: true))
-        #expect(old.update?.title == "Update Agent to v0.5.0…")
-
         let same = AgentActions.versionActions(app: SemVer(0, 5, 0), agent: try agent(), wm: try wm(), availability: .ready)
         #expect(same.update == nil && same.restartToRun == nil)
+    }
+
+    @Test func aPreContractAgentGetsNoUpdate() {
+        let old = AgentActions.versionActions(app: SemVer(0, 5, 0), agent: nil, wm: nil, availability: .preContract)
+        #expect(old.update == nil)
+        #expect(old.restartToRun == nil)
     }
 
     @Test func launchdUnansweredOffersTryAgainNeverStart() {
@@ -179,9 +181,6 @@ struct AgentActionsTests {
         #expect(AgentActions.rerunsDoctor(after: AgentActions.repair(try wm()), result: ran))
         #expect(AgentActions.rerunsDoctor(after: AgentActions.repair(nil), result: ran))
         #expect(AgentActions.rerunsDoctor(after: .install(watchdog: true), result: RunResult(ok: false, exit: 1, message: nil)))
-        #expect(AgentActions.rerunsDoctor(
-            after: .shell(script: "uv tool install --force 'x' && wm install --watchdog"), result: ran
-        ))
         #expect(!AgentActions.rerunsDoctor(after: .ctl(.update(tag: "v0.6.0")), result: ran))
         #expect(!AgentActions.rerunsDoctor(after: .toolsRun(tool: "claude", action: "update"), result: ran))
     }

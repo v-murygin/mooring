@@ -14,7 +14,7 @@ public enum VersionVerdict: Equatable, Sendable {
         case .same:
             nil
         case .agentOlder(_, preContract: true):
-            "The agent is older than this app (\(app))"
+            WmOutcome.preContract.problem
         case .agentOlder:
             [running, onDisk].compactMap { $0 }.min().map { "Agent \($0) is older than this app (\(app))" }
         case .appOlder(let agent):
@@ -26,11 +26,11 @@ public enum VersionVerdict: Equatable, Sendable {
 }
 
 extension VersionVerdict {
-    /// The button that updates an older agent. An agent without the JSON commands shows its
-    /// install line in a confirm first.
+    /// The button that updates an older agent. An agent without the JSON commands has no
+    /// `wm ctl update`, so it gets none.
     public var updateAgentTitle: String? {
-        guard case .agentOlder(_, let preContract) = self else { return nil }
-        return preContract ? "Update Agent…" : "Update Agent"
+        guard case .agentOlder(_, preContract: false) = self else { return nil }
+        return "Update Agent"
     }
 }
 
@@ -80,7 +80,7 @@ public enum VersionCheck {
     }
 
     /// Why this agent cannot take `command`, said instead of running it; nil when it can. An
-    /// agent from before the JSON commands takes only its update, which is not a wm command.
+    /// agent from before the JSON commands takes only `wm status`, which tells it apart.
     public static func refusal(_ command: WmCommand, availability: WmAvailability) -> String? {
         switch (availability, command) {
         case (.newerContract, .ctl(.start)), (.newerContract, .ctl(.stop)), (.newerContract, .ctl(.restart)),
@@ -88,7 +88,7 @@ public enum VersionCheck {
             return nil
         case (.newerContract, _):
             return newerAgentMessage
-        case (.preContract, .status), (.preContract, .shell), (.preContract, .toolDir):
+        case (.preContract, .status):
             return nil
         case (.preContract, _):
             return WmOutcome.preContract.problem

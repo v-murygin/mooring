@@ -160,8 +160,7 @@ struct ToolsTab: View {
             Spacer(minLength: 12)
             if let action = derived.action {
                 let lock = tools.lock(by: runner)
-                // The update of an agent without the JSON commands shows its install line first.
-                Button(action == .updateAgent ? (verdict.updateAgentTitle ?? action.title) : action.title) {
+                Button(action.title) {
                     open(action)
                 }
                     .disabled(lock != nil || (action == .check && !canCheck))

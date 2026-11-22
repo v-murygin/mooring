@@ -41,20 +41,16 @@ public enum AgentFollowUp: Equatable, Sendable {
     case openLoginItems
 }
 
-/// The update to the app's version.
+/// The update to the app's version, through `wm ctl update`.
 public struct AgentUpdate: Equatable, Sendable {
     public let target: SemVer
-    /// An agent without `wm ctl update`: the app shows the install line before it runs it.
-    public let preContract: Bool
 
-    public init(target: SemVer, preContract: Bool) {
+    public init(target: SemVer) {
         self.target = target
-        self.preContract = preContract
     }
 
-    /// The pre-contract update opens a confirm first.
     public var title: String {
-        "Update Agent to \(target.tag)" + (preContract ? "…" : "")
+        "Update Agent to \(target.tag)"
     }
 }
 
@@ -118,13 +114,12 @@ public enum AgentActions {
         availability == .newerContract ? .startStop : .toggle(run)
     }
 
-    /// An install rewrites the hooks and the LaunchAgents, so `wm doctor` runs again after it;
-    /// the shell command is the update that ends in `wm install --watchdog`. A refused run
-    /// changed nothing.
+    /// An install rewrites the hooks and the LaunchAgents, so `wm doctor` runs again after it.
+    /// A refused run changed nothing.
     public static func rerunsDoctor(after command: WmCommand, result: RunResult?) -> Bool {
         guard result?.refused == false else { return false }
         switch command {
-        case .install, .shell: return true
+        case .install: return true
         default: return false
         }
     }
@@ -170,10 +165,10 @@ public enum AgentActions {
             restartToRun = onDisk
         }
         var update: AgentUpdate?
-        if case .agentOlder(let target, let preContract) = VersionCheck.verdict(
+        if case .agentOlder(let target, preContract: false) = VersionCheck.verdict(
             app: app, running: running, onDisk: onDisk, availability: availability
         ), onDisk.map({ $0 < target }) ?? true {
-            update = AgentUpdate(target: target, preContract: preContract)
+            update = AgentUpdate(target: target)
         }
         return AgentVersionActions(restartToRun: restartToRun, update: update)
     }

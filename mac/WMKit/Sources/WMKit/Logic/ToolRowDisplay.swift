@@ -135,10 +135,10 @@ public enum ToolRowDisplay {
     private static func agent(_ wm: WmStatus?, _ verdict: VersionVerdict, cli: String) -> DerivedToolRow {
         let name = "\(cli) (the agent)"
         if case .agentOlder(_, preContract: true) = verdict {
-            // No `wm status` to read the version from: older than the JSON commands, and the update.
+            // No `wm status` to read the version from, and no `wm ctl update` to offer.
             return DerivedToolRow(
                 id: "wm", name: name, value: "older than \(ContractVersion.minAgent)", status: .missingOptional,
-                action: .updateAgent
+                action: nil
             )
         }
         guard let wm else {

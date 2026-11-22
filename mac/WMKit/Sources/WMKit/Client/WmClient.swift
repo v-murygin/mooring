@@ -3,16 +3,14 @@ import Foundation
 import os
 import Synchronization
 
-/// Runs `wm` subcommands: an absolute path and an argv array, never a shell (except the
-/// `shell` and `toolDir` commands), a fixed environment, stdin `/dev/null`, a time-out per command, and one
-/// run per join key in flight.
+/// Runs `wm` subcommands: an absolute path and an argv array, never a shell, a fixed environment,
+/// stdin `/dev/null`, a time-out per command, and one run per join key in flight.
 public actor WmClient {
     /// The time between SIGTERM and SIGKILL when the app stops a command.
     public static let killGrace: Duration = .seconds(5)
     public static let defaultMaxOutputBytes = 8 << 20
 
     nonisolated let wm: URL
-    private let shell: URL
     private let environment: [String: String]
     private let maxOutputBytes: Int
     private let killGrace: Duration
@@ -22,7 +20,6 @@ public actor WmClient {
     /// Streams whose reader went away before their child started.
     private var abandoned: Set<UUID> = []
 
-    /// `shell` runs the `shell` command; fixture mode points it at the fake wm.
     public init(
         wm: URL,
         home: URL,
@@ -30,11 +27,9 @@ public actor WmClient {
         sshAuthSock: String?,
         maxOutputBytes: Int = defaultMaxOutputBytes,
         killGrace: Duration = killGrace,
-        timeout: (@Sendable (WmCommand) -> Duration)? = nil,
-        shell: URL = URL(fileURLWithPath: "/bin/zsh")
+        timeout: (@Sendable (WmCommand) -> Duration)? = nil
     ) {
         self.wm = wm
-        self.shell = shell
         var environment = [
             "HOME": home.standardizedFileURL.path,
             "USER": user,
@@ -106,21 +101,17 @@ public actor WmClient {
         _ command: WmCommand, id: UUID, lines: (@Sendable (Data) -> Void)?
     ) async -> WmOutcome {
         defer { abandoned.remove(id) }
-        let program = switch command {
-        case .shell, .toolDir: shell
-        default: wm
-        }
-        guard FileManager.default.isExecutableFile(atPath: program.path) else {
+        guard FileManager.default.isExecutableFile(atPath: wm.path) else {
             Self.log(command, .notFound)
             return .notFound
         }
         let child = ChildProcess(maxOutputBytes: maxOutputBytes, killGrace: killGrace, lines: lines)
         do {
             try child.launch(
-                program, command.argv, environment: environment, mergeStderr: command.mergesStderr
+                wm, command.argv, environment: environment, mergeStderr: command.mergesStderr
             )
         } catch {
-            let outcome: WmOutcome = FileManager.default.isExecutableFile(atPath: program.path)
+            let outcome: WmOutcome = FileManager.default.isExecutableFile(atPath: wm.path)
                 ? .launchFailed(error.localizedDescription) : .notFound
             Self.log(command, outcome)
             return outcome

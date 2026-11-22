@@ -10,14 +10,19 @@ struct MenuBannerItems: View {
     var body: some View {
         if !banners.isEmpty {
             ForEach(banners, id: \.message) { banner in
-                Button {
-                    commands.perform(banner.action)
-                } label: {
-                    Label(banner.button, systemImage: "exclamationmark.circle")
+                if let button = banner.button, let action = banner.action {
+                    Button {
+                        commands.perform(action)
+                    } label: {
+                        Label(button, systemImage: "exclamationmark.circle")
+                            .labelStyle(.titleAndIcon)
+                        Text(banner.message)
+                    }
+                    .disabled(Self.isCtl(action) && commands.locked)
+                } else {
+                    Label(banner.message, systemImage: "exclamationmark.circle")
                         .labelStyle(.titleAndIcon)
-                    Text(banner.message)
                 }
-                .disabled(Self.isCtl(banner.action) && commands.locked)
             }
             Divider()
         }

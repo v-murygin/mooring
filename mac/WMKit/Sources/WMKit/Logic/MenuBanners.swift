@@ -12,14 +12,21 @@ public enum MenuBannerAction: Equatable, Sendable {
 /// Something the owner should act on, at the top of the menu.
 public struct MenuBanner: Equatable, Sendable {
     public let message: String
-    /// The menu item's title: what choosing it does.
-    public let button: String
-    public let action: MenuBannerAction
+    /// The menu item's title: what choosing it does; nil when the app has nothing to offer.
+    public let button: String?
+    public let action: MenuBannerAction?
 
     public init(message: String, button: String, action: MenuBannerAction) {
         self.message = message
         self.button = button
         self.action = action
+    }
+
+    /// A line the owner acts on elsewhere.
+    public init(message: String) {
+        self.message = message
+        self.button = nil
+        self.action = nil
     }
 }
 
@@ -100,7 +107,7 @@ public enum MenuBanners {
         case .agentOlder:
             return verdict.updateAgentTitle.map {
                 MenuBanner(message: message, button: $0, action: .settings(.agent, .updateAgent))
-            }
+            } ?? MenuBanner(message: message)
         case .appOlder, .newerContract:
             return MenuBanner(message: message, button: "How to Update", action: .settings(.general, nil))
         }

@@ -21,7 +21,7 @@ public enum WmOutcome: Equatable, Sendable {
     public var problem: String? {
         switch self {
         case .answer: nil
-        case .preContract: "This agent is older than the app and has no JSON commands - update the agent"
+        case .preContract: "This agent is older than the app and has no JSON commands - update it from the panel's Watchdog section"
         case .usage(let text): "tether did not accept the command: \(text.split(separator: "\n").first ?? "")"
         case .timedOut(let seconds): "tether did not answer in \(seconds) s"
         case .notFound: "tether was not found"

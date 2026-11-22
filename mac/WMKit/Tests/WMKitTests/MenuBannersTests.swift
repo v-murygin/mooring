@@ -268,7 +268,7 @@ struct MenuBannersTests {
         )])
     }
 
-    @Test func anAgentWithoutTheJsonCommandsOffersTheUpdateThatAsksFirst() throws {
+    @Test func aPreContractBannerHasNoButton() throws {
         var scene = Scene()
         scene.availability = .preContract
         scene.noWm = true
@@ -276,10 +276,9 @@ struct MenuBannersTests {
 
         let banners = try scene.banners()
 
-        #expect(banners == [MenuBanner(
-            message: "The agent is older than this app (0.5.0)", button: "Update Agent…",
-            action: .settings(.agent, .updateAgent)
-        )])
+        #expect(banners == [MenuBanner(message: "This agent is older than the app and has no JSON commands - update it from the panel's Watchdog section")])
+        #expect(banners.first?.button == nil)
+        #expect(banners.first?.action == nil)
     }
 
     @Test func anOlderAppSaysHowToUpdate() throws {

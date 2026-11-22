@@ -12,11 +12,11 @@ public enum BusyReason {
         switch command {
         case .toolsRun: install
         case .install: agentInstall
-        case .shell, .ctl(.update): agentUpdate
+        case .ctl(.update): agentUpdate
         case .ctl(let action): of(action)
         case .prepareCswap: cswapCheck
         case .pair: pairing
-        case .status, .doctor, .configGet, .configSet, .tools, .toolDir: "Another action on the agent is running"
+        case .status, .doctor, .configGet, .configSet, .tools: "Another action on the agent is running"
         }
     }
 
