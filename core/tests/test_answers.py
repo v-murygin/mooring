@@ -161,7 +161,7 @@ def test_an_external_session_offers_no_buttons(conn):
         answers.consume(conn, sid, 1, "allow", 0, NOW)
     conn.rollback()
     assert [m["id"] for m in session_row(conn, sid)["markers"]] == [1]
-    [message] = [n for n in notifications(conn) if n["title"].endswith("needs input")]
+    [message] = [n for n in notifications(conn) if n["kind"] == "needs_input"]
     assert message["callbacks"] == []
 
 

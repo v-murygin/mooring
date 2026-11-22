@@ -245,3 +245,15 @@ def test_a_claim_suppresses_at_most_the_bound_then_returns_none(conn):
     assert [r["id"] for r in suppressed] == off[:outbox.SUPPRESS_LIMIT]
     assert _claim(conn)["id"] == wanted
     assert _stored(conn, off[-1])["suppressed_at"] is not None
+
+
+def test_claim_and_push_claim_answer_carry_the_quote(conn):
+    nid, _ = db.insert_notification(conn, "Fix login bug has a question", "", quote="Which one?")
+    plain, _ = db.insert_notification(conn, "T", "x")
+    conn.commit()
+    status, body = call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)
+    assert (status, body["notification"]["id"], body["notification"]["quote"]) == (
+        200, nid, "Which one?")
+    call(conn, "POST", f"/api/outbox/{nid}/delivered", TELEGRAM_TOKEN, {})
+    assert call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)[1]["notification"]["quote"] is None
+    assert plain

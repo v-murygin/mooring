@@ -119,7 +119,7 @@ def notifications(conn) -> list[dict]:
 
 
 def failed_rows(conn) -> list[dict]:
-    return [n for n in notifications(conn) if n["title"].endswith(" failed")]
+    return [n for n in notifications(conn) if n["kind"] == "failed"]
 
 
 def commands_for(conn, sid: int) -> list[dict]:

@@ -162,7 +162,7 @@ def test_a_platform_session_runs_needs_input_and_ends(core_server, owner, paired
     wait_state(owner, sid, "needs_input", kind="permission", timeout=20)
     drained = drain_until(outbox, lambda rows: needs_input_rows(rows, sid),
                           "the needs-input row")
-    assert [r["title"] for r in needs_input_rows(drained, sid)] == [f"cs-{sid} it needs input"]
+    assert [r["title"] for r in needs_input_rows(drained, sid)] == ["it needs your OK"]
     (work / "allow").touch()
     wait_state(owner, sid, "idle", timeout=20)
     seen = [e["type"] for e in session_of(owner, sid)["events"]]
@@ -178,7 +178,7 @@ def test_a_platform_session_runs_needs_input_and_ends(core_server, owner, paired
     assert session["end_reason"] == "crashed"
     assert session["exit_status"] == 128 + signal.SIGKILL
     failed = needs_input_rows(outbox(), sid)
-    assert [r["title"] for r in failed] == [f"cs-{sid} it failed"]          # exactly one
+    assert [r["title"] for r in failed] == ["it stopped"]          # exactly one
 
 
 def test_an_external_claude_is_registered_and_ended_after_an_agent_restart(
@@ -295,7 +295,7 @@ RECORDED_SEQUENCES = {
     "bash-permission": [
         ("01", "running", None, [], True),
         ("07", "needs_input", "permission", [], True),
-        ("18", "needs_input", "permission", ["Permission: Bash"], True),
+        ("18", "needs_input", "permission", ["Claude wants to use Bash."], True),
         ("21", "running", None, [], True),
     ],
     "ask-user-question": [
@@ -308,7 +308,7 @@ RECORDED_SEQUENCES = {
     "elicitation": [
         ("01", "running", None, [], True),
         ("35", "needs_input", "permission", [], True),
-        ("18", "needs_input", "permission", ["Permission: mcp__probe__ask_flag"], True),
+        ("18", "needs_input", "permission", ["Claude wants to use mcp__probe__ask_flag."], True),
         ("36", "needs_input", "elicitation", ["Confirm?"], True),
         ("37", "needs_input", "elicitation", [], True),
         ("38", "running", None, [], True),
@@ -350,7 +350,7 @@ def test_recorded_payloads_drive_the_recorded_states(
             assert recorded_events(sid)[-1]["type"] == fixture(number)["hook_event_name"]
         session = session_of(owner, sid)["session"]
         assert (session["state"], session["needs_input_kind"]) == (state, kind), number
-        assert [r["text"] for r in needs_input_rows(outbox(), sid)] == texts, number
+        assert [r["text"] or r["quote"] for r in needs_input_rows(outbox(), sid)] == texts, number
 
 
 # --- spool markers against core markers -----------------------------------------------------

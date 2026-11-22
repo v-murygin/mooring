@@ -155,14 +155,14 @@ def test_remove_failed_notifies_not_done(conn):
     command = claim(conn, mid)
     answer(conn, token, command["id"], "failed", detail="contains modified or untracked files")
     [note] = notifications(conn)
-    assert note["title"] == f"Worktree removal of cs-{sid} not done"
-    assert note["text"] == "Failed: contains modified or untracked files"
+    assert note["title"] == "The worktree of build was not removed"
+    assert note["text"] == "contains modified or untracked files"
     assert "removed_at" not in session_row(conn, sid)["worktree"]
     # one never claimed says the machine is unreachable
     remove(conn, sid)
     commands.expire_stale(conn, http.utcnow() + timedelta(minutes=5))
     conn.commit()
-    assert notifications(conn)[-1]["title"] == f"Worktree removal of cs-{sid} not done"
+    assert notifications(conn)[-1]["title"] == "The worktree of build was not removed"
 
 
 def test_resume_refused_after_removal(conn):

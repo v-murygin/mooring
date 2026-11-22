@@ -262,7 +262,7 @@ def test_elicitation_marker_and_its_result():
     (m,) = v.markers
     assert (m.call_key, m.tool_name, m.options, m.multi, m.notified) == (
         "probe", "enum", ("red", "green"), False, True)
-    assert [(n.text, n.dedupe_key, n.marker_id) for n in notices] == [
+    assert [(n.quote, n.dedupe_key, n.marker_id) for n in notices] == [
         ("Pick a color", notify.key_event(7, elicit.event_id), m.id)]
     v = step(v, ev("ElicitationResult", server_name="probe"))
     assert (v.state, kinds(v)) == ("running", [])
@@ -286,7 +286,8 @@ def test_sandbox_permission_prompt_without_permission_request_enters_notify():
     assert (v.state, v.needs_input_kind, kinds(v)) == ("needs_input", "notify", ["notify"])
     assert v.markers[0].notified is True
     assert [(n.title, n.text, n.marker_id) for n in notices] == [
-        ("cs-7 needs input", "A sandboxed command needs network access", v.markers[0].id)]
+        ("Session 7 is waiting for you", "A sandboxed command needs network access",
+         v.markers[0].id)]
     v, notices = run(v, [note("permission_prompt")])
     assert notices == [] and kinds(v) == ["notify"]
 
@@ -297,10 +298,10 @@ def test_permission_request_for_ask_user_question_adds_no_permission_marker():
     v, notices = run(view(), events)
     (m,) = v.markers
     assert (m.kind, m.call_key, m.options, m.multi) == ("question", "q1", ("Yes", "No"), False)
-    assert [(n.text, n.marker_id) for n in notices] == [("Deploy now?", m.id)]
+    assert [(n.quote, n.marker_id) for n in notices] == [("Deploy now?", m.id)]
     v, notices = run(view(), [question("q2", "One?", "Two?"), note("permission_prompt")])
     assert (v.markers[0].options, v.markers[0].multi) == ((), True)
-    assert [n.text for n in notices] == ["2 questions"]
+    assert [n.quote for n in notices] == ["2 questions"]
 
 
 def test_stop_with_background_subagents_changes_nothing():
@@ -318,7 +319,7 @@ def test_rate_limit_stop_failure_is_silent_paused():
     assert (effect.state, effect.markers, effect.last_error) == ("idle", (), "usage_limit")
     (n,) = effect.notices
     assert (n.kind, n.title, n.silent, n.dedupe_key) == (
-        "paused", "cs-7 paused at usage limit", True, notify.key_event(7, e.event_id))
+        "paused", "Session 7 paused at the usage limit", True, notify.key_event(7, e.event_id))
 
 
 def test_other_stop_failure_sends_failed():
@@ -327,7 +328,7 @@ def test_other_stop_failure_sends_failed():
     assert (effect.state, effect.markers, effect.last_error) == ("idle", (), "server_error")
     (n,) = effect.notices
     assert (n.kind, n.title, n.text, n.silent, n.dedupe_key) == (
-        "failed", "cs-7 failed", "Stopped with error server_error.", False,
+        "failed", "Session 7 stopped on an error", "Anthropic's servers had a problem.", False,
         notify.key_event(7, e.event_id))
 
 
@@ -397,7 +398,7 @@ def test_permission_message_waits_for_permission_prompt():
     v, notices = run(view(), [perm("k1", tool="Edit"), note("permission_prompt"),
                               note("permission_prompt")])
     assert [(n.kind, n.title, n.text, n.marker_id, n.facts) for n in notices] == [
-        ("needs_input", "cs-7 needs input", "Permission: Edit", 1, ("Machine=studio",))]
+        ("needs_input", "Session 7 needs your OK", "Claude wants to use Edit.", 1, ("studio",))]
     assert v.markers[0].notified is True
 
 
@@ -488,8 +489,9 @@ def test_startup_marker_is_cleared_by_any_hook_event():
         effect = apply_event(start, timeout)
         assert effect.start_result is False
         (n,) = effect.notices
-        assert (n.text, n.dedupe_key) == ("Claude is waiting at startup - open the terminal",
-                                          "platform:7:g1:startup")
+        assert (n.text, n.dedupe_key) == (
+            "Claude wants an answer in its terminal first. Open it in the panel.",
+            "platform:7:g1:startup")
         v = apply_to(start, effect, timeout)
         assert (v.state, v.needs_input_kind) == ("needs_input", "startup")
         v = step(v, e)

@@ -9,7 +9,7 @@ import re
 
 from psycopg.types.json import Jsonb
 
-from . import db, http
+from . import db, http, notify
 
 COMMANDS = ("start", "stop", "restart", "update")
 RESULT_STATUSES = ("done", "failed")
@@ -70,25 +70,89 @@ def _machine_name(conn, machine_id: int) -> str:
     return row["name"] if row else f"machine {machine_id}"
 
 
-def _record_event(conn, machine_id, actor, type_, title, text, *, command_id=None, payload=None):
+# (in progress, done, failed) headlines per command; `{m}` is the machine, `{v}` the release.
+_HEADLINES = {
+    "update": ("Updating {m} to {v}", "{m} updated to {v}", "{m} was not updated to {v}",
+               "{m} was not updated to {v}"),
+    "restart": ("Restarting the agent on {m}", "Agent restarted on {m}",
+                "The agent on {m} did not restart", "The agent on {m} was not restarted"),
+    "start": ("Starting the agent on {m}", "Agent started on {m}",
+              "The agent on {m} did not start", "The agent on {m} was not started"),
+    "stop": ("Stopping the agent on {m}", "Agent stopped on {m}",
+             "The agent on {m} did not stop", "The agent on {m} was not stopped"),
+}
+_STEP_COLUMN = {"requested": 0, "claimed": 0, "done": 1, "failed": 2, "expired": 3}
+_PLAIN_FAILURE = {"update": "Installing failed."}
+_GAVE_UP_TEXT = (
+    "The watchdog restarted it 3 times in an hour and stopped trying. "
+    "Start it from here, the panel or the Mac."
+)
+_DONE_TEXTS = {
+    "update": "The agent runs the new version.",
+    "stop": "Sessions keep running in tmux; start it again from here, the panel or the Mac.",
+}
+
+
+def command_texts(name: str, row: dict, type_: str) -> tuple[str, str]:
+    """The headline and the meaning line of a command's step (`requested`, `claimed`, `done`,
+    `failed`, `expired`). A failure says the watchdog's own `summary` when it sent one, else
+    the plain line a 0.5 watchdog gets."""
+    command = row["command"]
+    tag = ((row.get("args") or {}).get("tag") or "").removeprefix("v")
+    title = _HEADLINES[command][_STEP_COLUMN[type_]].format(m=name, v=tag)
+    if type_ == "requested":
+        text = f"Waiting for {name}'s watchdog to pick it up."
+    elif type_ == "claimed":
+        text = ("Installing - the agent restarts when it is done." if command == "update"
+                else "Working on it.")
+    elif type_ == "done":
+        text = _DONE_TEXTS.get(command, "")
+    elif type_ == "failed":
+        text = (notify.first_line(row.get("summary"))
+                or _PLAIN_FAILURE.get(command, "It did not work."))
+    else:
+        text = (f"Its watchdog did not pick it up within {PENDING_TTL_MINUTES} minutes - "
+                "it may not be running. Check the Mac.")
+    return title, text
+
+
+def event_texts(name: str, type_: str, payload: dict | None, detail: str | None) -> tuple[str, str]:
+    """The headline and the meaning line of an event the watchdog reports on its own."""
+    if type_ == "restarted":
+        if (payload or {}).get("ok") is False:
+            return (f"The agent on {name} could not be restarted",
+                    "The watchdog tries again on its next pass.")
+        return (f"The agent on {name} was restarted",
+                "It had stopped responding; the watchdog restarted it.")
+    if type_ == "gave_up":
+        return (f"The agent on {name} keeps stopping", _GAVE_UP_TEXT)
+    if type_ == "launcher_fallback":
+        return (f"{name} starts its agent without Tether",
+                "Tether.app is gone from the Mac, so the agent now starts directly.")
+    return f"{name}'s watchdog: {type_.replace('_', ' ')}", notify.first_line(detail)
+
+
+def _record_event(conn, machine_id, actor, type_, title, text, *, command_id=None, payload=None,
+                  silent=False):
     """Append one ledger row AND one owner notification; return the event id."""
     event_id = conn.execute(
         "INSERT INTO watchdog_events (machine_id, actor, type, command_id, payload) "
         "VALUES (%s, %s, %s, %s, %s) RETURNING id",
         (machine_id, actor, type_, command_id, None if payload is None else Jsonb(payload)),
     ).fetchone()["id"]
-    db.insert_notification(conn, title, text, source=_SOURCE, kind=_SOURCE)
+    db.insert_notification(conn, title, text, source=_SOURCE, kind=_SOURCE, silent=silent)
     return event_id
 
 
-def _command_changed(conn, row, actor, type_, text):
+def _command_changed(conn, row, actor, type_):
     name = _machine_name(conn, row["machine_id"])
+    title, text = command_texts(name, row, type_)
     _record_event(
         conn,
         row["machine_id"],
         actor,
         type_,
-        f"Watchdog on {name}: {row['command']} {type_}",
+        title,
         text,
         command_id=row["id"],
         payload={"command": row["command"], "status": row["status"], "detail": row["detail"]},
@@ -111,16 +175,7 @@ def expire_stale(conn) -> None:
         "RETURNING *"
     ).fetchall()
     for row in rows:
-        _command_changed(
-            conn,
-            row,
-            CORE_ACTOR,
-            "expired",
-            f"{row['command']} requested by {row['requested_by']} was not picked up within "
-            f"{PENDING_TTL_MINUTES} minutes and will not run. The watchdog is not polling: "
-            "check the machine (launchctl print "
-            "gui/$(id -u)/com.murygin.workflow-murygin.watchdog).",
-        )
+        _command_changed(conn, row, CORE_ACTOR, "expired")
 
 
 def request(conn, machine_id: int, command: str, actor: str, args: dict | None = None) -> dict:
@@ -159,14 +214,7 @@ def request(conn, machine_id: int, command: str, actor: str, args: dict | None =
             (machine_id, command),
         ).fetchone()
         return {"command": serialize_command(row), "created": False}
-    _command_changed(
-        conn,
-        row,
-        actor,
-        "requested",
-        f"{command} requested by {actor}; the watchdog picks it up on its next pass, or it "
-        f"expires in {PENDING_TTL_MINUTES} minutes.",
-    )
+    _command_changed(conn, row, actor, "requested")
     return {"command": serialize_command(row), "created": True}
 
 
@@ -188,13 +236,7 @@ def claim(conn, machine_id: int) -> dict | None:
     ).fetchone()
     if row is None:
         return None
-    _command_changed(
-        conn,
-        row,
-        WATCHDOG_ACTOR,
-        "claimed",
-        f"The watchdog is running {row['command']} (requested by {row['requested_by']}).",
-    )
+    _command_changed(conn, row, WATCHDOG_ACTOR, "claimed")
     return serialize_command(row)
 
 
@@ -224,14 +266,7 @@ def finish(conn, machine_id: int, command_id: int, status: str, detail: str | No
         "WHERE id = %s RETURNING *",
         (status, detail, command_id),
     ).fetchone()
-    outcome = "succeeded" if status == "done" else "FAILED"
-    _command_changed(
-        conn,
-        row,
-        WATCHDOG_ACTOR,
-        status,
-        f"{row['command']} {outcome}" + (f": {detail}" if detail else "."),
-    )
+    _command_changed(conn, row, WATCHDOG_ACTOR, status)
     return serialize_command(row)
 
 
@@ -305,16 +340,17 @@ def report_event(
         is None
     ):
         raise LookupError(f"no command {command_id} on this machine")
-    name = _machine_name(conn, machine_id)
+    title, text = event_texts(_machine_name(conn, machine_id), type_, payload, detail)
     _record_event(
         conn,
         machine_id,
         WATCHDOG_ACTOR,
         type_,
-        f"Watchdog on {name}: {type_}",
-        detail or f"The watchdog reported {type_}.",
+        title,
+        text,
         command_id=command_id,
         payload=payload,
+        silent=type_ == "restarted" and (payload or {}).get("ok") is not False,
     )
 
 

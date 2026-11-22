@@ -72,28 +72,26 @@ def test_down_once_per_outage_and_back_silent(conn):
     for _ in range(3):
         _tick(conn, NOW, state)
     [down] = _alerts(conn)
-    assert down["title"] == "Studio is not responding"
+    assert down["title"] == "Studio is offline"
+    # the owner's New York wall clock, not UTC: 14:40 UTC is 09:40 there
     assert down["text"] == (
-        "No heartbeat from its Tether agent for over 15 minutes. "
+        "No word from its Tether agent since 09:40 (20 min). "
         "Its sessions show as unknown until it is back."
     )
     assert down["source"] == "scheduler"
     assert down["silent"] is False
     start = (NOW - timedelta(minutes=20)).isoformat()
     assert down["dedupe_key"] == f"machine-down:{m}:{start}"
-    assert [f.partition("=")[0] for f in down["facts"]] == ["Last heartbeat", "Age"]
-    assert down["facts"][1] == "Age=20 min"
-    # The owner's New York wall clock, not UTC.
-    assert down["facts"][0].endswith(("EST", "EDT"))
+    assert down["facts"] == []
 
     _seen(conn, m, NOW)
     for _ in range(3):
         _tick(conn, NOW, state)
     down_again, back = _alerts(conn)
     assert down_again == down
-    assert back["title"] == "Studio is back"
-    assert back["text"] == "Its agent is sending heartbeats again."
-    assert back["facts"] == ["Downtime=20 min"]
+    assert back["title"] == "Studio is back online"
+    assert back["text"] == "It was offline for 20 min."
+    assert back["facts"] == []
     assert back["silent"] is True
     assert back["source"] == "scheduler"
     assert back["dedupe_key"] == f"machine-back:{m}:{start}"
@@ -109,7 +107,7 @@ def test_old_notification_rows_keep_their_text(conn):
     texts = [(a["dedupe_key"], a["text"]) for a in _alerts(conn)]
     assert texts[0] == (earlier, old)
     assert len(texts) == 2
-    assert texts[1][1].startswith("No heartbeat from its Tether agent for over 15 minutes. ")
+    assert texts[1][1].startswith("No word from its Tether agent since 09:40 (20 min). ")
 
 
 def test_machine_down_and_back_rows_carry_their_kind(conn):
@@ -131,13 +129,13 @@ def test_each_machine_has_its_own_outage(conn):
     state = _watched()
     _tick(conn, NOW, state)
     [down] = _alerts(conn)
-    assert down["title"] == "Studio is not responding"
+    assert down["title"] == "Studio is offline"
     assert down["dedupe_key"].startswith(f"machine-down:{a}:")
 
     _seen(conn, b, NOW - timedelta(minutes=30))
     _tick(conn, NOW, state)
     alerts = _alerts(conn)
-    assert [x["title"] for x in alerts] == ["Studio is not responding", "Laptop is not responding"]
+    assert [x["title"] for x in alerts] == ["Studio is offline", "Laptop is offline"]
     assert alerts[1]["dedupe_key"].startswith(f"machine-down:{b}:")
     assert state["down"][a] != state["down"][b]
 
@@ -152,9 +150,9 @@ def test_a_second_outage_is_its_own_alert(conn):
     _tick(conn, NOW, state)
     alerts = _alerts(conn)
     assert [a["title"] for a in alerts] == [
-        "Studio is not responding", "Studio is back", "Studio is not responding",
+        "Studio is offline", "Studio is back online", "Studio is offline",
     ]
-    assert alerts[2]["facts"][1] == "Age=2 h 0 min"
+    assert alerts[2]["text"].startswith("No word from its Tether agent since 08:00 (2 h 0 min).")
     assert alerts[2]["dedupe_key"] != alerts[0]["dedupe_key"]
 
 
@@ -169,7 +167,7 @@ def test_an_open_outage_is_read_back_after_restart(conn):
 
     _seen(conn, m, NOW)
     _tick(conn, NOW, {})  # and another, not yet watched: the back needs no watch
-    assert [a["title"] for a in _alerts(conn)] == ["Studio is not responding", "Studio is back"]
+    assert [a["title"] for a in _alerts(conn)] == ["Studio is offline", "Studio is back online"]
     assert scheduler.open_outage(conn, m) is None
 
 
@@ -225,7 +223,7 @@ def test_a_process_that_just_started_waits_out_the_threshold(conn):
         _tick(conn, NOW + timedelta(minutes=minute), state)
     assert _alerts(conn) == []
     _tick(conn, NOW + timedelta(minutes=15), state)
-    assert [a["title"] for a in _alerts(conn)] == ["Studio is not responding"]
+    assert [a["title"] for a in _alerts(conn)] == ["Studio is offline"]
 
 
 def test_a_core_outage_is_not_blamed_on_machines(conn):
@@ -297,7 +295,7 @@ def test_a_rolled_back_tick_writes_the_alert_again(conn, monkeypatch):
     )
     assert failed == [True]
     assert any("the commit failed" in line for line in logs)
-    assert [a["title"] for a in _alerts(conn)] == ["Studio is not responding"]
+    assert [a["title"] for a in _alerts(conn)] == ["Studio is offline"]
 
 
 def test_a_connect_failure_is_logged_without_the_dsn(monkeypatch):
@@ -340,7 +338,7 @@ def test_command_expiry_failure_does_not_lose_the_alert(conn, monkeypatch):
     logs = []
     _tick(conn, NOW, _watched(), logs.append)
     with psycopg.connect(os.environ["WM_TEST_DSN"], row_factory=dict_row) as other:
-        assert [a["title"] for a in _alerts(other)] == ["Studio is not responding"]
+        assert [a["title"] for a in _alerts(other)] == ["Studio is offline"]
     assert any("command expiry failed" in line for line in logs)
     assert ran == [conn]
 

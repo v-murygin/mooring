@@ -299,22 +299,37 @@ def _notice(schedule: dict, run_id: int, status: str, title: str, text: str, *,
 
 
 def _notify_started(conn, schedule: dict, machine: dict, run_id: int, session_id: int) -> None:
-    notice = _notice(schedule, run_id, "started", f"Scheduled: {schedule['name']} started",
-                     f"cs-{session_id} on {machine['name']}", missed=False)
+    notice = _notice(schedule, run_id, "started", f"{schedule['name']} started", "",
+                     missed=False, facts=notify.context(machine["name"]))
     notify.write(conn, notice, session_id=session_id)
 
 
-def _notify_skipped(conn, schedule: dict, run_id: int, reason: str, live_id: int) -> None:
-    notice = _notice(schedule, run_id, "skipped", f"Scheduled: {schedule['name']} skipped",
-                     reason, missed=False)
+def _notify_skipped(conn, schedule: dict, run_id: int, live_id: int) -> None:
+    notice = _notice(schedule, run_id, "skipped", f"{schedule['name']} skipped",
+                     "The previous run is still going.", missed=False)
     notify.write(conn, notice, session_id=live_id)
 
 
+def _missed_text(schedule: dict, machine: dict, due: datetime, now: datetime, cause: str,
+                 detail: str) -> str:
+    at = notify.clock(due, recurrence.zone(schedule["tz"]), now)
+    if cause == "offline":
+        return f"{machine['name']} was offline at {at}."
+    if cause == "core_down":
+        return f"Tether's server was down at {at}."
+    if cause == "busy":
+        return f"The previous run was still going at {at}."
+    if cause == "removed":
+        return "Its machine was removed."
+    return notify.first_line(detail) or "It could not be started."
+
+
 def _notify_missed(conn, schedule: dict, machine: dict, run_id: int, status: str, due: datetime,
-                   reason: str) -> None:
+                   now: datetime, cause: str, detail: str = "") -> None:
+    """`cause`: `offline`, `core_down`, `busy`, `removed`, or `failed` (`detail` = the refusal)."""
     notice = _notice(
-        schedule, run_id, status, f"Scheduled: {schedule['name']} did not run", reason,
-        missed=True, facts=(f"Machine={machine['name']}", f"Due={_local(due, schedule['tz'])}"),
+        schedule, run_id, status, f"{schedule['name']} did not run",
+        _missed_text(schedule, machine, due, now, cause, detail), missed=True,
     )
     notify.write(conn, notice, session_id=None)
 
@@ -377,7 +392,7 @@ def _start(conn, schedule: dict, machine: dict, run_id: int, due: datetime,
             created = _create(conn, schedule, due, now)
     except http.HttpError as err:
         _set_run(conn, run_id, "failed", err.detail, now)
-        _notify_missed(conn, schedule, machine, run_id, "failed", due, err.detail)
+        _notify_missed(conn, schedule, machine, run_id, "failed", due, now, "failed", err.detail)
         return
     _set_run(conn, run_id, "started", None, now, session_id=created["session_id"])
     _notify_started(conn, schedule, machine, run_id, created["session_id"])
@@ -396,8 +411,7 @@ def _machine_removed(conn, schedule: dict, machine: dict, run_id: int | None, du
         (now, schedule["id"]),
     )
     if run_id is not None:
-        _notify_missed(conn, schedule, machine, run_id, "failed", due,
-                       f"{machine['name']} was removed - the schedule is paused")
+        _notify_missed(conn, schedule, machine, run_id, "failed", due, now, "removed")
 
 
 def _settle_waiting(conn, schedule: dict, machine: dict, run: dict, now: datetime) -> bool:
@@ -407,7 +421,8 @@ def _settle_waiting(conn, schedule: dict, machine: dict, run: dict, now: datetim
         reason = (f"{machine['name']} stayed offline" if run["reason"] == "offline"
                   else "previous run still running")
         _set_run(conn, run["id"], "missed", reason, now)
-        _notify_missed(conn, schedule, machine, run["id"], "missed", run["due_at"], reason)
+        _notify_missed(conn, schedule, machine, run["id"], "missed", run["due_at"], now,
+                       "offline" if run["reason"] == "offline" else "busy")
         return False
     obstacle, live = _obstacle(conn, schedule, machine, now)
     if obstacle == "removed":
@@ -416,7 +431,7 @@ def _settle_waiting(conn, schedule: dict, machine: dict, run: dict, now: datetim
     if obstacle == "overlap" and schedule["overlap"] == "skip":
         reason = f"previous run cs-{live} still running"
         _set_run(conn, run["id"], "skipped", reason, now)
-        _notify_skipped(conn, schedule, run["id"], reason, live)
+        _notify_skipped(conn, schedule, run["id"], live)
     elif obstacle is not None:
         if run["reason"] != obstacle:
             _set_run(conn, run["id"], "waiting", obstacle, now)
@@ -455,7 +470,7 @@ def _settle_due(conn, schedule: dict, machine: dict, now: datetime) -> None:
         reason = f"core was down at {_local(due, schedule['tz'])}"
         run_id = _insert_run(conn, schedule["id"], due, "missed", reason, now)
         if run_id is not None:
-            _notify_missed(conn, schedule, machine, run_id, "missed", due, reason)
+            _notify_missed(conn, schedule, machine, run_id, "missed", due, now, "core_down")
         return
     obstacle, live = _obstacle(conn, schedule, machine, now)
     if obstacle == "removed":
@@ -465,7 +480,7 @@ def _settle_due(conn, schedule: dict, machine: dict, now: datetime) -> None:
         reason = f"previous run cs-{live} still running"
         run_id = _insert_run(conn, schedule["id"], due, "skipped", reason, now)
         if run_id is not None:
-            _notify_skipped(conn, schedule, run_id, reason, live)
+            _notify_skipped(conn, schedule, run_id, live)
         return
     if obstacle is not None:
         # offline, or overlap under `wait`: one waiting run per schedule

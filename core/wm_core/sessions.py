@@ -177,6 +177,24 @@ def _machine_name(conn, machine_id: int) -> str:
     return row["name"] if row else ""
 
 
+def _session_title(conn, session_id: int | None) -> str | None:
+    if session_id is None:
+        return None
+    row = conn.execute("SELECT title FROM sessions WHERE id = %s", (session_id,)).fetchone()
+    return row["title"] if row else None
+
+
+def _switch_target(conn, command: dict) -> str | None:
+    """The account a `switch_account` command names, as the owner calls it."""
+    if command["type"] != "switch_account":
+        return None
+    row = conn.execute(
+        "SELECT accounts FROM machines WHERE id = %s", (command["machine_id"],)
+    ).fetchone()
+    accounts = (row["accounts"] or {}).get("accounts") if row else None
+    return notify.account_name(accounts, command["args"]["account"])
+
+
 def _record(conn, session_id: int, type_: str, payload: dict, now: datetime) -> None:
     """One `core.*` row in `session_events`: a change core made on its own."""
     conn.execute(
@@ -655,7 +673,10 @@ def _command_not_done(conn, command: dict) -> None:
     session_id = command.get("session_id")
     if session_id is not None:
         conn.execute("SELECT 1 FROM sessions WHERE id = %s FOR UPDATE", (session_id,))
-    notice = notify.command_not_done(_machine_name(conn, command["machine_id"]), command)
+    notice = notify.command_not_done(
+        _machine_name(conn, command["machine_id"]), command, _session_title(conn, session_id),
+        _switch_target(conn, command),
+    )
     if notice is not None:
         notify.write(conn, notice, session_id=session_id)
 

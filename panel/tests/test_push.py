@@ -197,3 +197,9 @@ def test_logs_have_no_payload(caplog):
     for secret in (SECRET_TITLE, SECRET_TEXT, "push.example", "subscription-path-token",
                    UA_PUBLIC, AUTH, AS_PRIVATE):
         assert secret not in text
+
+
+def test_the_body_is_the_quote_when_the_meaning_line_is_empty():
+    assert json.loads(push.payload(_row(text="", quote="Which one?")))["body"] == "Which one?"
+    assert json.loads(push.payload(_row(text="", quote="q" * 300)))["body"] == "q" * 200
+    assert json.loads(push.payload(_row(text="Meaning.", quote="Which one?")))["body"] == "Meaning."

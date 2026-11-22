@@ -212,3 +212,12 @@ def test_lookup_refused_to_machine_token_and_bad_endpoint(conn):
     assert call(conn, "POST", path, machine_token, {"endpoint": "https://x.example/a"})[0] == 403
     for endpoint in ("https://x.example/a\x00b", "https://x.example/" + "a" * 1100, 5, None):
         assert call(conn, "POST", path, PANEL_TOKEN, {"endpoint": endpoint})[0] == 400
+
+
+def test_the_push_claim_answer_carries_the_quote(conn):
+    _sub(conn)
+    nid, _ = db.insert_notification(conn, "Fix login bug has a question", "", quote="Which one?")
+    conn.execute("UPDATE notifications SET created_at = %s WHERE id = %s", (T0, nid))
+    conn.commit()
+    got = outbox.push_claim(conn, T0)["notification"]
+    assert (got["id"], got["text"], got["quote"]) == (nid, "", "Which one?")

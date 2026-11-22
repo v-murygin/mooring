@@ -79,7 +79,7 @@ def payload(notification: dict) -> bytes:
         url = f"/sessions/{session_id}" if session_id is not None else "/machines"
     out = {
         "title": str(notification.get("title") or "")[:BODY_CHARS],
-        "body": str(notification.get("text") or "")[:BODY_CHARS],
+        "body": str(notification.get("text") or notification.get("quote") or "")[:BODY_CHARS],
         "url": url,
         "kind": kind[:KIND_CHARS] if isinstance(kind, str) else None,
         "session_id": session_id,

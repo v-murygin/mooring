@@ -74,7 +74,7 @@ def test_a_request_creates_one_pending_command_and_tells_the_owner(conn):
     ]
     [note] = notifications(conn)
     assert note["source"] == "watchdog"
-    assert note["title"] == "Watchdog on studio: restart requested"
+    assert note["title"] == "Restarting the agent on studio"
 
 
 def test_every_watchdog_notification_carries_the_watchdog_kind_and_can_be_off(conn):
@@ -223,9 +223,10 @@ def test_a_pending_command_older_than_15_minutes_expires_instead_of_running(conn
         ("core", "expired"),
     ]
     last = notifications(conn)[-1]
-    assert last["title"] == "Watchdog on studio: restart expired"
-    assert "launchctl print gui/$(id -u)/com.murygin.workflow-murygin.watchdog" in last["text"]
-    assert "Agent Workflow.command" not in last["text"]
+    assert last["title"] == "The agent on studio was not restarted"
+    assert last["text"] == (
+        "Its watchdog did not pick it up within 15 minutes - it may not be running. "
+        "Check the Mac.")
 
 
 def test_a_command_just_inside_the_window_still_runs(conn):
@@ -281,7 +282,7 @@ def test_a_claimed_command_is_never_expired(conn):
 
 
 def test_finish_records_the_result_and_tells_the_owner(conn):
-    mid, _ = wd(conn)
+    mid, _ = wd(conn, "studio")
     row = ask(conn, mid)["command"]
     watchdog.claim(conn, mid)
 
@@ -292,7 +293,8 @@ def test_finish_records_the_result_and_tells_the_owner(conn):
     assert done["detail"] == "kickstarted pid 412"
     assert done["finished_at"] is not None
     assert events(conn)[-1]["type"] == "done"
-    assert "kickstarted pid 412" in notifications(conn)[-1]["text"]
+    assert notifications(conn)[-1]["title"] == "Agent restarted on studio"
+    assert "kickstarted" not in notifications(conn)[-1]["text"]
 
 
 def test_a_failed_result_says_so(conn):
@@ -301,7 +303,8 @@ def test_a_failed_result_says_so(conn):
     watchdog.claim(conn, mid)
     failed = watchdog.finish(conn, mid, row["id"], "failed", "git fetch: no such tag")
     assert failed["status"] == "failed"
-    assert "FAILED" in notifications(conn)[-1]["text"]
+    assert notifications(conn)[-1]["text"] == "Installing failed."
+    assert "git fetch" not in notifications(conn)[-1]["text"]
 
 
 def test_a_repeated_result_is_idempotent(conn):
@@ -418,8 +421,8 @@ def test_a_reported_event_lands_on_the_ledger_and_in_the_outbox(conn):
         {"reason": "alive stale"},
     )
     [note] = notifications(conn)
-    assert note["text"] == "agent restarted: alive file 340 s old"
-    assert note["title"] == "Watchdog on studio: restarted"
+    assert note["text"] == "It had stopped responding; the watchdog restarted it."
+    assert note["title"] == "The agent on studio was restarted"
 
 
 def test_an_event_naming_another_machines_command_is_a_lookup_error(conn):
@@ -698,7 +701,7 @@ def test_the_watchdog_reports_an_event(conn):
     assert status == 201, body
     [e] = events(conn)
     assert e["type"] == "gave_up"
-    assert notifications(conn)[0]["text"] == "3 restarts in an hour; stopped trying"
+    assert notifications(conn)[0]["title"] == "The agent on studio keeps stopping"
 
 
 @pytest.mark.parametrize(

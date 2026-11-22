@@ -42,7 +42,7 @@ def test_one_absence_does_nothing_two_do_null_does_nothing(conn):
     row = session_row(conn, sid)
     assert (row["state"], row["end_reason"]) == ("ended", "vanished")
     [failed] = failed_rows(conn)
-    assert failed["text"] == "Its tmux session disappeared."
+    assert failed["text"] == "Its terminal closed unexpectedly."
 
     listed = add_session(conn, mid, state="idle", start_result_at=t0)
     reconcile(conn, mid, [], t0 + timedelta(seconds=60))
@@ -102,7 +102,7 @@ def test_boot_time_ends_platform_and_external_rows_with_one_message_per_boot(con
     [row] = notifications(conn)
     assert row["dedupe_key"] == f"machine:{mid}:boot:{boot.isoformat()}"
     assert row["title"] == "studio restarted"
-    assert row["text"] == "2 sessions ended - Resume from the panel"
+    assert row["text"] == "2 sessions ended. Resume them from the panel."
     assert row["session_id"] is None
     reconcile(conn, mid, [alive(resumed, generation=1)], now + timedelta(seconds=15),
               boot_time=boot)

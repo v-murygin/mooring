@@ -32,17 +32,17 @@ def test_command_not_done_for_stop_and_switch_only(monkeypatch):
                    detail="not claimed within 60 s")
     n = notify.command_not_done("studio", stop)
     assert (n.title, n.text, n.dedupe_key, n.facts, n.silent, n.kind) == (
-        "Stop of cs-7 not done", "studio is unreachable - not delivered.",
-        f"command:{stop['id']}:expired", ("Machine=studio",), False, "command_not_done")
+        "Session 7 was not stopped", "studio is offline, so the stop never reached it.",
+        f"command:{stop['id']}:expired", (), False, "command_not_done")
     switch = command("switch_account", "failed", args={"account": 2}, detail="cswap said no",
                      result={"status": "failed", "detail": "cswap said no", "data": None})
-    n = notify.command_not_done("studio", switch)
+    n = notify.command_not_done("studio", switch, account="work")
     assert (n.title, n.text, n.dedupe_key) == (
-        "Switch of studio to #2 not done", "Failed: cswap said no",
+        "studio did not switch to work", "cswap said no",
         f"command:{switch['id']}:failed")
     timed_out = command("stop", "failed", session_id=7, detail="no result within 90 s")
     assert notify.command_not_done("studio", timed_out).text == (
-        "No answer from studio within 90 s.")
+        "studio did not answer in time.")
     for row in (command("list_dir", "expired"), command("start", "failed", detail="x"),
                 command("resume", "expired"), command("stop", "done")):
         assert notify.command_not_done("studio", row) is None
@@ -54,9 +54,9 @@ def test_keys_have_the_exact_shapes():
     assert notify.key_boot(4, BOOT) == "machine:4:boot:2026-11-20T08:30:00+00:00"
     n = notify.restarted("studio", 2, 4, BOOT)
     assert (n.title, n.text, n.dedupe_key, n.facts) == (
-        "studio restarted", "2 sessions ended - Resume from the panel",
-        "machine:4:boot:2026-11-20T08:30:00+00:00", ("Machine=studio",))
-    assert notify.restarted("studio", 1, 4, BOOT).text == "1 session ended - Resume from the panel"
+        "studio restarted", "2 sessions ended. Resume them from the panel.",
+        "machine:4:boot:2026-11-20T08:30:00+00:00", ())
+    assert notify.restarted("studio", 1, 4, BOOT).text == "1 session ended. Resume it from the panel."
 
 
 def test_one_boot_is_one_key_whatever_its_offset():
@@ -75,28 +75,28 @@ def test_open_button_uses_the_public_url(monkeypatch):
 
 def test_report_excerpt_is_cut_at_600_characters():
     n = notify.report(view(title="fix tests"), "done", "x" * 601, 2)
-    assert (n.title, n.text, n.dedupe_key) == (
-        "cs-7 fix tests - done", "x" * 600 + "...", "platform:7:g2:report")
+    assert (n.title, n.quote, n.dedupe_key) == (
+        "fix tests is done", "x" * 600 + "...", "platform:7:g2:report")
     n = notify.report(view(), "failed", "y" * 600, 2)
-    assert (n.title, n.text) == ("cs-7 - failed", "y" * 600)
+    assert (n.title, n.quote) == ("Session 7 could not finish", "y" * 600)
 
 
 def test_failed_and_ended_texts():
     v = view()
-    assert notify.ended(v, "crashed", 3).text == "Claude exited with status 3."
-    assert notify.ended(v, "vanished").text == "Its tmux session disappeared."
+    assert notify.ended(v, "crashed", 3).text == "Claude quit unexpectedly. Resume it from the panel."
+    assert notify.ended(v, "vanished").text == "Its terminal closed unexpectedly."
     detail = "The machine did not pick up the start (machine unreachable)."
     n = notify.ended(v, "start_failed", detail)
-    assert (n.title, n.text, n.kind, n.silent) == ("cs-7 failed", detail, "failed", False)
+    assert (n.title, n.text, n.kind, n.silent) == ("Session 7 did not start", detail, "failed", False)
     for reason in ("stopped", "exited", "rebooted"):
         assert notify.ended(v, reason) is None
     assert notify.ended(view(origin="local"), "vanished").dedupe_key == "platform:7:g2:end"
     assert notify.ended(view(origin="external"), "crashed", 1) is None
     n = notify.failed(v, "stop_failure", "overloaded", "e-9")
-    assert (n.text, n.dedupe_key) == ("Stopped with error overloaded.", "platform:7:e:e-9")
+    assert (n.text, n.dedupe_key) == ("Claude stopped with an error.", "platform:7:e:e-9")
     p = notify.paused(v, "e-9")
     assert (p.title, p.silent, p.dedupe_key) == (
-        "cs-7 paused at usage limit", True, "platform:7:e:e-9")
+        "Session 7 paused at the usage limit", True, "platform:7:e:e-9")
 
 
 def test_write_passes_buttons_callbacks_and_source_platform(monkeypatch):
@@ -113,9 +113,9 @@ def test_write_passes_buttons_callbacks_and_source_platform(monkeypatch):
     conn, title, text, kw = calls[-1]
     assert (conn, title, text) == ("CONN", n.title, n.text)
     assert kw == {
-        "facts": ["Machine=studio"], "buttons": [notify.open_button(7)], "callbacks": [],
+        "facts": ["studio"], "buttons": [notify.open_button(7)], "callbacks": [],
         "silent": True, "dedupe_key": "platform:7:e:e-1", "source": "platform", "session_id": 7,
-        "kind": "paused",
+        "kind": "paused", "quote": None,
     }
     cb = ({"text": "Allow", "data": "ans:7:1:allow"},)
     with_cb = notify.Notice(kind="needs_input", title="t", text="x", dedupe_key="k",

@@ -319,7 +319,7 @@ def test_tick_starts_due_schedule(conn):
     [notice] = notices(conn)
     assert (notice["kind"], notice["silent"], notice["title"], notice["text"],
             notice["dedupe_key"], notice["session_id"]) == (
-        "schedule", True, "Scheduled: Nightly started", f"cs-{session['id']} on studio",
+        "schedule", True, "Nightly started", "",
         f"schedule:{sid}:run:{run['id']}:started", session["id"])
     row = schedule_row(conn, sid)
     assert (row["next_run_at"], row["enabled"]) == (NOW + timedelta(days=1), True)
@@ -374,8 +374,8 @@ def test_offline_past_window_is_missed_once(conn):
     [notice] = notices(conn)
     assert (notice["kind"], notice["silent"], notice["title"], notice["text"],
             notice["facts"], notice["dedupe_key"]) == (
-        "schedule_missed", False, "Scheduled: Nightly did not run", "studio stayed offline",
-        ["Machine=studio", "Due=Tue Jan 8 09:00"], f"schedule:{sid}:run:{run['id']}:missed")
+        "schedule_missed", False, "Nightly did not run", "studio was offline at 09:00.",
+        [], f"schedule:{sid}:run:{run['id']}:missed")
     # the Mac wakes after the window: nothing starts, nothing more is said
     tick(conn, NOW + timedelta(hours=12, minutes=2))
     beat(conn, mid, NOW + timedelta(hours=13))
@@ -435,7 +435,7 @@ def test_overlap_skip_wait_parallel(conn):
     assert [s["id"] for s in sessions_of(conn, ids["parallel"])] == [
         live["parallel"], parallel["session_id"]]
     assert [s["id"] for s in sessions_of(conn, ids["wait"])] == [live["wait"]]
-    skip_notice = [n for n in notices(conn) if n["title"] == "Scheduled: skip skipped"]
+    skip_notice = [n for n in notices(conn) if n["title"] == "skip skipped"]
     assert [(n["kind"], n["silent"], n["session_id"]) for n in skip_notice] == [
         ("schedule", True, live["skip"])]
     # the previous run of `wait` ends: the waiting run starts on the next tick
@@ -481,7 +481,7 @@ def test_skip_starts_the_next_due_when_the_previous_run_is_idle(conn):
     [run] = runs(conn, sid)
     assert run["status"] == "started"
     assert [s["id"] for s in sessions_of(conn, sid)] == [previous, run["session_id"]]
-    assert [n["title"] for n in notices(conn, "schedule")] == ["Scheduled: Nightly started"]
+    assert [n["title"] for n in notices(conn, "schedule")] == ["Nightly started"]
 
 
 def test_skip_still_skips_behind_a_previous_run_that_needs_input(conn):
@@ -492,7 +492,7 @@ def test_skip_still_skips_behind_a_previous_run_that_needs_input(conn):
     assert (run["status"], run["reason"]) == ("skipped", f"previous run cs-{previous} still running")
     assert [s["id"] for s in sessions_of(conn, sid)] == [previous]
     assert [(n["title"], n["silent"]) for n in notices(conn, "schedule")] == [
-        ("Scheduled: Nightly skipped", True)]
+        ("Nightly skipped", True)]
 
 
 def test_wait_releases_when_the_previous_run_goes_idle(conn):
@@ -700,7 +700,7 @@ def test_machine_removed_disables_with_notice(conn):
     assert (row["enabled"], row["next_run_at"]) == (False, None)
     [notice] = notices(conn)
     assert (notice["kind"], notice["text"], notice["dedupe_key"]) == (
-        "schedule_missed", "studio was removed - the schedule is paused",
+        "schedule_missed", "Its machine was removed.",
         f"schedule:{sid}:run:{run['id']}:failed")
     tick(conn, NOW + timedelta(days=1, seconds=5))
     assert len(runs(conn, sid)) == 1 and len(notices(conn)) == 1

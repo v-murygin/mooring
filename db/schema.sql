@@ -192,6 +192,9 @@ CREATE TABLE IF NOT EXISTS watchdog_events (
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS kind text;
 -- A row its kind's setting turned off: claim marks it delivered and suppressed, never sends it.
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS suppressed_at timestamptz;
+-- The content the owner asked for (a question, a report's summary), shown apart from the
+-- meaning line in `text`.
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS quote text;
 
 -- Archive, fork, worktree, push
 -- Archive: only an ended session is archived; a resume clears it.

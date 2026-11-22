@@ -190,9 +190,10 @@ def _ended(view: SessionView, event: Event, reason: str, exit_status: int | None
 
 
 def _permission_detail(marker: Marker) -> str:
+    """What the notice needs of a dialog: the question's text, else the tool's name."""
     if marker.kind == "question":
-        return marker.text or "A question"
-    return f"Permission: {marker.tool_name}"
+        return marker.text or ""
+    return marker.tool_name or ""
 
 
 # One rule per event type, each working on the `_Step`.
@@ -364,7 +365,7 @@ def _ask(s: _Step) -> None:
 def _startup_timeout(s: _Step) -> None:
     s.remove(lambda m: m.kind == "startup")
     s.add("startup", notified=True)
-    s.notify_needs_input("startup", notify.STARTUP_TEXT)
+    s.notify_needs_input("startup", "")
 
 
 def _report(s: _Step) -> None:

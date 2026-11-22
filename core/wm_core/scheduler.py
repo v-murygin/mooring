@@ -10,7 +10,7 @@ import time
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from . import commands, db, http, schedules, sessions, watchdog
+from . import commands, db, http, notify, schedules, sessions, watchdog
 
 # A machine's heartbeat older than this is an outage the owner is told about. The agent beats
 # every 15 s, so this is a machine that is asleep, off or offline, not a restart.
@@ -36,11 +36,6 @@ def _duration(seconds):
     if not days:
         return f"{hours} h {minutes} min"
     return f"{days} d {hours} h"
-
-
-def _owner_time(dt):
-    local = dt.astimezone(OWNER_TZ)
-    return f"{local:%b} {local.day}, {local:%H:%M %Z}"
 
 
 def open_outage(conn, machine_id: int) -> str | None:
@@ -114,24 +109,15 @@ def machine_alerts(conn, now: datetime, state: dict) -> None:
             start = last.isoformat()
             if announced == start or watched < MACHINE_ALERT_SECONDS:
                 continue
-            db.insert_notification(
-                conn, f"{name} is not responding",
-                "No heartbeat from its Tether agent for over 15 minutes. "
-                "Its sessions show as unknown until it is back.",
-                facts=[f"Last heartbeat={_owner_time(last)}", f"Age={_duration(age)}"],
-                dedupe_key=f"{DOWN_KEY}{machine_id}:{start}", source="scheduler",
-                kind="machine_down",
-            )
+            notify.write(conn, notify.machine_down(
+                name, notify.clock(last, OWNER_TZ, now), _duration(age),
+                f"{DOWN_KEY}{machine_id}:{start}"), session_id=None)
             down[machine_id] = start
         elif announced is not None:
             down_for = (last - datetime.fromisoformat(announced)).total_seconds()
-            db.insert_notification(
-                conn, f"{name} is back",
-                "Its agent is sending heartbeats again.",
-                facts=[f"Downtime={_duration(down_for)}"], silent=True,
-                dedupe_key=f"{BACK_KEY}{machine_id}:{announced}", source="scheduler",
-                kind="machine_back",
-            )
+            notify.write(conn, notify.machine_back(
+                name, _duration(down_for), f"{BACK_KEY}{machine_id}:{announced}"),
+                session_id=None)
             down[machine_id] = None
 
 

@@ -38,7 +38,7 @@ def test_events_are_deduplicated_by_event_id(conn):
         200, {"accepted": 3, "duplicates": 0, "rejected": 0})
     assert post_events(conn, token, *batch) == (
         200, {"accepted": 0, "duplicates": 3, "rejected": 0})
-    assert [n["title"] for n in notifications(conn)] == [f"cs-{sid} needs input"] * 2
+    assert [n["title"] for n in notifications(conn)] == [f"Session {sid} needs your OK", f"Session {sid} asks you"]
     assert len(events_of(conn, sid)) == 3
     row = session_row(conn, sid)
     assert [m["kind"] for m in row["markers"]] == ["permission", "ask"]
@@ -208,7 +208,7 @@ def test_a_report_after_end_sends_no_second_state_message(conn):
     row = session_row(conn, sid)
     assert (row["report"], row["report_status"], row["report_attachments"]) == (
         "all good", "done", [])
-    assert [n["title"] for n in notifications(conn)] == [f"cs-{sid} failed"]
+    assert [n["title"] for n in notifications(conn)] == [f"Session {sid} stopped"]
 
 
 def test_a_second_end_through_another_path_changes_nothing(conn):
@@ -282,7 +282,7 @@ def test_the_needs_input_notification_is_written_in_the_event_transaction(conn, 
     real = notify.write
 
     def write(c, notice, *, session_id, callbacks=()):
-        if notice.text == "boom":
+        if notice.quote == "boom":
             raise psycopg.errors.DataError("the outbox refused it")
         return real(c, notice, session_id=session_id, callbacks=callbacks)
 
@@ -294,7 +294,7 @@ def test_the_needs_input_notification_is_written_in_the_event_transaction(conn, 
     assert (row["state"], row["markers"]) == ("running", [])
     assert events_of(conn, refused) == []
     assert session_row(conn, kept)["needs_input_kind"] == "ask"
-    assert [n["text"] for n in notifications(conn)] == ["fine"]
+    assert [n["quote"] for n in notifications(conn)] == ["fine"]
 
 
 def test_a_startup_timeout_after_a_hook_event_adds_no_marker(conn):
@@ -312,7 +312,7 @@ def test_a_startup_timeout_after_a_hook_event_adds_no_marker(conn):
     row = session_row(conn, silent)
     assert [m["kind"] for m in row["markers"]] == ["startup"]
     [note] = notifications(conn)
-    assert note["text"] == notify.STARTUP_TEXT
+    assert note["text"] == "Claude wants an answer in its terminal first. Open it in the panel."
     assert failed_rows(conn) == []
 
 
