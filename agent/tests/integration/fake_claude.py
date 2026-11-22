@@ -12,7 +12,11 @@ steps). Each step is one of
   `transcript_path` set by this process; `PostToolUse` and `PostToolUseFailure` go
   through the fast-path script, every other event through `wm hook <event>`;
 - `{"wait_for": <path>}`, `{"sleep": <seconds>}`, `{"exit": <code>}`;
-- `{"transcript": [<line>, ...]}` - lines appended to the transcript file.
+- `{"transcript": [<line>, ...]}` - lines appended to the transcript file;
+- `{"footer": true}` - the TUI's mode footer (spike S1): the screen's last line names the
+  mode `--permission-mode` started in, and each Shift+Tab read from the tty moves it one
+  step along the S1 cycle (with `bypassPermissions` when the argv allows it), redrawn at
+  once. It never returns, so it is the last step.
 After the last step it sleeps until it is killed. Every finished step is one JSON line
 in `$WM_FAKE_CLAUDE_LOG` (when set): `{pid, step, kind, ...}`.
 """
@@ -21,11 +25,19 @@ import os
 import subprocess
 import sys
 import time
+import tty
 import uuid
 from pathlib import Path
 
 FAST_EVENTS = ("PostToolUse", "PostToolUseFailure")
 HOOK_TIMEOUT_SECONDS = 10
+# Spike S1: the footer's words per mode, and the order Shift+Tab cycles them in.
+FOOTERS = {"manual": "manual mode on", "acceptEdits": "accept edits on",
+           "plan": "plan mode on", "auto": "auto mode on",
+           "bypassPermissions": "bypass permissions on", "dontAsk": "don't ask on"}
+CYCLE = ("manual", "acceptEdits", "plan", "auto")
+CYCLE_WITH_BYPASS = ("manual", "acceptEdits", "plan", "bypassPermissions", "auto")
+SHIFT_TAB = b"\x1b[Z"
 
 
 def _session_id(argv: list[str]) -> str:
@@ -76,6 +88,33 @@ def _fire(event: str, payload: dict, wm: str, fast_hook: str) -> dict:
     return {"rc": proc.returncode, "out": len(out), "err": len(err), "epipe": epipe}
 
 
+def _draw(mode: str) -> None:
+    sys.stdout.write(f"\x1b[2J\x1b[Hfake claude\n\n  >> {FOOTERS[mode]} (shift+tab to cycle)")
+    sys.stdout.flush()
+
+
+def _footer(argv: list[str], index: int) -> None:
+    """The S1 footer on the tty, cycled by Shift+Tab, until killed."""
+    cycle = CYCLE_WITH_BYPASS if "--allow-dangerously-skip-permissions" in argv else CYCLE
+    flag = "--permission-mode"
+    mode = argv[argv.index(flag) + 1] if flag in argv[:-1] else "manual"
+    tty.setcbreak(sys.stdin.fileno())
+    _draw(mode)
+    _log({"step": index, "kind": "footer", "mode": mode})
+    pending = b""
+    while True:
+        data = os.read(sys.stdin.fileno(), 64)
+        if not data:
+            return
+        pending += data
+        while SHIFT_TAB in pending:
+            pending = pending.split(SHIFT_TAB, 1)[1]
+            mode = cycle[(cycle.index(mode) + 1) % len(cycle)] if mode in cycle else cycle[0]
+            _draw(mode)
+            _log({"step": index, "kind": "footer", "mode": mode})
+        pending = pending[-(len(SHIFT_TAB) - 1):]
+
+
 def main(wm: str, fast_hook: str) -> int:
     argv = sys.argv[1:]
     session_id = _session_id(argv)
@@ -102,6 +141,8 @@ def main(wm: str, fast_hook: str) -> int:
             with open(transcript, "a") as handle:
                 handle.writelines(line + "\n" for line in step["transcript"])
             _log({"step": index, "kind": "transcript"})
+        elif "footer" in step:
+            _footer(argv, index)
         elif "exit" in step:
             _log({"step": index, "kind": "exit"})
             return int(step["exit"])
