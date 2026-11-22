@@ -100,12 +100,16 @@ def test_down_once_per_outage_and_back_silent(conn):
 
 
 def test_old_notification_rows_keep_their_text(conn):
+    m = _machine(conn, "Studio", NOW - timedelta(minutes=20))
     old = "No heartbeat from its agent for over 15 minutes. "
-    db.insert_notification(conn, "Studio is not responding", old, dedupe_key="legacy-row")
+    earlier = f"machine-down:{m}:{(NOW - timedelta(days=1)).isoformat()}"
+    db.insert_notification(conn, "Studio is not responding", old, dedupe_key=earlier)
     conn.commit()
     _tick(conn, NOW, _watched())
-    row = conn.execute("SELECT text FROM notifications WHERE dedupe_key = 'legacy-row'").fetchone()
-    assert row["text"] == old
+    texts = [(a["dedupe_key"], a["text"]) for a in _alerts(conn)]
+    assert texts[0] == (earlier, old)
+    assert len(texts) == 2
+    assert texts[1][1].startswith("No heartbeat from its Tether agent for over 15 minutes. ")
 
 
 def test_machine_down_and_back_rows_carry_their_kind(conn):

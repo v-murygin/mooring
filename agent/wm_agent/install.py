@@ -284,19 +284,23 @@ def _add_alias() -> None:
         text = zshrc.read_text()
     except FileNotFoundError:
         text = ""
-    if ALIAS_LINE in text.splitlines():
+    lines = text.splitlines(keepends=True)
+    ours = [i for i, line in enumerate(lines)
+            if line.rstrip("\n") in (ALIAS_LINE, LEGACY_ALIAS_LINE)]
+    legacy = [i for i in ours if lines[i].rstrip("\n") == LEGACY_ALIAS_LINE]
+    if not ours:
+        with zshrc.open("a") as handle:
+            handle.write(("\n" if text and not text.endswith("\n") else "") + ALIAS_LINE + "\n")
+        print(f"{zshrc}: added {ALIAS_LINE}")
+        return
+    if not legacy:
         print(f"{zshrc}: alias already present")
         return
-    lines = text.splitlines(keepends=True)
-    for index, line in enumerate(lines):
-        if line.rstrip("\n") == LEGACY_ALIAS_LINE:
-            lines[index] = ALIAS_LINE + line[len(LEGACY_ALIAS_LINE):]
-            zshrc.write_text("".join(lines))
-            print(f"{zshrc}: replaced {LEGACY_ALIAS_LINE} with {ALIAS_LINE}")
-            return
-    with zshrc.open("a") as handle:
-        handle.write(("\n" if text and not text.endswith("\n") else "") + ALIAS_LINE + "\n")
-    print(f"{zshrc}: added {ALIAS_LINE}")
+    first = ours[0]
+    lines[first] = ALIAS_LINE + lines[first][len(lines[first].rstrip("\n")):]
+    zshrc.write_text("".join(line for i, line in enumerate(lines)
+                             if i == first or i not in legacy))
+    print(f"{zshrc}: replaced {LEGACY_ALIAS_LINE} with {ALIAS_LINE}")
 
 
 def main(argv: list[str]) -> int:

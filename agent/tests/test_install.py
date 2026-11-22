@@ -476,6 +476,20 @@ def test_alias_replaces_the_old_wm_line_in_place(ready, agent_env, capsys):
     assert zshrc.read_text() == "export A=1\nalias claude='tether run'\nexport B=2\n"
 
 
+def test_alias_replaces_every_old_wm_line_with_one_line(ready, agent_env):
+    zshrc = agent_env.home / ".zshrc"
+    zshrc.write_text("alias claude='wm run'\nexport A=1\nalias claude='wm run'\n")
+    assert install.main(["--alias"]) == 0
+    assert zshrc.read_text() == "alias claude='tether run'\nexport A=1\n"
+
+
+def test_alias_already_present_drops_an_old_wm_line_after_it(ready, agent_env):
+    zshrc = agent_env.home / ".zshrc"
+    zshrc.write_text("alias claude='tether run'\nexport A=1\nalias claude='wm run'\n")
+    assert install.main(["--alias"]) == 0
+    assert zshrc.read_text() == "alias claude='tether run'\nexport A=1\n"
+
+
 def test_plists_name_the_cli_found(ready, agent_env):
     assert install.main(["--watchdog"]) == 0
     for label in (install.AGENT_LABEL, install.WATCHDOG_LABEL):

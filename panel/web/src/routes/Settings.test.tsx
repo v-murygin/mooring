@@ -20,4 +20,9 @@ describe('Settings', () => {
     expect(screen.getByRole('button', { name: 'Dark' })).toHaveAttribute('aria-pressed')
     expect(screen.getByRole('button', { name: 'System' })).toHaveAttribute('aria-pressed')
   })
+
+  it('the header names Tether Panel', () => {
+    render(<MemoryRouter><Settings /></MemoryRouter>)
+    expect(screen.getByText('Tether Panel', { selector: 'p' })).toBeInTheDocument()
+  })
 })
