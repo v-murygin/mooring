@@ -68,7 +68,19 @@ function firstTab(): Tab {
  *  socket, tab, chat and Session info start clean. */
 export function Session() {
   const { id = '' } = useParams()
+  // `/sessions/new` and the like name no session: nothing to ask core for.
+  if (!/^[1-9]\d*$/.test(id)) return <Refusal text={NO_SUCH_SESSION} />
   return <SessionFrame key={id} id={id} />
+}
+
+const NO_SUCH_SESSION = 'No such session'
+
+function Refusal({ text }: { text: string }) {
+  return (
+    <div className="min-w-0 px-4 pt-safe md:px-6">
+      <div className="pt-4"><Notice>{text}</Notice></div>
+    </div>
+  )
 }
 
 /** The frame (Happy's SessionView): an `h-dvh` grid, so the conversation fills
@@ -211,13 +223,7 @@ function SessionFrame({ id }: { id: string }) {
   }, [restart.busy, restart.outcome, generation, sessionId])
 
   if (detail.data === null) {
-    if (detail.error) {
-      return (
-        <div className="min-w-0 px-4 pt-safe md:px-6">
-          <div className="pt-4"><Notice>{detail.error.message || 'core did not answer'}</Notice></div>
-        </div>
-      )
-    }
+    if (detail.error) return <Refusal text={detail.error.message || 'core did not answer'} />
     return (
       <div className="flex min-w-0 flex-col gap-3 px-4 pt-safe md:px-6">
         <div className="flex flex-col gap-2 pt-4" aria-hidden="true">

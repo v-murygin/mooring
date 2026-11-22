@@ -355,3 +355,17 @@ def test_unreadable_fields_are_rejected_at_warning_with_type_and_class(conn, mon
     infos = [r.getMessage() for r in caplog.records if r.levelname == "INFO"]
     assert infos == ["event rejected: event_id is not a UUID"]
     assert all("secret" not in r.getMessage() for r in caplog.records)
+
+
+def test_an_idle_reminder_leaves_last_activity_at(conn):
+    # F25 M2: the panel's unread dot reads last_activity_at.
+    mid, token = machine(conn)
+    sid = add_session(conn, mid, state="idle")
+    before = session_row(conn, sid)["last_activity_at"]
+    post_events(conn, token, item(sid, "Notification", notification_type="idle_prompt",
+                                  message="Claude is waiting for your input"))
+    row = session_row(conn, sid)
+    assert (row["state"], row["last_activity_at"]) == ("idle", before)
+    post_events(conn, token, item(sid, "UserPromptSubmit"))
+    row = session_row(conn, sid)
+    assert row["state"] == "running" and row["last_activity_at"] > before

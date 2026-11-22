@@ -22,14 +22,28 @@ const DEBUG_KEY = 'wm.chat.debug'
 /** How close to the end, in px, still counts as reading the end. */
 const PINNED_SLACK = 48
 
-/** The next paint, or a timer where there is none (jsdom without a visual mode). */
+/** A draw waits at most this long for a paint: a hidden tab paints nothing. */
+const UNPAINTED_DRAW_MS = 250
+
+/** The next paint, or a timer where none comes: a hidden browser tab runs no
+ *  animation frame until it is shown, and jsdom without a visual mode has
+ *  none, but the conversation must be drawn all the same (F25 M3: a hidden tab
+ *  read "No conversation yet"). Whichever comes first runs `cb`, once. */
 function nextFrame(cb: () => void): () => void {
-  if (typeof requestAnimationFrame === 'function') {
-    const id = requestAnimationFrame(() => cb())
-    return () => cancelAnimationFrame(id)
+  let frame: number | null = null
+  let timer: number | null = null
+  const cancel = () => {
+    if (frame !== null) cancelAnimationFrame(frame)
+    if (timer !== null) window.clearTimeout(timer)
+    frame = timer = null
   }
-  const id = window.setTimeout(cb, 16)
-  return () => window.clearTimeout(id)
+  const run = () => {
+    cancel()
+    cb()
+  }
+  if (typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(run)
+  timer = window.setTimeout(run, UNPAINTED_DRAW_MS)
+  return cancel
 }
 
 function readDebug(): boolean {

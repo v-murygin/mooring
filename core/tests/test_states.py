@@ -530,3 +530,16 @@ def test_kind_of_prefers_the_newest_dialog():
     assert states.kind_of((ask, perm_m)) == "permission"
     assert states.kind_of((ask,)) == "ask"
     assert states.kind_of(()) is None
+
+
+def test_an_idle_reminder_on_an_idle_session_is_not_activity():
+    # F25 M2: Claude Code's idle Notification moved last_activity_at, and a read row
+    # turned unread with no new turn.
+    idle = view(state="idle")
+    assert apply_event(idle, ev("Notification", notification_type="idle_prompt",
+                                message="waiting")).activity is False
+    # A Notification that changes the session, and any other event, still is.
+    assert apply_event(view(), ev("Notification", notification_type="idle_prompt")).activity
+    assert apply_event(idle, ev("Notification", notification_type="permission_prompt",
+                                message="Allow?")).activity
+    assert apply_event(idle, ev("UserPromptSubmit")).activity

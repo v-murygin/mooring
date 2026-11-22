@@ -262,7 +262,8 @@ def make_handlers(ctx: CommandContext, *, sleep: Callable[[float], None] = time.
 
     def stop(args: dict) -> CommandResult:
         """Ctrl-C twice, SIGTERM to the pane pid at 5 s, SIGKILL at 15 s, give up at
-        17 s. The pane stays; the monitor reports the end."""
+        17 s. The pane stays, marked stopped; the monitor reports the end and then kills
+        it."""
         session_id = args.get("session_id")
         if type(session_id) is not int or session_id < 0:
             return _failed("session_id is not a valid int")
@@ -272,6 +273,8 @@ def make_handlers(ctx: CommandContext, *, sleep: Callable[[float], None] = time.
         if first is None or first.dead:
             return _done("not running")
         pid, began = first.pane_pid, monotonic()
+        if first.generation is not None:
+            tmux.mark_stopped(session_id, first.generation)
         tmux.interrupt(session_id)
         sleep(STOP_INTERRUPT_GAP_SECONDS)
         tmux.interrupt(session_id)

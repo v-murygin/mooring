@@ -79,7 +79,7 @@ Machines > Remove > Remove machine. Core drops the machine's token; its sessions
 | `~/.local/state/workflow-murygin/bin/wm-hook-fast` | the fast-path hook script |
 | `~/Library/LaunchAgents/com.murygin.workflow-murygin.*.plist` | the two LaunchAgents |
 
-The tmux server of the platform sessions runs on its own socket `wm`.
+The tmux server of the platform sessions runs on its own socket `wm`. When claude exits the pane stays until core has the end: a session you stopped is closed then, one that exited or crashed 10 minutes later, so its last screen can still be read with `tmux -L wm attach -t cs-<id>`.
 
 ## Inside a session
 
@@ -120,7 +120,7 @@ The paperclip in the composer, a pasted image or a file dropped on it sends file
 - Writer only, a live platform or `wm run` session, agent 0.4.0 or later. The chip says "Mac offline", "Too large", "Not this kind of file" or "Upload failed - try again" (with Retry).
 - The bytes go panel to agent in chunks and are never stored by core or Postgres and never logged. They land in `~/.local/state/workflow-murygin/attachments/cs-<id>/` (folder 0700, files 0600, named `<8 hex>-<sanitized name>`), only for a session this agent runs. The folder is at most 100 MB per session.
 - Every start, resume and fork grants that folder with `--settings '{"permissions":{"additionalDirectories":[...]}}'`, so Claude reads an attachment without a permission prompt and the start asks nothing. (0.4.0 passed `--add-dir`, which Claude Code 2.1.330 answers with an "Adding a new directory" trust dialog on every start; see spike S4b.) A session started before 0.4.0, or a `wm run` session whose own arguments carry `--settings`, lacks the grant: its first Read of an attachment asks, and shows as needs input.
-- The agent deletes files older than 7 days, and the empty folders of sessions it no longer runs, every hour. An upload idle for 60 s, or open when the channel reconnects, is deleted.
+- The agent deletes files older than 7 days, and the empty folders of sessions it no longer runs, every hour; a folder nothing was uploaded to goes as soon as its session's pane is closed. An upload idle for 60 s, or open when the channel reconnects, is deleted.
 
 ## Changes
 

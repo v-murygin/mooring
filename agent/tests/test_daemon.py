@@ -509,6 +509,38 @@ def test_dead_pane_spools_one_end_event_and_is_killed_only_after_ack_plus_10_min
     assert len([line for line in spool_lines() if line["type"] == "wm.ended"]) == 1
 
 
+def test_a_stopped_pane_is_killed_at_the_ack_with_no_linger(monkeypatch):
+    # F25 M4: the owner's stopped sessions stayed on `tmux -L wm`.
+    clock = Clock()
+    kills = []
+    monkeypatch.setattr(tmux, "kill_dead", lambda sid, gen: kills.append((sid, gen)) or True)
+    fwd = FakeForwarder()
+    smap = SessionMap()
+    smap.put(Entry(5, 2, 501, "platform", NOW, True, True, None, None))
+    panes = [PaneInfo(5, True, 130, None, 501, 2, stopped=True),
+             PaneInfo(6, True, 1, None, 601, 0)]               # a crash keeps its linger
+    for sid in (5, 6):
+        paths.attachments_dir(sid).mkdir(parents=True)
+    (paths.attachments_dir(6) / "a.png").write_bytes(b"x")
+    d = make_daemon(forwarder=fwd, session_map=smap, monotonic=clock, panes=lambda: panes)
+    d.monitor_panes_once()
+    assert kills == []                                       # core does not have the end yet
+    fwd.acked_ids.update(line["event_id"] for line in spool_lines()
+                         if line["type"] == "wm.ended")
+    d.monitor_panes_once()
+    assert kills == [(5, 2)] and smap.get(5) is None
+    assert not paths.attachments_dir(5).exists()             # empty: gone with it (M5)
+    assert (paths.attachments_dir(6) / "a.png").exists()     # files: the sweep's
+    panes.pop(0)                                             # gone
+    clock.t += 599
+    d.monitor_panes_once()
+    assert kills == [(5, 2)]
+    clock.t += 1
+    d.monitor_panes_once()
+    assert kills == [(5, 2), (6, 0)]
+    assert (paths.attachments_dir(6) / "a.png").exists()
+
+
 def test_a_generation_change_before_the_linger_drops_the_end_with_no_kill(monkeypatch):
     clock = Clock()
     kills = []

@@ -365,14 +365,20 @@ class Daemon:
             key = (pane.session_id, pane.generation)
             if pane.dead and key not in self._ends:
                 self._ends[key] = _End(self._spool_end(pane, now), pane.pane_pid)
+        stopped = {(p.session_id, p.generation) for p in panes if p.stopped}
         reaping = set()
         for (session_id, generation), end in self._ends.items():
             if end.acked_at is None:
-                if self._c.forwarder.acked(end.event_id):
-                    end.acked_at = self._mono()
-            elif self._mono() - end.acked_at >= self._t.ack_linger:
-                reaping.add(session_id)
-                self._reap(session_id, generation, end)
+                if not self._c.forwarder.acked(end.event_id):
+                    continue
+                end.acked_at = self._mono()
+            # A crash's last screen stays a while; an owner's stop leaves nothing to read,
+            # so its pane goes at the ack (F25 M4).
+            linger = 0.0 if (session_id, generation) in stopped else self._t.ack_linger
+            if self._mono() - end.acked_at < linger:
+                continue
+            reaping.add(session_id)
+            self._reap(session_id, generation, end)
         self._c.startup_check(self._now())
         self._repair_map(panes, reaping, now)
         self._sweep_attachments()
@@ -402,13 +408,21 @@ class Daemon:
     def _reap(self, session_id: int, generation: int | None, end: _End) -> None:
         """Kill the dead pane once core has its end; repeated each pass until the pane
         is gone. The map entry goes only while it is still this generation: a resume
-        that landed first owns the entry now."""
+        that landed first owns the entry now. With the entry gone, so is the session's
+        attachments folder when nothing was uploaded to it (F25 M5); a folder with files
+        is the hourly sweep's. The lock keeps a start or resume, which makes the folder,
+        out until then."""
         smap = self._c.session_map
         with smap.lock_for(session_id):
             tmux.kill_dead(session_id, generation)
             entry = smap.get(session_id)
             if entry is not None and entry.generation == (generation or 0):
                 smap.remove(session_id)
+            if not smap.contains(session_id):
+                try:
+                    os.rmdir(paths.attachments_dir(session_id))
+                except OSError:
+                    pass  # not there, not empty, or a link: the sweep decides
         for kind in spool.MARKER_KINDS:
             spool.clear_marker(end.pane_pid, kind, None)
 

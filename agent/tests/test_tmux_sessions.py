@@ -168,6 +168,18 @@ def test_cleanup_never_kills_a_resumed_generation(tmp_path, monkeypatch):
     assert tmux.kill_dead(42, 1) is True and tmux.has_session("cs-42") is False
 
 
+def test_the_stopped_mark_belongs_to_one_generation(tmp_path, monkeypatch):
+    fake_claude(monkeypatch, tmp_path)
+    tmux.new_session(43, tmp_path, ["claude"], {"WM_FAKE_EXIT": "0"}, 0)
+    assert pane(43).stopped is False
+    assert tmux.mark_stopped(43, 0) is True
+    wait_for(lambda: pane(43).dead)
+    assert pane(43).stopped is True
+    # A resume is a new generation: the owner did not stop that one.
+    tmux.respawn(43, ["claude"], {"WM_FAKE_EXIT": "0"}, 1, tmp_path)
+    assert pane(43).stopped is False
+
+
 def test_interrupt_sends_the_key_name_not_literal_text(monkeypatch):
     calls = record_subprocess(monkeypatch)
     assert tmux.interrupt(5) is True
@@ -181,14 +193,16 @@ def test_list_panes_tells_no_server_from_unreadable(monkeypatch):
     assert tmux.list_panes() == []
     record_subprocess(monkeypatch, 1, stderr="error connecting to /x (Permission denied)\n")
     assert tmux.list_panes() is None
-    lines = ("mine\t0\t\t\t11\t\n"
-             "cs-4\t1\t\tterm\t12\t2\n"
-             "cs-4\t0\t\t\t13\t2\n"
-             "cs-5x\t0\t\t\t14\t\n"
-             "cs-6\t1\t0\t\t15\t\n")
+    lines = ("mine\t0\t\t\t11\t\t\n"
+             "cs-4\t1\t\tterm\t12\t2\t2\n"
+             "cs-4\t0\t\t\t13\t2\t\n"
+             "cs-5x\t0\t\t\t14\t\t\n"
+             "cs-6\t1\t0\t\t15\t\t\n"
+             "cs-7\t1\t0\t\t16\t3\t2\n")
     record_subprocess(monkeypatch, stdout=lines)
-    assert tmux.list_panes() == [tmux.PaneInfo(4, True, 143, "term", 12, 2),
-                                 tmux.PaneInfo(6, True, 0, None, 15, None)]
+    assert tmux.list_panes() == [tmux.PaneInfo(4, True, 143, "term", 12, 2, stopped=True),
+                                 tmux.PaneInfo(6, True, 0, None, 15, None),
+                                 tmux.PaneInfo(7, True, 0, None, 16, 3)]
 
 
 def test_launch_spec_is_private_and_removed_after_exec(tmp_path, monkeypatch):

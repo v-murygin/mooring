@@ -269,13 +269,14 @@ def apply_effect(conn, session_id: int, effect: states.Effect, event_id: str | N
             "claude_session_id = COALESCE(%(csid)s, claude_session_id), "
             "start_result_at = CASE WHEN %(started)s THEN COALESCE(start_result_at, %(now)s) "
             "                       ELSE start_result_at END, "
-            "last_activity_at = %(now)s WHERE id = %(id)s AND state <> 'ended'",
+            "last_activity_at = CASE WHEN %(activity)s THEN %(now)s ELSE last_activity_at END "
+            "WHERE id = %(id)s AND state <> 'ended'",
             {
                 "state": effect.state, "kind": effect.needs_input_kind,
                 "markers": Jsonb(states.markers_to_rows(effect.markers)),
                 "seq": effect.marker_seq, "error": effect.last_error,
                 "csid": effect.claude_session_id, "started": effect.start_result, "now": now,
-                "id": session_id,
+                "activity": effect.activity, "id": session_id,
             },
         )
     for notice in effect.notices:

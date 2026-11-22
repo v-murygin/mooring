@@ -415,6 +415,7 @@ def test_stop_without_a_session_is_not_running_and_a_live_one_stops(lab):
     res = h["stop"]({"session_id": 9})
     assert res.status == "done" and res.detail == "stopped after interrupt"
     assert pane(9).dead  # the pane stays; the monitor reports the end
+    assert pane(9).stopped  # and kills it once core has the end (F25 M4)
 
 
 def test_switch_account_and_list_dir_results(lab, monkeypatch):

@@ -313,6 +313,25 @@ describe('ChatView', () => {
     expect(drawn).toContain('message 49')
   })
 
+  it('draws the conversation in a hidden tab, where no frame is painted', () => {
+    // F25 M3: the replay arrived, the draw waited for a paint, and the tab read
+    // "No conversation yet" until it was shown. Only the timeouts are faked: the
+    // animation frames stay the stub's, which runs none until `paint()`.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const fake = fakeSocket()
+      render(<ChatView socket={fake.socket} origin="platform" onTitle={() => {}} />)
+      fake.receive({ t: 'chat', file: MAIN, entries: [{ start: 0, end: 40, line: JSON.stringify(user('u1', 'hidden hello')) }] })
+      expect(screen.getByText('No conversation yet')).toBeInTheDocument()
+      act(() => { vi.advanceTimersByTime(250) })
+      expect(screen.getByText('hidden hello')).toBeInTheDocument()
+      expect(screen.queryByText('No conversation yet')).toBeNull()
+      paint()                                         // the late paint draws nothing twice
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('a refused resume says so until a frame arrives', () => {
     const { socket, push, refuse } = fakeSocket()
     render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)

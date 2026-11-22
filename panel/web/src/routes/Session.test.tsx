@@ -171,6 +171,18 @@ describe('Session', () => {
     expect(screen.queryByRole('heading', { level: 1 })).toBeNull()
   })
 
+  it('says No such session for a path that names none, and asks core nothing', async () => {
+    // F25 M1: `/sessions/new` printed "[object Object]".
+    render(
+      <MemoryRouter initialEntries={['/sessions/new']}>
+        <Routes><Route path="/sessions/:id" element={<Session />} /></Routes>
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('No such session')).toBeInTheDocument()
+    expect(screen.queryByText(/object/)).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('keeps the session on screen and shows the stale banner when a refresh fails', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {

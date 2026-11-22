@@ -36,7 +36,9 @@ export async function fetchJson<T>(path: string, init?: RequestInit): Promise<T>
   })
   if (resp.type === 'opaqueredirect') throw accessError()
   const body = parse(await resp.text().catch(() => ''))
-  const detail = body === NOT_JSON ? undefined : (body as { detail?: string } | null)?.detail
+  // A validation refusal's `detail` is a list of objects, not words to show.
+  const said = body === NOT_JSON ? undefined : (body as { detail?: unknown } | null)?.detail
+  const detail = typeof said === 'string' ? said : undefined
   if (resp.status === 401 || resp.status === 403) {
     if (body === NOT_JSON || detail === 'access_required') throw accessError()
   }

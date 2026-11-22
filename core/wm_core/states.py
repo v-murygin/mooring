@@ -95,6 +95,9 @@ class Effect:
     claude_session_id: str | None
     notices: tuple[Notice, ...]
     marker_seq: int = 0
+    # False for a Notification that changed nothing (Claude Code's idle reminder on an idle
+    # session): it is not activity, so `last_activity_at` stays and a read row stays read.
+    activity: bool = True
 
 
 def kind_of(markers: tuple[Marker, ...]) -> str | None:
@@ -431,8 +434,11 @@ def apply_event(view: SessionView, event: Event) -> Effect:
         rule(s)
     # rule 16
     state, kind = _settle(view.state, s.target, s.markers)
+    unchanged = (state, kind, tuple(s.markers)) == (view.state, view.needs_input_kind,
+                                                     view.markers)
     return Effect(
         state=state, needs_input_kind=kind, markers=tuple(s.markers), last_error=s.last_error,
         end_reason=None, exit_status=None, start_result=event.type != "wm.startup_timeout",
         claude_session_id=event.claude_session_id, notices=tuple(s.notices), marker_seq=s.seq,
+        activity=not (event.type == "Notification" and unchanged and not s.notices),
     )
