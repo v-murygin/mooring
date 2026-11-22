@@ -451,6 +451,52 @@ def test_overlap_wait_past_window_is_missed(conn):
     assert [n["kind"] for n in notices(conn)] == ["schedule_missed"]
 
 
+def _with_previous_run(conn, overlap: str, state: str) -> tuple[int, int, int]:
+    """A due schedule whose previous run (a session of it) is in `state`."""
+    mid, _ = machine(conn)
+    sid = scheduled(conn, mid, overlap=overlap)
+    previous = add_session(conn, mid, state=state)
+    conn.execute("UPDATE sessions SET schedule_id = %s WHERE id = %s", (sid, previous))
+    conn.commit()
+    beat(conn, mid, NOW)
+    return mid, sid, previous
+
+
+def test_skip_starts_the_next_due_when_the_previous_run_is_idle(conn):
+    # an idle session sits at the prompt: its turn is done, so it is no overlap
+    _, sid, previous = _with_previous_run(conn, "skip", "idle")
+    tick(conn, NOW + timedelta(seconds=5))
+    [run] = runs(conn, sid)
+    assert run["status"] == "started"
+    assert [s["id"] for s in sessions_of(conn, sid)] == [previous, run["session_id"]]
+    assert [n["title"] for n in notices(conn, "schedule")] == ["Scheduled: Nightly started"]
+
+
+def test_skip_still_skips_behind_a_previous_run_that_needs_input(conn):
+    # the owner owes that run an answer: a new run on top of it would be wrong
+    _, sid, previous = _with_previous_run(conn, "skip", "needs_input")
+    tick(conn, NOW + timedelta(seconds=5))
+    [run] = runs(conn, sid)
+    assert (run["status"], run["reason"]) == ("skipped", f"previous run cs-{previous} still running")
+    assert [s["id"] for s in sessions_of(conn, sid)] == [previous]
+    assert [(n["title"], n["silent"]) for n in notices(conn, "schedule")] == [
+        ("Scheduled: Nightly skipped", True)]
+
+
+def test_wait_releases_when_the_previous_run_goes_idle(conn):
+    mid, sid, previous = _with_previous_run(conn, "wait", "running")
+    tick(conn, NOW + timedelta(seconds=5))
+    [waiting] = runs(conn, sid)
+    assert (waiting["status"], waiting["reason"]) == ("waiting", "overlap")
+    conn.execute("UPDATE sessions SET state = 'idle' WHERE id = %s", (previous,))
+    conn.commit()
+    beat(conn, mid, NOW + timedelta(minutes=5))
+    tick(conn, NOW + timedelta(minutes=5))
+    [run] = runs(conn, sid)
+    assert run["id"] == waiting["id"] and run["status"] == "started"
+    assert [s["id"] for s in sessions_of(conn, sid)] == [previous, run["session_id"]]
+
+
 def test_disable_cancels_waiting(conn):
     mid, _ = machine(conn)
     sid = scheduled(conn, mid)

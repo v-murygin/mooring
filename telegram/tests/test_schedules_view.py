@@ -164,7 +164,7 @@ def test_card_words_for_paused_wait_and_no_catch_up(ctx, tg, fake_core, world):
     bot.handle_update(ctx, press("t:1:3"))
     text = edits(tg)[0]["text"]
     assert "Mac Studio · opus · high · auto · new worktree" in text
-    assert ("If it cannot run: wait for the last run to end; a missed run is skipped\nPaused\n\n"
+    assert ("If it cannot run: wait for the last run to finish its turn; a missed run is skipped\nPaused\n\n"
             "<b>Last runs</b>\nNo runs yet") in text
     assert rows(edits(tg)[0]["reply_markup"])[0][0] == ("Resume", "te:1:3:1")
     assert rows(edits(tg)[0]["reply_markup"])[-1] == [("Back", "tl:3"), ("Home", "h")]

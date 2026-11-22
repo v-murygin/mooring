@@ -25,7 +25,7 @@ NAME_TEXT = 60
 NAME_BUTTON = 32
 EMPTY = "No schedules yet. Add one from a session card ([Schedule]) or in the panel."
 OVERLAP_WORDS = {"skip": "skip a run while the last one is still going",
-                 "wait": "wait for the last run to end",
+                 "wait": "wait for the last run to finish its turn",
                  "parallel": "run alongside the last run"}
 # A waiting run's reason is a code; every other reason is core's own words.
 WAITING_WORDS = {"offline": "{machine} offline", "overlap": "the last run is still going"}

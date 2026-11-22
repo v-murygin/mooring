@@ -94,7 +94,7 @@ export function scheduleState(
  *  is core's own sentence and is printed as it is. */
 export function runReason(reason: string | null, machineName: string): string | null {
   if (reason === 'offline') return `waiting for ${machineName}`
-  if (reason === 'overlap') return 'waiting for the previous run to end'
+  if (reason === 'overlap') return 'waiting for the previous run to finish its turn'
   return reason
 }
 

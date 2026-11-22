@@ -36,6 +36,10 @@ OVERLAPS = ("skip", "wait", "parallel")
 COALESCE_STEPS = 10_000
 RUNS_SHOWN = 50
 UPCOMING = 5
+# The states of a previous run that block the next one under `skip` and `wait`. An idle session
+# sits at the prompt with its turn done, so it is no overlap; one that needs input still is: the
+# owner owes it an answer. (Spec S.3 step 4 says `state <> 'ended'`; R3 ruling.)
+OVERLAP_STATES = ("starting", "running", "needs_input")
 # With `catch_up_minutes = 0` only a tick this close to its due starts it.
 ON_TIME = timedelta(seconds=60)
 PASSED = "That time has passed"
@@ -332,9 +336,10 @@ def _window(schedule: dict) -> timedelta:
 
 
 def _live_session(conn, schedule_id: int) -> int | None:
+    """The previous run still at work (OVERLAP_STATES), for both the due and the waiting run."""
     row = conn.execute(
-        "SELECT id FROM sessions WHERE schedule_id = %s AND state <> 'ended' ORDER BY id LIMIT 1",
-        (schedule_id,),
+        "SELECT id FROM sessions WHERE schedule_id = %s AND state = ANY(%s) ORDER BY id LIMIT 1",
+        (schedule_id, list(OVERLAP_STATES)),
     ).fetchone()
     return row["id"] if row else None
 
@@ -477,7 +482,7 @@ def _settle_due(conn, schedule: dict, machine: dict, now: datetime) -> None:
             _insert_run(conn, schedule["id"], due, "waiting", obstacle, now)
         else:
             reason = (f"still waiting for {machine['name']}" if obstacle == "offline"
-                      else f"still waiting for cs-{live} to end")
+                      else f"still waiting for cs-{live} to finish its turn")
             _insert_run(conn, schedule["id"], due, "skipped", reason, now)
         return
     run_id = _insert_run(conn, schedule["id"], due, "started", None, now)
