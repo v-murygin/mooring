@@ -213,6 +213,47 @@ def test_a_running_job_the_owner_disabled_reads_its_pid(doc, mac):
         True, "pid 4321 (disabled: it will not start again after a logout)", None)
 
 
+LAUNCHD_CHECKS = ("agent_loaded", "agent_running", "agent_alive", "agent_status",
+                  "stuck_threads", "version_match", "watchdog", "panel_link", "cswap_reads",
+                  "keep_awake")
+
+
+def test_an_unanswered_launchctl_is_unknown_never_a_verdict(doc, mac, capsys, monkeypatch):
+    mac.hung = {"print", "print-disabled"}
+    Mac.touch(paths.alive_path(), 500)
+    mac.write_status(stuck=["pane-monitor"], agent_version="0.4.0")
+    results = doc.results()
+    for check_id in LAUNCHD_CHECKS:
+        assert (results[check_id]["ok"], results[check_id]["detail"],
+                results[check_id]["fix"]) == (
+            True, "Unknown: launchctl did not answer in time", None), check_id
+    doc.patch_main(monkeypatch)
+    assert doctor.main(["--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["ok"] is True
+
+
+def test_no_status_file_with_launchd_unanswered_is_unknown_not_stopped(doc, mac):
+    mac.hung = {"print", "print-disabled"}
+    paths.status_path().unlink()
+    assert doc.results()["version_match"]["detail"] == "Unknown: launchctl did not answer in time"
+
+
+def test_the_human_summary_counts_unknown_checks(doc, mac, capsys, monkeypatch):
+    mac.hung = {"print", "print-disabled"}
+    doc.patch_main(monkeypatch)
+    assert doctor.main([]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == (
+        f"wm doctor: 0 errors, 0 warnings, 0 notes, {len(LAUNCHD_CHECKS)} unknown")
+
+
+def test_not_loaded_with_no_answer_on_disabled_is_unknown(doc, mac):
+    mac.hung = {"print-disabled"}
+    _agent(mac, loaded=False, pid=None)
+    results = doc.results()
+    assert results["agent_loaded"]["detail"] == "Unknown: launchctl did not answer in time"
+    assert results["agent_running"]["detail"] == "Not loaded"
+
+
 def test_a_fast_hook_from_an_older_template_is_out_of_date(doc, mac):
     mac.fast_hook().write_text(mac.fast_hook().read_text() + "# an older line\n")
     result = doc.results()["fast_hook"]

@@ -55,7 +55,10 @@ def _kept_disabled(run: _Steps) -> bool:
 def _kick_watchdog(run: _Steps) -> str:
     """A loaded watchdog is kicked onto the new install, or it goes on running the old code."""
     service = f"gui/{os.getuid()}/{install.WATCHDOG_LABEL}"
-    if run(["launchctl", "print", service])[0] != 0:
+    loaded = run(["launchctl", "print", service])[0]
+    if loaded == watchdog.TIMED_OUT:
+        return f"\nthe watchdog was not restarted: {watchdog.NO_ANSWER}"
+    if loaded != 0:
         return "\nthe watchdog is not loaded"
     rc, out = run(["launchctl", "kickstart", "-k", service])
     return f"\nwatchdog kickstart -k: rc={rc} {out.strip()}"
@@ -78,7 +81,10 @@ def _act(action: str, tag: str | None) -> tuple[str | None, dict, str]:
         ok, log = {"start": dog.start, "stop": dog.stop, "restart": dog.restart}[action]()
     failed = steps.failed()
     if not ok and failed is None:
-        # Restart is the one action that refuses before any step: the job is not loaded.
+        # Every action stops short when `launchctl print` did not answer; restart also
+        # refuses a job that is not loaded.
+        if steps.exit_of(["launchctl", "print"]) == watchdog.TIMED_OUT:
+            return "launchd_unanswered", {}, log
         return "not_loaded", {}, log
     if action != "stop":
         write_owner_marker(time.time())

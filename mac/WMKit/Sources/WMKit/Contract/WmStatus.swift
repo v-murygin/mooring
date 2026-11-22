@@ -58,11 +58,12 @@ public struct JobState: Decodable, Sendable, Equatable {
     /// The plist on disk is what the current wm would write; nil when there is no plist or
     /// no wm to compare with.
     public let plistCurrent: Bool?
-    public let loaded: Bool
-    public let running: Bool
+    /// nil when launchctl did not answer in time; so are `running` and `pid`.
+    public let loaded: Bool?
+    public let running: Bool?
     public let pid: Int?
-    /// False after the owner stopped it.
-    public let enabled: Bool
+    /// False after the owner stopped it; nil when launchctl did not answer in time.
+    public let enabled: Bool?
 }
 
 /// `agent.crashloop`: the agent stopped itself after repeated crashes.

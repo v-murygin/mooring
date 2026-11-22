@@ -41,7 +41,7 @@ def test_errors_match_the_contract_codes():
         "no_install_source", "install_failed", "not_paired", "bad_key", "bad_value",
         "config_unreadable", "config_unknown_key", "unknown_tool", "no_action",
         "sessions_live", "timeout", "cancelled", "not_console", "cswap_failed", "bad_server",
-        "unreachable", "refused", "bad_answer"}
+        "unreachable", "refused", "bad_answer", "launchd_unanswered"}
 
 
 def test_emit_line_is_one_flushed_json_line(monkeypatch):

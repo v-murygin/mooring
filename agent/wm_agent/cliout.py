@@ -10,6 +10,7 @@ ERRORS: dict[str, str] = {
     "root": "wm must not run as root",
     "busy": "Another wm action is running: {action} since {since}",
     "not_loaded": "The agent is not loaded - use Start",
+    "launchd_unanswered": "launchctl did not answer in time; nothing more was done",
     "launchctl_failed": "launchctl {verb} failed (exit {exit}): {output}",
     "background_disabled": "macOS blocks this background item: turn on Workflow Murygin in "
                            "System Settings > General > Login Items & Extensions",

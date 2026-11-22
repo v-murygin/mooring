@@ -4,6 +4,7 @@ Nothing here runs launchctl, uv or docker for real: `run` is the only door the w
 has to a subprocess (injected), and the client its only door to core. As a second guard
 the fake `uv` and `docker` recorders sit first on PATH for every test in this file.
 """
+import json
 import os
 import shutil
 import sys
@@ -772,6 +773,61 @@ def test_an_update_leaves_a_stopped_agent_stopped(launchd, core, clock, receipt,
     assert launchd.kicks() == []
 
 
+def test_an_update_over_an_unanswered_launchd_neither_loads_nor_kicks_and_says_so(
+        launchd, core, clock, receipt, execs):
+    dog = make(clock, launchd, core)
+    unloads = _install_unloads(launchd, 0)
+    installed = []
+
+    def run(argv, timeout=None, env=None):
+        if installed and argv[:2] == ["launchctl", "print"]:
+            launchd.calls.append(list(argv))
+            return watchdog.TIMED_OUT, f"timed out after {timeout}s"
+        if argv[:3] == ["uv", "tool", "install"]:
+            installed.append(True)
+        return unloads(argv, timeout, env)
+
+    dog.run = run
+    core.commands.append({"id": 15, "command": "update", "args": {"tag": "v0.2.0"}})
+    dog.run_pass()
+    assert "bootstrap" not in launchd.verbs()
+    assert launchd.kicks() == []
+    result = _result(core, 15)[0]
+    assert result["status"] == "done"
+    assert "the agent was neither loaded nor restarted: launchctl did not answer in time" in (
+        result["detail"])
+
+
+def test_an_unknown_launchd_reading_is_never_acted_on_and_is_written_as_null(
+        launchd, core, clock):
+    dog = make(clock, launchd, core)
+    dog.run = hung(launchd, "print", "print-disabled")
+    launchd.pid = None
+    core.agent_age = 5000
+    alive(5000, clock)
+    for _ in range(10):
+        dog.run_pass()
+        clock.advance(60)
+    assert launchd.kicks() == []
+    written = json.loads(paths.watchdog_status_path().read_text())["agent"]
+    assert {key: written[key] for key in ("loaded", "running", "pid", "enabled")} == {
+        "loaded": None, "running": None, "pid": None, "enabled": None}
+
+
+def test_an_unknown_pass_holds_the_no_process_clock(launchd, core, clock):
+    """A pass launchd did not fully answer neither starts nor resets the 60 s wait."""
+    dog = make(clock, launchd, core)
+    launchd.pid = None
+    dog.run_pass()
+    clock.advance(30)
+    dog.run = hung(launchd, "print-disabled")
+    dog.run_pass()
+    dog.run = launchd
+    clock.advance(31)
+    dog.run_pass()
+    assert launchd.kicks() == [["launchctl", "kickstart", "-k", SERVICE]]
+
+
 def test_reexec_without_wm_on_the_path_uses_argv0(wd, execs, monkeypatch):
     monkeypatch.setattr(watchdog.shutil, "which", lambda name: None)
     wd.reexec()
@@ -870,6 +926,25 @@ def test_job_state_not_loaded(launchd):
     other = "com.example.other"
     assert watchdog.job_state(other, run=launchd)["enabled"] is True
     assert launchd.calls[-2] == ["launchctl", "print", f"{DOMAIN}/{other}"]
+
+
+def hung(launchd, *verbs):
+    """`launchd`, with these launchctl verbs timing out."""
+    def run(argv, timeout=None, env=None):
+        if argv[0] == "launchctl" and argv[1] in verbs:
+            launchd.calls.append(list(argv))
+            return watchdog.TIMED_OUT, f"timed out after {timeout}s"
+        return launchd(argv, timeout, env)
+    return run
+
+
+def test_job_state_reads_a_launchctl_timeout_as_unknown_never_false(launchd):
+    assert watchdog.job_state(LABEL, run=hung(launchd, "print", "print-disabled")) == {
+        "loaded": None, "running": None, "pid": None, "enabled": None}
+    assert watchdog.job_state(LABEL, run=hung(launchd, "print")) == {
+        "loaded": None, "running": None, "pid": None, "enabled": True}
+    assert watchdog.job_state(LABEL, run=hung(launchd, "print-disabled")) == {
+        "loaded": True, "running": True, "pid": 4242, "enabled": None}
 
 
 def test_the_pid_is_read_from_the_service_block():

@@ -17,6 +17,7 @@ struct MenuStateTests {
         var fileMissingSince: Date?
         var noWm = false
         var noAgent = false
+        var noWatchdog = false
 
         func state() throws -> MenuState {
             func load<T: Decodable>(_ type: T.Type, _ name: String, _ change: (inout [String: Any]) -> Void)
@@ -30,7 +31,7 @@ struct MenuStateTests {
                 availability: availability,
                 agentFile: agentFile,
                 agent: noAgent ? nil : try load(AgentStatus.self, "status-v1.json", agent),
-                watchdog: try load(WatchdogStatus.self, "watchdog-v1.json", watchdog),
+                watchdog: noWatchdog ? nil : try load(WatchdogStatus.self, "watchdog-v1.json", watchdog),
                 wm: noWm ? nil : try load(WmStatus.self, "wm-status-v1.json", wm),
                 ctlRunning: ctlRunning,
                 lastOwnerAction: lastOwnerAction,
@@ -61,6 +62,21 @@ struct MenuStateTests {
             $0["running"] = false
             $0["pid"] = NSNull()
         }
+    }
+
+    /// launchctl did not answer in time: `wm status` knows nothing of the job, and the
+    /// agent has been silent for ten minutes.
+    private static func unanswered(_ object: inout [String: Any]) {
+        setJob(&object) {
+            for key in ["loaded", "running", "pid", "enabled"] { $0[key] = NSNull() }
+        }
+        object["alive_age_seconds"] = 600
+    }
+
+    private static func setProbe(_ object: inout [String: Any], _ change: (inout [String: Any]) -> Void) {
+        var agent = object["agent"] as! [String: Any]
+        change(&agent)
+        object["agent"] = agent
     }
 
     private static func notRunning(_ object: inout [String: Any]) {
@@ -228,6 +244,72 @@ struct MenuStateTests {
             Self.setJob(&$0) { $0["loaded"] = false; $0["running"] = false; $0["pid"] = NSNull() }
             $0["alive_age_seconds"] = 61
         }
+        #expect(try scene.state() == .problem(.agentNotRunning))
+    }
+
+    // MARK: launchd did not answer in time
+
+    @Test func anUnknownJobIsNeitherStoppedNorAProblem() throws {
+        var scene = Scene()
+        scene.wm = Self.unanswered
+        #expect(try scene.state() == .waiting(1))
+        scene.noWatchdog = true
+        #expect(try scene.state() == .waiting(1))
+        scene.noWatchdog = false
+        scene.watchdog = { Self.setProbe(&$0) {
+            for key in ["loaded", "running", "pid", "enabled"] { $0[key] = NSNull() }
+        } }
+        #expect(try scene.state() == .waiting(1))
+    }
+
+    @Test func anUnknownJobFallsBackOnTheWatchdogsReading() throws {
+        var scene = Scene()
+        scene.agentFile = .stopped
+        scene.noAgent = true
+        scene.wm = Self.unanswered
+        scene.watchdog = { Self.setProbe(&$0) {
+            $0["running"] = false
+            $0["pid"] = NSNull()
+            $0["alive_age_seconds"] = 90
+        } }
+        #expect(try scene.state() == .problem(.agentNotRunning))
+        scene.watchdog = { Self.setProbe(&$0) {
+            $0["enabled"] = false
+            $0["running"] = false
+            $0["pid"] = NSNull()
+        } }
+        #expect(try scene.state() == .stopped)
+    }
+
+    @Test func theFallbackKeepsTheFresherAliveAgeOfWmStatus() throws {
+        var scene = Scene()
+        scene.agentFile = .stopped
+        scene.noAgent = true
+        scene.wm = {
+            Self.unanswered(&$0)
+            $0["alive_age_seconds"] = 3
+        }
+        scene.watchdog = { Self.setProbe(&$0) {
+            $0["running"] = false
+            $0["pid"] = NSNull()
+            $0["alive_age_seconds"] = 90
+        } }
+        #expect(try scene.state() != .problem(.agentNotRunning))
+    }
+
+    @Test func aJobWithAnUnknownEnabledFallsBackOnTheWatchdogsReading() throws {
+        var scene = Scene()
+        scene.agentFile = .stopped
+        scene.noAgent = true
+        scene.wm = {
+            Self.notRunning(&$0)
+            Self.setJob(&$0) { $0["enabled"] = NSNull() }
+        }
+        scene.watchdog = { Self.setProbe(&$0) {
+            $0["running"] = false
+            $0["pid"] = NSNull()
+            $0["alive_age_seconds"] = 90
+        } }
         #expect(try scene.state() == .problem(.agentNotRunning))
     }
 

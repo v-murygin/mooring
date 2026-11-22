@@ -36,7 +36,7 @@ struct StatusDecodingTests {
         #expect(agent.keepAwake?.reason == "1 live session, on power")
 
         let watchdog = try fixture(WatchdogStatus.self, "watchdog-v1.json")
-        #expect(watchdog.agent.running && !watchdog.agent.crashloop)
+        #expect(watchdog.agent.running == true && !watchdog.agent.crashloop)
         #expect(watchdog.agent.aliveAgeSeconds == 3)
         #expect(watchdog.lastAction?.actor == "owner")
 
@@ -54,6 +54,13 @@ struct StatusDecodingTests {
 
         let noPlist = try fixture(WmStatus.self, "wm-status-noplist-v1.json")
         #expect(!noPlist.jobs.watchdog.plist && noPlist.jobs.watchdog.plistCurrent == nil)
+
+        let unknown = try fixture(WmStatus.self, "wm-status-unknown-v1.json")
+        for job in [unknown.jobs.agent, unknown.jobs.watchdog] {
+            #expect(job.loaded == nil && job.running == nil && job.pid == nil && job.enabled == nil)
+            #expect(job.plist && job.plistCurrent == true)
+        }
+        #expect(unknown.agent == agent && unknown.watchdog == watchdog)
 
         let doctor = try fixture(DoctorReport.self, "wm-doctor-v1.json")
         #expect(!doctor.ok)
@@ -220,6 +227,19 @@ struct StatusDecodingTests {
         #expect(status.jobs.watchdog.plistCurrent == nil)
         #expect(!status.jobs.watchdog.plist && status.jobs.watchdog.pid == nil)
         #expect(status.jobs.agent.plistCurrent == true)
+    }
+
+    @Test func aWatchdogProbeLaunchdDidNotAnswerKeepsTheFile() throws {
+        var object = try ContractFiles.object("watchdog-v1.json")
+        var probe = object["agent"] as! [String: Any]
+        for key in ["loaded", "running", "pid", "enabled"] { probe[key] = NSNull() }
+        object["agent"] = probe
+
+        let watchdog = try decode(WatchdogStatus.self, ContractFiles.json(object))
+
+        #expect(watchdog.agent.loaded == nil && watchdog.agent.running == nil)
+        #expect(watchdog.agent.pid == nil && watchdog.agent.enabled == nil)
+        #expect(watchdog.agent.aliveAgeSeconds == 3 && watchdog.restartsLastHour == 0)
     }
 
     @Test func anUnknownKeepAwakeValueKeepsTheStatusFile() throws {

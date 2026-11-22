@@ -43,6 +43,7 @@ class Mac:
         self.pmset = {("-g", "custom"): "custom-laptop.txt", ("-g", "assertions"): "assertions.txt",
                       ("-g",): "g-sleep-disabled-0.txt"}
         self.pmset_fails = False
+        self.hung: set[str] = set()      # launchctl verbs that time out
         self.calls: list[list[str]] = []
         self.battery = SimpleNamespace(percent=81, secsleft=3600, power_plugged=True)
         fakes.install(env.bin_dir, env.fake_log, names=("wm",))
@@ -70,6 +71,8 @@ class Mac:
                 errors="replace")
         assert argv[0] == "launchctl", argv
         verb = argv[1]
+        if verb in self.hung:
+            return 124, f"timed out after {timeout}s"
         if verb == "managername":
             return 0, self.managername + "\n"
         if verb == "print-disabled":
@@ -250,8 +253,31 @@ def test_a_hung_launchctl_and_pmset_share_one_time_budget(mac, monkeypatch):
     status = status_cli.collect(run=hung, battery=lambda: mac.battery, now=lambda: NOW)
     assert time.monotonic() - started < 1.5
     assert timeouts and all(timeout <= 0.6 for timeout in timeouts)
-    assert status["jobs"]["agent"]["running"] is False
+    unanswered = {"loaded": None, "running": None, "pid": None, "enabled": None}
+    for job in status["jobs"].values():
+        assert {key: job[key] for key in unanswered} == unanswered
     assert (status["power"]["holders"], status["power"]["sleep_disabled"]) == (None, None)
+
+
+def test_a_launchctl_that_does_not_answer_is_the_unknown_example(mac, capsys, monkeypatch):
+    mac.hung = {"print", "print-disabled"}
+    mac.patch_main(monkeypatch)
+    got = run_json(capsys)
+    unknown = contract.load("wm-status-unknown-v1.json")
+    contract.assert_shape(got, unknown)
+    assert got["jobs"] == unknown["jobs"]
+    assert got["restart_needed"] is False
+
+
+def test_the_human_form_says_unknown_rather_than_stopped(mac):
+    mac.hung = {"print", "print-disabled"}
+    lines = status_cli.human(mac.collect(), now=lambda: NOW).splitlines()
+    assert lines[1] == "agent     unknown: launchctl did not answer in time"
+    assert lines[2] == "watchdog  unknown: launchctl did not answer in time"
+    mac.hung = {"print-disabled"}
+    mac.jobs[install.AGENT_LABEL].update(loaded=False, pid=None)
+    assert status_cli.human(mac.collect(), now=lambda: NOW).splitlines()[1] == (
+        "agent     not loaded")
 
 
 def test_restart_needed_by_version_and_by_roots(mac):

@@ -226,6 +226,17 @@ struct StatusStoreTests {
         store.stop()
     }
 
+    @Test func aWmStatusLaunchdDidNotAnswerIsReady() async throws {
+        let unknown = try ContractFiles.object("wm-status-unknown-v1.json")
+        let fake = try statusWm { $0["jobs"] = unknown["jobs"] }
+        let store = store(fake)
+
+        await store.refresh()
+
+        #expect(store.availability == .ready)
+        #expect(store.wm?.jobs.agent.loaded == nil && store.wm?.jobs.agent.enabled == nil)
+    }
+
     @Test func aWmStatusWithoutAPlistIsReady() async throws {
         let fake = try statusWm { status in
             var jobs = status["jobs"] as! [String: Any]

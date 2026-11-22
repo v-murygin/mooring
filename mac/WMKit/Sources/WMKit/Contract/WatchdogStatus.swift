@@ -12,12 +12,12 @@ public struct WatchdogStatus: Decodable, Sendable, Equatable {
     public let gaveUp: Bool
     public let lastAction: WatchdogAction?
 
-    /// The agent job as the watchdog saw it.
+    /// The agent job as the watchdog saw it; a launchd fact that did not come in time is nil.
     public struct Probe: Decodable, Sendable, Equatable {
-        public let loaded: Bool
-        public let running: Bool
+        public let loaded: Bool?
+        public let running: Bool?
         public let pid: Int?
-        public let enabled: Bool
+        public let enabled: Bool?
         public let crashloop: Bool
         public let aliveAgeSeconds: Int?
     }

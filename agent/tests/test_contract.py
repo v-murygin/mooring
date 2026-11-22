@@ -6,8 +6,8 @@ import pytest
 from tests import contract
 
 OBJECTS = ["status-v1.json", "watchdog-v1.json", "wm-status-v1.json",
-           "wm-status-noplist-v1.json", "wm-doctor-v1.json", "wm-ctl-v1.json",
-           "wm-config-v1.json", "wm-config-set-v1.json", "wm-tools-v1.json",
+           "wm-status-noplist-v1.json", "wm-status-unknown-v1.json", "wm-doctor-v1.json",
+           "wm-ctl-v1.json", "wm-config-v1.json", "wm-config-set-v1.json", "wm-tools-v1.json",
            "wm-tools-prepare-v1.json", "wm-pair-v1.json", "wm-failure-v1.json",
            "wm-errors-v1.json"]
 LINES = ["wm-tools-run-v1.jsonl"]
@@ -47,6 +47,17 @@ def test_the_noplist_status_is_the_healthy_one_with_the_watchdog_plist_gone():
                                            "plist_current": None}
     noplist["jobs"]["watchdog"] = healthy["jobs"]["watchdog"]
     assert noplist == healthy
+
+
+def test_the_unknown_status_is_the_healthy_one_with_launchd_unanswered():
+    healthy = contract.load("wm-status-v1.json")
+    unknown = contract.load("wm-status-unknown-v1.json")
+    contract.assert_shape(unknown, healthy)
+    unanswered = {"loaded": None, "running": None, "pid": None, "enabled": None}
+    for name, job in healthy["jobs"].items():
+        assert unknown["jobs"][name] == {**job, **unanswered}
+    unknown["jobs"] = healthy["jobs"]
+    assert unknown == healthy
 
 
 def test_assert_shape_rejects_a_missing_or_an_extra_key():

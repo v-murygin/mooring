@@ -42,7 +42,7 @@ def within(run, seconds: float, mono=time.monotonic):
                 env: dict | None = None) -> tuple[int, str]:
         left = deadline - mono()
         if left <= 0:
-            return 124, "timed out: no time left for this answer"
+            return watchdog.TIMED_OUT, "timed out: no time left for this answer"
         return run(argv, timeout=min(timeout, left), env=env)
 
     return bounded
@@ -152,8 +152,10 @@ def _agent_line(status: dict, at: float) -> str:
         return f"stopped by the crash-loop fuse at {cliout.clock(fuse_state['since'])}"
     if not job["plist"]:
         return "not installed (wm install)"
+    if job["loaded"] is None:
+        return f"unknown: {watchdog.NO_ANSWER}"
     if not job["loaded"]:
-        return "stopped by you" if not job["enabled"] else "not loaded"
+        return "stopped by you" if job["enabled"] is False else "not loaded"
     if not job["running"]:
         return "loaded, no process"
     alive = status["alive_age_seconds"]
@@ -172,6 +174,8 @@ def _watchdog_line(status: dict) -> str:
     job, file = status["jobs"]["watchdog"], status["watchdog"]
     if not job["plist"]:
         return "not installed (wm install --watchdog)"
+    if job["loaded"] is None:
+        return f"unknown: {watchdog.NO_ANSWER}"
     if not job["running"]:
         return "loaded, no process" if job["loaded"] else "not loaded"
     line = f"running, pid {job['pid']}"

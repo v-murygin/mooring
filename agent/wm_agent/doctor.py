@@ -144,6 +144,20 @@ def _failed(detail: str, fix: dict | None) -> tuple[bool, str, dict | None]:
     return False, detail, fix
 
 
+class _Unknown(Exception):
+    """A launchd fact the check needs is None: launchctl did not answer in time."""
+
+
+def _fact(job: dict, key: str) -> bool:
+    value = job[key]
+    if value is None:
+        raise _Unknown
+    return value
+
+
+UNKNOWN = f"Unknown: {watchdog.NO_ANSWER}"
+
+
 def _status(ctx: DoctorContext) -> dict:
     return _value(ctx.status)
 
@@ -154,7 +168,7 @@ def _agent_job(ctx: DoctorContext) -> dict:
 
 def _running(ctx: DoctorContext) -> bool:
     job = _agent_job(ctx)
-    return job["loaded"] and job["running"]
+    return _fact(job, "loaded") and _fact(job, "running")
 
 
 def _agent_file(ctx: DoctorContext) -> dict | None:
@@ -192,22 +206,22 @@ def _agent_plist(ctx):
 
 def _agent_loaded(ctx):
     job = _agent_job(ctx)
-    if job["loaded"]:
+    if _fact(job, "loaded"):
         return _passed("Loaded in launchd")
-    if not job["enabled"]:
+    if not _fact(job, "enabled"):
         return _passed("Stopped by you", info("Stopped by you"))
     return _failed("Not loaded in launchd", START)
 
 
 def _agent_running(ctx):
     job = _agent_job(ctx)
-    if not job["loaded"]:
+    if not _fact(job, "loaded"):
         return _passed("Not loaded")
-    if not job["running"]:
-        if not job["enabled"]:
+    if not _fact(job, "running"):
+        if not _fact(job, "enabled"):
             return _passed("Stopped by you")
         return _failed("The job is loaded but has no process", RESTART)
-    if not job["enabled"]:
+    if not _fact(job, "enabled"):
         return _passed(f"pid {job['pid']} (disabled: it will not start again after a logout)")
     return _passed(f"pid {job['pid']}")
 
@@ -255,7 +269,8 @@ def _stuck_threads(ctx):
 def _version_match(ctx):
     status = _status(ctx)
     agent = status["agent"]
-    if agent is None or not _running(ctx):
+    running = _running(ctx)
+    if agent is None or not running:
         return _passed(f"{status['wm_version']} on disk; the agent is not running")
     if agent.get("agent_version") != status["wm_version"]:
         return _failed(f"The agent runs {agent.get('agent_version')}, wm on disk is "
@@ -278,9 +293,9 @@ def _watchdog(ctx):
     install_it = action("install_watchdog", "Install the watchdog")
     if not job["plist"]:
         return _failed("Not installed", install_it)
-    if not job["loaded"]:
+    if not _fact(job, "loaded"):
         return _failed("Not loaded in launchd", install_it)
-    if not job["running"]:
+    if not _fact(job, "running"):
         return _failed("Loaded but has no process", install_it)
     if file is None or age is None or age >= WATCHDOG_MAX_SECONDS:
         return _failed("watchdog.json is missing" if age is None
@@ -489,6 +504,8 @@ def run_checks(ctx: DoctorContext, checks: tuple[Check, ...] = CHECKS) -> list[d
     for check in checks:
         try:
             ok, detail, fix = check.judge(ctx)
+        except _Unknown:
+            ok, detail, fix = True, UNKNOWN, None
         except Exception as error:  # noqa: BLE001 - one check must not end the run
             ok, detail, fix = False, f"The check failed: {type(error).__name__}", None
         results.append({"id": check.id, "ok": ok, "severity": check.severity,
@@ -513,8 +530,9 @@ def human(results: list[dict]) -> str:
     failing = sorted((r for r in results if not r["ok"]), key=lambda r: _ORDER[r["severity"]])
     counts = {severity: sum(1 for r in failing if r["severity"] == severity)
               for severity in _ORDER}
+    unknown = sum(1 for r in results if r["ok"] and r["detail"] == UNKNOWN)
     lines = [(f"wm doctor: {counts['error']} errors, {counts['warn']} warnings, "
-              f"{counts['info']} notes")]
+              f"{counts['info']} notes") + (f", {unknown} unknown" if unknown else "")]
     for result in failing:
         lines.append(f"FAIL {result['severity']:<5} {result['title']}: {result['detail']}")
         fix = _fix_text(result["fix"])

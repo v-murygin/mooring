@@ -233,6 +233,45 @@ def test_update_leaves_an_unloaded_watchdog_alone(launchd, receipt, capsys, monk
     assert lines(got["detail"])[-1] == "the watchdog is not loaded"
 
 
+def hung_print(launchd, service):
+    """`launchd`, with `launchctl print <service>` timing out."""
+    def run(argv, timeout=None, env=None):
+        if argv[:2] == ["launchctl", "print"] and argv[2] == service:
+            launchd.calls.append(list(argv))
+            return watchdog.TIMED_OUT, f"timed out after {timeout}s"
+        return launchd(argv, timeout, env)
+    return run
+
+
+UNANSWERED = "launchctl did not answer in time; nothing more was done"
+
+
+def test_update_does_not_call_an_unanswered_watchdog_not_loaded(
+        launchd, receipt, capsys, monkeypatch):
+    monkeypatch.setattr(watchdog, "run", hung_print(launchd, WATCHDOG_SERVICE))
+    got = answer(capsys, ["update", "v0.5.0", "--json"], 0)
+    assert launchd.kicks() == [["launchctl", "kickstart", "-k", SERVICE]]
+    assert lines(got["detail"])[-1] == (
+        "the watchdog was not restarted: launchctl did not answer in time")
+
+
+@pytest.mark.parametrize(("action", "untried"), [
+    ("restart", "the agent was not restarted: launchctl did not answer in time"),
+    ("stop", "bootout: not tried, launchctl did not answer in time"),
+    ("start", "kickstart or bootstrap: not tried, launchctl did not answer in time"),
+])
+def test_an_action_never_acts_on_an_unanswered_print(launchd, capsys, monkeypatch, action,
+                                                      untried):
+    monkeypatch.setattr(watchdog, "run", hung_print(launchd, SERVICE))
+    got = failed(capsys, [action, "--json"], "launchd_unanswered")
+    assert got["error"]["message"] == UNANSWERED
+    assert lines(got["detail"])[-1] == untried
+    assert {"kickstart", "bootstrap", "bootout"}.isdisjoint(launchd.verbs())
+    assert launchd.loaded and launchd.pid == 4242
+    assert marker() is None
+    assert_shape(got["error"], load("wm-failure-v1.json")["error"])
+
+
 def test_update_without_a_receipt_is_no_install_source(launchd, capsys):
     got = failed(capsys, ["update", "v0.5.0", "--json"], "no_install_source")
     message = got["error"]["message"]

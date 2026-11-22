@@ -53,6 +53,9 @@ RESTART_WINDOW_SECONDS = 3600
 # One core call may take this long, and is tried once: the next pass is ten seconds away.
 REQUEST_TIMEOUT_SECONDS = 10
 COMMAND_TIMEOUT_SECONDS = 30
+# `run`'s returncode for a command that did not answer in time.
+TIMED_OUT = 124
+NO_ANSWER = "launchctl did not answer in time"
 INSTALL_TIMEOUT_SECONDS = 900
 DETAIL_CHARS = 2000
 NO_SOURCE = "cannot find the install source: "
@@ -72,7 +75,7 @@ def run(argv: list[str], timeout: float = COMMAND_TIMEOUT_SECONDS,
         done = subprocess.run(argv, check=False, capture_output=True, text=True,
                               errors="replace", timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
-        return 124, f"timed out after {timeout}s"
+        return TIMED_OUT, f"timed out after {timeout}s"
     except OSError as error:
         return 127, str(error)
     return done.returncode, (done.stdout or "") + (done.stderr or "")
@@ -91,13 +94,15 @@ def is_disabled(text: str, label: str = install.AGENT_LABEL) -> bool:
 
 
 def job_state(label: str, *, run=run) -> dict:
-    """launchd's view of one job in this user's GUI domain."""
+    """launchd's view of one job in this user's GUI domain. A fact launchctl did not answer
+    in time is None, never false."""
     domain = f"gui/{os.getuid()}"
     rc, out = run(["launchctl", "print", f"{domain}/{label}"])
     pid = parse_pid(out) if rc == 0 else None
-    _, disabled = run(["launchctl", "print-disabled", domain])
-    return {"loaded": rc == 0, "running": pid is not None, "pid": pid,
-            "enabled": not is_disabled(disabled, label)}
+    drc, disabled = run(["launchctl", "print-disabled", domain])
+    loaded, running = (None, None) if rc == TIMED_OUT else (rc == 0, pid is not None)
+    return {"loaded": loaded, "running": running, "pid": pid,
+            "enabled": None if drc == TIMED_OUT else not is_disabled(disabled, label)}
 
 
 def _tail(text: str | None, limit: int = DETAIL_CHARS) -> str:
@@ -199,6 +204,8 @@ class Watchdog:
         a job with no process is judged regardless.
         """
         settled = self._core_settled(health, now)
+        if agent["loaded"] is None or agent["enabled"] is None:
+            return None     # launchd did not answer: the counters hold until it does
         if not agent["loaded"] or not agent["enabled"] or agent["crashloop"]:
             self._stale_checks = 0
             self._gone_since = None
@@ -295,7 +302,11 @@ class Watchdog:
         rc, out = self.run(["launchctl", "enable", self._service()])
         ok = rc == 0
         lines.append(f"enable: rc={rc} {out.strip()}")
-        if self.run(["launchctl", "print", self._service()])[0] == 0:
+        loaded = self.run(["launchctl", "print", self._service()])[0]
+        if loaded == TIMED_OUT:
+            lines.append(f"kickstart or bootstrap: not tried, {NO_ANSWER}")
+            return False, "\n".join(lines)
+        if loaded == 0:
             # Loaded already: kick it without -k, so a running agent is left
             # running and a stopped one starts.
             rc, out = self.run(["launchctl", "kickstart", self._service()])
@@ -311,7 +322,11 @@ class Watchdog:
         rc, out = self.run(["launchctl", "disable", self._service()])
         lines = [f"disable: rc={rc} {out.strip()}"]
         ok = rc == 0
-        if self.run(["launchctl", "print", self._service()])[0] == 0:
+        loaded = self.run(["launchctl", "print", self._service()])[0]
+        if loaded == TIMED_OUT:
+            lines.append(f"bootout: not tried, {NO_ANSWER}")
+            ok = False
+        elif loaded == 0:
             rc, out = self.run(["launchctl", "bootout", self._service()])
             lines.append(f"bootout: rc={rc} {out.strip()}")
             ok = ok and rc == 0
@@ -320,7 +335,10 @@ class Watchdog:
         return ok, "\n".join(lines)
 
     def restart(self) -> tuple[bool, str]:
-        if self.run(["launchctl", "print", self._service()])[0] != 0:
+        loaded = self.run(["launchctl", "print", self._service()])[0]
+        if loaded == TIMED_OUT:
+            return False, f"the agent was not restarted: {NO_ANSWER}"
+        if loaded != 0:
             return False, "the agent is not loaded - use Start"
         note = self._commanded_start()
         lines = [] if note is None else ["removed agent.crashloop: " + _tail(note, 300)]
@@ -368,7 +386,9 @@ class Watchdog:
         # an owner's stop and never touches again. Loaded back here, the way Start loads
         # it; a job the owner disabled is left down. A loaded one is kicked onto the new code.
         agent = self.probe()
-        if agent["enabled"] and not agent["loaded"]:
+        if agent["loaded"] is None or (agent["loaded"] is False and agent["enabled"] is None):
+            detail += f"\nthe agent was neither loaded nor restarted: {NO_ANSWER}"
+        elif agent["enabled"] and not agent["loaded"]:
             self._commanded_start()
             brc, bout = self.run(["launchctl", "bootstrap", self._domain(), str(self._plist())])
             detail += f"\nthe agent was left unloaded; bootstrap: rc={brc} {bout.strip()}"

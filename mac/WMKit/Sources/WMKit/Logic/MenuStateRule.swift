@@ -91,7 +91,8 @@ public enum MenuStateRule {
         return now.timeIntervalSince(since) > coreGraceSeconds
     }
 
-    /// The agent job as `wm status` reports it, else as the watchdog last saw it.
+    /// The agent job as `wm status` reports it, else as the watchdog last saw it. A reading
+    /// launchctl did not answer in time counts as no reading.
     private struct Job {
         let enabled: Bool?
         let running: Bool
@@ -99,19 +100,28 @@ public enum MenuStateRule {
         let silentSeconds: Int
 
         init(_ input: MenuStateInput) {
-            if let job = input.wm?.jobs.agent {
-                enabled = job.enabled
-                running = job.loaded && job.running && job.pid != nil
+            if let job = input.wm?.jobs.agent,
+               let known = Self.known(job.loaded, job.running, job.pid, job.enabled) {
+                (enabled, running) = known
                 silentSeconds = input.wm?.aliveAgeSeconds ?? .max
-            } else if let probe = input.watchdog?.agent {
-                enabled = probe.enabled
-                running = probe.loaded && probe.running && probe.pid != nil
-                silentSeconds = probe.aliveAgeSeconds ?? .max
+            } else if let probe = input.watchdog?.agent,
+                      let known = Self.known(probe.loaded, probe.running, probe.pid, probe.enabled) {
+                (enabled, running) = known
+                // The alive file's age in `wm status` is newer than the watchdog's last pass.
+                silentSeconds = input.wm.map { $0.aliveAgeSeconds ?? .max } ?? probe.aliveAgeSeconds ?? .max
             } else {
                 enabled = nil
                 running = false
                 silentSeconds = .max
             }
+        }
+
+        /// (enabled, running), when launchd answered every part of it.
+        private static func known(
+            _ loaded: Bool?, _ running: Bool?, _ pid: Int?, _ enabled: Bool?
+        ) -> (Bool?, Bool)? {
+            guard let loaded, let running, let enabled else { return nil }
+            return (enabled, loaded && running && pid != nil)
         }
     }
 }
