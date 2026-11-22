@@ -61,7 +61,7 @@ DETAIL_CHARS = 2000
 NO_SOURCE = "cannot find the install source: "
 
 _ROUTE = "/api/machine/watchdog"
-_TOOL = "workflow-murygin"
+_TOOL = "tether"
 
 log = logging.getLogger("wm-watchdog")
 
@@ -414,7 +414,7 @@ class Watchdog:
             handler.flush()
         sys.stdout.flush()
         sys.stderr.flush()
-        wm = shutil.which("wm") or str(Path(sys.argv[0]).resolve())
+        wm = shutil.which("tether") or shutil.which("wm") or str(Path(sys.argv[0]).resolve())
         os.execv(wm, [wm, "watchdog"])
 
     def _finish(self, command_id: int, name: str, ok: bool, detail: str) -> None:

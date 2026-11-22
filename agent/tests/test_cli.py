@@ -80,9 +80,17 @@ def test_cli_reads_sys_argv_when_called_without_arguments(monkeypatch, capsys):
     assert capsys.readouterr().out == f"wm {cli.agent_version()}\n"
 
 
-def test_agent_version_is_the_installed_distribution():
+def test_agent_version_reads_the_tether_distribution():
     from importlib import metadata
-    assert cli.agent_version() == metadata.version("workflow-murygin")
+    assert cli.agent_version() == metadata.version("tether")
+    assert cli.agent_version() != "0+unknown"
+
+
+def test_both_entry_points_run_the_same_main():
+    from importlib import metadata
+    scripts = {point.name: point.value for point in metadata.distribution("tether").entry_points
+               if point.group == "console_scripts"}
+    assert scripts == {"tether": "wm_agent.cli:main", "wm": "wm_agent.cli:main"}
 
 
 def test_agent_version_without_the_distribution(monkeypatch):

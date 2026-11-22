@@ -2,6 +2,7 @@ import copy
 import json
 import os
 import plistlib
+import shlex
 import stat
 import sys
 from pathlib import Path
@@ -22,6 +23,7 @@ OWNER = {
 
 WM = "/x/wm hook"
 FAST = "/s/bin/wm-hook-fast"
+FAST_HOOK_SOURCE = install.fast_hook_source
 
 # A launchctl that answers each subcommand from a JSON script: per subcommand, a
 # list of exit codes consumed one per call (the last one repeats) and an optional
@@ -103,11 +105,14 @@ def core(monkeypatch):
 
 @pytest.fixture
 def ready(agent_env, launchctl, clock, core, monkeypatch, tmp_path):
-    """Paired credentials, a `wm` on PATH and the hook template replaced by a temp file."""
+    """Paired credentials, `tether` and `wm` on PATH (`tether` is the one the install uses) and
+    the hook template replaced by a temp file."""
     save_credentials(Credentials("https://core.test", 7, "machine-token-value"))
-    wm = agent_env.bin_dir / "wm"
-    wm.write_text("#!/bin/sh\nexit 0\n")
-    wm.chmod(0o755)
+    for name in ("tether", "wm"):
+        cli = agent_env.bin_dir / name
+        cli.write_text("#!/bin/sh\nexit 0\n")
+        cli.chmod(0o755)
+    wm = agent_env.bin_dir / "tether"
     template = tmp_path / "hook_fast.sh"
     template.write_text('#!/bin/sh\nexec "__WM__" hook "$@"\n# spool ${WM_SPOOL:-__SPOOL__}\n')
     monkeypatch.setattr(install, "fast_hook_source", lambda: template)
@@ -203,6 +208,59 @@ def test_merge_routes_post_tool_use_through_the_fast_path():
     assert others and not any(FAST in c for c in others)
     assert all(h["timeout"] == 10 for entries in merged["hooks"].values()
                for entry in entries for h in entry["hooks"])
+
+
+def _executable(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\nexit 0\n")
+    path.chmod(0o755)
+    return path
+
+
+def test_current_wm_prefers_tether_then_wm(tmp_path, monkeypatch):
+    wm = _executable(tmp_path / "first" / "wm")
+    tether = _executable(tmp_path / "second" / "tether")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", f"{wm.parent}{os.pathsep}{tether.parent}")
+    assert install.current_wm() == str(tether)
+    monkeypatch.setenv("PATH", str(wm.parent))
+    assert install.current_wm() == str(wm)
+    monkeypatch.setenv("PATH", str(empty))
+    assert install.current_wm() is None
+
+
+def test_install_replaces_wm_hook_entries_with_tether_entries():
+    settings = copy.deepcopy(OWNER)
+    for event, matcher in install.HOOK_EVENTS:
+        command = f"{FAST} {event}" if event in install.FAST_EVENTS else f"/x/wm hook {event}"
+        entry = {"matcher": matcher} if matcher else {}
+        entry["hooks"] = [{"type": "command", "command": command, "timeout": 10}]
+        settings["hooks"].setdefault(event, []).append(entry)
+    merged = install.merge_hooks(settings, "/y/tether hook", FAST)
+    assert install.merge_hooks(copy.deepcopy(merged), "/y/tether hook", FAST) == merged
+    owner = {h["command"] for entries in OWNER["hooks"].values() for e in entries
+             for h in e["hooks"]}
+    for event, _ in install.HOOK_EVENTS:
+        ours = [c for c in _commands(merged, event) if c not in owner]
+        if event in install.FAST_EVENTS:
+            assert ours == [f"{FAST} {event}"]
+        else:
+            assert ours == [f"/y/tether hook {event}"]
+    assert merged["hooks"]["Stop"][0] == OWNER["hooks"]["Stop"][0]
+    assert merged["hooks"]["PreToolUse"][0] == OWNER["hooks"]["PreToolUse"][0]
+
+
+def test_owner_hook_named_like_ours_is_kept():
+    owner = [{"type": "command", "command": "tether-notify hook Stop"},
+             {"type": "command", "command": "mytether hook Stop"}]
+    settings = {"hooks": {"Stop": [{"hooks": copy.deepcopy(owner)},
+                                   {"hooks": [{"type": "command",
+                                               "command": "/old/tether hook Stop"}]}]}}
+    merged = install.merge_hooks(settings, "/y/tether hook", FAST)
+    assert merged["hooks"]["Stop"] == [
+        {"hooks": owner},
+        {"hooks": [{"type": "command", "command": "/y/tether hook Stop", "timeout": 10}]}]
 
 
 def test_merge_refuses_hooks_that_are_not_an_object():
@@ -397,10 +455,39 @@ def test_install_watchdog_refusal_exits_1(ready, core, capsys):
     assert "machine removed" in capsys.readouterr().err
 
 
-def test_alias_is_added_once(ready, agent_env):
+def test_alias_added_once(ready, agent_env):
     zshrc = agent_env.home / ".zshrc"
     zshrc.write_text("export A=1")
     assert install.main(["--alias"]) == 0
     assert install.main(["--alias"]) == 0
-    lines = zshrc.read_text().splitlines()
-    assert lines.count("alias claude='wm run'") == 1 and lines[0] == "export A=1"
+    assert zshrc.read_text().splitlines() == ["export A=1", "alias claude='tether run'"]
+
+
+def test_alias_replaces_the_old_wm_line_in_place(ready, agent_env, capsys):
+    zshrc = agent_env.home / ".zshrc"
+    zshrc.write_text("export A=1\nalias claude='wm run'\nexport B=2\n")
+    assert install.main(["--alias"]) == 0
+    assert zshrc.read_text() == "export A=1\nalias claude='tether run'\nexport B=2\n"
+    assert (f"{zshrc}: replaced alias claude='wm run' with alias claude='tether run'"
+            in capsys.readouterr().out)
+    assert install.main(["--alias"]) == 0
+    assert zshrc.read_text() == "export A=1\nalias claude='tether run'\nexport B=2\n"
+
+
+def test_plists_name_the_cli_found(ready, agent_env):
+    assert install.main(["--watchdog"]) == 0
+    for label in (install.AGENT_LABEL, install.WATCHDOG_LABEL):
+        plist = agent_env.home / "Library" / "LaunchAgents" / f"{label}.plist"
+        argv = plistlib.loads(plist.read_bytes())["ProgramArguments"]
+        assert argv[0] == str(agent_env.bin_dir / "tether")
+
+
+def test_fast_hook_renders_the_tether_path_and_keeps_its_file(ready, agent_env, monkeypatch):
+    monkeypatch.setattr(install, "fast_hook_source", FAST_HOOK_SOURCE)
+    assert install.main([]) == 0
+    fast = paths.state_dir() / "bin" / "wm-hook-fast"
+    assert [p.name for p in fast.parent.iterdir()] == ["wm-hook-fast"]
+    assert f"wm={shlex.quote(str(agent_env.bin_dir / 'tether'))}" in fast.read_text().splitlines()
+    merged = json.loads(ready["settings"].read_text())
+    assert _commands(merged, "PostToolUse") == [f"{fast} PostToolUse"]
+    assert _commands(merged, "Stop") == [f"{agent_env.bin_dir / 'tether'} hook Stop"]

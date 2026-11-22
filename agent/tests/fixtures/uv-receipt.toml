@@ -1,5 +1,6 @@
 [tool]
-requirements = [{ name = "workflow-murygin", git = "file:///scratch/repo?subdirectory=pkg&rev=v0.0.1" }]
+requirements = [{ name = "tether", git = "file:///scratch/repo?subdirectory=pkg&rev=v0.0.1" }]
 entrypoints = [
-    { name = "wm", install-path = "/scratch/bin/wm", from = "workflow-murygin" },
+    { name = "tether", install-path = "/scratch/bin/tether", from = "tether" },
+    { name = "wm", install-path = "/scratch/bin/wm", from = "tether" },
 ]

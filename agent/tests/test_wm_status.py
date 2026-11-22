@@ -46,8 +46,8 @@ class Mac:
         self.hung: set[str] = set()      # launchctl verbs that time out
         self.calls: list[list[str]] = []
         self.battery = SimpleNamespace(percent=81, secsleft=3600, power_plugged=True)
-        fakes.install(env.bin_dir, env.fake_log, names=("wm",))
-        self.wm = str(env.bin_dir / "wm")
+        fakes.install(env.bin_dir, env.fake_log, names=("tether", "wm"))
+        self.wm = str(env.bin_dir / "tether")
         self.root = env.home / "Development"
         self.root.mkdir()
         paths.config_dir().mkdir(parents=True, exist_ok=True)
@@ -230,6 +230,17 @@ def test_plist_current_true_then_false(mac):
     plist.unlink()
     job = mac.collect()["jobs"]["agent"]
     assert (job["plist"], job["plist_current"]) == (False, None)
+
+
+def test_status_while_plists_name_wm_is_readable(mac, capsys, monkeypatch):
+    for label in mac.jobs:
+        mac.write_plist(label, str(mac.env.bin_dir / "wm"))
+    mac.patch_main(monkeypatch)
+    got = run_json(capsys)
+    assert (got["jobs"]["agent"]["plist_current"], got["jobs"]["watchdog"]["plist_current"]) == (
+        False, False)
+    assert status_cli.main([]) == 0
+    assert capsys.readouterr().out
 
 
 def test_a_loaded_job_whose_plist_is_gone_is_the_null_example(mac):

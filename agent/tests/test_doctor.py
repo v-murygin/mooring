@@ -393,6 +393,17 @@ def test_roots_protected_text(agent_env):
         assert not doctor.is_protected(outside), outside
 
 
+def test_wm_path_asks_for_repair_while_launchd_runs_wm(doc, mac):
+    wm = mac.env.bin_dir / "wm"
+    assert os.path.realpath(wm) != os.path.realpath(mac.wm)
+    for label in mac.jobs:
+        mac.write_plist(label, str(wm))
+    result = doc.results()["wm_path"]
+    assert (result["ok"], result["fix"]["kind"], result["fix"]["action"]) == (
+        False, "action", "repair")
+    assert str(wm) in result["detail"] and mac.wm in result["detail"]
+
+
 def test_hooks_count_only_our_current_entries(doc, mac):
     path = mac.env.home / ".claude" / "settings.json"
     settings = json.loads(path.read_text())

@@ -53,7 +53,7 @@ def print_usage(command: str, note: str = "") -> int:
 def agent_version() -> str:
     metadata = importlib.import_module("importlib.metadata")
     try:
-        return metadata.version("workflow-murygin")
+        return metadata.version("tether")
     except metadata.PackageNotFoundError:
         return "0+unknown"
 

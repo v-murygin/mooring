@@ -45,7 +45,8 @@ HOOK_EVENTS: tuple[tuple[str, str | None], ...] = (
 FAST_EVENTS = ("PostToolUse", "PostToolUseFailure")
 HOOK_TIMEOUT_SECONDS = 10
 
-ALIAS_LINE = "alias claude='wm run'"
+ALIAS_LINE = "alias claude='tether run'"
+LEGACY_ALIAS_LINE = "alias claude='wm run'"
 GONE_POLL_SECONDS = 0.2
 GONE_WAIT_SECONDS = 10.0
 
@@ -68,8 +69,9 @@ def launchd_path_env() -> str:
 
 
 def current_wm() -> str | None:
-    """The `wm` the plists and hooks name: the first on PATH, as an absolute path."""
-    found = shutil.which("wm")
+    """The CLI the plists and hooks name, as an absolute path: `tether` anywhere on PATH,
+    else `wm`."""
+    found = shutil.which("tether") or shutil.which("wm")
     return None if found is None else os.path.abspath(found)
 
 
@@ -95,7 +97,8 @@ def fast_hook_source() -> importlib.resources.abc.Traversable:
 
 
 def _is_our_hook(hook: object) -> bool:
-    """A `wm hook <event>` or fast-hook command object; never an owner's."""
+    """A `tether hook <event>`, `wm hook <event>` or fast-hook command object; never an
+    owner's."""
     command = hook.get("command") if isinstance(hook, dict) else None
     if not isinstance(command, str):
         return False
@@ -106,7 +109,7 @@ def _is_our_hook(hook: object) -> bool:
     if not words:
         return False
     name = os.path.basename(words[0])
-    return (name == "wm" and words[1:2] == ["hook"]) or name == "wm-hook-fast"
+    return (name in ("tether", "wm") and words[1:2] == ["hook"]) or name == "wm-hook-fast"
 
 
 def _our_positions(entry: object) -> list[int]:
@@ -284,6 +287,13 @@ def _add_alias() -> None:
     if ALIAS_LINE in text.splitlines():
         print(f"{zshrc}: alias already present")
         return
+    lines = text.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if line.rstrip("\n") == LEGACY_ALIAS_LINE:
+            lines[index] = ALIAS_LINE + line[len(LEGACY_ALIAS_LINE):]
+            zshrc.write_text("".join(lines))
+            print(f"{zshrc}: replaced {LEGACY_ALIAS_LINE} with {ALIAS_LINE}")
+            return
     with zshrc.open("a") as handle:
         handle.write(("\n" if text and not text.endswith("\n") else "") + ALIAS_LINE + "\n")
     print(f"{zshrc}: added {ALIAS_LINE}")

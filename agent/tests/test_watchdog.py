@@ -145,7 +145,7 @@ def launchd(tmp_path):
 
 @pytest.fixture
 def receipt(tmp_path):
-    target = tmp_path / "uv-tools" / "workflow-murygin" / "uv-receipt.toml"
+    target = tmp_path / "uv-tools" / "tether" / "uv-receipt.toml"
     target.parent.mkdir(parents=True)
     shutil.copy(RECEIPT, target)
     return target
@@ -606,7 +606,7 @@ def test_a_command_that_raises_still_gets_a_failed_result(wd, core, monkeypatch)
 
 # --- update -----------------------------------------------------------------------
 
-def test_install_source_is_read_from_the_uv_receipt(wd, receipt):
+def test_install_source_reads_the_tether_receipt(wd, receipt):
     assert wd.install_source() == SOURCE
 
 
@@ -617,9 +617,11 @@ def test_install_source_without_a_receipt_raises(wd, launchd):
 
 def test_update_installs_the_named_tag_restarts_the_agent_and_reexecs(
         wd, launchd, core, receipt, monkeypatch, agent_env):
-    wm = agent_env.bin_dir / "wm"
-    wm.write_text("#!/bin/sh\n")
-    wm.chmod(0o755)
+    for name in ("tether", "wm"):
+        cli = agent_env.bin_dir / name
+        cli.write_text("#!/bin/sh\n")
+        cli.chmod(0o755)
+    wm = agent_env.bin_dir / "tether"
     order = []
 
     def note(argv):
@@ -826,6 +828,21 @@ def test_an_unknown_pass_holds_the_no_process_clock(launchd, core, clock):
     clock.advance(31)
     dog.run_pass()
     assert launchd.kicks() == [["launchctl", "kickstart", "-k", SERVICE]]
+
+
+def test_reexec_prefers_tether_then_wm(wd, execs, monkeypatch, tmp_path):
+    clis = {}
+    for name in ("tether", "wm"):
+        clis[name] = tmp_path / f"{name}-bin" / name
+        clis[name].parent.mkdir()
+        clis[name].write_text("#!/bin/sh\n")
+        clis[name].chmod(0o755)
+    monkeypatch.setenv("PATH", f"{clis['wm'].parent}{os.pathsep}{clis['tether'].parent}")
+    wd.reexec()
+    monkeypatch.setenv("PATH", str(clis["wm"].parent))
+    wd.reexec()
+    assert execs == [(str(clis["tether"]), [str(clis["tether"]), "watchdog"]),
+                     (str(clis["wm"]), [str(clis["wm"]), "watchdog"])]
 
 
 def test_reexec_without_wm_on_the_path_uses_argv0(wd, execs, monkeypatch):
