@@ -58,9 +58,10 @@ export function finalizeMessage(text: string): string {
 /** A message that is one `/name` and nothing else (trailing whitespace aside), as
  *  `name` without its `/`; null for any other message. Claude Code completes such a
  *  name to its menu's top entry on Enter (`/hel` ran `/help`), so only an exact command
- *  name may be sent this way. */
+ *  name may be sent this way. A token with a dot is no command (command names never have
+ *  one): `/notes.md` is text and is sent as typed. */
 export function loneCommand(text: string): string | null {
-  const match = /^\/([\w:.-]*)\s*$/.exec(text)
+  const match = /^\/([\w:-]*)\s*$/.exec(text)
   return match ? match[1] : null
 }
 

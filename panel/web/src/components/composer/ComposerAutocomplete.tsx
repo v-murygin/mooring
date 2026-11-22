@@ -112,7 +112,8 @@ export function ComposerAutocomplete() {
   const [focused, setFocused] = useState(false)
   const [dismissed, setDismissed] = useState<string | null>(null)
   const [active, setActive] = useState(0)
-  const [commands, setCommands] = useState<Load<CommandItem>>({ status: 'ok', items: [] })
+  const [commands, setCommands] = useState<Load<CommandItem>>({ status: 'loading', items: [] })
+  const [retry, setRetry] = useState(0)
   const [files, setFiles] = useState<FilesLoad>({ status: 'loading', items: [], q: null })
   const pendingCaret = useRef<number | null>(null)
   const listId = useId()
@@ -163,7 +164,8 @@ export function ComposerAutocomplete() {
   const kind = shown?.kind ?? null
   const query = shown?.query ?? ''
 
-  const askCommands = kind === '/' && features
+  // A message that is one `/word` asks too, focused or not: its send needs the names.
+  const askCommands = features && (kind === '/' || loneCommand(text) !== null)
   useEffect(() => {
     if (!askCommands) return
     if (offline) {
@@ -185,7 +187,7 @@ export function ComposerAutocomplete() {
       (err: unknown) => { if (live) setCommands({ status: failed(err), items: [] }) },
     )
     return () => { live = false }
-  }, [askCommands, offline, session.id])
+  }, [askCommands, offline, session.id, retry])
 
   const fileQuery = kind === '@' ? query : null
   useEffect(() => {
@@ -236,18 +238,24 @@ export function ComposerAutocomplete() {
 
   // The latest of everything the key listener and the send gate read.
   const known = new Set(commandList.map((o) => o.value))
-  const latest = useRef({ options, index, token: shown, listed, known, accept, close: () => {} })
-  latest.current = { options, index, token: shown, listed, known, accept, close: () => setDismissed(key) }
+  const status = commands.status
+  const latest = useRef({ options, index, token: shown, listed, known, status, accept, close: () => {} })
+  latest.current = { options, index, token: shown, listed, known, status, accept, close: () => setDismissed(key) }
 
   useEffect(() => commandGate((message) => {
     const name = loneCommand(message)
     const s = latest.current
     if (name === null || s.known.has(name)) return 'send'
+    // Until the list has answered, an unknown word may be a skill: say so, and ask again.
+    if (features && s.status !== 'ok') {
+      if (s.status !== 'loading') setRetry((n) => n + 1)
+      return 'loading'
+    }
     if (s.listed?.kind !== '/' || s.options.length === 0) return 'refused'
     s.accept(s.options[s.index], s.listed)
     textareaRef.current?.focus()
     return 'completed'
-  }), [commandGate, textareaRef])
+  }), [commandGate, textareaRef, features])
 
   useEffect(() => {
     const box = textareaRef.current

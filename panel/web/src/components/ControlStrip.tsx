@@ -44,6 +44,7 @@ const DIALOG_OPEN = 'Not sent - a dialog is open. Answer it with the buttons or 
 const NOT_CONFIRMED = 'Not confirmed - check the terminal before sending again'
 const TOO_LONG = 'Too long to send - a message is at most 8192 characters'
 const notACommand = (name: string) => `Pick a command from the list - /${name} is not one`
+const LIST_LOADING = 'The command list is still loading - try again in a moment'
 const USE_MODEL_CHIP = 'Change the model with the model chip - it restarts the session safely'
 
 /** The Esc key's bytes: what the Esc key chip sends, and what Interrupt sends. */
@@ -362,7 +363,8 @@ export function ControlStrip({ socket, detail, onAnswered, features = false, mac
     const name = loneCommand(message)
     const verdict = commandGate.current?.(message) ?? (name === null ? 'send' : 'refused')
     if (verdict !== 'send') {
-      setNote(verdict === 'refused' && name !== null ? notACommand(name) : null)
+      setNote(verdict === 'loading' ? LIST_LOADING
+        : verdict === 'refused' && name !== null ? notACommand(name) : null)
       return
     }
     setSending(true)

@@ -348,6 +348,49 @@ describe('ComposerAutocomplete', () => {
     expect(screen.getByText('Pick a command from the list - /hel is not one')).toBeInTheDocument()
   })
 
+  it('a lone /word is not "not one" while the command list is loading or failed', async () => {
+    const note = 'The command list is still loading - try again in a moment'
+    const { ws, box } = setup()
+    // The answer is slow: a skill's exact name is no known command yet.
+    let answer: (r: Response) => void = () => {}
+    const real = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      url.includes('/commands') ? new Promise<Response>((r) => { answer = r }) : real(url, init))
+    type(box, '/deploy')
+    key(box, 'Escape')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(keysSent(ws)).toEqual([])
+    expect(screen.getByText(note)).toBeInTheDocument()
+    expect(screen.queryByText(/is not one/)).toBeNull()
+    // It arrives: the same send now goes through.
+    await act(async () => { answer(new Response(JSON.stringify({ items: COMMANDS }), { status: 200 })) })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(keysSent(ws)).toEqual([expect.objectContaining({ text: '/deploy', enter: true })])
+  })
+
+  it('a failed command list says the same, and a second send asks again', async () => {
+    commandsReply = { status: 500, body: {} }
+    const { ws, box } = setup()
+    type(box, '/deploy')
+    await screen.findByText('No answer from the Mac')
+    commandsReply = { status: 200, body: { items: COMMANDS } }
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(keysSent(ws)).toEqual([])
+    expect(screen.getByText('The command list is still loading - try again in a moment')).toBeInTheDocument()
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([u]) => (u as string).includes('/commands'))).toHaveLength(2))
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(keysSent(ws)).toEqual([expect.objectContaining({ text: '/deploy', enter: true })])
+  })
+
+  it('a lone path with a dot is sent as text', async () => {
+    const { ws, box } = setup()
+    type(box, '/notes.md')
+    key(box, 'Escape')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(keysSent(ws)).toEqual([expect.objectContaining({ text: '/notes.md', enter: true })])
+  })
+
   it('an exact name, a command with words after it and a path are sent as typed', async () => {
     const { ws, box } = setup()
     type(box, '/de')

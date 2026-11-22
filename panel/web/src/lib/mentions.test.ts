@@ -71,6 +71,12 @@ describe('loneCommand', () => {
       expect(loneCommand(text)).toBeNull()
     }
   })
+
+  it('is null for a lone token with a dot: a command name never has one', () => {
+    for (const text of ['/notes.md', '/v1.2', '/.env', '/a.b ']) {
+      expect(loneCommand(text)).toBeNull()
+    }
+  })
 })
 
 describe('savesDefaultModel', () => {

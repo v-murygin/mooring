@@ -336,7 +336,8 @@ def test_a_partial_slash_command_is_never_typed(ctx, core, panel, tg):
     for text in ("/hel", "/hel \n", "/", "/knap"):
         handle_reply(ctx, reply(text=text))
     assert panel.calls == []
-    refusal = "Not sent - /{} is not a built-in command. Pick it from the / list in the panel"
+    refusal = ("Not sent - /{} is not a built-in command. "
+               "Add a word after it to send a skill command")
     assert answers(tg) == [refusal.format(name) for name in ("hel", "hel", "", "knap")]
 
 
@@ -347,6 +348,24 @@ def test_an_exact_built_in_a_command_with_words_and_a_path_are_typed(ctx, core, 
         handle_reply(ctx, reply(text=text))
     assert [body["text"] for _, _, body in panel.calls] == texts
     assert answers(tg) == ["Sent to cs-42"] * 4
+
+
+def test_a_lone_token_with_a_dot_is_text_not_a_command(ctx, core, panel, tg):
+    # A command name never has a dot: `/notes.md` is a file name, typed as it is.
+    core.lookup(555, session_id=42)
+    texts = ["/notes.md", "/v1.2", "/.env"]
+    for text in texts:
+        handle_reply(ctx, reply(text=text))
+    assert [body["text"] for _, _, body in panel.calls] == texts
+    assert answers(tg) == ["Sent to cs-42"] * 3
+
+
+def test_a_no_break_space_after_model_does_not_slip_through(ctx, core, panel, tg):
+    core.lookup(555, session_id=42)
+    handle_reply(ctx, reply(text="/model\u00a0haiku"))
+    handle_reply(ctx, reply(text="/effort\u2003low"))
+    assert panel.calls == []
+    assert answers(tg) == ["Change the model with the model chip in the panel - it restarts the session safely"] * 2
 
 
 def test_the_built_in_names_are_the_panels():

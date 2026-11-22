@@ -39,8 +39,9 @@ export type ComposerApi = {
 /** What the `/` list makes of a message about to be sent: `send` it, or not
  *  send it because the box now holds the list's highlighted command
  *  (`completed`), or because it is a lone `/word` that names no command
- *  (`refused`). */
-export type CommandVerdict = 'send' | 'completed' | 'refused'
+ *  (`refused`); or `loading`: the command list has not answered, so the word
+ *  cannot be told from a command yet. */
+export type CommandVerdict = 'send' | 'completed' | 'refused' | 'loading'
 
 export const ComposerContext = createContext<ComposerApi | null>(null)
 

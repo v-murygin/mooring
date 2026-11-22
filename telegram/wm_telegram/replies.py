@@ -28,9 +28,9 @@ TERMINAL_KINDS = frozenset({"startup", "quota"})
 
 # A reply that is one `/word` and nothing else: Claude Code completes a partial name to its
 # menu's top entry on Enter (`/hel` ran `/help`, F25 FAIL-2), and the bot has no list to
-# complete from, so only an exact built-in is typed. The names of the panel's vetted list
+# complete from, so only an exact built-in is typed. A dot makes it text, not a command. The names of the panel's vetted list
 # (`panel/web/src/lib/builtinCommands.ts`; a test keeps the two equal).
-LONE_COMMAND = re.compile(r"/([\w:.-]*)\s*", re.ASCII)
+LONE_COMMAND = re.compile(r"/([\w:-]*)\s*", re.ASCII)
 BUILTIN_COMMANDS = frozenset({"add-dir", "agents", "clear", "compact", "config", "context", "cost",
     "doctor", "export", "help", "hooks", "init", "mcp", "memory", "permissions", "plugin",
     "pr-comments", "review", "rewind", "security-review", "status", "todos", "usage"})
@@ -38,7 +38,10 @@ BUILTIN_COMMANDS = frozenset({"add-dir", "agents", "clear", "compact", "config",
 # effort (spike S2): never sent, with words after them or not, in any case (`ui.saves_default`).
 SAVES_DEFAULT = ui.SAVES_DEFAULT
 USE_MODEL_CHIP = ui.USE_MODEL_CHIP
-NOT_A_COMMAND = "Not sent - /{name} is not a built-in command. Pick it from the / list in the panel"
+# The bot has no skill list to check a name against, so a lone skill name is refused with the way
+# round it; a token with a dot is no command name (`/notes.md`) and is typed as text.
+NOT_A_COMMAND = ("Not sent - /{name} is not a built-in command. "
+                 "Add a word after it to send a skill command")
 
 USE_BUTTONS = "Use the buttons above"
 ANSWER_IN_PANEL = "Answer in the panel"
