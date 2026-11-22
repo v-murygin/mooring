@@ -34,7 +34,7 @@ def core_env(monkeypatch):
 
 @pytest.fixture
 def conn(_database):
-    """A connection on a schema rebuilt for this test, so tables later lanes append are covered."""
+    """A connection on a schema rebuilt for this test, so tables appended later are covered."""
     with psycopg.connect(_database, autocommit=True) as admin:
         admin.execute("DROP SCHEMA public CASCADE")
         admin.execute("CREATE SCHEMA public")
