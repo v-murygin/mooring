@@ -379,14 +379,14 @@ class Watchdog:
         self._owner_restarted()
         return True, detail, None
 
-    def update(self, command_id: int, tag: str) -> None:
-        """Install the named release tag, restart the agent, report - then become the new code.
+    def update(self, command_id: int, tag: str) -> bool:
+        """Install the named release tag, restart the agent, report; True when the watchdog
+        should now become the new code.
 
         The result is posted BEFORE the exec, because nothing after it runs."""
         ok, detail, _ = self.install_release(tag)
         self._finish(command_id, "update", ok, detail)
-        if ok:
-            self.reexec()
+        return ok
 
     def reexec(self) -> NoReturn:
         log.info("re-executing wm watchdog on the updated install")
@@ -448,7 +448,9 @@ class Watchdog:
         command_id, name = command["id"], command.get("command")
         log.info("owner command #%s: %s", command_id, name)
         with self._writing_status():
-            self._run_command(command_id, name, command.get("args"))
+            exec_wanted = self._run_command(command_id, name, command.get("args"))
+        if exec_wanted:
+            self.reexec()
 
     @contextmanager
     def _writing_status(self) -> Iterator[None]:
@@ -459,7 +461,13 @@ class Watchdog:
 
         def keep_writing():
             while not done.wait(PERIOD_SECONDS):
-                self._write_status(self.probe())
+                try:
+                    self._write_status(self.probe())
+                except Exception as error:  # noqa: BLE001 - the writer must outlive any one write
+                    self._note("watchdog.json writer", "cannot write watchdog.json during a "
+                                                       f"command: {type(error).__name__}")
+                else:
+                    self._note("watchdog.json writer", None)
 
         writer = threading.Thread(target=keep_writing, name="wm-watchdog-status", daemon=True)
         writer.start()
@@ -469,12 +477,13 @@ class Watchdog:
             done.set()
             writer.join()
 
-    def _run_command(self, command_id: int, name, args) -> None:
+    def _run_command(self, command_id: int, name, args) -> bool:
+        """Run a claimed command; True when the watchdog should re-exec afterwards."""
         # a claimed command always gets a result, or it would sit `claimed` for ever
         try:
             if name == "update":
-                self.update(command_id, args.get("tag") if isinstance(args, dict) else None)
-                return
+                return self.update(command_id,
+                                   args.get("tag") if isinstance(args, dict) else None)
             handler = {"start": self.start, "stop": self.stop,
                        "restart": self.restart}.get(name)
             if handler is None:
@@ -485,6 +494,7 @@ class Watchdog:
             log.exception("owner command #%s (%s) failed", command_id, name)
             ok, detail = False, f"{name} raised {error!r}"
         self._finish(command_id, name, ok, detail)
+        return False
 
     # -- the pass --------------------------------------------------------------------
 

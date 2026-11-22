@@ -193,3 +193,66 @@ def test_a_quick_command_leaves_no_writer_behind(core, clock, wd):
     core.commands.append({"id": 8, "command": "restart"})
     wd.run_pass()
     assert not [t for t in threading.enumerate() if t.name == "wm-watchdog-status"]
+
+
+def test_the_writer_survives_a_raising_probe_and_logs_it_once(launchd, core, wd, monkeypatch,
+                                                              caplog):
+    monkeypatch.setattr(watchdog, "PERIOD_SECONDS", 0.01)
+    real_probe = wd.probe
+    raised = []
+
+    def probe():
+        if threading.current_thread().name == "wm-watchdog-status" and len(raised) < 3:
+            raised.append(1)
+            raise PermissionError("crashloop file unreadable")
+        return real_probe()
+
+    wd.probe = probe
+
+    def slow_restart(argv):
+        if argv[:2] == ["launchctl", "kickstart"]:
+            deadline = time.monotonic() + 5
+            while not paths.watchdog_status_path().exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+
+    launchd.on_call = slow_restart
+    core.commands.append({"id": 9, "command": "restart"})
+    with caplog.at_level("WARNING", logger="wm-watchdog"):
+        wd.take_command()
+    assert len(raised) == 3
+    assert_shape(written(), load("watchdog-v1.json"))
+    logged = [r.getMessage() for r in caplog.records if "PermissionError" in r.getMessage()]
+    assert len(logged) == 1
+
+
+def test_an_update_stops_the_writer_before_it_execs(launchd, receipt, core, wd, monkeypatch):
+    monkeypatch.setattr(watchdog, "PERIOD_SECONDS", 0.01)
+    writing = threading.Event()
+    real_replace = os.replace
+
+    def slow_replace(src, dst):
+        if threading.current_thread().name == "wm-watchdog-status":
+            writing.set()
+            time.sleep(0.3)
+        real_replace(src, dst)
+
+    monkeypatch.setattr(statefile.os, "replace", slow_replace)
+
+    def install_while_a_write_is_in_flight(argv):
+        if argv[:3] == ["uv", "tool", "install"]:
+            assert writing.wait(5)
+
+    launchd.on_call = install_while_a_write_is_in_flight
+    at_exec = []
+
+    def fake_exec(path, argv):
+        status = paths.watchdog_status_path()
+        at_exec.append((
+            [t for t in threading.enumerate() if t.name == "wm-watchdog-status"],
+            sorted(p.name for p in status.parent.glob(f".{status.name}.*.tmp"))))
+
+    monkeypatch.setattr(watchdog.os, "execv", fake_exec)
+    core.commands.append({"id": 10, "command": "update", "args": {"tag": "v0.5.0"}})
+    wd.take_command()
+    assert at_exec == [([], [])]
+    assert _result(core, 10)[0]["status"] == "done"

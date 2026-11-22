@@ -5,8 +5,9 @@ import pytest
 
 from tests import contract
 
-OBJECTS = ["status-v1.json", "watchdog-v1.json", "wm-status-v1.json", "wm-doctor-v1.json",
-           "wm-ctl-v1.json", "wm-config-v1.json", "wm-config-set-v1.json", "wm-tools-v1.json",
+OBJECTS = ["status-v1.json", "watchdog-v1.json", "wm-status-v1.json",
+           "wm-status-noplist-v1.json", "wm-doctor-v1.json", "wm-ctl-v1.json",
+           "wm-config-v1.json", "wm-config-set-v1.json", "wm-tools-v1.json",
            "wm-tools-prepare-v1.json", "wm-pair-v1.json", "wm-failure-v1.json",
            "wm-errors-v1.json"]
 LINES = ["wm-tools-run-v1.jsonl"]
@@ -34,6 +35,18 @@ def test_the_status_answer_nests_both_state_files():
     status = contract.load("wm-status-v1.json")
     assert status["agent"] == contract.load("status-v1.json")
     assert status["watchdog"] == contract.load("watchdog-v1.json")
+
+
+def test_the_noplist_status_is_the_healthy_one_with_the_watchdog_plist_gone():
+    healthy = contract.load("wm-status-v1.json")
+    noplist = contract.load("wm-status-noplist-v1.json")
+    contract.assert_shape(noplist, healthy)
+    assert (healthy["jobs"]["watchdog"]["plist"],
+            healthy["jobs"]["watchdog"]["plist_current"]) == (True, True)
+    assert noplist["jobs"]["watchdog"] == {**healthy["jobs"]["watchdog"], "plist": False,
+                                           "plist_current": None}
+    noplist["jobs"]["watchdog"] = healthy["jobs"]["watchdog"]
+    assert noplist == healthy
 
 
 def test_assert_shape_rejects_a_missing_or_an_extra_key():

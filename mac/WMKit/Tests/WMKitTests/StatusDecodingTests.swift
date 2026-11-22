@@ -44,7 +44,6 @@ struct StatusDecodingTests {
         #expect(wm.wmVersion == "0.5.0")
         #expect(wm.jobs.agent.pid == 4321 && wm.jobs.watchdog.pid == 811)
         #expect(wm.jobs.agent.plistCurrent == true)
-        #expect(!wm.jobs.watchdog.plist && wm.jobs.watchdog.plistCurrent == nil)
         #expect(!wm.fuse.tripped)
         #expect(wm.agent == agent)
         #expect(wm.watchdog == watchdog)
@@ -52,6 +51,9 @@ struct StatusDecodingTests {
         #expect(wm.power?.holders?.first?.name == "PixelDancer")
         #expect(wm.power?.sleepDisabled == false)
         #expect(wm.busy == nil)
+
+        let noPlist = try fixture(WmStatus.self, "wm-status-noplist-v1.json")
+        #expect(!noPlist.jobs.watchdog.plist && noPlist.jobs.watchdog.plistCurrent == nil)
 
         let doctor = try fixture(DoctorReport.self, "wm-doctor-v1.json")
         #expect(!doctor.ok)

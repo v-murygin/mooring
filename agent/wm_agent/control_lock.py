@@ -13,8 +13,9 @@ from wm_agent import paths, statefile
 
 # Held, but the holder has not finished writing its name yet.
 _UNNAMED = {"action": None, "pid": None, "since": None}
-# The watchdog holds the lock across its claim call to core, which may take its whole 10 s
-# timeout; a local action waits that out instead of answering busy.
+# The watchdog holds the lock across its claim call to core (up to its 10 s timeout) AND the
+# command it claimed (an Update may take 900 s). A local action waits out the claim call
+# instead of answering busy; the wait is deliberately not meant to cover a claimed command.
 WATCHDOG = "watchdog"
 CLAIM_WAIT_SECONDS = 12.0
 _RETRY_SECONDS = 0.1

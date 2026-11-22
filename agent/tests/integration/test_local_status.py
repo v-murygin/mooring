@@ -6,6 +6,7 @@ import os
 import stat
 import sys
 import time
+from datetime import datetime
 
 import psutil
 
@@ -194,12 +195,14 @@ def test_keep_awake_spawns_the_fake_caffeinate_with_the_agent_pid(agent_env, own
 def test_core_stopped_shows_failing_since(core_server, agent, paired):
     agent()
     ok = wait_status(lambda s: s["core"]["last_ok_at"], "core answered")["core"]["last_ok_at"]
+    before = time.time()
     core_server.stop()
-    stopped_at = time.time()
     status = wait_status(lambda s: s["core"]["reason"] == "unreachable", "core failing")
+    after = time.time()
     core = status["core"]
     assert core["last_ok_at"] == ok
-    assert cliout.ago(core["failing_since"], stopped_at) == 0, "failing since the stop"
+    since = datetime.fromisoformat(core["failing_since"]).timestamp()
+    assert int(before) <= since <= after + 1, "failing since the stop"
     assert cliout.ago(core["failing_since"], time.time()) < 20
     assert core["detail"] and "?" not in core["detail"] and paired.creds.token not in core["detail"]
     written = status["written_at"]

@@ -17,8 +17,8 @@
     },
     "watchdog": {
       "label": "com.murygin.workflow-murygin.watchdog",
-      "plist": false,
-      "plist_current": null,
+      "plist": true,
+      "plist_current": true,
       "loaded": true,
       "running": true,
       "pid": 811,

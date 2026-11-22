@@ -203,10 +203,12 @@ def _agent_running(ctx):
     job = _agent_job(ctx)
     if not job["loaded"]:
         return _passed("Not loaded")
-    if not job["enabled"]:
-        return _passed("Stopped by you")
     if not job["running"]:
+        if not job["enabled"]:
+            return _passed("Stopped by you")
         return _failed("The job is loaded but has no process", RESTART)
+    if not job["enabled"]:
+        return _passed(f"pid {job['pid']} (disabled: it will not start again after a logout)")
     return _passed(f"pid {job['pid']}")
 
 

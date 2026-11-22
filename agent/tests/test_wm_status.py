@@ -230,7 +230,7 @@ def test_plist_current_true_then_false(mac):
 
 
 def test_a_loaded_job_whose_plist_is_gone_is_the_null_example(mac):
-    example = contract.load("wm-status-v1.json")["jobs"]["watchdog"]
+    example = contract.load("wm-status-noplist-v1.json")["jobs"]["watchdog"]
     status_cli.plist_path(install.WATCHDOG_LABEL).unlink()
     job = mac.collect()["jobs"]["watchdog"]
     assert job == {**example, "pid": 811}

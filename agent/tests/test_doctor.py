@@ -198,12 +198,19 @@ def test_a_dead_agents_leftover_status_file_is_not_judged(doc, mac):
     assert results["version_match"]["detail"].endswith("the agent is not running")
 
 
-def test_a_loaded_job_the_owner_disabled_reads_stopped_by_you(doc, mac):
-    _agent(mac, disabled=True)
+def test_a_loaded_job_the_owner_disabled_with_no_process_reads_stopped_by_you(doc, mac):
+    _agent(mac, disabled=True, pid=None)
     results = doc.results()
     assert results["agent_loaded"]["detail"] == "Loaded in launchd"
     assert (results["agent_running"]["ok"], results["agent_running"]["detail"]) == (
         True, "Stopped by you")
+
+
+def test_a_running_job_the_owner_disabled_reads_its_pid(doc, mac):
+    _agent(mac, disabled=True, pid=4321)
+    result = doc.results()["agent_running"]
+    assert (result["ok"], result["detail"], result["fix"]) == (
+        True, "pid 4321 (disabled: it will not start again after a logout)", None)
 
 
 def test_a_fast_hook_from_an_older_template_is_out_of_date(doc, mac):
