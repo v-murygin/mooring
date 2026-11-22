@@ -18,7 +18,7 @@ from wm_agent.tmux import PaneInfo
 class Entry:
     session_id: int
     generation: int
-    pane_pid: int
+    pane_pid: int | None
     origin: str
     started_at: datetime
     prompted: bool

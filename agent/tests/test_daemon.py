@@ -511,6 +511,25 @@ def test_dead_pane_spools_one_end_event_and_is_killed_only_after_ack_plus_10_min
     assert len([line for line in spool_lines() if line["type"] == "wm.ended"]) == 1
 
 
+def test_a_dead_pane_with_no_pid_ends_and_reaps_under_the_pid_the_map_knew(monkeypatch):
+    clock = Clock()
+    kills = []
+    monkeypatch.setattr(tmux, "kill_dead", lambda sid, gen: kills.append((sid, gen)) or True)
+    fwd = FakeForwarder()
+    smap = SessionMap()
+    smap.put(Entry(5, 1, 501, "platform", NOW, True, True, None, None))
+    spool.set_marker(501, "permission", "k1")
+    d = make_daemon(forwarder=fwd, session_map=smap, monotonic=clock,
+                    panes=lambda: [PaneInfo(5, True, 3, None, None, 1, stopped=True)])
+    d.monitor_panes_once()
+    [end] = [line for line in spool_lines() if line["type"] == "wm.ended"]
+    assert end["claude_pid"] == 501
+    fwd.acked_ids.add(end["event_id"])
+    d.monitor_panes_once()
+    assert kills == [(5, 1)] and smap.get(5) is None
+    assert not list(paths.spool_dir().glob("501.waiting.*"))
+
+
 def test_a_stopped_pane_is_killed_at_the_ack_with_no_linger(monkeypatch):
     # an owner's stopped session must not stay on the private socket
     clock = Clock()
