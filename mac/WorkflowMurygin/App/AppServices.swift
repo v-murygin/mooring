@@ -18,6 +18,7 @@ final class AppServices {
     let runner: ActionRunner
     let pairFlow: PairFlow
     let loginItem: LoginItem
+    let menu: MenuCommands
     let logs: LogStore
     let notifier: HealthNotifier
     private let notificationResponder: NotificationResponder?
@@ -35,6 +36,10 @@ final class AppServices {
         runner = ActionRunner(status: status)
         pairFlow = PairFlow(status: status, runner: runner)
         loginItem = LoginItem(canChange: environment.registersLoginItem)
+        menu = MenuCommands(
+            environment: environment, status: status, runner: runner, tools: tools, opener: self.opener,
+            router: router
+        )
         logs = Self.logStore(environment, preferences)
         let opener = opener
         let preferences = preferences
@@ -57,6 +62,7 @@ final class AppServices {
         }
         if environment != .notConfigured {
             status.start()
+            menu.begin()
             notifier.start()
         }
     }
@@ -169,6 +175,7 @@ extension View {
             .environment(services.runner)
             .environment(services.pairFlow)
             .environment(services.loginItem)
+            .environment(services.menu)
             .environment(services.logs)
     }
 }

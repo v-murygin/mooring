@@ -29,33 +29,11 @@ struct WorkflowMuryginApp: App {
             MenuBarLabel()
                 .services(services)
         }
-        .menuBarExtraStyle(.window)
+        .menuBarExtraStyle(.menu)
 
         Settings {
             SettingsRoot()
                 .services(services)
         }
-
-        #if DEBUG
-        Window(AppIdentity.name, id: MenuWindow.id) {
-            VStack(spacing: 0) {
-                MenuBarLabel()
-                    .padding(8)
-                MenuContent()
-            }
-            .services(services)
-        }
-        .defaultLaunchBehavior(.suppressed)
-        .restorationBehavior(.disabled)
-        .windowResizability(.contentSize)
-        .handlesExternalEvents(matching: [])
-        .commandsRemoved()
-        #endif
     }
-}
-
-/// An ordinary window with the menu's content, shown only in fixture mode with
-/// `-wmMenuWindow YES`, so the menu can be captured.
-enum MenuWindow {
-    static let id = "menu-window"
 }

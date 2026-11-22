@@ -66,7 +66,6 @@ enum KeepaliveWindow {
 struct KeepaliveView: View {
     let services: AppServices
     @Environment(\.openSettings) private var openSettings
-    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Color.clear
@@ -74,10 +73,11 @@ struct KeepaliveView: View {
             .background(WindowHider())
             .onAppear {
                 services.opener.attach(openSettings)
+                #if DEBUG
                 if case .fixture(let fixture) = services.environment, fixture.menuWindow {
-                    NSApp.activate(ignoringOtherApps: true)
-                    openWindow(id: MenuWindow.id)
+                    MenuCommands.openStatusMenuForCapture()
                 }
+                #endif
             }
             .onOpenURL { url in
                 services.router.pendingURL = url

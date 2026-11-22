@@ -1,4 +1,5 @@
 import Foundation
+import WMKit
 
 /// A folder in the temp directory, removed when the value is released.
 final class TempFolder: @unchecked Sendable {
@@ -100,6 +101,15 @@ enum ContractFiles {
 
     static func json(_ object: [String: Any]) throws -> Data {
         try JSONSerialization.data(withJSONObject: object)
+    }
+
+    /// The example file `name` decoded as `type`, with `change` applied to its JSON first.
+    static func decode<T: Decodable>(
+        _ type: T.Type, _ name: String, _ change: (inout [String: Any]) -> Void = { _ in }
+    ) throws -> T {
+        var value = try object(name)
+        change(&value)
+        return try ContractDecoder.make().decode(T.self, from: json(value))
     }
 }
 

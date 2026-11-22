@@ -1,22 +1,49 @@
-import AppKit
 import SwiftUI
 import WMKit
 
+/// The menu bar item's native menu: what needs the owner, the agent's state, sessions,
+/// accounts and keep-awake as information, then the actions. Everything larger is in Settings.
 struct MenuContent: View {
-    @Environment(SettingsOpener.self) private var opener
-    @Environment(SettingsRouter.self) private var router
     @Environment(StatusStore.self) private var status
+    @Environment(ToolsStore.self) private var tools
+    @Environment(DoctorStore.self) private var doctor
+    @Environment(MenuCommands.self) private var commands
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(AppIdentity.name)
-                .font(.headline)
-            Divider()
-            Button("Settings...") { opener.show(router.tab) }
-            Button("Quit Workflow Murygin") { NSApp.terminate(nil) }
+        let state = status.menuState
+        let now = status.now()
+        // Sessions, the links and keep-awake come only from a file the running agent wrote.
+        let agent = status.agentFile == .fresh ? status.agent : nil
+
+        MenuBannerItems(banners: MenuBanners.evaluate(
+            state: state, wm: status.wm, agent: status.agent, availability: status.availability,
+            version: AppIdentity.version,
+            setup: SetupSteps.evaluate(tools: tools.report, availability: status.availability, wm: status.wm),
+            doctorErrors: doctor.errorCount
+        ))
+
+        Section(MenuHeader.title(agent: status.agent)) {
+            Text(MenuHeader.line(state: state, agent: agent, ctl: status.ctlRunning, now: now))
+            if let failure = commands.recentFailure {
+                Text(failure)
+            }
+            if let agent {
+                Text(MenuHeader.server(agent.core, now: now))
+                Text(MenuHeader.panel(agent.panel, now: now))
+            }
         }
-        .padding(12)
-        .frame(width: 280, alignment: .leading)
-        .reportsMenuOpen(to: status)
+
+        if let agent {
+            MenuSessions(agent: agent, now: now)
+            if let accounts = agent.accounts, !accounts.accounts.isEmpty {
+                MenuAccounts(accounts: accounts, now: now)
+            }
+            if let keepAwake = agent.keepAwake {
+                Divider()
+                Text(MenuHeader.keepAwake(keepAwake))
+            }
+        }
+
+        MenuActions()
     }
 }
