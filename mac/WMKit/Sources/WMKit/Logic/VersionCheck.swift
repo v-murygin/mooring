@@ -52,6 +52,18 @@ public enum VersionCheck {
         return .same
     }
 
+    /// The verdict for the agent that writes `status` and the wm that answered `wm`.
+    public static func verdict(
+        app: SemVer, agent: AgentStatus?, wm: WmStatus?, availability: WmAvailability
+    ) -> VersionVerdict {
+        verdict(
+            app: app,
+            running: agent.flatMap { SemVer($0.agentVersion) },
+            onDisk: wm.flatMap { SemVer($0.wmVersion) },
+            availability: availability
+        )
+    }
+
     /// An agent newer than the contract this app reads still takes Start, Stop and Restart:
     /// `wm ctl` stays stable. Everything else waits for an app update.
     public static func allows(_ command: WmCommand, availability: WmAvailability) -> Bool {

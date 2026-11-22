@@ -102,4 +102,18 @@ struct VersionCheckTests {
         #expect(latest.hasPrefix("d=$(mktemp -d) && gh release download -R v-murygin/"))
         #expect(!latest.contains("~/Downloads"))
     }
+
+    @Test func theAgentFileAndTheWmAnswerAreReadForTheirVersions() throws {
+        let decoder = ContractDecoder.make()
+        let agent = try decoder.decode(AgentStatus.self, from: ContractFiles.data("status-v1.json"))
+        let wm = try decoder.decode(WmStatus.self, from: ContractFiles.data("wm-status-v1.json"))
+
+        let older = VersionCheck.verdict(app: SemVer(0, 6, 0), agent: agent, wm: wm, availability: .ready)
+        let newer = VersionCheck.verdict(app: SemVer(0, 4, 1), agent: agent, wm: wm, availability: .ready)
+
+        #expect(older == .agentOlder(target: SemVer(0, 6, 0), preContract: false))
+        #expect(newer == .appOlder(agent: SemVer(0, 5, 0)))
+        #expect(VersionCheck.verdict(app: app, agent: nil, wm: nil, availability: .preContract)
+            == .agentOlder(target: app, preContract: true))
+    }
 }

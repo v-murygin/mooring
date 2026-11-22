@@ -20,9 +20,6 @@ struct GeneralTab: View {
     private let becameActive = NotificationCenter.default
         .publisher(for: NSApplication.didBecomeActiveNotification)
 
-    static let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
-        .flatMap(SemVer.init) ?? SemVer(0, 0, 0)
-
     var body: some View {
         Form {
             if SetupSteps.showsCard(steps) {
@@ -285,11 +282,11 @@ struct GeneralTab: View {
     // MARK: About
 
     private var about: some View {
-        let app = Self.appVersion
+        let app = AppIdentity.version
         let running = status.agent.flatMap { SemVer($0.agentVersion) }
         let onDisk = status.wm.flatMap { SemVer($0.wmVersion) }
         let verdict = VersionCheck.verdict(
-            app: app, running: running, onDisk: onDisk, availability: status.availability
+            app: app, agent: status.agent, wm: status.wm, availability: status.availability
         )
         return Section("About") {
             Text(VersionCheck.aboutLine(

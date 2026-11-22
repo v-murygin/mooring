@@ -4,7 +4,7 @@ extension StatusStore {
         MenuStateRule.evaluate(MenuStateInput(
             availability: availability, agentFile: agentFile, agent: agent, watchdog: watchdog,
             wm: wm, ctlRunning: ctlRunning, lastOwnerAction: lastOwnerAction,
-            fileMissingSince: agentFileMissingSince, now: now()
+            fileMissingSince: agentFileMissingSince, app: AppIdentity.version, now: now()
         ))
     }
 }

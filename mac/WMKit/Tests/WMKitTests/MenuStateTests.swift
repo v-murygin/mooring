@@ -15,6 +15,8 @@ struct MenuStateTests {
         var wm: (inout [String: Any]) -> Void = { _ in }
         var watchdog: (inout [String: Any]) -> Void = { _ in }
         var fileMissingSince: Date?
+        /// The fixtures' agent and wm are 0.5.0.
+        var app = SemVer(0, 5, 0)
         var noWm = false
         var noAgent = false
         var noWatchdog = false
@@ -36,6 +38,7 @@ struct MenuStateTests {
                 ctlRunning: ctlRunning,
                 lastOwnerAction: lastOwnerAction,
                 fileMissingSince: fileMissingSince,
+                app: app,
                 now: MenuStateTests.now
             ))
         }
@@ -203,6 +206,18 @@ struct MenuStateTests {
         scene.noAgent = true
         scene.agentFile = .unknown
         #expect(try scene.state() == .problem(problem))
+    }
+
+    @Test func anAgentWithTheContractButOlderThanTheAppIsTooOld() throws {
+        var scene = Scene()
+        scene.app = SemVer(0, 5, 1)
+        #expect(try scene.state() == .problem(.agentTooOld))
+    }
+
+    @Test func anAgentNewerThanTheAppIsNoProblem() throws {
+        var scene = Scene()
+        scene.app = SemVer(0, 4, 1)
+        #expect(try scene.state() == .waiting(1))
     }
 
     @Test func notPaired() throws {

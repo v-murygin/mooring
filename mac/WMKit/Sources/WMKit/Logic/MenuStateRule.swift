@@ -11,12 +11,14 @@ public struct MenuStateInput: Sendable {
     public var lastOwnerAction: Date?
     /// Since when `status.json` has been missing, while it is.
     public var fileMissingSince: Date?
+    /// This app's version, which the agent's is compared with.
+    public var app: SemVer
     public var now: Date
 
     public init(
         availability: WmAvailability, agentFile: AgentFileState, agent: AgentStatus?,
         watchdog: WatchdogStatus?, wm: WmStatus?, ctlRunning: CtlAction?, lastOwnerAction: Date?,
-        fileMissingSince: Date? = nil, now: Date
+        fileMissingSince: Date?, app: SemVer, now: Date
     ) {
         self.availability = availability
         self.agentFile = agentFile
@@ -26,6 +28,7 @@ public struct MenuStateInput: Sendable {
         self.ctlRunning = ctlRunning
         self.lastOwnerAction = lastOwnerAction
         self.fileMissingSince = fileMissingSince
+        self.app = app
         self.now = now
     }
 }
@@ -56,11 +59,13 @@ public enum MenuStateRule {
     }
 
     private static func problem(_ input: MenuStateInput) -> MenuProblem? {
-        switch input.availability {
-        case .missing: return .wmMissing
-        case .preContract: return .agentTooOld
+        if input.availability == .missing { return .wmMissing }
+        switch VersionCheck.verdict(
+            app: input.app, agent: input.agent, wm: input.wm, availability: input.availability
+        ) {
+        case .agentOlder: return .agentTooOld
         case .newerContract: return .appTooOld
-        case .unknown, .ready: break
+        case .same, .appOlder: break
         }
         if input.agentFile == .newerContract { return .appTooOld }
         if input.wm?.paired == false { return .notPaired }
