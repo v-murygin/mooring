@@ -29,6 +29,7 @@ ERRORS: dict[str, str] = {
     "cancelled": "Stopped by you",
     "not_console": "Run this from the Mac's own screen: the Keychain prompt never appears over "
                    "SSH or from a background job",
+    "cswap_failed": "{detail}",
     "bad_server": "The server must be https://..., or http://127.0.0.1:<port> or "
                   "http://localhost:<port>",
     "unreachable": "Cannot reach {server}: {detail}",

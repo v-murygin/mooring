@@ -24,7 +24,7 @@
           "display": "claude update",
           "downloads": null,
           "vendor": "Anthropic",
-          "site": "https://example.com/claude-code-setup",
+          "site": "https://code.claude.com/docs/en/setup",
           "unavailable": null
         },
         {
@@ -35,7 +35,7 @@
           "display": "claude, then /login",
           "downloads": null,
           "vendor": "Anthropic",
-          "site": "https://example.com/claude-code-setup",
+          "site": "https://code.claude.com/docs/en/setup",
           "unavailable": null
         }
       ]
@@ -57,7 +57,7 @@
           "display": "uv tool upgrade claude-swap",
           "downloads": null,
           "vendor": "claude-swap",
-          "site": "https://example.com/claude-swap",
+          "site": "https://pypi.org/project/claude-swap/",
           "unavailable": null
         },
         {
@@ -68,7 +68,7 @@
           "display": "wm tools prepare cswap",
           "downloads": null,
           "vendor": "claude-swap",
-          "site": "https://example.com/claude-swap",
+          "site": "https://pypi.org/project/claude-swap/",
           "unavailable": null
         }
       ]

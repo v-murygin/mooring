@@ -4,6 +4,8 @@
 <dict>
   <key>Label</key>
   <string>__LABEL__</string>
+  <key>AssociatedBundleIdentifiers</key>
+  <array><string>__APP_BUNDLE_ID__</string></array>
   <key>ProgramArguments</key>
   <array>
 __PROGRAM_ARGUMENTS__

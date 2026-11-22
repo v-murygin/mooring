@@ -238,6 +238,15 @@ def test_plist_keepalive_is_a_dict_and_throttle_30(agent_env):
         install.render_plist("com.example.other", argv, path_env)
 
 
+def test_both_plists_carry_the_app_bundle_identifier():
+    assert install.APP_BUNDLE_ID == "com.murygin.workflow-murygin.app"
+    for label in (install.AGENT_LABEL, install.WATCHDOG_LABEL):
+        rendered = install.render_plist(label, ["/x/wm", "agent"], "/usr/bin")
+        assert b"<key>AssociatedBundleIdentifiers</key>\n  <array><string>" \
+               b"com.murygin.workflow-murygin.app</string></array>" in rendered
+        assert plistlib.loads(rendered)["AssociatedBundleIdentifiers"] == [install.APP_BUNDLE_ID]
+
+
 def test_install_needs_credentials(agent_env, launchctl, capsys):
     assert install.main([]) == 1
     assert "Run wm pair first" in capsys.readouterr().err

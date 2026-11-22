@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests import fakes
+from wm_agent import tools
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,15 @@ def agent_env(tmp_path, monkeypatch) -> AgentEnv:
     fakes.install(env.bin_dir, env.fake_log)
     monkeypatch.setenv("PATH", str(env.bin_dir) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("WM_FAKE_LOG", str(env.fake_log))
+    # Tool discovery looks only at scratch places: an empty launchd PATH, an empty Homebrew
+    # bin, a fake xcode-select and a fake git.
+    launchd_bin = tmp_path / "launchd-bin"
+    launchd_bin.mkdir()
+    monkeypatch.setattr(tools, "launchd_path_env", lambda: str(launchd_bin))
+    monkeypatch.setattr(tools, "HOMEBREW_BINS", (str(tmp_path / "homebrew" / "bin"),))
+    monkeypatch.setattr(tools, "XCODE_SELECT", str(env.bin_dir / "xcode-select"))
+    fakes.install(tmp_path / "xcode", env.fake_log, names=("git",))
+    monkeypatch.setattr(tools, "GIT", str(tmp_path / "xcode" / "git"))
     return env
 
 

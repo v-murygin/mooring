@@ -1,9 +1,11 @@
+import json
 import logging
 import socket
 import stat
 
 import pytest
 
+from tests import contract
 from wm_agent import cli, config, pairing, paths
 from wm_agent.config import Credentials
 from wm_agent.http import CoreClient, CoreUnreachable
@@ -82,3 +84,57 @@ def test_pair_refuses_a_plain_http_server_except_loopback(core, capsys):
     assert pairing.main(["ABCD2345", "--server", "http://localhost:58129/"]) == 0
     assert [s["server"] for s in core["sent"]] == ["http://127.0.0.1:58129",
                                                    "http://localhost:58129"]
+
+
+def pair_json(capsys, server="https://agents.example.test"):
+    code = pairing.main(["ABCD2345", "--server", server, "--json"])
+    out, err = capsys.readouterr()
+    assert out.count("\n") == 1 and err == ""
+    return code, json.loads(out)
+
+
+def test_pair_json_ok_and_replaced_machine(core, capsys):
+    assert pair_json(capsys) == (0, {"v": 1, "ok": True, "machine_id": 12,
+                                     "server": "https://agents.example.test",
+                                     "replaced_machine_id": None})
+    core["answer"] = (200, {"machine_id": 13, "token": TOKEN + "x"})
+    code, answer = pair_json(capsys)
+    assert code == 0 and answer["machine_id"] == 13 and answer["replaced_machine_id"] == 12
+    contract.assert_shape(answer, contract.load("wm-pair-v1.json"))
+    assert config.load_credentials() == Credentials("https://agents.example.test", 13, TOKEN + "x")
+
+
+def test_pair_json_bad_server_exits_2_with_json(core, capsys):
+    assert pair_json(capsys, "http://example.com") == (2, {
+        "v": 1, "ok": False,
+        "error": {"code": "bad_server", "message": "The server must be https://..., or "
+                  "http://127.0.0.1:<port> or http://localhost:<port>"}})
+    assert core["sent"] == []
+    assert pairing.main(["ABCD2345", "--server", "http://example.com"]) == 2
+    assert capsys.readouterr().err.endswith("; got http://example.com\n")
+
+
+def test_pair_json_unreachable_refused_bad_answer(core, capsys):
+    server = "https://agents.example.test"
+    core["answer"] = CoreUnreachable("URLError")
+    assert pair_json(capsys) == (1, {"v": 1, "ok": False, "error": {
+        "code": "unreachable", "message": f"Cannot reach {server}: URLError"}})
+    core["answer"] = (403, {"detail": "This code is wrong, used or expired"})
+    assert pair_json(capsys) == (1, {"v": 1, "ok": False, "error": {
+        "code": "refused",
+        "message": f"Pairing refused by {server} (HTTP 403): This code is wrong, used or expired"}})
+    core["answer"] = (200, {"machine_id": True, "token": TOKEN})
+    code, answer = pair_json(capsys)
+    assert (code, answer["error"]) == (1, {
+        "code": "bad_answer", "message": f"Unexpected pairing answer from {server}: nothing was saved"})
+    contract.assert_shape(answer, contract.load("wm-failure-v1.json"))
+    assert not paths.credentials_path().exists()
+
+
+def test_pair_json_never_prints_the_token(core, capsys, caplog):
+    caplog.set_level(logging.DEBUG)
+    config.save_credentials(Credentials("https://old.example.test", 4, "old-token"))
+    code, answer = pair_json(capsys)
+    assert code == 0 and answer["replaced_machine_id"] == 4
+    assert TOKEN not in json.dumps(answer) + caplog.text
+    assert "old-token" not in json.dumps(answer)

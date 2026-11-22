@@ -25,6 +25,7 @@ from wm_agent.http import CoreClient, CoreUnreachable
 
 AGENT_LABEL = "com.murygin.workflow-murygin.agent"
 WATCHDOG_LABEL = "com.murygin.workflow-murygin.watchdog"
+APP_BUNDLE_ID = "com.murygin.workflow-murygin.app"
 
 HOOK_EVENTS: tuple[tuple[str, str | None], ...] = (
     ("SessionStart", None),
@@ -50,7 +51,7 @@ GONE_WAIT_SECONDS = 10.0
 
 _TEMPLATES = {AGENT_LABEL: "agent.plist", WATCHDOG_LABEL: "watchdog.plist"}
 _SUBCOMMANDS = {AGENT_LABEL: "agent", WATCHDOG_LABEL: "watchdog"}
-_PLACEHOLDER = re.compile(r"__(LABEL|PROGRAM_ARGUMENTS|PATH|HOME)__")
+_PLACEHOLDER = re.compile(r"__(LABEL|APP_BUNDLE_ID|PROGRAM_ARGUMENTS|PATH|HOME)__")
 
 _sleep = time.sleep
 _monotonic = time.monotonic
@@ -73,6 +74,7 @@ def render_plist(label: str, argv: list[str], path_env: str) -> bytes:
     template = (importlib.resources.files("wm_agent") / "templates" / _TEMPLATES[label]).read_text()
     values = {
         "LABEL": escape(label),
+        "APP_BUNDLE_ID": escape(APP_BUNDLE_ID),
         "PROGRAM_ARGUMENTS": "\n".join(f"    <string>{escape(item)}</string>" for item in argv),
         "PATH": escape(path_env),
         "HOME": escape(str(Path.home())),
