@@ -21,6 +21,9 @@ public struct RunResult: Equatable, Sendable {
         self.message = message
     }
 
+    /// It went through, but a step's outcome is unknown: launchctl did not answer in time.
+    public var isUncertain: Bool { ok && message != nil }
+
     public var line: String {
         guard let exit else { return message ?? (ok ? "Finished" : "Failed") }
         let head = ok ? "Finished (exit \(exit))" : "Failed (exit \(exit))"
@@ -36,6 +39,8 @@ public struct RunResult: Equatable, Sendable {
 public final class ActionRunner {
     public nonisolated static let busyMessage = "Another install is running"
     public static let keptLines = 200
+    /// How wm's step log says launchctl left a step unknown.
+    static let noAnswer = "launchctl did not answer in time"
     /// wm's exit code while another wm action holds the control lock.
     public static let busyExit: Int32 = 4
 
@@ -154,10 +159,12 @@ public final class ActionRunner {
         let exit: Int? = if case .answer(_, let code) = outcome { Int(code) } else { nil }
         switch outcome.reply(StepLog.self) {
         case .ok(let answer):
-            if let detail = answer.detail, !detail.isEmpty {
-                detail.split(separator: "\n", omittingEmptySubsequences: false).forEach { append(String($0)) }
+            let steps = answer.detail.map { $0.split(separator: "\n", omittingEmptySubsequences: false) } ?? []
+            if answer.detail?.isEmpty == false {
+                steps.forEach { append(String($0)) }
             }
-            return RunResult(ok: true, exit: exit, message: nil)
+            let unknown = steps.first { $0.contains(Self.noAnswer) }.map(String.init)
+            return RunResult(ok: true, exit: exit, message: unknown)
         case let reply:
             return RunResult(ok: false, exit: exit, message: reply.message)
         }

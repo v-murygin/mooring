@@ -64,8 +64,7 @@ struct OutputSheet: View {
                 Label {
                     Text(result.line)
                 } icon: {
-                    Image(systemName: result.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .foregroundStyle(result.ok ? .green : .red)
+                    resultIcon(result)
                 }
                 .textSelection(.enabled)
                 .lineLimit(3)
@@ -82,6 +81,18 @@ struct OutputSheet: View {
                 Button("Done") { runner.dismiss() }
                     .keyboardShortcut(.defaultAction)
             }
+        }
+    }
+
+    /// A run that went through with a step left unknown is neutral, not a green pass.
+    @ViewBuilder
+    private func resultIcon(_ result: RunResult) -> some View {
+        if result.isUncertain {
+            Image(systemName: "questionmark.circle.fill")
+                .foregroundStyle(.secondary)
+        } else {
+            Image(systemName: result.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .foregroundStyle(result.ok ? .green : .red)
         }
     }
 

@@ -146,6 +146,25 @@ struct ActionRunnerTests {
         #expect(runner.lines == ["installed v0.6.0", "restarted"])
     }
 
+    @Test func anUpdateDoneWithANoAnswerNoteSaysSoInTheResult() async throws {
+        let fake = try FakeWm("""
+            case "$1" in
+              ctl) cat "$DIR/answer.json" ;;
+              *) echo '{}' ;;
+            esac
+            """)
+        try fake.answer(#"{"v":1,"ok":true,"action":"update","detail":"uv tool install rc=0:\nthe agent was neither loaded nor restarted: launchctl did not answer in time\nwatchdog kickstart -k: rc=0"}"#)
+        let (runner, _) = runner(fake)
+
+        let result = await runner.run(.ctl(.update(tag: "v0.6.0")), title: "Update the agent")
+
+        let note = "the agent was neither loaded nor restarted: launchctl did not answer in time"
+        #expect(result == RunResult(ok: true, exit: 0, message: note))
+        #expect(result.line == "Finished (exit 0): " + note)
+        #expect(result.isUncertain)
+        #expect(!RunResult(ok: true, exit: 0, message: nil).isUncertain)
+    }
+
     @Test func aRunIsAnOwnerActionAndAFreshStatusFollowsIt() async throws {
         let fake = try installWm("echo done")
         let (runner, status) = runner(fake)

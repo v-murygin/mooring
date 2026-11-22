@@ -82,7 +82,8 @@ public final class StatusStore {
     @ObservationIgnored private var client: WmClient?
     @ObservationIgnored private let relocate: (() -> WmClient?)?
     @ObservationIgnored private let stateDir: URL
-    @ObservationIgnored let now: () -> Date
+    /// The clock the readings are aged by; frozen in fixture mode.
+    @ObservationIgnored public let now: () -> Date
     @ObservationIgnored private let isAlive: (Int) -> Bool
     @ObservationIgnored private var watcher: DirectoryWatcher?
     @ObservationIgnored private var fileLoop: Task<Void, Never>?
