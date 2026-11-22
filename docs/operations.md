@@ -37,18 +37,20 @@ How to run the agent on a Mac and what to do when it misbehaves. The apps, domai
 
 ## cswap, first use at the console
 
-If the Mac uses cswap for several accounts, do this once while sitting at the Mac, before relying on the panel's account switch. The Keychain access prompt appears only on the console, never over SSH or from a background job, so the first call from the launchd context would block unanswered.
+If the Mac uses cswap for several accounts, check once that the agent can read them: Settings > Accounts > Check cswap Access in the Mac app, or `wm tools prepare cswap` in a Terminal at the Mac. The app shows how many accounts this login session reads and when the agent last read them; the command prints the count and the active account. On the MacBook no Keychain prompt appeared: a Keychain item made by `/usr/bin/security` is read without a prompt both from the app and from a LaunchAgent. Over SSH the check refuses ("Run this from the Mac's own screen").
+
+Only when the check fails, or `wm doctor` reports "The agent reads cswap" as failing, do this once while sitting at the Mac. A Keychain access prompt appears only on the console, never over SSH or from a background job, so a call from the launchd context would block unanswered.
 
 ```bash
 cswap list --json
 cswap switch <number>
 ```
 
-Run `cswap list --json` from a Terminal started from the login session, answer the prompt with Always Allow, then run one `cswap switch` by hand to the account that is already active (or back and forth once). After that the agent's own calls (each limited to 30 s) pass without a prompt. A cswap switch changes the account of every claude on the Mac.
+Run `cswap list --json` from a Terminal started from the login session, answer the prompt with Always Allow, then run one `cswap switch` by hand to the account that is already active (or back and forth once). After that the agent's own calls (each limited to 30 s) pass without a prompt; run the check again. A cswap switch changes the account of every claude on the Mac.
 
 ## Update
 
-Machines > the machine's Watchdog section > Tag, then Update. The tag is a release tag in the form `vX.Y.Z` (anything else is refused). The watchdog runs `uv tool install` from the same source the agent was installed from, restarts the agent, reports the result and re-executes itself as the new code. Update needs the watchdog: a machine installed without `--watchdog` is updated by running `uv tool install` again by hand and then `wm install`.
+Machines > the machine's Watchdog section > Tag, then Update. The tag is a release tag in the form `vX.Y.Z` (anything else is refused). The watchdog runs `uv tool install` from the same source the agent was installed from, restarts the agent, reports the result and re-executes itself as the new code. Update needs the watchdog: a machine installed without `--watchdog` is updated by running `uv tool install` again by hand and then `wm install`. At the Mac, agent 0.5.0 and later also update with `wm ctl update <tag>` (no watchdog or server needed: it installs the tag from the same source and restarts the agent, and the watchdog when it runs); the Mac app offers this as Update Agent when the agent is older than the app.
 
 ## The watchdog
 
@@ -56,10 +58,73 @@ The Watchdog section of a machine shows its last beat, version and last command,
 
 - **Start** - enables the agent job and starts it, and removes `agent.crashloop` if the fuse had stopped it.
 - **Stop** - disables the job and boots it out; the agent stays stopped until Start (also across `wm install`).
-- **Restart** - `launchctl kickstart -k` of the agent. Refused while `agent.crashloop` exists (use Start) or when the job is not loaded.
+- **Restart** - removes `agent.crashloop` if the fuse had stopped the agent, then `launchctl kickstart -k` of the agent. Refused when the job is not loaded (use Start).
 - **Update** - see above.
 
 Independently of the panel, the watchdog restarts an agent whose alive file has gone stale or whose heartbeat core reports as too old, within a restart budget; when the budget is spent it gives up and says so.
+
+## Mac app
+
+Workflow Murygin (`mac/`) is a menu bar app for the Mac it runs on. It shows whether this Mac's agent runs and reaches the server, starts, stops and restarts it (also with the network down), keeps the Mac awake while sessions run, checks and installs the agent's tools, and puts the manual steps of this page behind buttons. It reads only the agent's files `status.json` and `watchdog.json` and runs `wm` subcommands with `--json`: it never talks to the server, never opens `credentials.json`, holds no secret and runs no sudo. It needs agent 0.5.0 or later; with an older agent it says so and offers the update.
+
+**What quitting does.** Nothing to the agent. The agent and the watchdog are the LaunchAgents `wm install` loaded, and the app is never their parent: Quit ("The agent keeps running"), a crash or deleting the app leaves them running, and the panel and Telegram keep working. Only a confirmed Stop Agent stops the agent.
+
+**Install.** Each release from 0.5.0 on carries a notarized disk image and its checksum. The repo is private: download with an authenticated `gh` (or a browser signed in to GitHub). In Terminal:
+
+```bash
+d=$(mktemp -d) && gh release download v0.5.0 -R v-murygin/workflow-murygin -p 'WorkflowMurygin-*.dmg*' -D "$d" \
+  && cd "$d" && shasum -a 256 -c WorkflowMurygin-0.5.0.dmg.sha256 && open WorkflowMurygin-0.5.0.dmg
+```
+
+`shasum` must print `WorkflowMurygin-0.5.0.dmg: OK`; on anything else stop and download again. Drag Workflow Murygin onto Applications in the window that opens (replace the old copy on an update), eject the disk image and open the app. The app and the disk image are signed with the Developer ID, notarized and stapled, so Gatekeeper opens a `gh` download without a warning, offline too. A browser download is quarantined; macOS may ask once to confirm opening an app downloaded from the Internet. `spctl -a -vv -t exec "/Applications/Workflow Murygin.app"` prints `source=Notarized Developer ID`. Settings > General > About > How to update the app shows these lines for the version to install.
+
+First open on a Mac that already runs the agent:
+
+1. Update the agent to the app's version first: the watchdog's Update with the tag, or Update Agent in the app.
+2. Allow notifications when macOS asks (General > Notify me about agent problems).
+3. The app registers itself to open at login; General > Open at login says "Needs your approval" with Open Login Items when macOS wants a click there.
+4. Settings > Agent > Repair install > Repair, once: `wm install --watchdog`, which rewrites the hooks in `~/.claude/settings.json` (backup first), the fast hook and the LaunchAgents. Safe to run again.
+
+On a Mac with no agent yet, Settings > General > Set up this Mac walks the steps of Install on a Mac above in order: the tools, the install line from the panel's Add machine dialog, the pairing, the LaunchAgents.
+
+**Login Items.** System Settings > General > Login Items & Extensions lists the app under Open at Login, and the agent and the watchdog as two "wm" items under Allow in the Background (macOS names a LaunchAgent after its program, `~/.local/bin/wm`). Keep both on. Every reinstall of `wm` (an update, Repair install) makes macOS post "Background Items Added" again; that is expected. A Stop disables the job in launchd, not in Login Items: `launchctl print-disabled gui/$(id -u) | grep workflow-murygin` shows `=> disabled` until the next Start.
+
+**The menu.** The icon shows the worst state: a problem, stopped, not connected to the server, a session waits for you, sessions running, or running. The menu has a banner with one button when something needs you (Set Up This Mac; Clear and Start after the crash-loop fuse; Start Agent or Restart Agent when the agent is not running; Pair Again when the server refused this Mac's token; Update Agent or How to Update when the versions differ; "N problems found" from `wm doctor`), then the machine and its state, the server and panel link lines, up to five live sessions (each with Open in Panel and Attach in Terminal, which opens Terminal on `tmux -L wm attach -t cs-<id>`), the cswap accounts with what is left of their 5 h and 7 d windows, the keep-awake line, and Open Panel, Start Agent, Stop Agent, Restart Agent, Settings and Quit. Stop asks first; Restart asks while sessions run. Start, Stop and Restart are `wm ctl`, local launchctl calls, so they work with the Mac offline and without the watchdog.
+
+**Settings.** General (setup, the icons, open at login, notifications, versions), Agent (Run the agent, Restart, the crash-loop fuse with Clear and Start, the watchdog, versions, Repair install, Folders the panel can use), Connection (server, heartbeat, panel link, pairing), Accounts (cswap; see the section above), Power, Tools, Diagnostics (the `wm doctor` checks with a fix button per failure, the logs, Copy Diagnostics). The app's own settings are in `defaults read com.murygin.workflow-murygin.app`.
+
+**Notifications.** While it runs, the app notifies once per episode when the agent has not run for 2 minutes, the crash-loop fuse trips, the server has been unreachable for 5 minutes, the server refuses this Mac, the watchdog gave up or has not run for 3 minutes, and once when the agent is back. The same notice at most every 30 minutes, at most 6 an hour, none in the first 3 minutes after the app starts or the Mac wakes, and none for a state you caused from the app.
+
+**The way back.** Settings > General has Show in menu bar and Show in Dock; both can be off (it asks first, Hide Both). Then:
+
+1. Open the app again from Applications or Spotlight: it opens Settings at General, whatever the toggles say; so does a launch while it is not running with both off. This also covers a menu bar item hidden in System Settings > Menu Bar (macOS 26 and later), which the app cannot see.
+2. In Terminal, turn the menu bar icon back on, then open the app:
+
+   ```bash
+   defaults write com.murygin.workflow-murygin.app showInMenuBar -bool true
+   open -a "Workflow Murygin"
+   ```
+
+**Keep awake.** Settings > Power. The setting lives in `config.toml` `[keep_awake]`, and the agent applies it within 5 s, so it works with the app closed:
+
+- When: Off, While sessions run (the default: a session counts while its tmux pane is open, also while it waits for your reply, and the Mac stays awake 2 minutes after the last one ends), or Always while the agent runs (needed for scheduled runs and remote starts: a schedule never starts on a sleeping Mac).
+- Power, on a laptop: Only on power adapter (the default) or On battery too.
+- Display: Let the display sleep (the default) or Keep the display on. A dark display stops nothing.
+
+The agent holds the Mac awake with a child `caffeinate -i -w <agent pid>` (`-d` added for Keep the display on), which exits with the agent, also on a crash. `pmset -g assertions` lists it. Without the app: `wm config set keep_awake.when off|sessions|always`, `keep_awake.power ac|any`, `keep_awake.display allow|on`. The Power tab also shows this Mac's own sleep settings from `pmset` and what else holds it awake; change those in System Settings > Battery (or Energy).
+
+**Lid closed.** Keep awake cannot stop a closed MacBook from sleeping: macOS forces that sleep. A closed MacBook keeps running in closed-display mode (on power with an external display); the only other way is a system-wide setting that needs an administrator password. The Power tab shows it as two copy lines, the setting and its undo; the app never runs either:
+
+```bash
+sudo pmset disablesleep 1
+sudo pmset disablesleep 0
+```
+
+A closed MacBook in a bag or on a soft surface can overheat, and on battery it runs until the battery is empty: undo it when you no longer need it.
+
+**Tools.** Settings > Tools lists what the agent uses (`wm tools`): Claude Code, tmux, uv and git (required), cswap and gh (optional), plus Claude Code's hooks and `wm` itself, each with its version, path, how it was installed and its actions. Install and Update first show the vendor's exact command and run it as you, without administrator rights; the output streams into a sheet with Stop and never leaves the Mac. One action runs at a time. Homebrew, the Claude Code sign-in and the gh sign-in are only copy lines (Copy, Open Site). Without the app: `wm tools`, `wm tools run <tool> <action>`.
+
+**Pairing link.** After Machines > Add machine shows the code, a desktop Mac browser also offers "Open in Workflow Murygin". It opens Settings > Connection with the Pair sheet filled in ("Pair this Mac with agents.murygin.app?"); nothing pairs until you click Pair. Only a link to `https://agents.murygin.app` with an 8-character pairing code is accepted; anything else is refused with its reason and fills nothing. On a Mac that is already paired the app first warns that the new code pairs it as the machine you just created (the old entry stays in the panel until you remove it there). By hand: Settings > Connection > Pair (`wm pair <code> --server <url>`); the app then restarts the agent or installs the LaunchAgents.
 
 ## Remove machine
 
@@ -76,6 +141,8 @@ Machines > Remove > Remove machine. Core drops the machine's token; its sessions
 | `~/.local/state/workflow-murygin/agent.log` | the agent log (rotating); never holds prompts, pane bytes or transcript text |
 | `~/.local/state/workflow-murygin/attachments/cs-<id>/` | files sent from the panel to one session (see Attachments) |
 | `~/.local/state/workflow-murygin/agent.crashloop` | present when the crash-loop fuse stopped the agent |
+| `~/.local/state/workflow-murygin/status.json` | the agent's own state, rewritten every few seconds; read by `wm status` and the Mac app |
+| `~/.local/state/workflow-murygin/watchdog.json` | the watchdog's last pass and action; read the same way |
 | `~/.local/state/workflow-murygin/bin/wm-hook-fast` | the fast-path hook script |
 | `~/Library/LaunchAgents/com.murygin.workflow-murygin.*.plist` | the two LaunchAgents |
 
@@ -243,7 +310,21 @@ A test (`telegram/tests/test_buttons_reachable.py`) renders every screen over wo
 
 ## Troubleshooting
 
-**Machine offline.** The panel calls a machine offline when its last heartbeat is older than 60 s. On the Mac:
+**At the Mac.** With the Mac app, most of what follows is a button: the menu's banner names the problem with its fix, and Settings > Diagnostics runs the `wm doctor` checks with a fix button per failure (Run Again checks again), shows the logs and has Copy Diagnostics (versions, `wm status`, `wm doctor`, `wm tools` and the last log lines, account emails left out, shown before it is copied). Without the app, in Terminal:
+
+| Command | What | In the app |
+|---|---|---|
+| `wm status` | the agent's job and process, the server and panel link, the watchdog, power | the menu, Settings > Agent and Connection |
+| `wm doctor` | every check, with the fix for each failure | Settings > Diagnostics |
+| `wm ctl start` | enable and start the agent; also clears the crash-loop fuse | Start Agent, Clear and Start |
+| `wm ctl stop` | disable and stop the agent until the next Start | Stop Agent |
+| `wm ctl restart` | restart the agent (clears the fuse; refused when the job is not loaded) | Restart Agent |
+| `wm ctl update <tag>` | install the release tag and restart the agent | Update Agent |
+| `wm install --watchdog` | rewrite the hooks, the fast hook and the LaunchAgents | Settings > Agent > Repair install > Repair; Repair Install in Diagnostics |
+
+`wm ctl start|stop|restart` run launchctl on this Mac only, so they work with the network down and without the watchdog (`wm ctl update` needs the network to fetch the release). `wm status`, `wm doctor` and `wm ctl` also answer in JSON with `--json`. "Another wm action is running: <action> since <time>" (exit 4) means another `wm ctl` or `wm install` holds the agent, from the app, the watchdog or a Terminal: wait until it finishes, then run yours again.
+
+**Machine offline.** The panel calls a machine offline when its last heartbeat is older than 60 s. On the Mac, `wm doctor` (or the Mac app's menu) says which step fails; by hand:
 
 ```bash
 launchctl print gui/$(id -u)/com.murygin.workflow-murygin.agent
@@ -251,11 +332,15 @@ ls -l ~/.local/state/workflow-murygin/agent.alive
 tail -n 50 ~/.local/state/workflow-murygin/agent.log
 ```
 
-If the job is not loaded, run `wm install` (or Start from the Watchdog section). If the alive file is older than a minute while the job is loaded, the agent is stuck: Restart from the panel, or `launchctl kickstart -k gui/$(id -u)/com.murygin.workflow-murygin.agent`. If `agent.crashloop` exists, read it, fix the cause, then Start. A Mac that is asleep, shut down or showing the FileVault login screen runs no LaunchAgent (they are per-user, in the GUI domain): log in once after a reboot of an unattended Mac. Silence never marks a session failed; its state is shown as unknown while the machine is offline.
+If the job is not loaded, run `wm install` (or Start from the Watchdog section, or Repair install in the app). If the alive file is older than a minute while the job is loaded, the agent is stuck: Restart from the panel or the app, or `wm ctl restart` (`launchctl kickstart -k gui/$(id -u)/com.murygin.workflow-murygin.agent` on an agent before 0.5.0). If `agent.crashloop` exists, read it (the app shows its first line), fix the cause, then Start (the app's Clear and Start). A Mac that is asleep, shut down or showing the FileVault login screen runs no LaunchAgent (they are per-user, in the GUI domain): log in once after a reboot of an unattended Mac. Silence never marks a session failed; its state is shown as unknown while the machine is offline.
 
 **"The machine did not answer in 15 s" or HTTP 504 "machine unreachable" on a folder browse.** The request reached core but the agent did not pick it up in time: the machine is asleep, offline or its agent is stuck. Check as above, then try again. The same 504 on the History tab reads "Machine did not answer - try again"; 503 reads "Machine offline".
 
 **"Panel is typing - not sent" (Telegram).** A reply was not typed into the session because the panel's terminal holds the writer claim (someone is typing there). Finish or release it in the panel, or wait for the claim to lapse after 60 s idle, then reply again.
+
+**A folder the agent cannot read.** macOS protects Desktop, Documents, Downloads, iCloud Drive and external disks (`wm doctor`: "No root is in a protected folder"). A first read there either asks on the Mac's screen, and the agent waits until someone answers, or fails at once with "Operation not permitted" for a location only Full Disk Access opens. Prefer roots outside them, such as `~/Development`. When one is needed, answer the prompt at the Mac, or look in System Settings > Privacy & Security > Files and Folders (and Full Disk Access) for the entry macOS made for the agent and turn it on.
+
+**The Mac app shows no icon.** Open it again from Applications or Spotlight: it opens Settings at General (see The way back under Mac app).
 
 **A chat that stops updating.** Reload the page: the session page re-attaches and replays what it missed. If the Mac was offline, the chat catches up when it returns.
 

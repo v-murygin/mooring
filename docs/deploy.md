@@ -137,3 +137,45 @@ The `agents` DNS record, database, deploy key, core, telegram (M1); panel and Ac
 - **Schema.** Additive and idempotent, safe to apply twice and with production data in place: the columns `sessions.archived_at`, `sessions.forked_from`, `sessions.worktree`, `sessions.schedule_id`, `notifications.push_claimed_at` and `notifications.push_done_at`; the tables `push_subscriptions`, `schedules` and `schedule_runs`; their indexes; and a `machine_commands.type` check, swapped in one guarded step to also accept `worktree_remove`. No table or column is dropped and no row is rewritten.
 - **Web push.** Without `WM_VAPID_PUBLIC_KEY` and `WM_VAPID_PRIVATE_KEY` the panel runs as before and Settings says "Push is not configured on this panel". With them, the panel's push sender starts with the app and needs outbound HTTPS to the push services. Make the pair once, keep it in `~/.credentials/workflow-murygin.env` and in the panel's Coolify env as secret variables, and never print it in a log. The service worker `/sw.js` is served by the panel; it handles push only and caches nothing, so the sign-in through Access behaves as before.
 - **Browser API.** The new browser routes (`/_api/schedules`, `/_api/push`, attachments, changes) are under the panel's `/_api/*` behind the Access application of section 5; none is under `/api/*`.
+
+## 9. The Mac app release
+
+The Mac app is built, signed and notarized on the owner's MacBook (Xcode 27.2; the Mac Studio never needs Xcode) and published as a GitHub release of the same tag as the server and the agent. Versions move in lockstep: `version` in the four `pyproject.toml` files and `MARKETING_VERSION` in `mac/Config/Version.xcconfig` are bumped in one commit, and `tests/test_versions.py` fails while they differ.
+
+**Once per MacBook.** The `Developer ID Application` certificate of team `S5W3985ZD8` in the login keychain (`security find-identity -v -p codesigning` lists it), and the notarytool profile `wm-notary` in the login keychain, made from the App Store Connect API key:
+
+```bash
+xcrun notarytool store-credentials wm-notary --key <AuthKey .p8 path> --key-id <key id> --issuer <issuer id>
+```
+
+`xcrun notarytool history --keychain-profile wm-notary` proves it signs in. Nothing secret is in the repo or the script.
+
+**Before the tag**, on the release commit: `scripts/build_mac_app.sh --preflight`. It archives the Release build, exports it with the Developer ID, runs `codesign --verify --deep --strict` and checks the Team ID, the Developer ID authority, the hardened runtime and the version in the bundle. Output in `mac/build/preflight/`; nothing is notarized or uploaded.
+
+**Release.** After the tag and the server deploys (core, panel, telegram), with HEAD at the tag and a clean tree:
+
+```bash
+scripts/build_mac_app.sh v0.5.0
+```
+
+1. Refuses unless HEAD is exactly the tag, the tree is clean, and the tag is `v` + `MARKETING_VERSION` = the version in each of the four `pyproject.toml` files (it names the one that differs). `CURRENT_PROJECT_VERSION` is the number of commits on the tag (`git rev-list --count <tag>`).
+2. `xcodebuild archive` (Release), then `-exportArchive` with method `developer-id`.
+3. `codesign --verify --deep --strict` and the Team ID `S5W3985ZD8`.
+4. Notarizes the app (`ditto` zip, `xcrun notarytool submit --keychain-profile wm-notary --wait`) and staples it, so a copy taken out of the disk image opens offline too.
+5. Builds `WorkflowMurygin-<version>.dmg` with `hdiutil create ... -format UDZO` (the app and an Applications link), signs it with the Developer ID, notarizes and staples it. On macOS 27 `hdiutil` prints a deprecation warning that names `diskutil image create`; it is expected, and `hdiutil` stays because it is the path measured end to end through notarization and Gatekeeper.
+6. `spctl` must say `source=Notarized Developer ID` for the disk image (`-t open --context context:primary-signature`) and the app (`-t exec`).
+7. Writes `WorkflowMurygin-<version>.dmg.sha256`, which names the file without a folder, so `shasum -a 256 -c` works in the download folder.
+8. Prints the `gh release create` line; it publishes nothing itself.
+
+Each submission takes about a minute. On a failure the script names the step and why; for a notarization Apple did not accept it prints the `xcrun notarytool log <id> --keychain-profile wm-notary` line that shows the reason. A wait that ended before Apple finished prints the `xcrun notarytool wait <id> --keychain-profile wm-notary` line instead. The build copies of the app are unregistered from LaunchServices, so they never take the `wm-murygin://` links from the installed app.
+
+Then publish the two files (output in `mac/build/release/`):
+
+```bash
+gh release create v0.5.0 -R v-murygin/workflow-murygin --verify-tag --title "v0.5.0" \
+  --notes-file <notes> mac/build/release/WorkflowMurygin-0.5.0.dmg mac/build/release/WorkflowMurygin-0.5.0.dmg.sha256
+```
+
+The notes say what changed and how to install, and carry no secrets. The repo is private, so only an authenticated `gh` or a signed-in browser can fetch the release.
+
+**Each Mac.** Update the agent first (the watchdog's Update to the tag), then install the app from the release ([operations.md](operations.md), Mac app) and run Settings > Agent > Repair install > Repair once, which re-renders the LaunchAgents (the watchdog's Update does not).

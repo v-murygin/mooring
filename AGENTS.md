@@ -7,6 +7,8 @@
 - No secrets in the repo, a log line, a fixture or a Postgres row other than sha256 columns.
 - Pane bytes and transcript content are never logged, never sent to core and never stored. A hook record carries only allowlisted fields.
 - Tests never touch the real machine: not `~/.claude`, `~/Library/LaunchAgents`, `~/.config/workflow-murygin`, `~/.local/state/workflow-murygin`, cswap state or the default tmux socket. The agent's isolation fixture redirects these; tmux runs only on a private `wm-test-*` socket; `tmux`, `cswap`, `claude` and `launchctl` are fakes. Never run `claude` or `cswap` in a test.
+- Swift tests run a fake wm; never the real wm, launchctl, caffeinate or cswap.
+- Never open mac/WorkflowMurygin.xcodeproj in Xcode while an agent edits mac/ (an open Xcode writes its own copy of the project file over the agent's).
 - Databases fail, never skip: a conftest that needs Postgres errors when `WM_TEST_DSN` is unreachable.
 - Short dash `-` only; no em-dash or en-dash anywhere.
 - No Prettier, anywhere (it rewrites whole files).
@@ -22,5 +24,7 @@ Start a database first: `scripts/test_db.sh start wm-<task>-pg <port>` (stop wit
 - agent: `cd agent && WM_TEST_TMUX_SOCKET=wm-test-<task> uv run pytest <node ids> -q` (the tmux socket name must start with `wm-test-`; the integration tests under `agent/tests/integration` also read `WM_TEST_DSN`, `WM_IT_CORE_PORT` and `WM_IT_TMUX_SOCKET`)
 - telegram / panel: `cd <component> && uv run pytest <node ids> -q`
 - web: `cd panel/web && npx vitest run <files>`; type check `npx tsc -b --force`; lint `npx oxlint`
-- boundary: `uv run --with pytest pytest tests/test_boundary.py -q`
+- boundary and versions: `uv run --with pytest pytest tests/test_boundary.py tests/test_versions.py -q`
 - ruff: `cd <component> && uv run ruff check <package> tests` (core: `wm_core`, agent: `wm_agent`)
+- WMKit (the Mac app's Swift package): `swift test --package-path mac/WMKit --scratch-path mac/build/<task>-spm [--filter <Suite>]`; warnings as errors: `swift build --package-path mac/WMKit --scratch-path mac/build/<task>-spm -Xswiftc -warnings-as-errors`
+- Mac app: `xcodebuild -project mac/WorkflowMurygin.xcodeproj -scheme WorkflowMurygin -configuration Debug -derivedDataPath mac/build/<task>-dd build`; the signed Release build without notarization: `scripts/build_mac_app.sh --preflight` (releases: [docs/deploy.md](docs/deploy.md), section 9)
