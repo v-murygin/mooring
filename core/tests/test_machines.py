@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import logging
 import os
 import threading
 from datetime import UTC, datetime, timedelta
@@ -190,7 +191,8 @@ def test_heartbeat_stores_accounts_only_when_sent(conn):
              "recent_folders": ["/Users/x/work space"]}
     never = call(conn, "GET", "/api/machines", PANEL_TOKEN)[1]["machines"][0]
     assert (never["accounts"], never["cswap_auto"]) == (None, None)
-    assert call(conn, "POST", "/api/machine/heartbeat", token, first) == (200, {"ok": True})
+    assert call(conn, "POST", "/api/machine/heartbeat", token, first) == (
+        200, {"ok": True, "name": "Beater"})
     stored = row(conn, machine_id)
     sent = {"active": 2, "accounts": [{k: account[k] for k in (
         "number", "email", "alias", "active", "usage", "login_expires_at")}],
@@ -327,3 +329,63 @@ def test_an_id_past_int4_is_404_not_500(conn):
     huge = "/api/machines/99999999999"
     assert call(conn, "PATCH", huge, PANEL_TOKEN, {"name": "Zed"}) == (404, {"detail": "not found"})
     assert call(conn, "DELETE", huge, PANEL_TOKEN) == (404, {"detail": "not found"})
+
+
+def test_machine_renames_itself(conn):
+    machine_id, token = _paired(conn, "MacBook")
+    other_id, _ = _paired(conn, "Studio")
+    status, body = call(conn, "PATCH", "/api/machine/name", token,
+                        {"name": "  Work MacBook  ", "machine_id": other_id})
+    assert (status, body) == (200, {"machine_id": machine_id, "name": "Work MacBook"})
+    assert row(conn, machine_id)["name"] == "Work MacBook"
+    assert row(conn, other_id)["name"] == "Studio"
+    assert call(conn, "GET", "/api/machine/whoami", token)[1]["name"] == "Work MacBook"
+    assert call(conn, "PATCH", "/api/machine/name", token, {"name": "Work MacBook"}) == (
+        200, {"machine_id": machine_id, "name": "Work MacBook"})
+    assert call(conn, "PATCH", "/api/machine/name", None, {"name": "X"})[0] == 401
+    assert call(conn, "PATCH", "/api/machine/name", PANEL_TOKEN, {"name": "X"})[0] == 403
+
+
+def test_machine_rename_400_and_409_texts(conn):
+    machine_id, token = _paired(conn, "MacBook")
+    _paired(conn, "Studio")
+    call(conn, "POST", "/api/machines", PANEL_TOKEN, {"name": "Spare"})
+    empty = (400, {"detail": "name must be a non-empty string"})
+    for bad in ({}, {"name": ""}, {"name": " \t "}, {"name": 7}):
+        assert call(conn, "PATCH", "/api/machine/name", token, bad) == empty
+    assert call(conn, "PATCH", "/api/machine/name", token, {"name": "a" * 101}) == (
+        400, {"detail": "name must be at most 100 characters"})
+    assert call(conn, "PATCH", "/api/machine/name", token, {"name": "a\x00"})[0] == 400
+    for taken in ("Studio", "Spare"):
+        assert call(conn, "PATCH", "/api/machine/name", token, {"name": taken}) == (
+            409, {"detail": "Another machine already has this name"})
+    assert row(conn, machine_id)["name"] == "MacBook"
+
+
+def test_name_limit_counts_code_points(conn):
+    _, token = _paired(conn, "MacBook")
+    family = "\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466"
+    assert len(family) == 7
+    for name, status in (("\u00e9" * 100, 200), ("\u00e9" * 101, 400),
+                         (family * 14 + "ab", 200), (family * 14 + "abc", 400),
+                         (family * 15, 400)):
+        assert call(conn, "PATCH", "/api/machine/name", token, {"name": name})[0] == status, name
+
+
+def test_rename_log_line_names_no_name(conn, caplog):
+    machine_id, token = _paired(conn, "MacBook")
+    with caplog.at_level(logging.INFO, logger="wm-core"):
+        assert call(conn, "PATCH", "/api/machine/name", token, {"name": "Vlads Mac"})[0] == 200
+    messages = [r.getMessage() for r in caplog.records]
+    assert f"machine {machine_id} renamed by machine:{machine_id}" in messages
+    assert not any("Vlads Mac" in m or "MacBook" in m for m in messages)
+
+
+def test_heartbeat_answer_carries_the_name(conn):
+    machine_id, token = _paired(conn, "MacBook")
+    assert call(conn, "POST", "/api/machine/heartbeat", token, BEAT) == (
+        200, {"ok": True, "name": "MacBook"})
+    assert call(conn, "PATCH", f"/api/machines/{machine_id}", PANEL_TOKEN,
+                {"name": "Renamed"})[0] == 200
+    assert call(conn, "POST", "/api/machine/heartbeat", token, BEAT) == (
+        200, {"ok": True, "name": "Renamed"})

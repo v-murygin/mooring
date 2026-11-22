@@ -322,3 +322,22 @@ CREATE TABLE IF NOT EXISTS telegram_link_codes (
 );
 -- The one chat a notice is for (link, unlink, test); NULL is every linked chat.
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS chat_id bigint;
+-- Connect requests: a Mac asks to connect and the owner approves it in the panel. Only the
+-- sha256 of the Mac's secret is stored; "expired" is derived from `expires_at`, never stored.
+CREATE TABLE IF NOT EXISTS join_requests (
+  id            uuid PRIMARY KEY,
+  name          text NOT NULL,
+  hostname      text NOT NULL,
+  agent_version text NOT NULL,
+  secret_sha256 text UNIQUE NOT NULL,
+  fingerprint   text NOT NULL,
+  state         text NOT NULL CHECK (state IN ('pending','approved','claimed','denied','cancelled')),
+  machine_id    int REFERENCES machines(id),
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  expires_at    timestamptz NOT NULL,
+  decided_at    timestamptz,
+  decided_by    text,
+  claim_until   timestamptz
+);
+CREATE INDEX IF NOT EXISTS ix_join_requests_open ON join_requests (expires_at)
+  WHERE state = 'pending';

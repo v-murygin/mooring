@@ -68,6 +68,8 @@ CASES = [
                                            "pane_pid": 1}]},
          (200,)),
     Case("GET", "/api/machine/whoami", _fixed("/api/machine/whoami"), None, (200,)),
+    Case("PATCH", "/api/machine/name", _fixed("/api/machine/name"),
+         _naming_a(name="machine-b renamed"), (200,)),
     Case("POST", "/api/machine/watchdog-installed", _fixed("/api/machine/watchdog-installed"),
          _naming_a(installed=False), (200,)),
     Case("POST", "/api/machine/commands/claim",

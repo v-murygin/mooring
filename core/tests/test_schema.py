@@ -20,7 +20,7 @@ def test_schema_applies_twice(conn):
     before = _tables(conn)
     db.apply_schema(conn)
     assert _tables(conn) == before
-    assert "machines" in before and "notifications" in before
+    assert {"machines", "notifications", "join_requests"} <= set(before)
 
 
 def _machine(conn):

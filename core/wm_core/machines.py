@@ -1,6 +1,7 @@
 """Machines: pairing, the machine token, heartbeats and the machine routes."""
 
 import hashlib
+import logging
 import re
 import secrets
 from datetime import datetime, timedelta
@@ -8,6 +9,8 @@ from datetime import datetime, timedelta
 from psycopg.types.json import Jsonb
 
 from . import http, sessions
+
+log = logging.getLogger("wm-core")
 
 PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 PAIR_CODE_LEN = 8
@@ -48,20 +51,22 @@ def normalize_code(raw: str) -> str:
     return re.sub(r"[\s-]", "", raw.upper())
 
 
-def create_machine(conn, name: str, now: datetime) -> dict:
-    """A `pairing` row with a fresh code. A `pairing` or `removed` row of the same name is
-    re-armed (same id, so its sessions stay attached) with everything its last agent reported
-    cleared, so it reads as never heard from until its first heartbeat; an `active` one is
-    409."""
-    code = mint_pair_code()
-    expires_at = now + timedelta(seconds=PAIR_TTL_SECONDS)
+def arm(conn, name: str, now: datetime, *, pair_code_sha256: str | None,
+        pair_expires_at: datetime | None) -> dict:
+    """A `pairing` row of this name with the given code hash and expiry. A `pairing` or
+    `removed` row of the same name is re-armed (same id, so its sessions stay attached) with
+    everything its last agent reported cleared, so it reads as never heard from until its
+    first heartbeat; an `active` one is 409."""
     # INSERT first: two racing creates of a new name must not both pass a SELECT.
     created = conn.execute(
         "INSERT INTO machines (name, state, pair_code_sha256, pair_expires_at) "
         "VALUES (%s, 'pairing', %s, %s) ON CONFLICT (name) DO NOTHING RETURNING id",
-        (name, _sha256(code), expires_at),
+        (name, pair_code_sha256, pair_expires_at),
     ).fetchone()
     if created is None:
+        # Join requests are locked before the machine row, in the order a poll takes them.
+        known = conn.execute("SELECT id FROM machines WHERE name = %s", (name,)).fetchone()
+        end_join_claims(conn, known["id"], now)
         existing = conn.execute(
             "SELECT id, state FROM machines WHERE name = %s FOR UPDATE", (name,)
         ).fetchone()
@@ -72,9 +77,27 @@ def create_machine(conn, name: str, now: datetime) -> dict:
             "token_sha256 = NULL, has_watchdog = false, last_seen_at = NULL, boot_time = NULL, "
             "hostname = NULL, agent_version = NULL, cswap_version = NULL, roots = DEFAULT, "
             "accounts = DEFAULT, recent_folders = DEFAULT WHERE id = %s RETURNING id",
-            (_sha256(code), expires_at, existing["id"]),
+            (pair_code_sha256, pair_expires_at, existing["id"]),
         ).fetchone()
-    return {"machine_id": created["id"], "code": code, "expires_at": expires_at}
+    return {"machine_id": created["id"]}
+
+
+def end_join_claims(conn, machine_id: int, now: datetime) -> None:
+    """A connect request approved for this id can no longer claim it: the id is re-armed or
+    removed, so a token minted from the old request would go to whoever asked back then."""
+    conn.execute(
+        "UPDATE join_requests SET claim_until = LEAST(claim_until, %s) "
+        "WHERE machine_id = %s AND state IN ('approved', 'claimed')",
+        (now, machine_id),
+    )
+
+
+def create_machine(conn, name: str, now: datetime) -> dict:
+    """A `pairing` row with a fresh code, armed as `arm` does."""
+    code = mint_pair_code()
+    expires_at = now + timedelta(seconds=PAIR_TTL_SECONDS)
+    armed = arm(conn, name, now, pair_code_sha256=_sha256(code), pair_expires_at=expires_at)
+    return {"machine_id": armed["machine_id"], "code": code, "expires_at": expires_at}
 
 
 def pair(conn, code: str, hostname: str, agent_version: str, now: datetime) -> dict | None:
@@ -109,8 +132,11 @@ def rename(conn, machine_id: int, name: str) -> bool:
     return row is not None
 
 
-def remove(conn, machine_id: int) -> bool:
-    """Revoke the token at once; the sessions stay as history."""
+def remove(conn, machine_id: int, now: datetime) -> bool:
+    """Revoke the token and any connect-request claim at once; the sessions stay as
+    history."""
+    # Join requests are locked before the machine row, in the order a poll takes them.
+    end_join_claims(conn, machine_id, now)
     row = conn.execute(
         "UPDATE machines SET state = 'removed', token_sha256 = NULL, pair_code_sha256 = NULL "
         "WHERE id = %s AND state <> 'removed' RETURNING id",
@@ -157,7 +183,8 @@ def _accounts(value) -> dict:
     }
 
 
-def record_heartbeat(conn, machine_id: int, body: dict, now: datetime) -> None:
+def record_heartbeat(conn, machine_id: int, body: dict, now: datetime) -> str:
+    """Store one heartbeat; the machine's current name."""
     http.refuse_nul(body)
     agent_version = _require(body, "agent_version", str, "a string")
     cswap_version = _require(body, "cswap_version", str, "a string or null", nullable=True)
@@ -186,8 +213,11 @@ def record_heartbeat(conn, machine_id: int, body: dict, now: datetime) -> None:
         folders = _string_list(body["recent_folders"], "recent_folders")
         sets.append("recent_folders = %(folders)s")
         params["folders"] = Jsonb(folders)
-    conn.execute(f"UPDATE machines SET {', '.join(sets)} WHERE id = %(id)s", params)
+    row = conn.execute(
+        f"UPDATE machines SET {', '.join(sets)} WHERE id = %(id)s RETURNING name", params
+    ).fetchone()
     sessions.reconcile(conn, machine_id, snapshot, boot_time, now)
+    return row["name"]
 
 
 def is_online(last_seen_at: datetime | None, now: datetime) -> bool:
@@ -258,7 +288,7 @@ def _rename_route(ctx):
 
 
 def _remove_route(ctx):
-    if not remove(ctx.conn, http.path_id(ctx.params["id"])):
+    if not remove(ctx.conn, http.path_id(ctx.params["id"]), ctx.now):
         raise http.HttpError(404, "not found")
     return 200, {"ok": True}
 
@@ -275,8 +305,18 @@ def _pair_route(ctx):
 
 
 def _heartbeat_route(ctx):
-    record_heartbeat(ctx.conn, ctx.principal.machine_id, ctx.body, ctx.now)
-    return 200, {"ok": True}
+    name = record_heartbeat(ctx.conn, ctx.principal.machine_id, ctx.body, ctx.now)
+    return 200, {"ok": True, "name": name}
+
+
+def _own_name_route(ctx):
+    machine_id = ctx.principal.machine_id
+    name = _name(ctx.body)
+    if not rename(ctx.conn, machine_id, name):
+        raise http.HttpError(404, "not found")
+    # No name in the log line: names can be personal.
+    log.info("machine %s renamed by %s", machine_id, ctx.principal.actor)
+    return 200, {"machine_id": machine_id, "name": name}
 
 
 def _whoami_route(ctx):
@@ -301,6 +341,7 @@ ROUTES = [
     http.Route("DELETE", re.compile(r"/api/machines/(?P<id>\d+)"), "owner", _remove_route),
     http.Route("POST", re.compile(r"/api/machine/heartbeat"), "machine", _heartbeat_route),
     http.Route("GET", re.compile(r"/api/machine/whoami"), "machine", _whoami_route),
+    http.Route("PATCH", re.compile(r"/api/machine/name"), "machine", _own_name_route),
     http.Route(
         "POST", re.compile(r"/api/machine/watchdog-installed"), "machine",
         _watchdog_installed_route,

@@ -5,6 +5,7 @@ from . import (
     commands,
     events,
     health,
+    joins,
     machines,
     outbox,
     push,
@@ -20,6 +21,7 @@ ROUTES = (
     health.ROUTES
     + outbox.ROUTES
     + machines.ROUTES
+    + joins.ROUTES
     + commands.ROUTES
     + sessions.ROUTES
     + events.ROUTES
