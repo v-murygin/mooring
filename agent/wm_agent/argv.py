@@ -89,7 +89,7 @@ _SAVES_DEFAULT = re.compile(r"/(model|effort)(\s|$)", re.IGNORECASE)
 
 def check_prompt(text: str | None) -> None:
     """`check_text` plus the `/model` and `/effort` rule, for a start, resume or fork prompt and
-    a resume message (not a title). `str.strip` and `\s` cover any Unicode whitespace."""
+    a resume message (not a title). `str.strip` and the regex whitespace class cover any Unicode whitespace."""
     check_text(text)
     if text is not None and _SAVES_DEFAULT.match(text.strip()):
         raise Refused("must not start with /model or /effort")

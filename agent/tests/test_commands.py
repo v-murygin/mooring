@@ -12,6 +12,8 @@ from uuid import uuid4
 import pytest
 
 from tests.realtmux import read_log, use_real_tmux, wait_for
+from tests.test_daemon import Clock as DaemonClock
+from tests.test_daemon import FakeForwarder, make_daemon, spool_lines
 from tests.test_gitinfo import commit_all, git, make_repo
 from wm_agent import pane as pane_mod
 from wm_agent import paths, tmux, worktrees
@@ -406,6 +408,22 @@ def test_stop_escalates_to_sigterm_then_sigkill(monkeypatch):
     assert _stop(clock).detail == "stopped after SIGKILL"
 
 
+def test_the_stop_mark_is_set_only_once_the_pane_is_seen_dead(monkeypatch):
+    # A stop that gives up must not mark: a later crash would lose its 10-minute linger (F25 m4).
+    marks = []
+    monkeypatch.setattr(tmux, "mark_stopped", lambda sid, gen: marks.append((sid, gen)) or True)
+    clock = Clock()
+    _fake_stop_tmux(monkeypatch, clock)
+    assert _stop(clock).status == "failed" and marks == []
+
+    clock = Clock()
+    _fake_stop_tmux(monkeypatch, clock, dies_at=lambda c: c.now >= 1.0)
+    monkeypatch.setattr(tmux, "mark_stopped",
+                        lambda sid, gen: marks.append((sid, gen, clock.now)) or True)
+    assert _stop(clock).detail == "stopped after interrupt"
+    assert marks == [(9, 0, 1.0)]
+
+
 def test_stop_without_a_session_is_not_running_and_a_live_one_stops(lab):
     h = make_handlers(lab.ctx_with())
     res = h["stop"]({"session_id": 9})
@@ -416,6 +434,49 @@ def test_stop_without_a_session_is_not_running_and_a_live_one_stops(lab):
     assert res.status == "done" and res.detail == "stopped after interrupt"
     assert pane(9).dead  # the pane stays; the monitor reports the end
     assert pane(9).stopped  # and kills it once core has the end (F25 M4)
+
+
+def test_a_model_restart_resume_and_the_zero_linger_reap_meet_in_either_order(lab):
+    # F25 m5: a stopped pane has no linger, so the reap lands on the pass after core's ack,
+    # the moment the panel's "restart with <model>" resumes. The session lock orders the two.
+    ctx = lab.ctx_with()
+    h = make_handlers(ctx)
+    fwd = FakeForwarder()
+    daemon = make_daemon(forwarder=fwd, session_map=ctx.session_map, panes=tmux.list_panes,
+                         monotonic=DaemonClock())
+    sessions = {}
+    for sid in (9, 10):
+        claude_id = str(uuid4())
+        assert h["start"](lab.start_args(session_id=sid, claude_session_id=claude_id)).status == "done"
+        lab.claude_records(len(sessions) + 1)
+        _transcript(lab.work, claude_id)
+        assert h["stop"]({"session_id": sid}).status == "done"
+        assert pane(sid).dead and pane(sid).stopped
+        sessions[sid] = claude_id
+    daemon.monitor_panes_once()                              # both ends are spooled here
+    fwd.acked_ids.update(line["event_id"] for line in spool_lines() if line["type"] == "wm.ended")
+
+    def restart(sid):
+        return h["resume"](resume_args(sessions[sid], session_id=sid, cwd=str(lab.work)))
+
+    # reap first: the session and its map entry are gone, so the resume opens a new session
+    old_pid = pane(9).pane_pid
+    end = daemon._ends[(9, 0)]
+    daemon._reap(9, 0, end)
+    assert pane(9) is None and ctx.session_map.get(9) is None
+    res = restart(9)
+    assert res.status == "done" and res.data["pane_pid"] != old_pid
+    assert pane(9).generation == 1 and not pane(9).dead
+    assert ctx.session_map.get(9).generation == 1
+
+    # resume first: the pane is respawned as generation 1, and the late reap of generation 0
+    # leaves the live pane, the map entry and the attachments folder alone
+    assert restart(10).status == "done"
+    assert pane(10).generation == 1 and not pane(10).dead
+    daemon._reap(10, 0, daemon._ends[(10, 0)])
+    assert pane(10) is not None and pane(10).generation == 1 and not pane(10).dead
+    assert ctx.session_map.get(10).generation == 1
+    assert paths.attachments_dir(10).is_dir()
 
 
 def test_switch_account_and_list_dir_results(lab, monkeypatch):
