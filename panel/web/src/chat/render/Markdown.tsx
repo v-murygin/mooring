@@ -16,6 +16,7 @@ import tsx from 'react-syntax-highlighter/dist/esm/languages/prism/tsx'
 import typescript from 'react-syntax-highlighter/dist/esm/languages/prism/typescript'
 import yaml from 'react-syntax-highlighter/dist/esm/languages/prism/yaml'
 
+import { MermaidBlock } from '@/components/MermaidBlock'
 import { Button } from '@/components/ui/button'
 import { copyText } from '@/lib/clipboard'
 import { toneText } from '@/lib/tone'
@@ -193,7 +194,10 @@ const components: Components = {
     const text = String(children ?? '')
     const fence = /language-([\w-]+)/.exec(className ?? '')
     if (fence || text.includes('\n')) {
-      return <CodeBlock code={text.replace(/\n$/, '')} language={fence?.[1]} />
+      const code = text.replace(/\n$/, '')
+      const block = <CodeBlock code={code} language={fence?.[1]} />
+      // A ```mermaid fence is a diagram, with this same block as its source.
+      return fence?.[1] === 'mermaid' ? <MermaidBlock code={code} source={block} /> : block
     }
     return <code className="rounded-sm bg-well px-1 font-mono text-[0.875em]">{children}</code>
   },

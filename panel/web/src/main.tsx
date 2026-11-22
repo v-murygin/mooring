@@ -9,6 +9,7 @@ import App from './App'
 import '@fontsource-variable/jetbrains-mono'
 import './index.css'
 import { pruneDrafts } from './lib/drafts'
+import { registerServiceWorker } from './lib/push'
 import { applyTheme, readTheme } from './lib/theme'
 
 // The inline script in index.html has already painted the theme - this is not
@@ -20,6 +21,10 @@ applyTheme(readTheme())
 
 // Drafts older than 30 days go once per app start (spec P8).
 pruneDrafts()
+
+// The push worker (spec P13), only where the browser has push at all. It has
+// no fetch handler: loading the panel is not changed by it.
+registerServiceWorker()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

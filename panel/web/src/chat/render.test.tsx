@@ -8,6 +8,9 @@ import { entriesFromJsonl } from './__fixtures__/load'
 import { ConversationItemView } from './render/ConversationItemView'
 import { Markdown } from './render/Markdown'
 
+const mermaid = vi.hoisted(() => ({ initialize: vi.fn(), render: vi.fn() }))
+vi.mock('mermaid', () => ({ default: mermaid }))
+
 // jsdom replaces the global `URL`, and node:fs refuses its objects: read through a path.
 const here = (relative: string) => fileURLToPath(new URL(relative, import.meta.url).href)
 const MAIN = { main: 's1' } as const
@@ -75,6 +78,19 @@ describe('ConversationItemView', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('a mermaid fence renders a diagram card, other fences stay code', async () => {
+    mermaid.render.mockResolvedValue({ svg: '<svg><text>Start</text></svg>' })
+    const text = '```mermaid\ngraph TD; Start-->End\n```\n\n```ts\nconst y = 2\n```'
+    const { container } = render(<Markdown text={text} />)
+    const card = await within(container).findByRole('img', { name: 'Diagram' })
+    expect(card.querySelector('svg text')?.textContent).toBe('Start')
+    expect(mermaid.render).toHaveBeenCalledWith(expect.any(String), 'graph TD; Start-->End')
+    expect(container.querySelector('code.language-mermaid')).toBeNull()
+    expect(container.querySelector('code.language-ts')).not.toBeNull()
+    fireEvent.click(within(container).getByRole('button', { name: 'Show source' }))
+    expect(container.querySelector('code.language-mermaid')?.textContent).toBe('graph TD; Start-->End')
   })
 
   it('Markdown renders no raw HTML', () => {
