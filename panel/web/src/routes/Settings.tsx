@@ -5,6 +5,7 @@ import { HeartPulse, Monitor } from 'lucide-react'
 import { Brand } from '@/components/Brand'
 import { Item, ItemGroup } from '@/components/ItemGroup'
 import { PageHeader, PageShell } from '@/components/PageShell'
+import { PushSettings } from '@/components/PushSettings'
 import { ThemeToggle } from '@/components/ThemeToggle'
 
 export function Settings() {
@@ -21,6 +22,12 @@ export function Settings() {
           <Item to="/machines" chevron title="Machines" icon={<Monitor aria-hidden="true" strokeWidth={1.75} />} />
           <Item to="/health" chevron title="Health" icon={<HeartPulse aria-hidden="true" strokeWidth={1.75} />} />
         </ItemGroup>
+        <section aria-labelledby="settings-push" className="flex flex-col gap-1.5">
+          <h2 id="settings-push" className="px-4 text-meta font-medium text-muted-foreground text-balance">
+            Notifications on this device
+          </h2>
+          <PushSettings />
+        </section>
         <ThemeToggle />
       </div>
     </PageShell>

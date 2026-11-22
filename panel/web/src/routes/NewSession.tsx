@@ -2,7 +2,7 @@
 // Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/AgentInput.tsx (MIT)
 
 import { ArrowUp, Check, Folder, FolderSearch, LoaderCircle, Monitor, Shield, Type, UserRound } from 'lucide-react'
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
@@ -15,6 +15,7 @@ import { Lamp } from '@/components/Lamp'
 import { Loading } from '@/components/Loading'
 import { Notice } from '@/components/Notice'
 import { ItemGroup } from '@/components/ItemGroup'
+import { OfflineHelp } from '@/components/OfflineHelp'
 import { AppBar, PageHeader } from '@/components/PageShell'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -23,6 +24,7 @@ import {
 } from '@/components/ui/select'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
+import { clearDraft, loadDraft, saveDraft } from '@/lib/drafts'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn } from '@/lib/utils'
 import { usePoll } from '@/usePoll'
@@ -35,6 +37,10 @@ interface Options { model: string; effort: string; permission_mode: string }
 const DEFAULTS: Options = { model: 'opus', effort: 'high', permission_mode: 'auto' }
 
 const storageKey = (machineId: number, cwd: string) => `wm-new-session:${machineId}:${cwd}`
+
+/** The prompt and title are kept as a draft this long after the last
+ *  keystroke (spec P8). */
+const DRAFT_SAVE_MS = 400
 
 function readOptions(key: string): Options {
   try {
@@ -139,6 +145,10 @@ function FolderRow({ folder, pressed, onPick }: { folder: string; pressed: boole
   )
 }
 
+/** The New session form. Its prompt and title are a draft in this browser
+ *  (`wm.draft.new`, spec P8): restored when the URL brings no prompt of its
+ *  own, saved 400 ms after typing, cleared once a session is created - except
+ *  for a resume (`resume_from`). */
 export function NewSession() {
   const [params] = useSearchParams()
   const navigate = useNavigate()
@@ -153,8 +163,38 @@ export function NewSession() {
   const [browsing, setBrowsing] = useState(false)
   const [options, setOptions] = useState<Options>(DEFAULTS)
   const [account, setAccount] = useState<number | null>(null)
-  const [prompt, setPrompt] = useState(params.get('prompt') ?? '')
-  const [title, setTitle] = useState('')
+  // A resume carries its conversation on: an unrelated draft is not put in
+  // its box, nor its own text kept as one.
+  const [draft] = useState(() => (params.get('prompt') === null && !fixed ? loadDraft('new') : null))
+  const [prompt, setPromptState] = useState(params.get('prompt') ?? draft?.prompt ?? '')
+  const [title, setTitleState] = useState(draft?.title ?? '')
+  // Typed since the last save: a restored or prefilled form is not re-saved.
+  const typed = useRef(false)
+  // The form as last typed, for the save on unmount.
+  const latest = useRef({ prompt, title })
+  const setPrompt = (value: string) => {
+    typed.current = true
+    latest.current = { ...latest.current, prompt: value }
+    setPromptState(value)
+  }
+  const setTitle = (value: string) => {
+    typed.current = true
+    latest.current = { ...latest.current, title: value }
+    setTitleState(value)
+  }
+  useEffect(() => {
+    if (!typed.current || fixed) return
+    const timer = window.setTimeout(() => {
+      if (!typed.current) return
+      typed.current = false
+      saveDraft('new', { prompt, title })
+    }, DRAFT_SAVE_MS)
+    return () => window.clearTimeout(timer)
+  }, [prompt, title, fixed])
+  // Leaving within the 400 ms still keeps what was typed, as the composer does.
+  useEffect(() => () => {
+    if (typed.current && !fixed) saveDraft('new', latest.current)
+  }, [fixed])
   const [busy, setBusy] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
   const wide = useMediaQuery('(min-width: 768px)')
@@ -190,6 +230,8 @@ export function NewSession() {
     if (resumeFrom) body.resume_from = resumeFrom
     try {
       const { session_id } = await createSession(body)
+      typed.current = false
+      clearDraft('new')
       if (key) writeOptions(key, options)
       navigate(`/sessions/${session_id}`)
     } catch (err) {
@@ -289,12 +331,7 @@ export function NewSession() {
                 </Sheet>
               )}
 
-              {machine && !machine.online && (
-                <Notice tone="warn">
-                  {machine.name} is offline, so a session cannot start there. Wake that Mac and check that its
-                  agent is running, or choose another machine.
-                </Notice>
-              )}
+              {machine && !machine.online && <OfflineHelp machine={machine} variant="inline" />}
               {refusal && <Notice>{refusal}</Notice>}
 
               <div data-sticky-dock className="sticky bottom-0 z-10 -mx-4 mt-auto bg-background/90 px-4 pb-safe pt-3 backdrop-blur-xl md:static md:mx-0 md:bg-transparent md:p-0 md:backdrop-blur-none">

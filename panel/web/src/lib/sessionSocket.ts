@@ -9,6 +9,13 @@ export type Connection = 'connecting' | 'open' | 'closed'
  *  so guarded text was not typed; `not_sent`: refused, unanswered in 10 s, or the
  *  socket was not open - the keys may or may not have arrived. */
 export type KeysResult = 'sent' | 'dialog_changed' | 'dialog_open' | 'not_sent'
+/** The agent's answer to a mode switch (spec P2): `mode` is the mode on
+ *  screen after it, in every outcome - the chip shows that, never the target
+ *  (spike S7). `reason` is the agent's (`mode_unreachable`, `dialog_open`,
+ *  `mode_unknown`, `forbidden`, `not_mapped`, `bad_target`) or
+ *  `not_confirmed`: no answer in 10 s, the socket dropped, or it was not sent
+ *  (not the writer, socket not open). */
+export type ModeResult = { ok: boolean; mode: string | null; reason?: string }
 /** A `chat` frame as the relay sends it; H4 builds the view on it. */
 export type ChatFrame = { t: 'chat'; file: unknown; entries: unknown[] }
 
@@ -23,6 +30,9 @@ export interface SessionSocket {
    *  `guard: "prompt"`, which the agent refuses while a dialog is open - Enter
    *  would confirm the dialog's highlighted default. */
   sendMessage(text: string): Promise<KeysResult>
+  /** Switches the permission mode with Shift+Tab on the Mac (agent 0.4.0+),
+   *  claim-gated like a keystroke. Resolves with the acked mode. */
+  setMode(target: string): Promise<ModeResult>
   /** Claim-gated like a keystroke: the pane is shared. */
   sendResize(cols: number, rows: number): boolean
   /** Asks for the keyboard; true once the relay granted it to this connection. */
@@ -44,6 +54,7 @@ export interface SessionSocket {
 }
 
 const ACK_TIMEOUT_MS = 10_000
+const NOT_CONFIRMED: ModeResult = { ok: false, mode: null, reason: 'not_confirmed' }
 const FIRST_RETRY_MS = 1000
 const MAX_RETRY_MS = 30_000
 
@@ -90,6 +101,7 @@ export function openSessionSocket(
   const reattachL: Listeners<void> = new Set()
   const chatErrorL: Listeners<void> = new Set()
   const pending = new Map<string, { resolve: (v: KeysResult) => void; timer: number }>()
+  const modes = new Map<string, { resolve: (v: ModeResult) => void; timer: number }>()
   // The relay answers every claim and release with one claim frame, in order;
   // each entry is the answer it waits for (`resolve` is gone once it timed out).
   const claimReplies: Array<{ release: boolean; resolve?: (granted: boolean) => void }> = []
@@ -123,8 +135,16 @@ export function openSessionSocket(
     window.clearTimeout(entry.timer)
     entry.resolve(result)
   }
+  function settleMode(ack: string, result: ModeResult) {
+    const entry = modes.get(ack)
+    if (!entry) return
+    modes.delete(ack)
+    window.clearTimeout(entry.timer)
+    entry.resolve(result)
+  }
   const settleAll = () => {
     for (const ack of [...pending.keys()]) settle(ack, 'not_sent')
+    for (const ack of [...modes.keys()]) settleMode(ack, NOT_CONFIRMED)
     for (const reply of claimReplies.splice(0)) reply.resolve?.(false)
   }
 
@@ -170,7 +190,13 @@ export function openSessionSocket(
         emit(agentL, agent)
         break
       case 'ack':
-        if (typeof frame.ack === 'string') {
+        if (typeof frame.ack === 'string' && modes.has(frame.ack)) {
+          settleMode(frame.ack, {
+            ok: frame.ok === true,
+            mode: typeof frame.mode === 'string' ? frame.mode : null,
+            ...(typeof frame.reason === 'string' ? { reason: frame.reason } : {}),
+          })
+        } else if (typeof frame.ack === 'string') {
           settle(frame.ack, frame.ok === true ? 'sent'
             : frame.reason === 'dialog_changed' ? 'dialog_changed'
               : frame.reason === 'dialog_open' ? 'dialog_open' : 'not_sent')
@@ -235,6 +261,15 @@ export function openSessionSocket(
     },
     sendAnswerKeys: (keys, expect) => acked({ t: 'keys', text: keys, expect }),
     sendMessage: (text) => acked({ t: 'keys', text, enter: true, guard: 'prompt' }),
+    setMode(target) {
+      if (!claim.writer || !isOpen()) return Promise.resolve(NOT_CONFIRMED)
+      const ack = crypto.randomUUID()
+      return new Promise<ModeResult>((resolve) => {
+        const timer = window.setTimeout(() => settleMode(ack, NOT_CONFIRMED), ACK_TIMEOUT_MS)
+        modes.set(ack, { resolve, timer })
+        send({ t: 'mode', target, ack })
+      })
+    },
     sendResize(cols, rows) {
       if (!claim.writer || !isOpen()) return false
       send({ t: 'resize', cols, rows })

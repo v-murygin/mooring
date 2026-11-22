@@ -5,21 +5,27 @@ import { useParams } from 'react-router-dom'
 
 import { listMachines, type Machine } from '@/api/machines'
 import { getSession, resumeSession, type SessionDetail } from '@/api/sessions'
+import { LiveFactsProvider } from '@/chat/derive'
 import { Age } from '@/components/Age'
 import { Banner } from '@/components/Banner'
+import { ChangesView } from '@/components/ChangesView'
 import { ChatView } from '@/components/ChatView'
+import { ComposerAbove } from '@/components/composer/ComposerAbove'
 import { ControlStrip } from '@/components/ControlStrip'
 import { Loading } from '@/components/Loading'
 import { Notice } from '@/components/Notice'
 import { ReportView } from '@/components/ReportView'
-import { CommandNote, ResumeDialog } from '@/components/SessionActions'
+import { CommandNote, EndedDockExtras, ResumeDialog } from '@/components/SessionActions'
 import { SessionHeader } from '@/components/SessionHeader'
 import { SessionInfo } from '@/components/SessionInfo'
+import { publishSessionTabs, type SessionTab } from '@/components/SessionTabs'
 import { Terminal } from '@/components/Terminal'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useCommandFollow } from '@/components/useCommandFollow'
+import { supportsFeatures } from '@/lib/agentVersion'
+import { markSeen } from '@/lib/seen'
 import { openSessionSocket, type SessionSocket } from '@/lib/sessionSocket'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn } from '@/lib/utils'
@@ -28,7 +34,8 @@ import { usePoll } from '@/usePoll'
 /** A session is watched while it moves: `usePoll`'s own interval is 15 s. */
 const DETAIL_INTERVAL_MS = 3000
 
-type Tab = 'chat' | 'terminal'
+type Tab = SessionTab
+const TABS: readonly string[] = ['chat', 'terminal', 'changes']
 const TAB_KEY = 'wm.session.tab'
 const PHONE = '(max-width: 767px)'
 /** From here Session info is a column beside the session, open by default. */
@@ -37,7 +44,7 @@ const COLUMN = '(min-width: 1280px)'
 function readTab(): Tab | null {
   try {
     const stored = localStorage.getItem(TAB_KEY)
-    return stored === 'chat' || stored === 'terminal' ? stored : null
+    return stored !== null && TABS.includes(stored) ? (stored as Tab) : null
   } catch {
     return null
   }
@@ -89,6 +96,13 @@ export function Session() {
  *  keeps every line it was sent. An ended session's dock is the ended line,
  *  Resume and the report's preview.
  *
+ *  Changes (spec P6) is a third tab wherever the machine's agent is 0.4.0 or
+ *  later - beside Chat alone for an ended or external session. Its panel is
+ *  mounted only while open: it reads the Mac when it is looked at.
+ *
+ *  Opening the session marks it read in this browser (spec P1), and every
+ *  detail poll moves that mark to the newest activity.
+ *
  *  Session info: a column from 1280, open by default and toggled by the
  *  header's info button; a sheet below 1280, shut by default. In memory only:
  *  crossing 1280 puts it back to that width's default. */
@@ -132,6 +146,36 @@ function SessionFrame({ id }: { id: string }) {
     }
   }, [id, known, terminal])
 
+  // What the tabs are, for the parts outside this frame (SessionTabs). Read
+  // from the detail once it is there; before that, none are offered.
+  const session0 = detail.data?.session
+  const machine0 = machines.data?.find((m) => m.id === session0?.machine_id) ?? null
+  const live0 = terminal && session0 !== undefined && session0.state !== 'ended'
+  const features0 = supportsFeatures(machine0?.agent_version)
+  const available: Tab[] = session0 === undefined ? []
+    : ['chat', ...(live0 ? ['terminal' as const] : []), ...(features0 ? ['changes' as const] : [])]
+  const shown0: Tab = available.includes(tab) ? tab : 'chat'
+  const availableKey = available.join(',')
+  useEffect(() => {
+    if (!availableKey) return
+    const offered = availableKey.split(',') as Tab[]
+    publishSessionTabs({
+      tab: shown0,
+      available: offered,
+      openTab(next) {
+        if (!offered.includes(next)) return
+        setTab(next)
+        writeTab(next)
+      },
+    })
+  }, [shown0, availableKey])
+  useEffect(() => () => publishSessionTabs(null), [])
+
+  const lastActivity = detail.data?.session.last_activity_at
+  useEffect(() => {
+    if (lastActivity) markSeen(sessionId, lastActivity)
+  }, [sessionId, lastActivity])
+
   const changed = useCallback(() => {
     void refresh()
     void refreshMachines()
@@ -164,90 +208,113 @@ function SessionFrame({ id }: { id: string }) {
   const session = data.session
   // The transcript's own title stands in for a session that has none.
   const shown = session.title || !chatTitle ? data : { ...data, session: { ...session, title: chatTitle } }
-  const machine = machines.data?.find((m) => m.id === session.machine_id) ?? null
+  const machine = machine0
   const ended = session.state === 'ended'
-  const live = terminal && !ended
+  const live = live0
+  const features = features0
   const column = wide && infoOpen
+  const shownTab = shown0
 
   return (
-    <Tabs
-      value={live ? tab : 'chat'}
-      onValueChange={(value) => {
-        const next: Tab = value === 'terminal' ? 'terminal' : 'chat'
-        setTab(next)
-        writeTab(next)
-      }}
-      className={cn(
-        'grid h-dvh min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)_auto]',
-        "[grid-template-areas:'head'_'stale'_'main'_'dock']",
-        column && "grid-cols-[minmax(0,1fr)_320px] [grid-template-areas:'head_info'_'stale_info'_'main_info'_'dock_info']",
-      )}
-    >
-      <SessionHeader
-        detail={shown}
-        infoOpen={infoOpen}
-        onOpenInfo={() => setInfoOpen(true)}
-        onToggleInfo={() => setInfoOpen((was) => !was)}
-        infoRef={infoButton}
-        oneTab={!live}
-        tabs={socket && (
-          <TabsList>
-            <TabsTrigger value="chat">Chat</TabsTrigger>
-            {live && <TabsTrigger value="terminal">Terminal</TabsTrigger>}
-          </TabsList>
+    <LiveFactsProvider>
+      <Tabs
+        value={shownTab}
+        onValueChange={(value) => {
+          const next: Tab = TABS.includes(value) ? (value as Tab) : 'chat'
+          setTab(next)
+          writeTab(next)
+        }}
+        className={cn(
+          'grid h-dvh min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)_auto]',
+          "[grid-template-areas:'head'_'stale'_'main'_'dock']",
+          column && "grid-cols-[minmax(0,1fr)_320px] [grid-template-areas:'head_info'_'stale_info'_'main_info'_'dock_info']",
         )}
-      />
-      {(detail.stale || (!infoOpen && (stop.busy || stop.outcome))) && (
-        <div className="flex flex-col gap-2 px-4 pt-3 [grid-area:stale] md:px-6">
-          {detail.stale && <Banner kind="stale" />}
-          {!infoOpen && <CommandNote busy={stop.busy} outcome={stop.outcome} />}
-        </div>
-      )}
-      {socket && (
-        <>
-          {/* forceMount on both: xterm attaches to its container on mount,
-              and the chat's stream lives in its view, so neither is
-              unmounted by a tab switch. */}
-          <TabsContent
-            value="chat"
-            forceMount
-            className="mt-0 min-h-0 min-w-0 [grid-area:main] focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=inactive]:hidden"
-          >
-            <ChatView socket={socket} origin={session.origin} onTitle={setChatTitle} />
-          </TabsContent>
-          {live && (
-            // The dock carries the claim, so the pane does not repeat it.
-            // Clipped, so a pane that cannot shrink further never draws under
-            // the dock.
-            <TabsContent
-              value="terminal"
-              forceMount
-              className="mt-0 min-h-0 min-w-0 overflow-hidden px-4 pb-3 pt-3 [grid-area:main] focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=inactive]:hidden md:px-6"
-            >
-              <Terminal socket={socket} claimStrip={false} />
-            </TabsContent>
+      >
+        <SessionHeader
+          detail={shown}
+          infoOpen={infoOpen}
+          onOpenInfo={() => setInfoOpen(true)}
+          onToggleInfo={() => setInfoOpen((was) => !was)}
+          infoRef={infoButton}
+          oneTab={!live && !features}
+          tabs={socket && (
+            <TabsList>
+              <TabsTrigger value="chat">Chat</TabsTrigger>
+              {live && <TabsTrigger value="terminal">Terminal</TabsTrigger>}
+              {features && <TabsTrigger value="changes">Changes</TabsTrigger>}
+            </TabsList>
           )}
-        </>
-      )}
-      {socket && live && (
-        <div className="min-w-0 pb-safe [grid-area:dock]">
-          <div className="mx-auto w-full max-w-[800px]">
-            <ControlStrip socket={socket} detail={data} onAnswered={changed} />
+        />
+        {(detail.stale || (!infoOpen && (stop.busy || stop.outcome))) && (
+          <div className="flex flex-col gap-2 px-4 pt-3 [grid-area:stale] md:px-6">
+            {detail.stale && <Banner kind="stale" />}
+            {!infoOpen && <CommandNote busy={stop.busy} outcome={stop.outcome} />}
           </div>
-        </div>
-      )}
-      {ended && <EndedDock session={session} machine={machine} onChanged={changed} />}
-      <SessionInfo
-        detail={shown}
-        machine={machine}
-        onChanged={changed}
-        stop={stop}
-        placement={wide ? 'column' : 'sheet'}
-        open={infoOpen}
-        onOpenChange={setInfoOpen}
-        returnFocus={infoButton}
-      />
-    </Tabs>
+        )}
+        {socket && (
+          <>
+            {/* forceMount on both: xterm attaches to its container on mount,
+                and the chat's stream lives in its view, so neither is
+                unmounted by a tab switch. */}
+            <TabsContent
+              value="chat"
+              forceMount
+              className="mt-0 min-h-0 min-w-0 [grid-area:main] focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=inactive]:hidden"
+            >
+              <ChatView socket={socket} origin={session.origin} onTitle={setChatTitle} />
+            </TabsContent>
+            {live && (
+              // The dock carries the claim, so the pane does not repeat it.
+              // Clipped, so a pane that cannot shrink further never draws under
+              // the dock.
+              <TabsContent
+                value="terminal"
+                forceMount
+                className="mt-0 min-h-0 min-w-0 overflow-hidden px-4 pb-3 pt-3 [grid-area:main] focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=inactive]:hidden md:px-6"
+              >
+                <Terminal socket={socket} claimStrip={false} />
+              </TabsContent>
+            )}
+            {features && (
+              // Not forceMount: the Changes view asks the Mac when it opens.
+              <TabsContent
+                value="changes"
+                className="mt-0 min-h-0 min-w-0 overflow-y-auto overscroll-contain [grid-area:main] focus-visible:ring-inset focus-visible:ring-offset-0"
+              >
+                <ChangesView session={session} />
+              </TabsContent>
+            )}
+          </>
+        )}
+        {socket && live && (
+          <div className="min-w-0 pb-safe [grid-area:dock]">
+            <div className="mx-auto w-full max-w-[800px]">
+              <ControlStrip socket={socket} detail={data} onAnswered={changed} features={features} machine={machine} />
+            </div>
+          </div>
+        )}
+        {/* An external session has no dock, but its todo bar and context
+            gauge are read-only facts the chat brings (spec P3). */}
+        {socket && session.origin === 'external' && !ended && (
+          <div className="min-w-0 [grid-area:dock]">
+            <div className="mx-auto w-full max-w-[800px] px-3">
+              <ComposerAbove gauge />
+            </div>
+          </div>
+        )}
+        {ended && <EndedDock session={session} machine={machine} onChanged={changed} />}
+        <SessionInfo
+          detail={shown}
+          machine={machine}
+          onChanged={changed}
+          stop={stop}
+          placement={wide ? 'column' : 'sheet'}
+          open={infoOpen}
+          onOpenChange={setInfoOpen}
+          returnFocus={infoButton}
+        />
+      </Tabs>
+    </LiveFactsProvider>
   )
 }
 
@@ -283,9 +350,12 @@ function EndedDock({ session, machine, onChanged }: {
             </>
           )}
         </h2>
-        <Button variant="pill" className="w-full" disabled={busy !== null} onClick={() => setResuming(true)}>
-          {label}
-        </Button>
+        <div className="flex min-w-0 items-center gap-2">
+          <Button variant="pill" className="w-full min-w-0 flex-1" disabled={busy !== null} onClick={() => setResuming(true)}>
+            {label}
+          </Button>
+          <EndedDockExtras session={session} onChanged={onChanged} />
+        </div>
         <CommandNote busy={busy} outcome={outcome} />
         <ReportView session={session} compact />
       </div>

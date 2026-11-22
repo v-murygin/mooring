@@ -89,6 +89,14 @@ function parse(entry: ChatFrameEntry): Parsed {
   return parsed
 }
 
+/** The line's JSON (cached with its parse), or undefined when it is not JSON:
+ *  for readers of the same entries beside the conversation (`chat/derive.ts`),
+ *  so no line is parsed twice. */
+export function entryValue(entry: ChatFrameEntry): unknown {
+  const parsed = parse(entry)
+  return parsed.kind === 'unparsed' && typeof parsed.value === 'string' ? undefined : parsed.value
+}
+
 /** A `turn_duration` or a subagent's run time, as the cards print it. */
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`

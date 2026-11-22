@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { measureElement, useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDown, MessagesSquare, WifiOff } from 'lucide-react'
 
+import { deriveLive, usePublishLiveFacts } from '@/chat/derive'
 import {
   buildConversation, conversationTitle, type ConversationItem, type FileDescriptor,
 } from '@/chat/model'
@@ -141,7 +142,9 @@ function shown(items: ConversationItem[], debug: boolean): ConversationItem[] {
  *
  *  Frames are taken as they arrive but drawn at most once per animation frame:
  *  a replay is hundreds of frames, and each draw rebuilds the whole
- *  conversation.
+ *  conversation. The live facts (mode, model, context, todos - spec 2.4) are
+ *  derived on the same beat and published to the Session frame's
+ *  `LiveFactsProvider`, where the composer reads them.
  *
  *  The list is virtualized - a long session is thousands of rows - with each
  *  row measured as drawn, and it scrolls inside its own box. It follows the
@@ -195,6 +198,9 @@ export function ChatView({ socket, origin, onTitle }: {
   const taken = useMemo(() => stream.entries().slice(0, count), [stream, count])
   const items = useMemo(() => shown(buildConversation(taken, { debug }), debug), [taken, debug])
   const title = useMemo(() => conversationTitle(taken), [taken])
+  const facts = useMemo(() => deriveLive(taken), [taken])
+  const publishFacts = usePublishLiveFacts()
+  useEffect(() => { publishFacts(facts) }, [publishFacts, facts])
   const titleSink = useRef(onTitle)
   useEffect(() => { titleSink.current = onTitle })
   useEffect(() => { if (title) titleSink.current(title) }, [title])

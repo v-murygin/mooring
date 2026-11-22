@@ -1,9 +1,10 @@
 import { ApiError, fetchJson, socketUrl } from '@/api/client'
+import { reloadForAccess } from '@/lib/access'
 
 export type SessionOrigin = 'platform' | 'local' | 'external'
 
 export type SessionFilter = {
-  view?: 'active' | 'ended' | 'all'
+  view?: 'active' | 'ended' | 'all' | 'archived'
   machine_id?: number
   state?: string
   origin?: SessionOrigin
@@ -17,6 +18,19 @@ export interface Marker {
   options?: string[]
   multi?: boolean
   text?: string | null
+}
+
+/** A session's own git worktree (spec P14): set from the start result;
+ *  `removed_at` once removed, `kept_at` (+ `has_changes`) once the automatic
+ *  cleanup (D3) left it alone, `base` the HEAD it was made from. */
+export interface Worktree {
+  path: string
+  branch: string
+  repo: string
+  base?: string
+  removed_at?: string
+  kept_at?: string
+  has_changes?: boolean
 }
 
 /** core's `serialize_session`, minus the report fields the list leaves out. */
@@ -44,6 +58,13 @@ export interface SessionRow {
   ended_at: string | null
   end_reason: string | null
   tmux_name: string | null
+  /** The 0.4.0 columns are optional here so a row from an older core, or a
+   *  fixture written before them, still types; core 0.4.0 always sends them. */
+  claude_session_id?: string | null
+  archived_at?: string | null
+  forked_from?: number | null
+  worktree?: Worktree | null
+  schedule_id?: number | null
 }
 
 export interface SessionEvent {
@@ -65,6 +86,8 @@ export interface SessionDetail {
     report: string | null
     report_status: string | null
     report_attachments: unknown
+    /** The first `start` command's prompt: what Duplicate prefills. */
+    start_prompt?: string | null
   }
   events: SessionEvent[]
   answer: AnswerOffer
@@ -80,6 +103,9 @@ export interface NewSessionBody {
   title?: string
   switch_to?: number
   resume_from?: string
+  /** The source session's id: core takes its folder and conversation (P10). */
+  fork_from?: number
+  worktree?: boolean
 }
 
 /** Resuming a `local` or `external` row needs model, effort and permission_mode
@@ -108,14 +134,24 @@ const post = <T>(path: string, body?: unknown) =>
     body: JSON.stringify(body ?? {}),
   })
 
-export async function listSessions(filter: SessionFilter = {}): Promise<SessionRow[]> {
+/** The list with core's `archived_count` (every archived row, of
+ *  `machine_id` when the filter names one). */
+export async function listSessionsPage(
+  filter: SessionFilter = {},
+): Promise<{ sessions: SessionRow[]; archived_count: number }> {
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(filter)) {
     if (value !== undefined) query.set(key, String(value))
   }
   const qs = query.toString()
-  const data = await fetchJson<{ sessions: SessionRow[] }>(`/sessions${qs ? `?${qs}` : ''}`)
-  return data.sessions
+  const data = await fetchJson<{ sessions: SessionRow[]; archived_count?: number }>(
+    `/sessions${qs ? `?${qs}` : ''}`,
+  )
+  return { sessions: data.sessions, archived_count: data.archived_count ?? 0 }
+}
+
+export async function listSessions(filter: SessionFilter = {}): Promise<SessionRow[]> {
+  return (await listSessionsPage(filter)).sessions
 }
 
 export const getSession = (id: number) => fetchJson<SessionDetail>(`/sessions/${id}`)
@@ -133,6 +169,20 @@ export const answer = (
   id: number,
   body: { marker_id: number; choice: string; generation: number; text?: string },
 ) => post<{ keys: string; expect: string }>(`/sessions/${id}/answers`, body)
+
+/** Only an ended session can be archived (409 otherwise); idempotent. */
+export const archiveSession = (id: number) => post<{ session: SessionRow }>(`/sessions/${id}/archive`)
+
+export const unarchiveSession = (id: number) => post<{ session: SessionRow }>(`/sessions/${id}/unarchive`)
+
+export const archiveEnded = (machineId?: number) =>
+  post<{ archived: number }>(
+    '/sessions/archive-ended', machineId === undefined ? {} : { machine_id: machineId },
+  )
+
+/** Queues the agent's `worktree_remove`; follow it with `waitForCommand`. */
+export const removeWorktree = (id: number) =>
+  post<{ command_id: string }>(`/sessions/${id}/worktree/remove`)
 
 export const reopenAnswer = (id: number, markerId: number, generation: number) =>
   post<{ reopened: boolean }>(`/sessions/${id}/answers/${markerId}/reopen`, { generation })
@@ -179,3 +229,139 @@ export function commandOutcomeText(machineName: string, status: CommandStatus): 
 }
 
 export const sessionSocketUrl = (id: number) => socketUrl(`/ws/session/${id}`)
+
+// --- agent queries (spec 2.1): answered live by the session's Mac, never core.
+// A 503 is "machine offline", a 504 "machine did not answer", a 409 the
+// agent's reason (`outside_roots`, `no_folder`, a git refusal...).
+
+/** One `/` suggestion from the agent's `commands` answer (spec P4). */
+export interface CommandItem {
+  name: string
+  kind: 'command' | 'skill'
+  source: 'user' | 'project' | 'plugin'
+  plugin: string | null
+  description: string | null
+}
+
+/** One `@` suggestion: a path relative to the session's folder. */
+export interface FileItem {
+  path: string
+  dir: boolean
+}
+
+/** One changed file (spec P6). `added` / `removed` are null for a binary file. */
+export interface ChangedFile {
+  path: string
+  status: string
+  added: number | null
+  removed: number | null
+  binary: boolean
+}
+
+export interface Changes {
+  repo: string
+  branch: string | null
+  head: string | null
+  files: ChangedFile[]
+  truncated: boolean
+}
+
+export interface FileDiff {
+  path: string
+  text: string
+  truncated: boolean
+  binary: boolean
+}
+
+export async function listCommands(id: number): Promise<CommandItem[]> {
+  const data = await fetchJson<{ items?: CommandItem[] }>(`/sessions/${id}/commands`)
+  return data.items ?? []
+}
+
+export async function listFiles(id: number, q: string, signal?: AbortSignal): Promise<FileItem[]> {
+  const data = await fetchJson<{ items?: FileItem[] }>(
+    `/sessions/${id}/files?q=${encodeURIComponent(q)}`, { signal },
+  )
+  return data.items ?? []
+}
+
+export async function getChanges(id: number): Promise<Changes> {
+  const data = await fetchJson<Partial<Changes>>(`/sessions/${id}/changes`)
+  return {
+    repo: data.repo ?? '', branch: data.branch ?? null, head: data.head ?? null,
+    files: data.files ?? [], truncated: data.truncated === true,
+  }
+}
+
+export async function getDiff(id: number, path: string): Promise<FileDiff> {
+  const data = await fetchJson<Partial<FileDiff>>(
+    `/sessions/${id}/diff?path=${encodeURIComponent(path)}`,
+  )
+  return {
+    path: data.path ?? path, text: data.text ?? '', truncated: data.truncated === true,
+    binary: data.binary === true,
+  }
+}
+
+/** Uploads one file to the session's Mac (spec P5) and answers the absolute
+ *  path the agent wrote it to. XHR rather than fetch, for upload progress.
+ *  `name` is given apart from the file: a pasted or re-encoded image has no
+ *  name of its own, and the agent refuses one without an allowlisted
+ *  extension (`bad_name`). `onProgress` gets 0..1. A refusal rejects with
+ *  `ApiError` carrying the status and the shim's detail (413, 415, 409, 503,
+ *  504); a network failure with status 0. */
+export function uploadAttachment(
+  id: number,
+  file: Blob,
+  name: string,
+  onProgress?: (fraction: number) => void,
+): Promise<{ path: string; name: string; size: number }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `/_api/sessions/${id}/attachments`)
+    xhr.withCredentials = true
+    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
+    xhr.setRequestHeader('X-WM-Filename', encodeURIComponent(name))
+    if (onProgress) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total)
+      }
+    }
+    xhr.onerror = () => reject(new ApiError('error', 0))
+    xhr.onabort = () => reject(new ApiError('error', 0))
+    xhr.onload = () => {
+      let body: unknown = null
+      try {
+        body = xhr.responseText ? JSON.parse(xhr.responseText) : null
+      } catch {
+        // Not JSON: Cloudflare Access answered instead of the panel, as
+        // `fetchJson` reads it.
+        reloadForAccess()
+        reject(new ApiError('access', 0))
+        return
+      }
+      const detail = (body as { detail?: string } | null)?.detail
+      if ((xhr.status === 401 || xhr.status === 403) && detail === 'access_required') {
+        reloadForAccess()
+        reject(new ApiError('access', 0))
+        return
+      }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new ApiError('error', xhr.status, detail))
+        return
+      }
+      const out = body as { path?: unknown; name?: unknown; size?: unknown } | null
+      if (!out || typeof out.path !== 'string') {
+        reject(new ApiError('error', xhr.status, 'no path in the answer'))
+        return
+      }
+      onProgress?.(1)
+      resolve({
+        path: out.path,
+        name: typeof out.name === 'string' ? out.name : name,
+        size: typeof out.size === 'number' ? out.size : file.size,
+      })
+    }
+    xhr.send(file)
+  })
+}

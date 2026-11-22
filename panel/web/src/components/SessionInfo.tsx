@@ -13,10 +13,12 @@ import { Item, ItemGroup } from '@/components/ItemGroup'
 import { ProjectAvatar } from '@/components/ProjectAvatar'
 import { ReportView } from '@/components/ReportView'
 import { CommandNote } from '@/components/SessionActions'
+import { SessionInfoExtras } from '@/components/SessionInfoExtras'
 import { modelEffort, projectName, sessionTitle } from '@/components/SessionHeader'
 import { Timeline } from '@/components/Timeline'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import type { CommandFollow } from '@/components/useCommandFollow'
+import { supportsFeatures } from '@/lib/agentVersion'
 import { toneText } from '@/lib/tone'
 import { cn } from '@/lib/utils'
 
@@ -36,7 +38,11 @@ function GroupTitle({ children }: { children: React.ReactNode }) {
  *  Stop follow-up (`stop`) is the Session frame's: it says the outcome under
  *  the header while Session info is shut, and here, under the Actions it
  *  belongs to, while it is open - so closing the sheet while the machine is
- *  answering hides nothing. */
+ *  answering hides nothing.
+ *
+ *  A machine whose agent is below 0.4.0 gets one muted line under the Actions
+ *  (spec 2.3): the live mode switch, attachments, autocomplete and Changes
+ *  are hidden there, and this says why. */
 export function SessionInfo({ detail, machine, onChanged, stop, placement, open, onOpenChange, returnFocus }: {
   detail: SessionDetail
   machine: Machine | null
@@ -78,8 +84,14 @@ export function SessionInfo({ detail, machine, onChanged, stop, placement, open,
             />
           )}
           <Item icon={<Monitor />} title={`Open ${s.machine_name}`} to={`/machines?machine=${s.machine_id}`} chevron />
+          <SessionInfoExtras session={s} machine={machine} />
         </ItemGroup>
         <CommandNote busy={busy} outcome={outcome} className="px-4" />
+        {machine && !supportsFeatures(machine.agent_version) && (
+          <p className="px-4 text-meta text-muted-foreground text-pretty">
+            Update the agent on {machine.name} for live mode switch, attachments, autocomplete and Changes
+          </p>
+        )}
       </div>
 
       {machine?.accounts && (

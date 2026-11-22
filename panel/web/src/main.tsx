@@ -8,6 +8,7 @@ import App from './App'
 // is the system UI face and needs no import.
 import '@fontsource-variable/jetbrains-mono'
 import './index.css'
+import { pruneDrafts } from './lib/drafts'
 import { applyTheme, readTheme } from './lib/theme'
 
 // The inline script in index.html has already painted the theme - this is not
@@ -16,6 +17,9 @@ import { applyTheme, readTheme } from './lib/theme'
 // subscribe to anything, so without this line a panel left open on `system`
 // would keep the theme it was loaded with until the next reload.
 applyTheme(readTheme())
+
+// Drafts older than 30 days go once per app start (spec P8).
+pruneDrafts()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

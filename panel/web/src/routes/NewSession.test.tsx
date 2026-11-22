@@ -152,6 +152,8 @@ describe('NewSession', () => {
     stub()
     renderAt('/new?machine=3')
     expect(await screen.findByText(/old is offline/)).toBeInTheDocument()
+    // Said once: the notice is the offline help's body, not beside it.
+    expect(screen.getAllByText(/is offline/)).toHaveLength(1)
     expect(screen.getByRole('button', { name: 'Start session' })).toBeDisabled()
   })
 
@@ -213,5 +215,40 @@ describe('NewSession', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
     expect(await screen.findByText('machine has no free slot')).toBeInTheDocument()
     expect(screen.queryByText('session page')).toBeNull()
+  })
+
+  it('the prompt draft survives a reload and is cleared on start', async () => {
+    stub()
+    const first = renderAt('/new?machine=4')
+    fireEvent.change(await screen.findByLabelText('Prompt'), { target: { value: 'tidy the docs' } })
+    fireEvent.change(screen.getByLabelText(/Title/), { target: { value: 'docs' } })
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('wm.draft.new')!)).toMatchObject(
+      { prompt: 'tidy the docs', title: 'docs' }))
+    first.unmount()
+
+    renderAt('/new?machine=4')
+    expect(await screen.findByLabelText('Prompt')).toHaveValue('tidy the docs')
+    expect(screen.getByLabelText(/Title/)).toHaveValue('docs')
+    fireEvent.click(screen.getByRole('button', { name: '/work/a' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+    await screen.findByText('session page')
+    expect(localStorage.getItem('wm.draft.new')).toBeNull()
+    cleanup()
+
+    // A prompt in the URL wins over a draft, and a resume never takes one.
+    localStorage.setItem('wm.draft.new', JSON.stringify({ prompt: 'stale', title: 'old', at: Date.now() }))
+    renderAt('/new?machine=4&prompt=from%20the%20link')
+    expect(await screen.findByLabelText('Prompt')).toHaveValue('from the link')
+    cleanup()
+    renderAt('/new?machine=4&cwd=%2Fwork%2Fa&resume_from=abc-123')
+    expect(await screen.findByLabelText('Prompt')).toHaveValue('')
+  })
+
+  it('a draft typed and left within the 400 ms is kept', async () => {
+    stub()
+    const view = renderAt('/new?machine=4')
+    fireEvent.change(await screen.findByLabelText('Prompt'), { target: { value: 'quick thought' } })
+    view.unmount()
+    expect(JSON.parse(localStorage.getItem('wm.draft.new')!)).toMatchObject({ prompt: 'quick thought', title: '' })
   })
 })

@@ -3,6 +3,7 @@ import { PanelLeft } from 'lucide-react'
 import { BrowserRouter, Route, Routes, useLocation, useMatch } from 'react-router-dom'
 
 import { AppNav } from './components/AppNav'
+import { CommandPalette } from './components/CommandPalette'
 import { ShellProvider } from './components/ShellContext'
 import { useShell } from './components/useShell'
 import { Sidebar } from './components/Sidebar'
@@ -14,6 +15,7 @@ import { NewSession } from './routes/NewSession'
 import { Session } from './routes/Session'
 import { Sessions, WIDE } from './routes/Sessions'
 import { Settings } from './routes/Settings'
+import { useShortcuts } from '@/lib/shortcuts'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn } from '@/lib/utils'
 
@@ -76,7 +78,10 @@ function RoutedMain({ className }: { className?: string }) {
  *
  *  The skip link is the first thing in the body, ahead of the nav, so Tab from
  *  a page load reaches it first. `#main` is focusable (`tabIndex={-1}`), so
- *  following it moves focus as well as scroll. */
+ *  following it moves focus as well as scroll.
+ *
+ *  The command palette (Cmd+K) and the keyboard shortcuts belong to the
+ *  shell: one of each for every screen, below the router they navigate. */
 function Shell() {
   // Every hook runs on every render; `||` between the calls would skip one.
   const session = useMatch('/sessions/:id')
@@ -87,6 +92,7 @@ function Shell() {
   const detail = session !== null || create !== null || machine
   const wide = useMediaQuery(WIDE)
   const { sidebarOpen, setSidebarOpen } = useShell()
+  useShortcuts()
 
   const hide = useRef<HTMLButtonElement>(null)
   const show = useRef<HTMLButtonElement>(null)
@@ -129,6 +135,7 @@ function Shell() {
         )}
         <RoutedMain className={wide ? 'min-h-0 overflow-y-auto overscroll-contain' : undefined} />
       </div>
+      <CommandPalette />
     </>
   )
 }

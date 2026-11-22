@@ -17,6 +17,7 @@ import { Item, ItemGroup } from '@/components/ItemGroup'
 import { Lamp } from '@/components/Lamp'
 import { Loading } from '@/components/Loading'
 import { Notice } from '@/components/Notice'
+import { OfflineHelp } from '@/components/OfflineHelp'
 import { AppBar, PageHeader, PageShell } from '@/components/PageShell'
 import { WatchdogSection } from '@/components/WatchdogSection'
 import { Button } from '@/components/ui/button'
@@ -204,6 +205,8 @@ function MachineDetail({ machine, refresh }: { machine: Machine; refresh: () => 
           </p>
         </div>
       </div>
+
+      {!machine.online && <OfflineHelp machine={machine} variant="inline" />}
 
       {machine.accounts ? (
         <AccountSwitch machine={machine} onSwitched={refresh} rows footer={cswap || undefined} />

@@ -2,8 +2,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import type { SessionDetail } from '@/api/sessions'
+import type { Machine } from '@/api/machines'
+import type { ComposerApi } from '@/components/composer/ComposerContext'
 import { openSessionSocket } from '@/lib/sessionSocket'
 import { ControlStrip } from './ControlStrip'
+
+/** A fresh ControlStrip with some of its parts replaced, for the one test that
+ *  needs it: every other test runs the real parts the wave-3 lanes fill. */
+async function stripWith(mocks: Record<string, () => Promise<unknown>>) {
+  vi.resetModules()
+  for (const [path, factory] of Object.entries(mocks)) vi.doMock(path, factory)
+  try {
+    const { ControlStrip: Strip } = await import('./ControlStrip')
+    const { openSessionSocket: open } = await import('@/lib/sessionSocket')
+    return { Strip, open }
+  } finally {
+    for (const path of Object.keys(mocks)) vi.doUnmock(path)
+  }
+}
+
+const MACHINE: Machine = {
+  id: 2, name: 'studio', online: false, last_seen_at: null, agent_version: '0.4.0',
+  cswap_version: null, cswap_auto: null, roots: null, accounts: null, recent_folders: null,
+  has_watchdog: false, non_ended_sessions: 1,
+}
 
 class FakeWebSocket {
   static instances: FakeWebSocket[] = []
@@ -261,5 +283,169 @@ describe('ControlStrip', () => {
     // The card names what is asking, outside the heading that names the dock.
     expect(screen.getByText('Bash')).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Needs your answer' })).toBeInTheDocument()
+  })
+
+  describe('drafts and the composer slots', () => {
+    let store: Map<string, string>
+    // Node's own `localStorage` global shadows jsdom's and is unusable here.
+    beforeEach(() => {
+      store = new Map()
+      vi.stubGlobal('localStorage', {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => { store.set(k, v) },
+        removeItem: (k: string) => { store.delete(k) },
+      })
+    })
+
+    it('a draft is restored and cleared after a sent message', async () => {
+      store.set('wm.draft.42', JSON.stringify({ text: 'where was I', at: Date.now() }))
+      const { ws } = setup()
+      ws.push({ t: 'claim', writer: true })
+      expect(screen.getByLabelText('Message')).toHaveValue('where was I')
+
+      fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'where was I - the tests' } })
+      await waitFor(() => expect(JSON.parse(store.get('wm.draft.42')!).text).toBe('where was I - the tests'))
+
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      expect(store.has('wm.draft.42')).toBe(true)
+      ws.push({ t: 'ack', ack: keysSent(ws)[0].ack, ok: true })
+      await waitFor(() => expect(screen.getByLabelText('Message')).toHaveValue(''))
+      expect(store.has('wm.draft.42')).toBe(false)
+      // And no late save brings it back.
+      await new Promise((resolve) => setTimeout(resolve, 450))
+      expect(store.has('wm.draft.42')).toBe(false)
+    })
+
+    it('a refused send keeps the draft', async () => {
+      const { ws } = setup()
+      ws.push({ t: 'claim', writer: true })
+      fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'keep me' } })
+      // Sent before the 400 ms save: the refusal saves it.
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      ws.push({ t: 'ack', ack: keysSent(ws)[0].ack, ok: false, reason: 'dialog_open' })
+      await screen.findByText('Not sent - a dialog is open. Answer it with the buttons or in the terminal')
+      expect(JSON.parse(store.get('wm.draft.42')!).text).toBe('keep me')
+      expect(screen.getByLabelText('Message')).toHaveValue('keep me')
+
+      // Unconfirmed is kept too.
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      ws.push({ t: 'ack', ack: keysSent(ws)[1].ack, ok: false, reason: 'offline' })
+      await screen.findByText('Not confirmed - check the terminal before sending again')
+      expect(JSON.parse(store.get('wm.draft.42')!).text).toBe('keep me')
+    })
+
+    it('a draft typed and left within the 400 ms is kept', () => {
+      const { ws } = setup()
+      ws.push({ t: 'claim', writer: true })
+      fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'leaving now' } })
+      cleanup()
+      expect(JSON.parse(store.get('wm.draft.42')!).text).toBe('leaving now')
+    })
+  })
+
+  it('a message ending in @path is sent with a trailing space', async () => {
+    const { ws } = setup()
+    ws.push({ t: 'claim', writer: true })
+    const cases: Array<[string, string]> = [
+      ['look at @src/App.tsx', 'look at @src/App.tsx '],
+      ['@notes.md', '@notes.md '],
+      ['mail me@example.com', 'mail me@example.com'],
+      ['@src/a.ts and then', '@src/a.ts and then'],
+      ['/review @src/x.ts\nnow', '/review @src/x.ts\nnow'],
+    ]
+    for (const [typed] of cases) {
+      fireEvent.change(screen.getByLabelText('Message'), { target: { value: typed } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      ws.push({ t: 'ack', ack: keysSent(ws).at(-1)!.ack, ok: false, reason: 'offline' })
+      await waitFor(() => expect(screen.getByLabelText('Message')).toBeEnabled())
+    }
+    expect(keysSent(ws).map((f) => f.text)).toEqual(cases.map(([, sent]) => sent))
+  })
+
+  it('hands the composer slots its state through ComposerContext', async () => {
+    const seen: ComposerApi[] = []
+    // A slot that records what the composer hands it.
+    const { Strip, open } = await stripWith({
+      '@/components/composer/ComposerChips': async () => {
+        const { useComposer } = await import('@/components/composer/ComposerContext')
+        return { ComposerChips: () => { seen.push(useComposer()); return null } }
+      },
+    })
+    const socket = open('42', { terminal: true, chat: false })
+    const ws = FakeWebSocket.instances[0]
+    ws.open()
+    render(<Strip socket={socket} detail={detail()} onAnswered={() => {}} features />)
+    ws.push({ t: 'claim', writer: true })
+    const api = seen.at(-1)!
+    expect(api).toMatchObject({ writer: true, dialog: false, offline: false, features: true, text: '' })
+    expect(api.session.id).toBe(42)
+    expect(api.textareaRef.current).toBe(screen.getByLabelText('Message'))
+
+    act(() => api.setText('hello world'))
+    expect(screen.getByLabelText('Message')).toHaveValue('hello world')
+    const box = screen.getByLabelText('Message') as HTMLTextAreaElement
+    box.setSelectionRange(6, 11)
+    act(() => seen.at(-1)!.insertAtCaret('there'))
+    expect(box).toHaveValue('hello there')
+    expect(box.selectionStart).toBe(11)
+
+    act(() => seen.at(-1)!.note('Off while a dialog is open'))
+    expect(screen.getByText('Off while a dialog is open')).toBeInTheDocument()
+
+    const sent = vi.fn()
+    const off = seen.at(-1)!.onSent(sent)
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    ws.push({ t: 'ack', ack: keysSent(ws)[0].ack, ok: true })
+    await waitFor(() => expect(sent).toHaveBeenCalledTimes(1))
+    off()
+  })
+
+  it('a message that would pass 8192 characters is refused with a note, not sent', async () => {
+    const { ws } = setup()
+    ws.push({ t: 'claim', writer: true })
+    // 8192 typed, ending inside an @ token: the closing space would make 8193.
+    const full = `${'a'.repeat(8189)} @x`
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: full } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText('Too long to send - a message is at most 8192 characters')).toBeInTheDocument()
+    expect(keysSent(ws)).toEqual([])
+    expect(screen.getByLabelText('Message')).toHaveValue(full)
+    // One shorter goes.
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: full.slice(1) } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(keysSent(ws).map((f) => (f.text as string).length)).toEqual([8192])
+  })
+
+  it('the Mac offline line carries the offline help sheet for the machine', async () => {
+    const { Strip, open } = await stripWith({
+      '@/components/OfflineHelp': async () => ({
+        OfflineHelp: ({ machine, variant }: { machine: Machine; variant: string }) => <p>help {machine.name} {variant}</p>,
+      }),
+    })
+    const socket = open('42', { terminal: true, chat: false })
+    const ws = FakeWebSocket.instances[0]
+    ws.open()
+    render(<Strip socket={socket} detail={detail()} onAnswered={() => {}} machine={MACHINE} />)
+    expect(screen.queryByText('help studio sheet')).toBeNull()
+    ws.push({ t: 'agent', online: false })
+    expect(screen.getByText('help studio sheet')).toBeInTheDocument()
+    ws.push({ t: 'agent', online: true })
+    expect(screen.queryByText('help studio sheet')).toBeNull()
+  })
+
+  it('the part above the dock is there for a reader without the claim, with the gauge', async () => {
+    const { Strip, open } = await stripWith({
+      '@/components/composer/ComposerAbove': async () => ({
+        ComposerAbove: ({ gauge }: { gauge: boolean }) => <p>above gauge={String(gauge)}</p>,
+      }),
+    })
+    const socket = open('42', { terminal: true, chat: false })
+    const ws = FakeWebSocket.instances[0]
+    ws.open()
+    render(<Strip socket={socket} detail={detail()} onAnswered={() => {}} />)
+    expect(screen.getByText('above gauge=true')).toBeInTheDocument()
+    // The writer's action row carries the gauge instead (ComposerChips).
+    ws.push({ t: 'claim', writer: true })
+    expect(screen.getByText('above gauge=false')).toBeInTheDocument()
   })
 })

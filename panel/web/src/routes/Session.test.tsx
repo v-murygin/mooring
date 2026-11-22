@@ -111,6 +111,26 @@ afterEach(() => {
   FakeWebSocket.instances = []
 })
 
+/** A fresh Session screen with some parts replaced, for the tests of the
+ *  plug-in points; the rest of the file runs the real parts. */
+async function sessionWith(mocks: Record<string, (orig: () => Promise<unknown>) => Promise<unknown>>) {
+  vi.resetModules()
+  for (const [path, factory] of Object.entries(mocks)) vi.doMock(path, factory)
+  try {
+    return (await import('./Session')).Session
+  } finally {
+    for (const path of Object.keys(mocks)) vi.doUnmock(path)
+  }
+}
+
+const agentAt = (version: string | null) => {
+  const base = fetchMock.getMockImplementation()!
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+    url === '/_api/machines'
+      ? new Response(JSON.stringify({ machines: [{ ...MACHINE, agent_version: version }] }))
+      : base(url, init))
+}
+
 function renderSession() {
   render(
     <MemoryRouter initialEntries={['/sessions/42']}>
@@ -410,5 +430,142 @@ describe('Session', () => {
     renderSession()
     await screen.findByRole('complementary', { name: 'Session details' })
     expect(screen.getAllByRole('button', { name: 'Stop session' })).toHaveLength(1)
+  })
+
+  it('opening a session marks it read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const store = stubStorage()
+      store.set('wm.seen', JSON.stringify({ v: 1, since: '2026-11-20T09:00:00Z', ids: {} }))
+      current = detail({ state: 'idle', display_state: 'idle', last_activity_at: '2026-11-20T11:00:00Z' })
+      renderSession()
+      await screen.findByRole('heading', { level: 1, name: 'Fix it' })
+      const mark = () => (JSON.parse(store.get('wm.seen')!) as { ids: Record<string, string> }).ids['42']
+      await waitFor(() => expect(mark()).toBe('2026-11-20T11:00:00Z'))
+
+      // While it is open, each poll moves the mark to the newest activity.
+      current = detail({ state: 'idle', display_state: 'idle', last_activity_at: '2026-11-20T11:05:00Z' })
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+      await waitFor(() => expect(mark()).toBe('2026-11-20T11:05:00Z'))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('the tab value changes is remembered', async () => {
+    current = detail()
+    const store = stubStorage()
+    stubWidth(false)
+    const selected = async (name: string) =>
+      expect(await screen.findByRole('tab', { name })).toHaveAttribute('aria-selected', 'true')
+    agentAt('0.4.0')
+    renderSession()
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Changes' }), { button: 0 })
+    await selected('Changes')
+    expect(store.get('wm.session.tab')).toBe('changes')
+    cleanup()
+
+    renderSession()
+    await selected('Changes')
+    cleanup()
+
+    // An ended session keeps Chat | Changes.
+    current = detail({ state: 'ended', display_state: 'ended', ended_at: '2026-11-20T12:00:00Z' })
+    renderSession()
+    await selected('Changes')
+    expect(screen.queryByRole('tab', { name: 'Terminal' })).toBeNull()
+    cleanup()
+
+    // An agent below 0.4.0 has no Changes tab: the remembered one falls back,
+    // and the update line says why.
+    current = detail()
+    agentAt('0.3.1')
+    renderSession()
+    await selected('Chat')
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === '/_api/machines')).toBe(true))
+    expect(screen.queryByRole('tab', { name: 'Changes' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Session info' }))
+    expect(await screen.findByText(
+      'Update the agent on studio for live mode switch, attachments, autocomplete and Changes',
+    )).toBeInTheDocument()
+  })
+
+  it('a part outside the frame opens the Changes tab, the palette as well as Session info', async () => {
+    current = detail()
+    const store = stubStorage()
+    stubWidth(false)
+    agentAt('0.4.0')
+    const Screen = await sessionWith({
+      '@/components/SessionInfoExtras': async () => {
+        const { useSessionTabs } = await import('@/components/SessionTabs')
+        return {
+          SessionInfoExtras: () => {
+            const tabs = useSessionTabs()
+            return <li><button type="button" onClick={() => tabs?.openTab('changes')}>info changes</button></li>
+          },
+        }
+      },
+    })
+    // Like the palette: mounted beside the routes, not inside the frame.
+    const { useSessionTabs } = await import('@/components/SessionTabs')
+    function Palette() {
+      const tabs = useSessionTabs()
+      return <p>palette {tabs ? `${tabs.tab}:${tabs.available.join(',')}` : 'none'}
+        <button type="button" onClick={() => tabs?.openTab('chat')}>palette chat</button></p>
+    }
+    render(
+      <>
+        <Palette />
+        <MemoryRouter initialEntries={['/sessions/42']}>
+          <Routes><Route path="/sessions/:id" element={<Screen />} /></Routes>
+        </MemoryRouter>
+      </>,
+    )
+    expect(await screen.findByText('palette terminal:chat,terminal,changes')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Session info' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'info changes' }))
+    // The sheet is modal: what is under it is hidden from the reader meanwhile.
+    expect(await screen.findByRole('tab', { name: 'Changes', hidden: true })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText('palette changes:chat,terminal,changes')).toBeInTheDocument()
+    expect(store.get('wm.session.tab')).toBe('changes')
+    fireEvent.click(screen.getByRole('button', { name: 'palette chat', hidden: true }))
+    expect(await screen.findByRole('tab', { name: 'Chat', hidden: true })).toHaveAttribute('aria-selected', 'true')
+    cleanup()
+    // No session on screen: nothing to open.
+    render(<Palette />)
+    expect(screen.getByText('palette none')).toBeInTheDocument()
+  })
+
+  it('the ended dock has a place beside Resume for more actions', async () => {
+    current = detail({ state: 'ended', display_state: 'ended', ended_at: '2026-11-20T12:00:00Z' })
+    const Screen = await sessionWith({
+      '@/components/SessionActions': async (orig) => ({
+        ...(await orig() as object),
+        EndedDockExtras: ({ session }: { session: { id: number } }) => <p>dock extras cs-{session.id}</p>,
+      }),
+    })
+    render(
+      <MemoryRouter initialEntries={['/sessions/42']}>
+        <Routes><Route path="/sessions/:id" element={<Screen />} /></Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('dock extras cs-42')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeInTheDocument()
+  })
+
+  it('an external session gets the part above the dock, with the gauge', async () => {
+    current = detail({ origin: 'external', tmux_name: null })
+    const Screen = await sessionWith({
+      '@/components/composer/ComposerAbove': async () => ({
+        ComposerAbove: ({ gauge }: { gauge: boolean }) => <p>above gauge={String(gauge)}</p>,
+      }),
+    })
+    render(
+      <MemoryRouter initialEntries={['/sessions/42']}>
+        <Routes><Route path="/sessions/:id" element={<Screen />} /></Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('above gauge=true')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Message')).toBeNull()
   })
 })

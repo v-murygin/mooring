@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import type * as React from 'react'
 
-import type { ResumeBody, SessionDetail } from '@/api/sessions'
+import type { ResumeBody, SessionDetail, SessionRow } from '@/api/sessions'
 import type { Machine } from '@/api/machines'
 import { AccountSelect } from '@/components/AccountSwitch'
 import { Field } from '@/components/Field'
@@ -109,4 +109,11 @@ export function ResumeDialog({ session, machine, title, onCancel, onSubmit }: {
       </DialogContent>
     </Dialog>
   )
+}
+
+/** More of the ended dock's actions, beside Resume: the quiet Archive button
+ *  (spec P9). `onChanged` refreshes the screen after one. Stub until F13
+ *  fills it: it renders nothing. */
+export function EndedDockExtras(_props: { session: SessionRow; onChanged: () => void }) {
+  return null
 }

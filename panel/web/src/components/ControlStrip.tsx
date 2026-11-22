@@ -1,19 +1,29 @@
 // Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/AgentInput.tsx (MIT)
 // Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/AgentQuestionBanner.tsx (MIT)
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowUp, CircleHelp, Keyboard, KeyboardOff, ListChecks, ShieldQuestion, Square, WifiOff, type LucideIcon,
 } from 'lucide-react'
 
+import type { Machine } from '@/api/machines'
 import type { SessionDetail } from '@/api/sessions'
 import { AnswerButtons } from '@/components/AnswerButtons'
+import { ComposerAbove } from '@/components/composer/ComposerAbove'
+import { ComposerAttachments } from '@/components/composer/ComposerAttachments'
+import { ComposerAutocomplete } from '@/components/composer/ComposerAutocomplete'
+import { ComposerChips } from '@/components/composer/ComposerChips'
+import { ComposerContext, type ComposerApi } from '@/components/composer/ComposerContext'
+import { ComposerTools } from '@/components/composer/ComposerTools'
 import { Lamp } from '@/components/Lamp'
 import { Notice } from '@/components/Notice'
+import { OfflineHelp } from '@/components/OfflineHelp'
 import { TerminalKeys } from '@/components/TerminalKeys'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { primaryAction } from '@/lib/composerAction'
+import { clearDraft, loadDraft, saveDraft } from '@/lib/drafts'
+import { finalizeMessage } from '@/lib/mentions'
 import type { ClaimState, Connection, SessionSocket } from '@/lib/sessionSocket'
 import { statusLabel, statusTone, toneText } from '@/lib/tone'
 import { cn } from '@/lib/utils'
@@ -32,6 +42,7 @@ const IN_TERMINAL = 'Answer in the terminal'
 const DIALOG_HINT = 'Off while a dialog is open - typing here would answer it'
 const DIALOG_OPEN = 'Not sent - a dialog is open. Answer it with the buttons or in the terminal'
 const NOT_CONFIRMED = 'Not confirmed - check the terminal before sending again'
+const TOO_LONG = 'Too long to send - a message is at most 8192 characters'
 
 /** The Esc key's bytes: what the Esc key chip sends, and what Interrupt sends. */
 const ESC = '\x1b'
@@ -47,6 +58,9 @@ function sendModifier(): 'Cmd' | 'Ctrl' {
 
 /** The relay drops a keys frame longer than this (`relay.MAX_KEYS_CHARS`). */
 const MAX_TEXT = 8192
+
+/** A draft is saved this long after the last keystroke (spec P8). */
+const DRAFT_SAVE_MS = 400
 
 /** The message box grows with what is typed, up to this many lines, then
  *  scrolls inside itself. */
@@ -198,27 +212,91 @@ function Question({ text }: { text: string }) {
  *  is waiting, the status row with the claim, then for the writer the keys
  *  row and the composer, whose one round button sends, or interrupts a
  *  working session while the box is empty. One `section` and no positioning
- *  of its own - the Session frame places it. */
-export function ControlStrip({ socket, detail, onAnswered }: {
+ *  of its own - the Session frame places it.
+ *
+ *  The box keeps a draft per session in this browser (spec P8): restored on
+ *  mount, saved 400 ms after the last keystroke (and on unmount), deleted only
+ *  once a message is acked as sent. Every message goes out through
+ *  `finalizeMessage`. The composer's slots (`composer/*`) read it all through
+ *  `ComposerContext`; `features` says the machine's agent is 0.4.0+. */
+export function ControlStrip({ socket, detail, onAnswered, features = false, machine = null }: {
   socket: SessionSocket
   detail: SessionDetail
   onAnswered: () => void
+  features?: boolean
+  /** The session's Mac, for the offline help on the "Mac offline" line. */
+  machine?: Machine | null
 }) {
+  const sessionId = detail.session.id
   const [claim, setClaim] = useState<ClaimState>({ writer: false, taken: false })
   const [online, setOnline] = useState(true)
   const [connection, setConnection] = useState<Connection>('connecting')
-  const [text, setText] = useState('')
+  const [text, setTextState] = useState(() => loadDraft(sessionId)?.text ?? '')
   const [sending, setSending] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const messageId = useId()
   const headingId = useId()
   const hintId = useId()
   const box = useRef<HTMLTextAreaElement>(null)
+  // The text as last set, ahead of the render that shows it: two inserts in a
+  // row (two uploads landing) must each see the other.
+  const textRef = useRef(text)
+  // Typed since the last save or send: a restored draft is not re-saved.
+  const typed = useRef(false)
+  const caret = useRef<number | null>(null)
+  const sentListeners = useRef(new Set<() => void>())
 
   useEffect(() => {
     const offs = [socket.onClaim(setClaim), socket.onAgent(setOnline), socket.onConnection(setConnection)]
     return () => { for (const off of offs) off() }
   }, [socket])
+
+  useEffect(() => {
+    if (!typed.current) return
+    const timer = window.setTimeout(() => {
+      if (!typed.current) return
+      typed.current = false
+      saveDraft(sessionId, text)
+    }, DRAFT_SAVE_MS)
+    return () => window.clearTimeout(timer)
+  }, [sessionId, text])
+  // Leaving within the 400 ms (a tab switch to another session, the session
+  // ending) still keeps what was typed.
+  useEffect(() => () => {
+    if (typed.current) saveDraft(sessionId, textRef.current)
+  }, [sessionId])
+
+  const composer = useMemo(() => {
+    const setText = (t: string) => {
+      textRef.current = t
+      typed.current = true
+      setTextState(t)
+    }
+    return {
+      setText,
+      insertAtCaret(t: string) {
+        const now = textRef.current
+        const el = box.current
+        const start = el ? Math.min(el.selectionStart ?? now.length, now.length) : now.length
+        const end = el ? Math.min(Math.max(el.selectionEnd ?? start, start), now.length) : start
+        caret.current = start + t.length
+        setText(now.slice(0, start) + t + now.slice(end))
+      },
+      note: (message: string) => setNote(message),
+      onSent(listener: () => void) {
+        sentListeners.current.add(listener)
+        return () => { sentListeners.current.delete(listener) }
+      },
+    }
+  }, [])
+
+  // After an insert, the caret goes after what was inserted.
+  useLayoutEffect(() => {
+    const el = box.current
+    if (caret.current === null || !el) return
+    el.setSelectionRange(caret.current, caret.current)
+    caret.current = null
+  }, [text])
 
   const { session, answer } = detail
   const asking = session.state === 'needs_input'
@@ -259,150 +337,187 @@ export function ControlStrip({ socket, detail, onAnswered }: {
   async function send(e?: { preventDefault(): void }) {
     e?.preventDefault()
     if (!text || sending || dialog) return
+    // `maxLength` stops typing only: an inserted path or the closing space of
+    // `finalizeMessage` can pass the cap, and the relay drops such a frame
+    // without an answer.
+    const message = finalizeMessage(text)
+    if (message.length > MAX_TEXT) {
+      setNote(TOO_LONG)
+      return
+    }
     setSending(true)
     setNote(null)
-    const result = await socket.sendMessage(text)
+    const result = await socket.sendMessage(message)
     setSending(false)
-    if (result === 'sent') setText('')
-    else setNote(result === 'dialog_open' ? DIALOG_OPEN : NOT_CONFIRMED)
+    if (result === 'sent') {
+      typed.current = false
+      textRef.current = ''
+      setTextState('')
+      clearDraft(sessionId)
+      for (const listener of [...sentListeners.current]) listener()
+    } else {
+      // Not sent, or not known to be: the text stays, in the box and stored.
+      typed.current = false
+      saveDraft(sessionId, textRef.current)
+      setNote(result === 'dialog_open' ? DIALOG_OPEN : NOT_CONFIRMED)
+    }
   }
 
-  return (
-    <section
-      aria-labelledby={headingId}
-      className="mx-auto flex w-full min-w-0 max-w-[800px] flex-col gap-2 px-3 pb-safe pt-2"
-    >
-      {!asking && <h2 id={headingId} className="sr-only">Controls</h2>}
-      {/* The answer card (Happy's question banner and permission footer). It
-          stays mounted after the answer, because AnswerButtons keeps its
-          "sent" or "no longer open" note readable across the refetch that
-          ends the wait. When nothing in it shows, it takes its gap back
-          (`-mb-2` while no child has content). The orange edge is spent here
-          because this is the one thing on the screen waiting on the owner.
+  const writer = claim.writer
+  const api = useMemo<ComposerApi>(() => ({
+    session, socket, writer, dialog, offline, features, text, textareaRef: box, ...composer,
+  }), [session, socket, writer, dialog, offline, features, text, composer])
 
-          The live region is the heading row and the question only, and it is
-          there before the question is, so a new question is announced once
-          when it lands. The answer buttons sit outside it: their notes are
-          `Notice`s with their own status / alert role, and inside a polite
-          region a note would be announced twice. */}
-      <div
-        className={cn(
-          '[&:not(:has(>:not(:empty)))]:-mb-2',
-          asking && 'flex flex-col gap-3 rounded-lg border border-st-blocked/40 bg-raised p-3',
-        )}
+  return (
+    <ComposerContext.Provider value={api}>
+      <section
+        aria-labelledby={headingId}
+        className="mx-auto flex w-full min-w-0 max-w-[800px] flex-col gap-2 px-3 pb-safe pt-2"
       >
-        <div aria-live="polite" className={cn(asking && 'flex flex-col gap-2')}>
-          {asking && (
-            <>
-              <div className="flex min-w-0 items-center gap-2">
-                {KindIcon
-                  ? <KindIcon aria-hidden="true" strokeWidth={1.75} className={cn('size-4 shrink-0', toneText.blocked)} />
-                  : <Lamp tone="blocked" motion="ping" />}
-                <h2 id={headingId} className={cn('shrink-0 text-meta font-semibold', toneText.blocked)}>
-                  Needs your answer
-                </h2>
-                {token && (
-                  <span
-                    translate="no"
-                    className="min-w-0 truncate rounded-sm bg-card px-1.5 py-0.5 font-mono text-caption font-normal text-muted-foreground"
-                  >
-                    {token}
-                  </span>
-                )}
-              </div>
-              {question && <Question key={marker?.id} text={question} />}
-            </>
+        {!asking && <h2 id={headingId} className="sr-only">Controls</h2>}
+        {/* The answer card (Happy's question banner and permission footer). It
+            stays mounted after the answer, because AnswerButtons keeps its
+            "sent" or "no longer open" note readable across the refetch that
+            ends the wait. When nothing in it shows, it takes its gap back
+            (`-mb-2` while no child has content). The orange edge is spent here
+            because this is the one thing on the screen waiting on the owner.
+
+            The live region is the heading row and the question only, and it is
+            there before the question is, so a new question is announced once
+            when it lands. The answer buttons sit outside it: their notes are
+            `Notice`s with their own status / alert role, and inside a polite
+            region a note would be announced twice. */}
+        <div
+          className={cn(
+            '[&:not(:has(>:not(:empty)))]:-mb-2',
+            asking && 'flex flex-col gap-3 rounded-lg border border-st-blocked/40 bg-raised p-3',
+          )}
+        >
+          <div aria-live="polite" className={cn(asking && 'flex flex-col gap-2')}>
+            {asking && (
+              <>
+                <div className="flex min-w-0 items-center gap-2">
+                  {KindIcon
+                    ? <KindIcon aria-hidden="true" strokeWidth={1.75} className={cn('size-4 shrink-0', toneText.blocked)} />
+                    : <Lamp tone="blocked" motion="ping" />}
+                  <h2 id={headingId} className={cn('shrink-0 text-meta font-semibold', toneText.blocked)}>
+                    Needs your answer
+                  </h2>
+                  {token && (
+                    <span
+                      translate="no"
+                      className="min-w-0 truncate rounded-sm bg-card px-1.5 py-0.5 font-mono text-caption font-normal text-muted-foreground"
+                    >
+                      {token}
+                    </span>
+                  )}
+                </div>
+                {question && <Question key={marker?.id} text={question} />}
+              </>
+            )}
+          </div>
+          <AnswerButtons socket={socket} detail={detail} onAnswered={onAnswered} />
+          {dialog && answer.buttons.length === 0 && reason && (
+            <p className="text-body text-muted-foreground">{reason}</p>
           )}
         </div>
-        <AnswerButtons socket={socket} detail={detail} onAnswered={onAnswered} />
-        {dialog && answer.buttons.length === 0 && reason && (
-          <p className="text-body text-muted-foreground">{reason}</p>
-        )}
-      </div>
-      <KeyboardClaim
-        writer={claim.writer}
-        taken={claim.taken}
-        canClaim={!offline && connection === 'open'}
-        onClaim={() => { void socket.claim() }}
-        onRelease={() => socket.release()}
-        status={<SessionStatus state={session.state} offline={offline} connection={connection} />}
-      />
-      {claim.writer && (
-        <>
-          <TerminalKeys onKey={sendKey} disabled={offline} />
-          <form onSubmit={(e) => { void send(e) }} className="flex flex-col gap-2">
-            <label htmlFor={messageId} className="sr-only">Message</label>
-            {/* Happy's composer: one card, the box on top and the action row
-                under it. On `--raised`, as the answer card is: white on the
-                light ground, and in dark one step above the card grey, so
-                the card is a lit plane over the black ground and not only a
-                hairline. What sits inside it on a fill uses `--card`, the
-                plane below it in either theme. */}
-            <div
-              className={cn(
-                'flex flex-col rounded-lg border border-border bg-raised px-1.5 pb-1.5 pt-1',
-                'has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-ring has-[textarea:focus-visible]:ring-offset-2 has-[textarea:focus-visible]:ring-offset-background',
-                (dialog || offline) && 'opacity-60',
-              )}
-            >
-              <Textarea
-                ref={box}
-                id={messageId}
-                value={text}
-                rows={rows}
-                maxLength={MAX_TEXT}
-                placeholder={dialog ? DIALOG_HINT : 'Message'}
-                aria-describedby={dialog ? hintId : undefined}
-                disabled={offline || dialog || sending}
-                className="max-h-[9.75rem] min-h-0 resize-none border-0 bg-transparent px-2 py-1.5 text-base focus-visible:ring-0 focus-visible:ring-offset-0 disabled:opacity-100"
-                onChange={(e) => setText(e.target.value)}
-                onKeyDown={(e) => {
-                  // A plain Enter is a newline in the box, as it is in Claude
-                  // Code's own input; Cmd or Ctrl with it sends.
-                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(e)
-                }}
-              />
-              <div className="flex items-center justify-between gap-2 pl-1">
-                {/* A hint for a keyboard, so only where there is a mouse:
-                    a phone has no Cmd key to press. */}
-                <span className="hidden items-center gap-1.5 rounded-full bg-card px-2.5 py-1 text-caption font-normal text-muted-foreground [@media(pointer:fine)]:inline-flex">
-                  <Keyboard aria-hidden="true" strokeWidth={1.75} className="size-3.5 shrink-0" />
-                  {sendModifier()}+Enter to send
-                </span>
-                {action === 'interrupt' ? (
-                  // The Esc key's bytes, through the same gate as the Esc
-                  // chip: Claude Code stops the turn on Esc.
-                  <Button
-                    type="button"
-                    variant="pill"
-                    size="icon"
-                    aria-label="Interrupt"
-                    className="ml-auto size-9 shrink-0 coarse:size-11"
-                    onClick={() => sendKey(ESC)}
-                  >
-                    <Square aria-hidden="true" strokeWidth={1.75} className="fill-current" />
-                  </Button>
-                ) : (
-                  <Button
-                    type="submit"
-                    variant="pill"
-                    size="icon"
-                    aria-label="Send"
-                    className="ml-auto size-9 shrink-0 coarse:size-11"
-                    disabled={action !== 'send' || sending}
-                  >
-                    <ArrowUp aria-hidden="true" strokeWidth={1.75} />
-                  </Button>
+        <ComposerAbove gauge={!claim.writer} />
+        <KeyboardClaim
+          writer={claim.writer}
+          taken={claim.taken}
+          canClaim={!offline && connection === 'open'}
+          onClaim={() => { void socket.claim() }}
+          onRelease={() => socket.release()}
+          status={(
+            <>
+              <SessionStatus state={session.state} offline={offline} connection={connection} />
+              {offline && machine && <OfflineHelp machine={machine} variant="sheet" />}
+            </>
+          )}
+        />
+        {claim.writer && (
+          <>
+            <TerminalKeys onKey={sendKey} disabled={offline} />
+            <form onSubmit={(e) => { void send(e) }} className="flex flex-col gap-2">
+              <label htmlFor={messageId} className="sr-only">Message</label>
+              {/* Happy's composer: one card, the box on top and the action row
+                  under it. On `--raised`, as the answer card is: white on the
+                  light ground, and in dark one step above the card grey, so
+                  the card is a lit plane over the black ground and not only a
+                  hairline. What sits inside it on a fill uses `--card`, the
+                  plane below it in either theme. */}
+              <div
+                className={cn(
+                  'relative flex flex-col rounded-lg border border-border bg-raised px-1.5 pb-1.5 pt-1',
+                  'has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-ring has-[textarea:focus-visible]:ring-offset-2 has-[textarea:focus-visible]:ring-offset-background',
+                  (dialog || offline) && 'opacity-60',
                 )}
+              >
+                <ComposerAttachments />
+                <Textarea
+                  ref={box}
+                  id={messageId}
+                  value={text}
+                  rows={rows}
+                  maxLength={MAX_TEXT}
+                  placeholder={dialog ? DIALOG_HINT : 'Message'}
+                  aria-describedby={dialog ? hintId : undefined}
+                  disabled={offline || dialog || sending}
+                  className="max-h-[9.75rem] min-h-0 resize-none border-0 bg-transparent px-2 py-1.5 text-base focus-visible:ring-0 focus-visible:ring-offset-0 disabled:opacity-100"
+                  onChange={(e) => composer.setText(e.target.value)}
+                  onKeyDown={(e) => {
+                    // A plain Enter is a newline in the box, as it is in Claude
+                    // Code's own input; Cmd or Ctrl with it sends.
+                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(e)
+                  }}
+                />
+                <ComposerAutocomplete />
+                <div className="flex items-center justify-between gap-2 pl-1">
+                  <ComposerChips />
+                  {/* A hint for a keyboard, so only where there is a mouse:
+                      a phone has no Cmd key to press. */}
+                  <span className="hidden items-center gap-1.5 rounded-full bg-card px-2.5 py-1 text-caption font-normal text-muted-foreground [@media(pointer:fine)]:inline-flex">
+                    <Keyboard aria-hidden="true" strokeWidth={1.75} className="size-3.5 shrink-0" />
+                    {sendModifier()}+Enter to send
+                  </span>
+                  <div className="ml-auto flex shrink-0 items-center gap-1">
+                    <ComposerTools />
+                    {action === 'interrupt' ? (
+                      // The Esc key's bytes, through the same gate as the Esc
+                      // chip: Claude Code stops the turn on Esc.
+                      <Button
+                        type="button"
+                        variant="pill"
+                        size="icon"
+                        aria-label="Interrupt"
+                        className="ml-auto size-9 shrink-0 coarse:size-11"
+                        onClick={() => sendKey(ESC)}
+                      >
+                        <Square aria-hidden="true" strokeWidth={1.75} className="fill-current" />
+                      </Button>
+                    ) : (
+                      <Button
+                        type="submit"
+                        variant="pill"
+                        size="icon"
+                        aria-label="Send"
+                        className="ml-auto size-9 shrink-0 coarse:size-11"
+                        disabled={action !== 'send' || sending}
+                      >
+                        <ArrowUp aria-hidden="true" strokeWidth={1.75} />
+                      </Button>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
-            {/* The placeholder says it on screen; this says it to a screen
-                reader, which does not reliably read a placeholder. */}
-            {dialog && <p id={hintId} className="sr-only">{DIALOG_HINT}</p>}
-            {note && <Notice tone="warn">{note}</Notice>}
-          </form>
-        </>
-      )}
-    </section>
+              {/* The placeholder says it on screen; this says it to a screen
+                  reader, which does not reliably read a placeholder. */}
+              {dialog && <p id={hintId} className="sr-only">{DIALOG_HINT}</p>}
+              {note && <Notice tone="warn">{note}</Notice>}
+            </form>
+          </>
+        )}
+      </section>
+    </ComposerContext.Provider>
   )
 }

@@ -233,4 +233,19 @@ describe('Machines', () => {
     fireEvent.click(remove)
     expect(screen.getByRole('button', { name: 'Remove machine' }).className).toContain('bg-destructive')
   })
+
+  it('an offline machine shows the offline help at the top of its detail', async () => {
+    machines.push({ ...base, id: 6, name: 'mini', online: false, has_watchdog: false })
+    try {
+      stub()
+      renderMachines('/machines?machine=6')
+      expect(await screen.findByText(/mini is offline/)).toBeInTheDocument()
+      cleanup()
+      renderMachines('/machines?machine=4')
+      await screen.findAllByText('studio')
+      expect(screen.queryByText(/is offline/)).toBeNull()
+    } finally {
+      machines.pop()
+    }
+  })
 })

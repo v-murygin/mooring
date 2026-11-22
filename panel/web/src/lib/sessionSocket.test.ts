@@ -281,4 +281,44 @@ describe('openSessionSocket', () => {
     vi.advanceTimersByTime(60_000)
     expect(FakeWebSocket.instances).toHaveLength(1)
   })
+
+  it('setMode sends a mode frame and resolves with the acked mode', async () => {
+    const socket = openSessionSocket('42', { terminal: true, chat: false })
+    const ws = last()
+    ws.open()
+    ws.push({ t: 'claim', writer: true })
+    const result = socket.setMode('plan')
+    const frame = ws.sent.at(-1) as { t: string; target: string; ack: string }
+    expect(frame).toEqual({ t: 'mode', target: 'plan', ack: expect.any(String) })
+    // The chip shows what the agent read on screen, not the target asked for.
+    ws.push({ t: 'ack', ack: frame.ack, ok: true, mode: 'plan' })
+    await expect(result).resolves.toEqual({ ok: true, mode: 'plan' })
+
+    const refused = socket.setMode('bypassPermissions')
+    const second = ws.sent.at(-1) as { ack: string }
+    ws.push({ t: 'ack', ack: second.ack, ok: false, mode: 'plan', reason: 'mode_unreachable' })
+    await expect(refused).resolves.toEqual({ ok: false, mode: 'plan', reason: 'mode_unreachable' })
+    socket.close()
+  })
+
+  it('setMode times out as not confirmed', async () => {
+    const socket = openSessionSocket('42', { terminal: true, chat: false })
+    const ws = last()
+    ws.open()
+    // Without the claim nothing is sent.
+    await expect(socket.setMode('plan')).resolves.toEqual({ ok: false, mode: null, reason: 'not_confirmed' })
+    expect(ws.sent.some((f) => (f as { t: string }).t === 'mode')).toBe(false)
+
+    ws.push({ t: 'claim', writer: true })
+    const unanswered = socket.setMode('plan')
+    vi.advanceTimersByTime(10_000)
+    await expect(unanswered).resolves.toEqual({ ok: false, mode: null, reason: 'not_confirmed' })
+
+    // A drop answers the open switch at once.
+    ws.push({ t: 'claim', writer: true })
+    const dropped = socket.setMode('auto')
+    ws.drop()
+    await expect(dropped).resolves.toEqual({ ok: false, mode: null, reason: 'not_confirmed' })
+    socket.close()
+  })
 })

@@ -30,6 +30,9 @@ export const MetadataEntrySchema = z.looseObject({
     "atis-latch",
     "tools-used",
     "cost-state",
+    // Written beside every response once the todo tools are on (CLAUDE_CODE_ENABLE_TODO_TOOLS,
+    // which the 0.4.0 agent sets): which responses a record lists. Not conversation.
+    "data-flow-records",
   ]),
 });
 
