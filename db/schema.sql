@@ -193,16 +193,16 @@ ALTER TABLE notifications ADD COLUMN IF NOT EXISTS kind text;
 -- A row its kind's setting turned off: claim marks it delivered and suppressed, never sends it.
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS suppressed_at timestamptz;
 
--- 0.4.0: archive, fork, worktree, push
--- Archive (P9): only an ended session is archived; a resume clears it.
+-- Archive, fork, worktree, push
+-- Archive: only an ended session is archived; a resume clears it.
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS archived_at timestamptz;
 CREATE INDEX IF NOT EXISTS idx_sessions_archived ON sessions (archived_at)
   WHERE archived_at IS NOT NULL;
 
--- Fork (P10): the session this one was forked from.
+-- Fork: the session this one was forked from.
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS forked_from int REFERENCES sessions(id);
 
--- Worktree (P14): {path, branch, repo}, plus removed_at once removed.
+-- Worktree: {path, branch, repo}, plus removed_at once removed.
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS worktree jsonb;
 
 DO $$ BEGIN
@@ -214,7 +214,7 @@ DO $$ BEGIN
   END IF;
 END $$;
 
--- Web push (P13): one row per subscribed browser; notifications get a second, independent
+-- Web push: one row per subscribed browser; notifications get a second, independent
 -- consumer (the panel's sender) with its own lease and done markers.
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   id           serial PRIMARY KEY,
@@ -231,8 +231,8 @@ ALTER TABLE notifications ADD COLUMN IF NOT EXISTS push_done_at timestamptz;
 CREATE INDEX IF NOT EXISTS idx_notifications_push_due ON notifications (id)
   WHERE push_done_at IS NULL;
 
--- 0.4.0: schedules
--- Scheduled tasks (S): a session started on a machine at a set time or on a recurrence. The
+-- Schedules
+-- Scheduled tasks: a session started on a machine at a set time or on a recurrence. The
 -- prompt is owner text, as a `start` command's prompt is. `recurrence` is a recurrence.py rule
 -- in local wall time of `tz`; `next_run_at` is NULL while paused, deleted or done.
 CREATE TABLE IF NOT EXISTS schedules (
