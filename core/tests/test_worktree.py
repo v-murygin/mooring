@@ -261,3 +261,32 @@ def test_cleanup_done_sets_removed_at(conn):
     assert session_row(conn, sid)["worktree"]["removed_at"] is not None
     assert sweep(conn, http.utcnow() + timedelta(days=5)) == 0
     assert notifications(conn) == []
+
+
+def test_a_worktree_another_session_works_in_stays(conn):
+    # A fork of a worktree session runs in the same folder: removing it would pull the folder
+    # out from under that session, so neither the owner nor the cleanup removes it then.
+    mid, token = machine(conn)
+    current_agent(conn, mid)
+    sid = worktree_session(conn, mid, token)
+    end(conn, sid, ago=timedelta(hours=25))
+    path = session_row(conn, sid)["worktree"]["path"]
+    fork = add_session(conn, mid)
+    # a look-alike folder beside it is not inside it
+    beside = add_session(conn, mid)
+    conn.execute("UPDATE sessions SET cwd = %s WHERE id = %s", (path + "/app", fork))
+    conn.execute("UPDATE sessions SET cwd = %s WHERE id = %s", (path + "0", beside))
+    conn.commit()
+    assert remove(conn, sid) == (409, {"detail": "Another session works in this worktree"})
+    assert sweep(conn) == 0
+    # ended, but within the day it could be resumed in: still kept by the cleanup
+    end(conn, fork, ago=timedelta(hours=2))
+    assert sweep(conn) == 0
+    assert remove(conn, sid)[0] == 201
+    answer(conn, token, claim(conn, mid)["id"], "failed", detail="dirty")
+    later = http.utcnow() + timedelta(minutes=61)
+    conn.execute("UPDATE sessions SET ended_at = %s WHERE id = %s",
+                 (later - timedelta(hours=25), fork))
+    conn.execute("UPDATE machines SET last_seen_at = %s WHERE id = %s", (later, mid))
+    conn.commit()
+    assert sweep(conn, later) == 1

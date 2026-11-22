@@ -502,6 +502,16 @@ def _removal_open(conn, session_id: int) -> bool:
     ).fetchone() is not None
 
 
+def _worktree_in_use(conn, row: dict, path: str) -> bool:
+    """A live session other than `row` works in the worktree at `path` (a fork of a worktree
+    session keeps the source's folder)."""
+    return conn.execute(
+        "SELECT 1 FROM sessions WHERE machine_id = %(mid)s AND id <> %(sid)s "
+        "AND state <> 'ended' AND (cwd = %(path)s OR starts_with(cwd, %(path)s || '/'))",
+        {"mid": row["machine_id"], "sid": row["id"], "path": path},
+    ).fetchone() is not None
+
+
 def _removal_args(session_id: int, worktree: dict, *, auto: bool) -> dict:
     args = {"session_id": session_id, "path": worktree["path"], "repo": worktree["repo"]}
     if auto:
@@ -524,6 +534,8 @@ def request_worktree_remove(conn, session_id: int, actor: str, now: datetime) ->
         raise http.HttpError(409, "Its worktree was already removed")
     if _removal_open(conn, session_id):
         raise http.HttpError(409, "Its worktree removal is already queued")
+    if _worktree_in_use(conn, row, worktree["path"]):
+        raise http.HttpError(409, "Another session works in this worktree")
     _require_features(conn, row["machine_id"])
     command_id = commands.insert(
         conn, row["machine_id"], "worktree_remove",
@@ -539,7 +551,8 @@ def queue_worktree_cleanup(conn, now: datetime) -> int:
     removes it only when it is clean and its branch has no commits beyond its base, and answers
     `failed` with `data.has_changes` otherwise; that answer marks it kept (`on_command_result`).
     No removal is open for the row, and none was queued in the last WORKTREE_CLEANUP_RETRY, so a
-    machine that never answers is asked again hourly, not every tick. Returns the count."""
+    machine that never answers is asked again hourly, not every tick. A worktree another session
+    works in (live, or ended under WORKTREE_CLEANUP_AFTER ago) waits. Returns the count."""
     rows = conn.execute(
         "SELECT s.id, s.machine_id, s.worktree, m.agent_version FROM sessions s "
         "  JOIN machines m ON m.id = s.machine_id "
@@ -550,6 +563,11 @@ def queue_worktree_cleanup(conn, now: datetime) -> int:
         "                    WHERE c.session_id = s.id AND c.type = 'worktree_remove' "
         "                      AND (c.status IN ('pending', 'claimed') "
         "                           OR c.created_at > %(retry)s)) "
+        "   AND NOT EXISTS (SELECT 1 FROM sessions o "
+        "                    WHERE o.machine_id = s.machine_id AND o.id <> s.id "
+        "                      AND (o.cwd = s.worktree->>'path' "
+        "                           OR starts_with(o.cwd, (s.worktree->>'path') || '/')) "
+        "                      AND (o.state <> 'ended' OR o.ended_at > %(ended)s)) "
         " ORDER BY s.id FOR UPDATE OF s SKIP LOCKED",
         {
             "ended": now - WORKTREE_CLEANUP_AFTER,

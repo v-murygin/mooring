@@ -164,6 +164,14 @@ def _make_handler(routes: list[Route]):
                 return True
 
         def _send(self, status: int, obj: dict):
+            if status in (204, 304):
+                # These answers have no body (RFC 9110 15.3.5, 15.4.5); bytes after the
+                # headers would be read as the start of the next answer on keep-alive.
+                self.send_response(status)
+                if self.close_connection:
+                    self.send_header("Connection", "close")
+                self.end_headers()
+                return
             try:
                 payload = json.dumps(to_json(obj)).encode()
             except (TypeError, ValueError):

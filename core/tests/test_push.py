@@ -102,6 +102,22 @@ def test_push_claim_ignores_rows_older_than_ten_minutes(conn):
     assert outbox.push_claim(conn, T0)["notification"]["id"] == fresh
 
 
+def test_push_claim_after_a_deploy_onto_old_rows_answers_the_fresh_one_at_once(conn):
+    # months of Telegram rows the push lane never saw: none is pushed, and the first claim
+    # does not walk them SUPPRESS_LIMIT at a time while a fresh row waits behind them
+    _sub(conn)
+    for _ in range(outbox.SUPPRESS_LIMIT + 5):
+        db.insert_notification(conn, "T", "x")
+    conn.execute("UPDATE notifications SET created_at = %s", (T0 - timedelta(days=30),))
+    conn.commit()
+    fresh = _note(conn)
+    assert outbox.push_claim(conn, T0)["notification"]["id"] == fresh
+    left = conn.execute(
+        "SELECT count(*) AS n FROM notifications WHERE push_done_at IS NULL AND id <> %s",
+        (fresh,)).fetchone()["n"]
+    assert left == 0
+
+
 def test_push_claim_skips_silent_and_off_and_quiet(conn):
     _sub(conn)
     call(conn, "PUT", "/api/telegram/settings", TELEGRAM_TOKEN,

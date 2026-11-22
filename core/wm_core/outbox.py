@@ -93,6 +93,13 @@ def push_claim(conn, now) -> dict:
         "SELECT id, endpoint, p256dh, auth FROM push_subscriptions ORDER BY id"
     ).fetchall()
     oldest = now - timedelta(seconds=PUSH_MAX_AGE_SECONDS)
+    # Every row too old to push is done in one statement: the first claims after the deploy
+    # onto months of rows must not walk them SUPPRESS_LIMIT at a time while fresh ones wait.
+    conn.execute(
+        "UPDATE notifications SET push_done_at = %s "
+        "WHERE push_done_at IS NULL AND created_at <= %s",
+        (now, oldest),
+    )
     for _ in range(SUPPRESS_LIMIT):
         row = conn.execute(
             "UPDATE notifications SET push_claimed_at = %(now)s WHERE id = ("

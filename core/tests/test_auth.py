@@ -6,7 +6,7 @@ from http.client import HTTPConnection
 import pytest
 from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, call, make_machine
 
-from wm_core import api, auth, http
+from wm_core import api, auth, http, push
 
 
 def test_front_tokens_get_owner_and_read(conn):
@@ -102,3 +102,18 @@ def test_a_database_that_cannot_be_reached_is_503(server_port, monkeypatch):
     client = HTTPConnection("127.0.0.1", server_port, timeout=5)
     client.request("GET", "/api/health")
     assert _answer(client)[:2] == (503, {"ok": False, "db": "down"})
+
+
+def test_a_204_has_no_body_and_keeps_the_connection_usable(conn, server_port):
+    sub_id = push.upsert_subscription(conn, {
+        "endpoint": "https://push.example.com/a", "keys": {"p256dh": "B" * 87, "auth": "a" * 22}})
+    conn.commit()
+    client = HTTPConnection("127.0.0.1", server_port, timeout=5)
+    client.request("DELETE", f"/api/push/subscriptions/{sub_id}",
+                   headers={"Authorization": f"Bearer {PANEL_TOKEN}"})
+    resp = client.getresponse()
+    assert (resp.status, resp.read(), resp.getheader("Content-Length")) == (204, b"", None)
+    # the same keep-alive connection: a body after the 204 would be read as this answer's start
+    client.request("GET", "/api/push/subscriptions",
+                   headers={"Authorization": f"Bearer {PANEL_TOKEN}"})
+    assert _answer(client)[:2] == (200, {"subscriptions": []})
