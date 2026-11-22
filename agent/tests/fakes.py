@@ -18,7 +18,7 @@ with open(os.environ["WM_FAKE_LOG"], "a") as log:
 key = "WM_FAKE_" + name.upper().replace("-", "_")
 out = os.environ.get(key + "_STDOUT")
 if out:
-    sys.stdout.write(open(out).read())
+    sys.stdout.buffer.write(open(out, "rb").read())
     sys.stdout.flush()
 if os.environ.get(key + "_SLEEP"):
     time.sleep(float(os.environ[key + "_SLEEP"]))
@@ -28,7 +28,7 @@ sys.exit(int(os.environ.get(key + "_EXIT", "0")))
 
 def install(bin_dir: Path, log: Path,
             names: Sequence[str] = ("tmux", "cswap", "claude", "launchctl", "xcode-select", "brew",
-                                     "uv", "gh")) -> None:
+                                     "uv", "gh", "pmset")) -> None:
     bin_dir.mkdir(parents=True, exist_ok=True)
     log.parent.mkdir(parents=True, exist_ok=True)
     log.touch()

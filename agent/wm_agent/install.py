@@ -67,6 +67,12 @@ def launchd_path_env() -> str:
                      "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
 
 
+def current_wm() -> str | None:
+    """The `wm` the plists and hooks name: the first on PATH, as an absolute path."""
+    found = shutil.which("wm")
+    return None if found is None else os.path.abspath(found)
+
+
 def render_plist(label: str, argv: list[str], path_env: str) -> bytes:
     """The LaunchAgent plist for one of our two labels; parsed back before it is returned."""
     if label not in _TEMPLATES:
@@ -295,11 +301,10 @@ def main(argv: list[str]) -> int:
     if creds is None:
         print("Run wm pair first", file=sys.stderr)
         return 1
-    found = shutil.which("wm")
-    if found is None:
+    wm = current_wm()
+    if wm is None:
         print("wm is not on PATH; install it with uv tool install first", file=sys.stderr)
         return 1
-    wm = os.path.abspath(found)
 
     fast = paths.state_dir() / "bin" / "wm-hook-fast"
     settings_path = _settings_path()

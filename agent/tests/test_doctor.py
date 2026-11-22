@@ -1,0 +1,357 @@
+"""`wm doctor` on the healthy scratch Mac of the status tests, breaking one fact per case.
+launchctl and pmset are the fake behind `run`, tool discovery and the health read are
+injected, and nothing reaches launchd or the network."""
+import functools
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from tests import contract
+from tests.test_wm_status import NOW, TOKEN, Mac
+from wm_agent import config, doctor, fuse, install, paths, status_cli, tools
+
+PROTECTED_NOTE = ("Folders inside Desktop, Documents, Downloads, iCloud Drive or external disks are "
+             "protected by macOS. The agent may be refused or may trigger a permission prompt "
+             "there; prefer folders outside them, such as ~/Development.")
+
+
+class Doctor:
+    def __init__(self, mac: Mac):
+        self.mac = mac
+        self.missing: set[str] = set()
+        self.health = (200, "200")
+        self.health_calls: list[str] = []
+
+    def tools(self, *, run):
+        assert run is self.mac
+        return [{"id": tool.id, "name": tool.name, "required": tool.required,
+                 "found": tool.id not in self.missing,
+                 "path": None if tool.id in self.missing else f"/opt/homebrew/bin/{tool.id}",
+                 "version": None if tool.id in self.missing else "1.2.3",
+                 "managed_by": "brew", "actions": []} for tool in tools.TOOLS]
+
+    def read_health(self, server):
+        self.health_calls.append(server)
+        return self.health
+
+    def context(self) -> doctor.DoctorContext:
+        return doctor.collect_context(run=self.mac, health=self.read_health, tools=self.tools,
+                                      now=lambda: NOW)
+
+    def results(self) -> dict[str, dict]:
+        return {r["id"]: r for r in doctor.run_checks(self.context())}
+
+    def patch_main(self, monkeypatch) -> None:
+        monkeypatch.setattr(doctor, "collect_context", functools.partial(
+            doctor.collect_context, run=self.mac, health=self.read_health, tools=self.tools,
+            now=lambda: NOW))
+
+
+@pytest.fixture
+def mac(agent_env) -> Mac:
+    return Mac(agent_env)
+
+
+@pytest.fixture
+def doc(mac) -> Doctor:
+    return Doctor(mac)
+
+
+def test_a_healthy_mac_passes_every_check(doc):
+    results = doc.results()
+    assert [r["id"] for r in results.values() if not r["ok"]] == []
+    assert all(r["fix"] is None for r in results.values())
+    assert doc.health_calls == ["https://agents.murygin.app"]
+
+
+def _status(mac, **changes):
+    mac.write_status(**changes)
+
+
+def _agent(mac, **changes):
+    mac.jobs[install.AGENT_LABEL].update(changes)
+
+
+BREAKS = {
+    "wm_path": lambda d: d.mac.write_plist(install.AGENT_LABEL, "/Users/owner/old/bin/wm"),
+    "paired": lambda d: paths.credentials_path().unlink(),
+    "agent_plist": lambda d: status_cli.plist_path(install.AGENT_LABEL).unlink(),
+    "agent_loaded": lambda d: _agent(d.mac, loaded=False, pid=None),
+    "agent_running": lambda d: _agent(d.mac, pid=None),
+    "agent_alive": lambda d: Mac.touch(paths.alive_path(), 75),
+    "fuse": lambda d: fuse.crashloop_path().write_text("6 starts inside 600s"),
+    "agent_status": lambda d: Mac.touch(paths.status_path(), 45),
+    "stuck_threads": lambda d: d.mac.write_status(stuck=["pane-monitor"]),
+    "version_match": lambda d: d.mac.write_status(agent_version="0.4.0"),
+    "plist_current": lambda d: d.mac.write_plist(install.WATCHDOG_LABEL, "/x/wm"),
+    "watchdog": lambda d: status_cli.plist_path(install.WATCHDOG_LABEL).unlink(),
+    "watchdog_gave_up": lambda d: d.mac.write_watchdog(gave_up=True, restarts_last_hour=3),
+    "core_health": lambda d: setattr(d, "health", (502, "502")),
+    "core_token": lambda d: d.mac.write_status(core={
+        "last_ok_at": None, "failing_since": "2026-11-22T05:00:00Z", "reason": "refused",
+        "detail": "HTTP 401 Unauthorized"}),
+    "panel_link": lambda d: d.mac.write_status(panel={
+        "open": False, "since": "2026-11-22T04:55:00Z", "last_error": "TimeoutError"}),
+    "hooks": lambda d: (d.mac.env.home / ".claude" / "settings.json").write_text("{}"),
+    "fast_hook": lambda d: d.mac.fast_hook().unlink(),
+    "tool_claude": lambda d: d.missing.add("claude"),
+    "tool_tmux": lambda d: d.missing.add("tmux"),
+    "tool_uv": lambda d: d.missing.add("uv"),
+    "tool_git": lambda d: d.missing.add("git"),
+    "tool_cswap": lambda d: d.missing.add("cswap"),
+    "cswap_reads": lambda d: d.mac.write_status(accounts={
+        **contract.load("status-v1.json")["accounts"], "read_at": "2026-11-22T04:52:00Z"}),
+    "roots": lambda d: paths.config_path().write_text('roots = ["/nonexistent/wm-test"]\n'),
+    "roots_protected": lambda d: _protected_root(d.mac),
+    "console": lambda d: setattr(d.mac, "managername", "Background"),
+    "keep_awake": lambda d: d.mac.write_status(keep_awake={
+        **contract.load("status-v1.json")["keep_awake"], "active": False, "pid": None,
+        "reason": "failed: caffeinate not found"}),
+}
+
+
+def _protected_root(mac):
+    root = mac.env.home / "Documents" / "code"
+    root.mkdir(parents=True)
+    paths.config_path().write_text(f"roots = [{json.dumps(str(root))}]\n")
+
+
+# id, case, severity, (fix kind, action or text)
+CASES = [
+    ("wm_path", "wm_path", "error", ("action", "repair")),
+    ("paired", "paired", "error", ("action", "pair")),
+    ("agent_plist", "agent_plist", "error", ("action", "repair")),
+    ("agent_loaded", "agent_loaded", "error", ("action", "start")),
+    ("agent_running", "agent_running", "error", ("action", "restart")),
+    ("agent_alive", "agent_alive", "error", ("action", "restart")),
+    ("fuse", "fuse", "error", ("action", "start")),
+    ("agent_status", "agent_status", "warn", ("action", "restart")),
+    ("stuck_threads", "stuck_threads", "warn", ("action", "restart")),
+    ("version_match", "version_match", "warn", ("action", "restart")),
+    ("plist_current", "plist_current", "warn", ("action", "repair")),
+    ("watchdog", "watchdog", "warn", ("action", "install_watchdog")),
+    ("watchdog", "watchdog_gave_up", "warn", ("action", "start")),
+    ("core_health", "core_health", "error",
+     ("info", "Check the network, then the server in Coolify")),
+    ("core_token", "core_token", "error", ("action", "pair")),
+    ("panel_link", "panel_link", "warn",
+     ("info", "Sessions run; the panel's Terminal and Chat tabs are dead until it reconnects")),
+    ("hooks", "hooks", "error", ("action", "repair")),
+    ("fast_hook", "fast_hook", "error", ("action", "repair")),
+    ("tool_claude", "tool_claude", "error", ("action", "tool:claude")),
+    ("tool_tmux", "tool_tmux", "error", ("action", "tool:tmux")),
+    ("tool_uv", "tool_uv", "error", ("action", "tool:uv")),
+    ("tool_git", "tool_git", "error", ("action", "tool:git")),
+    ("tool_cswap", "tool_cswap", "info", ("action", "tool:cswap")),
+    ("cswap_reads", "cswap_reads", "warn", ("action", "tool:cswap")),
+    ("roots", "roots", "error", ("action", "open_settings:agent")),
+    ("roots_protected", "roots_protected", "info", ("info", PROTECTED_NOTE)),
+    ("console", "console", "info", ("info", "Run over SSH: Keychain checks are unknown here")),
+    ("keep_awake", "keep_awake", "info", ("info", "failed: caffeinate not found")),
+]
+
+
+def test_every_check_has_a_failing_case():
+    assert sorted({case[0] for case in CASES}) == sorted(doctor.CHECK_IDS)
+
+
+@pytest.mark.parametrize(("check_id", "case", "severity", "fix"), CASES,
+                         ids=[case[1] for case in CASES])
+def test_each_check_passes_and_fails(doc, check_id, case, severity, fix):
+    assert doc.results()[check_id]["ok"] is True
+    BREAKS[case](doc)
+    result = doc.results()[check_id]
+    assert (result["ok"], result["severity"]) == (False, severity)
+    kind, value = fix
+    assert result["fix"]["kind"] == kind
+    assert result["fix"]["action" if kind == "action" else "text"] == value
+    assert result["detail"]
+    contract.assert_shape(result["fix"], contract.load("wm-doctor-v1.json")["checks"][0]["fix"])
+
+
+def test_a_dependent_check_passes_while_its_cause_fails(doc, mac):
+    _agent(mac, loaded=False, pid=None, disabled=True)
+    results = doc.results()
+    assert results["agent_loaded"] == {
+        "id": "agent_loaded", "ok": True, "severity": "error", "title": "The agent is loaded",
+        "detail": "Stopped by you",
+        "fix": {"kind": "info", "action": None, "label": None, "text": "Stopped by you"}}
+    for check_id in ("agent_running", "agent_alive", "agent_status", "panel_link"):
+        assert results[check_id]["ok"] is True, check_id
+    paths.credentials_path().unlink()
+    doc.health_calls.clear()
+    assert doc.results()["core_health"]["ok"] is True and doc.health_calls == []
+
+
+def test_the_fuse_detail_is_its_note(doc):
+    fuse.crashloop_path().write_text("6 starts inside 600s; wm agent stopped itself.")
+    result = doc.results()["fuse"]
+    assert result["detail"] == "6 starts inside 600s; wm agent stopped itself."
+    assert result["fix"]["label"] == "Clear and start"
+
+
+def test_a_raising_check_is_reported_and_the_run_goes_on(doc):
+    def broken(*, run):
+        raise RuntimeError("discovery exploded")
+    doc.tools = broken
+    results = doc.results()
+    assert list(results) == list(doctor.CHECK_IDS)
+    for check_id in ("tool_claude", "tool_tmux", "tool_uv", "tool_git", "tool_cswap",
+                     "cswap_reads"):
+        assert results[check_id]["ok"] is False
+        assert results[check_id]["detail"] == "The check failed: RuntimeError"
+        assert results[check_id]["fix"] is None
+    assert results["roots"]["ok"] is True and results["console"]["ok"] is True
+
+    def explode(ctx):
+        raise KeyError("x")
+    checks = (doctor.Check("first", "warn", "First", explode), *doctor.CHECKS[:2])
+    out = doctor.run_checks(doc.context(), checks)
+    assert (out[0]["id"], out[0]["ok"], out[0]["detail"]) == (
+        "first", False, "The check failed: KeyError")
+    assert [r["ok"] for r in out[1:]] == [True, True]
+
+
+def answer(capsys, exit_code) -> dict:
+    assert doctor.main(["--json"]) == exit_code
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1
+    return json.loads(out)
+
+
+def test_exit_1_only_when_an_error_check_fails(doc, mac, capsys, monkeypatch):
+    doc.patch_main(monkeypatch)
+    got = answer(capsys, 0)
+    assert got["v"] == 1 and got["ok"] is True
+    BREAKS["stuck_threads"](doc)
+    BREAKS["console"](doc)
+    got = answer(capsys, 0)
+    assert got["ok"] is True
+    assert {c["id"] for c in got["checks"] if not c["ok"]} == {"stuck_threads", "console"}
+    BREAKS["tool_tmux"](doc)
+    got = answer(capsys, 1)
+    assert got["ok"] is False and "error" not in got
+    assert doctor.main([]) == 1
+    assert TOKEN not in capsys.readouterr().out
+
+
+def test_the_answer_matches_the_contract(doc, capsys, monkeypatch):
+    doc.patch_main(monkeypatch)
+    BREAKS["wm_path"](doc)
+    BREAKS["roots_protected"](doc)
+    got = answer(capsys, 1)
+    contract.assert_shape(got, contract.load("wm-doctor-v1.json"))
+
+
+def test_core_health_is_one_public_call_with_5s_timeout(mac, monkeypatch):
+    made, calls = [], []
+
+    class Client:
+        def __init__(self, server, token, timeout=30.0):
+            made.append((server, token, timeout))
+
+        def request(self, method, path, body=None, *, retry=True, timeout=None):
+            calls.append((method, path, body, retry, timeout))
+            return 200, {"ok": True}
+
+    monkeypatch.setattr(doctor, "CoreClient", Client)
+    ctx = doctor.collect_context(run=mac, tools=lambda *, run: [], now=lambda: NOW)
+    assert ctx.health == (200, "200")
+    assert made == [("https://agents.murygin.app", None, 5)]
+    assert calls == [("GET", "/api/health", None, False, 5)]
+    paths.credentials_path().unlink()
+    doctor.collect_context(run=mac, tools=lambda *, run: [], now=lambda: NOW)
+    assert len(calls) == 1
+
+
+def test_an_unreachable_server_is_its_detail(monkeypatch):
+    class Client:
+        def __init__(self, server, token, timeout=30.0):
+            pass
+
+        def request(self, method, path, body=None, *, retry=True, timeout=None):
+            raise doctor.CoreUnreachable("URLError")
+
+    monkeypatch.setattr(doctor, "CoreClient", Client)
+    assert doctor.public_health("https://agents.murygin.app") == (None, "unreachable (URLError)")
+
+
+def test_check_ids_in_the_contract_order(doc):
+    fixture = contract.load("wm-doctor-v1.json")["checks"]
+    assert doctor.CHECK_IDS == tuple(check["id"] for check in fixture)
+    assert tuple(check.id for check in doctor.CHECKS) == doctor.CHECK_IDS
+    produced = doctor.run_checks(doc.context())
+    assert tuple(r["id"] for r in produced) == doctor.CHECK_IDS
+    assert [(r["severity"], r["title"]) for r in produced] == [
+        (c["severity"], c["title"]) for c in fixture]
+
+
+def test_roots_protected_text(agent_env):
+    assert doctor.ROOTS_PROTECTED_NOTE is config.ROOTS_PROTECTED_NOTE
+    assert doctor.is_protected is config.is_protected
+    assert config.ROOTS_PROTECTED_NOTE == PROTECTED_NOTE
+    fixture = {c["id"]: c for c in contract.load("wm-doctor-v1.json")["checks"]}
+    assert fixture["roots_protected"]["fix"]["text"] == PROTECTED_NOTE
+    home = Path.home()
+    for inside in [home / "Desktop", home / "Documents" / "code", home / "Downloads" / "x",
+                   home / "Library" / "Mobile Documents" / "com~apple~CloudDocs",
+                   Path("/Volumes/External/work")]:
+        assert doctor.is_protected(inside), inside
+    for outside in [home, home / "Development", home / "Documents2", Path("/Users/Shared")]:
+        assert not doctor.is_protected(outside), outside
+
+
+def test_hooks_count_only_our_current_entries(doc, mac):
+    path = mac.env.home / ".claude" / "settings.json"
+    settings = json.loads(path.read_text())
+    settings["hooks"]["Stop"][0]["hooks"][0]["command"] = "/old/wm hook Stop"
+    settings["hooks"]["Stop"].append({"hooks": [{"type": "command", "command": "say done"}]})
+    path.write_text(json.dumps(settings))
+    assert doc.results()["hooks"]["detail"] == "12 of 13"
+    path.write_text("[1, 2]")
+    result = doc.results()["hooks"]
+    assert result["ok"] is False and result["fix"]["kind"] == "info"
+    assert "is not a JSON object" in result["detail"]
+
+
+def test_keep_awake_follows_the_setting_in_config(doc, mac):
+    assert doc.results()["keep_awake"]["ok"] is True
+    roots = paths.config_path().read_text()
+    paths.config_path().write_text(roots + '\n[keep_awake]\nwhen = "always"\ndisplay = "on"\n')
+    result = doc.results()["keep_awake"]
+    assert result["ok"] is False
+    assert result["detail"] == ("The agent still keeps when sessions (set to always), "
+                                "display allow (set to on)")
+    assert result["fix"]["text"] == "1 live session, on power"
+    mac.write_status(keep_awake={**contract.load("status-v1.json")["keep_awake"],
+                                 "when": "always", "display": "on", "pid": os.getpid(),
+                                 "reason": "always, on power"})
+    assert doc.results()["keep_awake"]["ok"] is True
+
+
+def test_human_form_lists_failing_first(doc, capsys, monkeypatch):
+    doc.patch_main(monkeypatch)
+    BREAKS["console"](doc)
+    BREAKS["stuck_threads"](doc)
+    BREAKS["tool_tmux"](doc)
+    assert doctor.main([]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:7] == [
+        "wm doctor: 1 errors, 1 warnings, 1 notes",
+        "FAIL error tmux is installed: Not found",
+        "           fix: Install tmux",
+        "FAIL warn  No agent thread is stuck: Stuck: pane-monitor",
+        "           fix: Restart the agent",
+        "FAIL info  Running on this Mac's own screen: Background",
+        "           fix: Run over SSH: Keychain checks are unknown here",
+    ]
+    assert lines[7] == "ok         wm is the one launchd runs: " + doc.mac.wm
+    assert len(lines) == 7 + len(doctor.CHECK_IDS) - 3
+
+
+def test_doctor_never_runs_launchctl_changes(doc, mac):
+    doc.results()
+    verbs = {call[1] for call in mac.calls if call[0] == "launchctl"}
+    assert verbs == {"print", "print-disabled", "managername"}

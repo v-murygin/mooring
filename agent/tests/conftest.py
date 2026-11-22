@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests import fakes
-from wm_agent import tools
+from wm_agent import power, tools
 
 
 @dataclass(frozen=True)
@@ -43,6 +43,7 @@ def agent_env(tmp_path, monkeypatch) -> AgentEnv:
     monkeypatch.setattr(tools, "XCODE_SELECT", str(env.bin_dir / "xcode-select"))
     fakes.install(tmp_path / "xcode", env.fake_log, names=("git",))
     monkeypatch.setattr(tools, "GIT", str(tmp_path / "xcode" / "git"))
+    monkeypatch.setattr(power, "PMSET", str(env.bin_dir / "pmset"))
     return env
 
 

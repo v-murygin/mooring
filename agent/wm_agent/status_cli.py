@@ -1,5 +1,229 @@
-"""`wm status`: this Mac's agent, watchdog and power, from local facts only."""
+"""`wm status`: this Mac's agent, watchdog and power, from local facts only.
+
+No network call: credentials, launchd, the state files and pmset. Always exit 0; a fact that
+cannot be read is null."""
+import argparse
+import time
+from datetime import datetime
+from pathlib import Path
+
+import psutil
+
+from wm_agent import cli, cliout, control_lock, fuse, install, paths, power, statefile, watchdog
+from wm_agent.config import load_config, load_credentials
+
+NOTE_CHARS = 500
+_LABELS = {"agent": install.AGENT_LABEL, "watchdog": install.WATCHDOG_LABEL}
+
+
+def plist_path(label: str) -> Path:
+    return Path.home() / "Library" / "LaunchAgents" / f"{label}.plist"
+
+
+def plist_current(label: str, wm: str | None) -> bool | None:
+    """The plist on disk is what `wm install` would write for this `wm`; None when there is
+    no plist or no `wm` to compare with."""
+    try:
+        on_disk = plist_path(label).read_bytes()
+    except OSError:
+        return None
+    if wm is None:
+        return None
+    wanted = install.render_plist(label, [wm, install._SUBCOMMANDS[label]],
+                                  install.launchd_path_env())
+    return on_disk == wanted
+
+
+def _job(label: str, wm: str | None, run) -> dict:
+    state = watchdog.job_state(label, run=run)
+    return {"label": label, "plist": plist_path(label).exists(),
+            "plist_current": plist_current(label, wm), **state}
+
+
+def _fuse() -> dict:
+    path = fuse.crashloop_path()
+    try:
+        since = path.stat().st_mtime
+        note = path.read_text(errors="replace")[:NOTE_CHARS]
+    except OSError:
+        return {"tripped": False, "since": None, "note": None}
+    return {"tripped": True, "since": statefile.utc(since), "note": note}
+
+
+def config_roots() -> list[str] | None:
+    """The roots `config.toml` names now, as the agent writes them; None when it is broken."""
+    try:
+        return [str(root.expanduser()) for root in load_config().roots]
+    except (OSError, ValueError):
+        return None
+
+
+def _restart_needed(wm_version: str, agent: dict | None, running: bool) -> bool:
+    """The agent runs other code than the `wm` on disk, or other roots than config.toml's."""
+    if agent is None or not running:
+        return False
+    if agent.get("agent_version") != wm_version:
+        return True
+    roots = config_roots()
+    return roots is not None and roots != agent.get("roots")
+
+
+def _int(value) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _ours(agent: dict | None) -> frozenset[int]:
+    """The agent and its caffeinate, which `holders` leaves out."""
+    if agent is None:
+        return frozenset()
+    keep_awake = agent.get("keep_awake")
+    pids = {_int(agent.get("pid")),
+            _int(keep_awake.get("pid")) if isinstance(keep_awake, dict) else None}
+    return frozenset(pid for pid in pids if pid is not None)
+
+
+def local_facts(*, run=watchdog.run, now=time.time) -> dict:
+    """Everything of `wm status` except power."""
+    at = now()
+    wm_version = cli.agent_version()
+    creds = load_credentials()
+    wm = install.current_wm()
+    jobs = {name: _job(label, wm, run) for name, label in _LABELS.items()}
+    agent = statefile.read_json(paths.status_path())
+    return {
+        "wm_version": wm_version,
+        "paired": creds is not None,
+        "server": creds.server if creds else None,
+        "machine_id": creds.machine_id if creds else None,
+        "jobs": jobs,
+        "fuse": _fuse(),
+        "alive_age_seconds": statefile.age_seconds(paths.alive_path(), at),
+        "agent": agent,
+        "agent_age_seconds": statefile.age_seconds(paths.status_path(), at),
+        "watchdog": statefile.read_json(paths.watchdog_status_path()),
+        "watchdog_age_seconds": statefile.age_seconds(paths.watchdog_status_path(), at),
+        "restart_needed": _restart_needed(wm_version, agent, jobs["agent"]["running"]),
+        "busy": control_lock.holder(),
+    }
+
+
+def collect(*, run=watchdog.run, battery=psutil.sensors_battery, now=time.time) -> dict:
+    """The `wm status` answer, without the envelope."""
+    status = local_facts(run=run, now=now)
+    status["power"] = power.facts(run=run, battery=battery, exclude_pids=_ours(status["agent"]))
+    return status
+
+
+def _clock(text: str | None) -> str:
+    """A contract time as the Mac's local HH:MM."""
+    try:
+        return datetime.fromisoformat(text).astimezone().strftime("%H:%M")
+    except (TypeError, ValueError):
+        return "--:--"
+
+
+def _ago(text: str | None, at: float) -> int | None:
+    try:
+        return max(0, int(at - datetime.fromisoformat(text).timestamp()))
+    except (TypeError, ValueError):
+        return None
+
+
+def _header(status: dict) -> str:
+    head = f"wm {status['wm_version']}"
+    if not status["paired"]:
+        return head + " - not paired (wm pair)"
+    name = (status["agent"] or {}).get("machine_name")
+    return (head + f" - paired with {status['server']} as machine {status['machine_id']}"
+            + (f" ({name})" if name else ""))
+
+
+def _core(agent: dict, at: float) -> str:
+    core = agent.get("core") or {}
+    if core.get("reason"):
+        return f"core failing since {_clock(core.get('failing_since'))} ({core['reason']})"
+    age = _ago(core.get("last_ok_at"), at)
+    return "core not answered yet" if age is None else f"core ok (last beat {age} s ago)"
+
+
+def _agent_line(status: dict, at: float) -> str:
+    job, agent, fuse_state = status["jobs"]["agent"], status["agent"], status["fuse"]
+    if fuse_state["tripped"]:
+        return f"stopped by the crash-loop fuse at {_clock(fuse_state['since'])}"
+    if not job["plist"]:
+        return "not installed (wm install)"
+    if not job["loaded"]:
+        return "stopped by you" if not job["enabled"] else "not loaded"
+    if not job["running"]:
+        return "loaded, no process"
+    alive = status["alive_age_seconds"]
+    parts = [f"running, pid {job['pid']}",
+             "no alive file" if alive is None else f"alive {alive} s ago"]
+    if agent is None:
+        parts.append("no status.json")
+    else:
+        parts.append(_core(agent, at))
+        panel = agent.get("panel") or {}
+        parts.append("panel link open" if panel.get("open") else "panel link closed")
+    return ", ".join(parts)
+
+
+def _watchdog_line(status: dict) -> str:
+    job, file = status["jobs"]["watchdog"], status["watchdog"]
+    if not job["plist"]:
+        return "not installed (wm install --watchdog)"
+    if not job["running"]:
+        return "loaded, no process" if job["loaded"] else "not loaded"
+    line = f"running, pid {job['pid']}"
+    if file is not None:
+        line += f", {file.get('restarts_last_hour')} restarts in the last hour"
+        if file.get("gave_up"):
+            line += ", gave up restarting the agent"
+    return line
+
+
+def _power_line(facts: dict) -> str:
+    source = {"ac": "on power", "battery": "on battery"}.get(facts["source"], "power unknown")
+    if facts["is_laptop"] is False:
+        source += " (no battery)"
+    elif facts["battery_percent"] is not None:
+        source += f", battery {facts['battery_percent']}%"
+    return source + (", sleep disabled" if facts["sleep_disabled"] else "")
+
+
+def human(status: dict, now=time.time) -> str:
+    at = now()
+    lines = [_header(status),
+             f"agent     {_agent_line(status, at)}",
+             f"watchdog  {_watchdog_line(status)}"]
+    agent = status["agent"]
+    if agent is not None:
+        lines.append(f"sessions  {agent.get('sessions_live')} live, "
+                     f"{agent.get('sessions_waiting')} waiting")
+        keep_awake = agent.get("keep_awake")
+        if isinstance(keep_awake, dict):
+            if keep_awake.get("active"):
+                lines.append(f"keep awake on: {keep_awake.get('reason')} "
+                             f"(caffeinate pid {keep_awake.get('pid')})")
+            else:
+                lines.append(f"keep awake {keep_awake.get('reason')}")
+    if status.get("power") is not None:
+        lines.append(f"power     {_power_line(status['power'])}")
+    if status["restart_needed"]:
+        lines.append("restart   needed: the agent runs other code or roots than wm on disk")
+    if status["busy"] is not None:
+        busy = status["busy"]
+        lines.append(f"busy      {busy.get('action') or 'unknown'} since "
+                     f"{_clock(busy.get('since'))}")
+    return "\n".join(lines)
 
 
 def main(argv: list[str]) -> int:
-    raise NotImplementedError
+    parser = argparse.ArgumentParser(prog="wm status")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    status = collect()
+    if args.json:
+        return cliout.emit_ok(status)
+    print(human(status))
+    return 0

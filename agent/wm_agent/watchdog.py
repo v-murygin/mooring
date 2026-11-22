@@ -62,10 +62,12 @@ log = logging.getLogger("wm-watchdog")
 
 def run(argv: list[str], timeout: float = COMMAND_TIMEOUT_SECONDS,
         env: dict | None = None) -> tuple[int, str]:
-    """Run one command; (returncode, stdout+stderr). Never raises."""
+    """Run one command; (returncode, stdout+stderr). Never raises: output that is not UTF-8
+    (`pmset -g assertions` prints assertion names in their own encoding) is decoded with
+    replacement characters."""
     try:
         done = subprocess.run(argv, check=False, capture_output=True, text=True,
-                              timeout=timeout, env=env)
+                              errors="replace", timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         return 124, f"timed out after {timeout}s"
     except OSError as error:

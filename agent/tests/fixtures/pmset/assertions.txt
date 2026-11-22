@@ -1,0 +1,28 @@
+2026-11-22 09:09:30 -0500 
+Assertion status system-wide:
+   BackgroundTask                 0
+   ApplePushServiceTask           0
+   UserIsActive                   1
+   PreventUserIdleDisplaySleep    1
+   SoftwareUpdateTask             0
+   PreventSystemSleep             0
+   PreventSystemSleepSecurityIndicator 0
+   ExternalMedia                  0
+   PreventUserIdleSystemSleep     1
+   NetworkClientActive            0
+Listed by owning process:
+   pid 67204(caffeinate): [0x000ae5820001a077] 00:00:59 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
+	Details: caffeinate asserting for 300 secs
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+	Timeout will fire in 241 secs Action=TimeoutActionRelease
+   pid 73686(caffeinate): [0x000acd0f000198b6] 00:00:02 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
+	Details: caffeinate asserting on behalf of Process ID 73685
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+	Created for PID: 73685.
+   pid 88150(PixelDancer): [0x0009975500018514] 23:46:48 PreventUserIdleSystemSleep named: "PixelDancer Dancer Mode Ñ preventing sleep during mouse jiggle"  
+   pid 88150(PixelDancer): [0x0009975500058515] 23:46:48 PreventUserIdleDisplaySleep named: "PixelDancer Dancer Mode Ñ preventing sleep during mouse jiggle"  
+   pid 359(powerd): [0x00099745000184fd] 23:47:04 PreventUserIdleSystemSleep named: "Powerd - Prevent sleep while display is on"  
+   pid 417(WindowServer): [0x00099745000984fc] 00:00:00 UserIsActive named: "com.apple.iohideventsystem.queue.tickle.nxevent service:IOHIDSystem pid:88150 process:PixelDancer"  
+	Timeout will fire in 119 secs Action=TimeoutActionRelease
+Kernel Assertions: 0x100=MAGICWAKE
+   id=555  level=255 0x100=MAGICWAKE creat=  mod= description=en0 owner=IOSkywalkNetworkBSDClient
