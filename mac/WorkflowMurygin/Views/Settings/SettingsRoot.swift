@@ -4,6 +4,7 @@ import WMKit
 enum SettingsLayout {
     static let width: CGFloat = 560
     static let stubHeight: CGFloat = 320
+    static let outputSheetHeight: CGFloat = 400
     /// The window's title bar and toolbar of panes above a pane.
     static let chromeHeight: CGFloat = 120
 
@@ -23,6 +24,12 @@ extension View {
 
 private struct SettingsPaneSize: ViewModifier {
     @State private var contentHeight: CGFloat?
+    @Environment(ActionRunner.self) private var runner
+
+    /// A sheet hangs from the top of the pane, so a short pane grows while the output sheet shows.
+    private var floor: CGFloat {
+        runner.shown == nil ? 0 : SettingsLayout.outputSheetHeight + 20
+    }
 
     func body(content: Content) -> some View {
         content
@@ -33,7 +40,9 @@ private struct SettingsPaneSize: ViewModifier {
             }
             .frame(
                 width: SettingsLayout.width,
-                height: min(contentHeight ?? SettingsLayout.stubHeight, SettingsLayout.maxPaneHeight)
+                height: min(
+                    max(contentHeight ?? SettingsLayout.stubHeight, floor), SettingsLayout.maxPaneHeight
+                )
             )
     }
 }

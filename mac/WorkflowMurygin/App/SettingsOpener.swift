@@ -81,6 +81,7 @@ struct KeepaliveView: View {
             }
             .onOpenURL { url in
                 services.router.pendingURL = url
+                services.opener.show(.connection, activation: .launch)
                 // Delivering a link orders this window front again.
                 DispatchQueue.main.async { KeepaliveWindow.hide() }
             }

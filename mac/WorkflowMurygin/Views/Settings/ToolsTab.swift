@@ -100,7 +100,7 @@ struct ToolsTab: View {
                     .padding(.leading, 32)
             }
             if tool.id == "cswap" {
-                cswapStatus
+                CswapCheckStatus()
                     .padding(.leading, 32)
             }
         }
@@ -244,40 +244,6 @@ struct ToolsTab: View {
     private static func webURL(_ text: String) -> URL? {
         guard let url = URL(string: text), url.scheme == "https" else { return nil }
         return url
-    }
-
-    @ViewBuilder
-    private var cswapStatus: some View {
-        if tools.checking {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text(CswapAccessText.checking)
-                }
-                Text(CswapAccessText.waitingForKeychain)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            .accessibilityElement(children: .combine)
-        } else if let check = tools.cswapCheck {
-            let lines = CswapAccessText.lines(check, now: tools.now())
-            VStack(alignment: .leading, spacing: 2) {
-                Label {
-                    Text(lines[0]).textSelection(.enabled)
-                } icon: {
-                    Image(systemName: CswapAccessText.isFailure(check) ? "xmark.circle.fill" : "checkmark.circle.fill")
-                        .foregroundStyle(CswapAccessText.isFailure(check) ? Color.red : Color.green)
-                }
-                ForEach(Array(lines.dropFirst().enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 22)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
     }
 
     // MARK: Icons

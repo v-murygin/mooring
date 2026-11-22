@@ -15,6 +15,7 @@ final class AppServices {
     let doctor: DoctorStore
     let tools: ToolsStore
     let runner: ActionRunner
+    let pairFlow: PairFlow
     let loginItem: LoginItem
 
     init(environment: AppEnvironment) {
@@ -28,6 +29,7 @@ final class AppServices {
         doctor = DoctorStore(status: status)
         tools = ToolsStore(status: status)
         runner = ActionRunner(status: status)
+        pairFlow = PairFlow(status: status, runner: runner)
         loginItem = LoginItem(canChange: environment.registersLoginItem)
         if environment != .notConfigured {
             status.start()
@@ -116,6 +118,7 @@ extension View {
             .environment(services.doctor)
             .environment(services.tools)
             .environment(services.runner)
+            .environment(services.pairFlow)
             .environment(services.loginItem)
     }
 }

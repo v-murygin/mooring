@@ -24,12 +24,17 @@ public enum Ages {
 
     /// "since 10:42" today, "since Nov 21, 10:42" on another day.
     public static func since(_ date: Date, now: Date, timeZone: TimeZone = .current) -> String {
+        "since " + moment(date, now: now, timeZone: timeZone)
+    }
+
+    /// "10:42" today, "Nov 21, 10:42" on another day.
+    public static func moment(_ date: Date, now: Date, timeZone: TimeZone = .current) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         if calendar.isDate(date, inSameDayAs: now) {
-            return "since " + clock(date, timeZone: timeZone)
+            return clock(date, timeZone: timeZone)
         }
-        return "since " + format(date, "MMM d, HH:mm", timeZone)
+        return format(date, "MMM d, HH:mm", timeZone)
     }
 
     private static func format(_ date: Date, _ pattern: String, _ timeZone: TimeZone) -> String {

@@ -24,7 +24,7 @@ struct OutputSheet: View {
             footer
         }
         .padding(20)
-        .frame(width: 520, height: 400)
+        .frame(width: 520, height: SettingsLayout.outputSheetHeight)
         .interactiveDismissDisabled(runner.isBusy)
     }
 

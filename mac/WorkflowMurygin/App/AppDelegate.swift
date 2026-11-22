@@ -32,7 +32,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let launchTab = VisibilityRule.onLaunch(
             showInMenuBar: preferences.showInMenuBar, showInDock: preferences.showInDock
         )
-        if let tab = fixtureTab ?? launchTab {
+        // A pairing link that launched the app has already asked for Connection.
+        let linkTab: SettingsTab? = services.router.pendingURL == nil ? nil : .connection
+        if let tab = fixtureTab ?? linkTab ?? launchTab {
             services.opener.show(tab, activation: .launch)
         }
     }

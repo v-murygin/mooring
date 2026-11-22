@@ -65,7 +65,9 @@ public final class ActionRunner {
     public var isBusy: Bool { running != nil }
 
     /// Every other action on the agent waits: a run is on its way, or a `wm ctl`.
-    public var actionsLocked: Bool { isBusy || status.ctlRunning != nil || status.accessChecking }
+    public var actionsLocked: Bool {
+        isBusy || status.ctlRunning != nil || status.accessChecking || status.pairRunning
+    }
 
     /// Runs `command` to its end, then a fresh `wm status`. While another run or a `wm ctl` is on
     /// its way the run is refused: the refusal becomes the shown result, unless this runner's own
@@ -75,7 +77,7 @@ public final class ActionRunner {
         if isBusy {
             return RunResult(ok: false, exit: nil, message: Self.busyMessage)
         }
-        if status.ctlRunning != nil || status.accessChecking {
+        if status.ctlRunning != nil || status.accessChecking || status.pairRunning {
             return refuse(command, title: title, Self.busyMessage)
         }
         guard VersionCheck.allows(command, availability: status.availability) else {
