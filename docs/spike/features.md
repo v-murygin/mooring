@@ -28,7 +28,7 @@ Cycle (identical for every start mode, for sonnet and haiku, idle or during a tu
 
 0.3 s after a press the footer already shows the new mode; three presses sent back to back moved three steps.
 
-Decision: the footer table (F7 `modeswitch.py`), matched as a substring of the last non-blank line:
+Decision: the footer table (`modeswitch.py`), matched as a substring of the last non-blank line:
 
 | mode | substring |
 |---|---|
@@ -39,7 +39,7 @@ Decision: the footer table (F7 `modeswitch.py`), matched as a substring of the l
 | bypassPermissions | `bypass permissions on` |
 | dontAsk | `don't ask on` |
 
-Cycle order for the menu (F11): `CYCLE = [manual, acceptEdits, plan, auto]`, and `[manual, acceptEdits, plan, bypassPermissions, auto]` for a session started with bypass (only a bypass start adds the flag). `dontAsk` is never reachable by Shift+Tab. The spec's 0.3 s wait and 6-press bound hold (worst distance 4 presses).
+Cycle order for the menu: `CYCLE = [manual, acceptEdits, plan, auto]`, and `[manual, acceptEdits, plan, bypassPermissions, auto]` for a session started with bypass (only a bypass start adds the flag). `dontAsk` is never reachable by Shift+Tab. The 0.3 s wait and 6-press bound hold (worst distance 4 presses).
 
 ### S2: FAIL - `/model` switches but saves the Mac's default; `/effort` not typed
 
@@ -60,7 +60,7 @@ No hook fired for the dialog. `1` answered it: screen `⎿  Set model to Haiku 5
 
 Effort: the footer shows `◐ medium · /effort`, so `/effort <level>` exists. It was NOT typed: the CLI's own strings for it read "Set effort level to ... (saved as your default for new sessions)", with "(this session only)" only for levels that cannot be saved, so it would write the same file. Effort is readable without typing anything: `assistant` entries carry top-level `effort` and `perTurnEffort` (`medium`); hooks carry `effort {level}`.
 
-Decision: no model chip and no effort chip in 0.4.0 (spec P2's "if it fails" column). F11 builds only the mode chip; F7 builds no model path. Parked for the backlog (label later): "switch a live session's model without changing the Mac's default model" (a resume with `--model` is one way).
+Decision: no model chip and no effort chip in 0.4.0 Only the mode chip is built; there is no model path. Parked for the backlog (label later): "switch a live session's model without changing the Mac's default model" (a resume with `--model` is one way).
 
 ### S3: PASS - typed `/command args` and `@path` submit as typed
 
@@ -71,7 +71,7 @@ Sent, each as one `send-keys -l` and then `\r`, in a manual session:
 
 Observed: one `UserPromptSubmit` per message with `prompt` byte-equal to the typed text (`'/review x'`, `'Look at @src/calc.py and reply with the single word: seen'`, `'Reply with the single word ok, then name the file @README.md'`, `'Say ok about @docs/notes.md'`); the input box was empty after each (`❯ ` or a dim ghost suggestion, which is not input). For 2 and 3 the screen shows `⎿  Read src/calc.py (2 lines)` / `Read README.md (1 line)` / `Read docs/notes.md (1 line)` (the `@` file is attached). For 1 the screen shows `❯ /code-review x` (`/review` is an alias of the built-in `/code-review`), which ran as a background agent (`Running in the background as @code-review`, a `<task-notification>` prompt when done).
 
-Decision: `PASTE_MESSAGES = False` - the agent keeps typing messages with `send-keys -l` + `\r`; no bracketed paste (F7's `test_message_frame_typed_as_paste_when_configured` is not built). The composer still appends a space after a partial `@` token (P4).
+Decision: `PASTE_MESSAGES = False` - the agent keeps typing messages with `send-keys -l` + `\r`; no bracketed paste. The composer still appends a space after a partial `@` token.
 
 ### S4: PASS - `--add-dir` on start and resume; Read of an image there asks nothing
 
@@ -93,7 +93,7 @@ Side observation (auto start only): after the turn's `Stop` the TUI drew a dialo
 
 Superseded by S4b (0.4.1): the row ran with the attachments folder under a trusted folder, so it never met the trust dialog.
 
-Decision: `--add-dir <state>/attachments/cs-<id>` goes on every start, resume and fork argv (F5 as specced); no `<cwd>/.claude/wm-attachments/` fallback. Concern for F7 (parked, label bug): a dialog that no hook announces (the auto-mode one above) is not a spool marker, so `guard: "prompt"` cannot see it; a typed message's `\r` would answer it.
+Decision: `--add-dir <state>/attachments/cs-<id>` goes on every start, resume and fork argv; no `<cwd>/.claude/wm-attachments/` fallback. Concern (parked, label bug): a dialog that no hook announces (the auto-mode one above) is not a spool marker, so `guard: "prompt"` cannot see it; a typed message's `\r` would answer it.
 
 ### S5: PASS - fork keeps the new id; works while the source runs
 
@@ -102,7 +102,7 @@ Sent (cwd = the source's cwd, source session alive and idle in another pane):
 
 Observed: `SessionStart` `session_id` `<new>`, `source` `fork`, `transcript_path` `<project dir>/<new>.jsonl`; the new file holds the copied history (48 entries with `sessionId` `<new>`, none with `<src>`), `custom-title` and `agent-name` `fork test`; the rule above the prompt shows `fork test`. The source file did not change during the fork; the source answered a prompt right after (`⏺ original`), still under `<src>`.
 
-Decision: F5's fork argv, in this order: `claude [prompt] --resume <fork_from> --fork-session --session-id <new uuid> [-n <title>] --model <m> --effort <e> --permission-mode <mode> --add-dir <dir>`. No "conversation is running" check for a fork.
+Decision: the fork argv, in this order: `claude [prompt] --resume <fork_from> --fork-session --session-id <new uuid> [-n <title>] --model <m> --effort <e> --permission-mode <mode> --add-dir <dir>`. No "conversation is running" check for a fork.
 
 ### S6: PASS (behind an env) - todo tools are the Task tools
 
@@ -115,7 +115,7 @@ Observed: plain (sonnet 5.5): no todo tool at all - neither `TodoWrite` nor `Tas
 
 Fixture: `panel/web/src/chat/__fixtures__/spike-todos.jsonl` (that session's main file, 72 lines, scrubbed as `results.md` "Fixture index" says: `/work/project`, `/home/owner`, `neutral memory text` / `neutral environment text`, account and org UUIDs zeroed, lists in hidden entries cut to 3 items, ASCII-escaped).
 
-Decision: F11's extractor rebuilds the list from `TaskCreate` (id from `toolUseResult.task.id`, label `subject`, `activeForm`) and `TaskUpdate` (`taskId`, `status`); `TodoWrite` stays as the second arm (same CLI, older models). On this Mac's default models the bar stays hidden unless sessions get `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`; whether the launcher sets it is the owner's call (parked, label idea).
+Decision: the extractor rebuilds the list from `TaskCreate` (id from `toolUseResult.task.id`, label `subject`, `activeForm`) and `TaskUpdate` (`taskId`, `status`); `TodoWrite` stays as the second arm (same CLI, older models). On this Mac's default models the bar stays hidden unless sessions get `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`; whether the launcher sets it is the owner's call (parked, label idea).
 
 ### S7: FAIL - Shift+Tab writes no transcript entry; the next prompt carries the mode
 
@@ -123,7 +123,7 @@ Sent: in an idle session with one finished turn, one `\x1b[Z` (manual -> acceptE
 
 Observed: no new line after the press (file size and mtime unchanged at +10 s). The next prompt's `user` entry has `permissionMode` `acceptEdits` (as does `UserPromptSubmit.permission_mode`). The `permission-mode` entries (`{type: "permission-mode", permissionMode}`) are metadata the CLI re-appends with `mode`, `session-owner`, `atis-latch` at its flush points (after a turn's first request, at a turn's end, at exit), not on a change: a press DURING a turn shows up in the block written at that turn's end (a session pressed manual -> acceptEdits -> plan mid-turn ended its file with `permission-mode` `plan`); a press while idle shows up only with the next prompt.
 
-Decision: as the "if it fails" column - the chip shows the acked mode until a newer `permission-mode` entry or `user.permissionMode` arrives (F11 derive reads both; `default` -> `manual`).
+Decision: the chip shows the acked mode until a newer `permission-mode` entry or `user.permissionMode` arrives (derive reads both; `default` -> `manual`).
 
 ### S8: PASS - every allowlisted model reports a 1M window
 
@@ -131,7 +131,7 @@ Sent: `/context` in fresh sessions started with `--model opus`, `fable`, `sonnet
 
 Observed (`/context` header): `Opus 5.5` `claude-opus-5-5` `31.1k/1m tokens (3%)`; `Fable 5.2` `claude-fable-5-2` `32.4k/1m tokens (3%)`; `Sonnet 5.5` `claude-sonnet-5-5` `31k/1m tokens (3%)`; `Haiku 5.5` `claude-haiku-5-5` `31.7k/1m tokens (3%)` (account on a Max plan). The transcript's model id has no `[1m]` suffix.
 
-Decision: F11's `contextWindow` table: `claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5`, `claude-haiku-5-5` -> 1,000,000; a `[1m]` suffix -> 1,000,000; any other id -> 200,000 (default kept).
+Decision: the `contextWindow` table: `claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5`, `claude-haiku-5-5` -> 1,000,000; a `[1m]` suffix -> 1,000,000; any other id -> 200,000 (default kept).
 
 ### S9: PASS - a session in `<repo>/.claude/worktrees/cs-x`
 
@@ -144,11 +144,11 @@ Observed:
 - Main tree `git status --short` empty with the exclude line (`git check-ignore -v`: `.git/info/exclude:7:/.claude/worktrees/`); worktree status empty after both sessions (Claude Code wrote nothing into it).
 - `git worktree remove` with an untracked file: rc 128, `fatal: '<path>' contains modified or untracked files, use --force to delete it`. Clean: rc 0, folder gone, `git worktree list` shows only the main tree, branch `wm/cs-x` kept. The transcript dir stays after removal.
 
-Decision: default kept (P14 as specced, F5). The "has changes" check for D3 can use `git -C <path> status --porcelain` (empty) and `git rev-list --count <base>..wm/cs-<id>` (0); the refusal text above is what "Failed: <git's message>" shows.
+Decision: default kept. The "has changes" check of the automatic cleanup can use `git -C <path> status --porcelain` (empty) and `git rev-list --count <base>..wm/cs-<id>` (0); the refusal text above is what "Failed: <git's message>" shows.
 
 ### S4b (0.4.1, 2026-11-22): `--add-dir` outside a trusted folder opens a trust dialog; `--settings` additionalDirectories asks nothing
 
-Why: the 0.4.0 drill (F25 FAIL-1) met this on every start, resume, fork and scheduled run, with `--add-dir ~/.local/state/workflow-murygin/attachments/cs-<id>`:
+Why: a live 0.4.0 run met this on every start, resume, fork and scheduled run, with `--add-dir ~/.local/state/workflow-murygin/attachments/cs-<id>`:
 
 ```
  Adding a new directory:
@@ -166,7 +166,7 @@ Esc ends claude with status 1: `To go on without it, start again with the same f
 
 Setup: `claude` 2.1.330, one MacBook, a private tmux socket, a scratch git repo with one commit under `~/Development/scratch`, every session `--setting-sources project,local --strict-mcp-config`, model haiku, an 8x8 PNG in the folder, the prompt `Use the Read tool on <folder>/red.png and reply with its main colour in one word.`
 
-Cause: the CLI asks for an `--add-dir` folder (startup check `foldersToTrustForFlag`) unless that folder is trusted itself or through a parent in `~/.claude.json` `projects`, or lies inside the session's cwd. `~/Development` was trusted on the spike Mac, so `--add-dir` folders under it (this run's first five, and very likely F0's S4) never asked; `~/.local/state/...` has no trusted parent. The answer is not stored, and each session has its own folder, so it asks every time.
+Cause: the CLI asks for an `--add-dir` folder (startup check `foldersToTrustForFlag`) unless that folder is trusted itself or through a parent in `~/.claude.json` `projects`, or lies inside the session's cwd. `~/Development` was trusted on the spike Mac, so `--add-dir` folders under it (this run's first five, and very likely S4) never asked; `~/.local/state/...` has no trusted parent. The answer is not stored, and each session has its own folder, so it asks every time.
 
 Observed:
 

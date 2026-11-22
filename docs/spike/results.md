@@ -8,130 +8,109 @@ Rows use the numbering of the plan's spike gate table. Each row: result, evidenc
 ## Rows
 
 Row 1: PASS
-Evidence: 172 recorded events of lane sp1 (hook fixtures 01-60).
-Observed: hooks fire in a pane of the launchd-started server with the documented fields. Field names per event are in "Facts for builders". `notification_type` is the key. `source`: `startup`, `clear`, `resume`, `fork`, `compact`. `reason`: `clear`, `prompt_input_exit`, `other` (tmux `kill-session`). `background_tasks` is a list on every `Stop` and `SubagentStop` (`[]` when none). `PermissionRequest` carries no `tool_use_id`. `StopFailure`: no event in any lane. Two internal events: a `UserPromptSubmit` whose `prompt` starts `<task-notification>` arrives when a background subagent finishes (no owner input; fixture 52); a `SubagentStop` with `agent_type` `""` and an `agent_id` no `SubagentStart` announced follows about 0.6-1 s after nearly every `Stop` (fixture 23). The Agent tool always launches async in 2.1.329 (`tool_response.isAsync` true, `status` `async_launched`; fixture 44); the TUI shows "Waiting for 1 background agent to finish".
-Decision: default kept; A2's allowlist and C4's field reads use the names in "Facts for builders". C4 treats a `<task-notification>` `UserPromptSubmit` and a `SubagentStop` with empty `agent_type` as internal.
-Tasks changed: A2, C4
+Evidence: 172 recorded events (hook fixtures 01-60).
+Observed: hooks fire in a pane of the launchd-started server with the documented fields. Field names per event are in "Facts for builders". `notification_type` is the key. `source`: `startup`, `clear`, `resume`, `fork`, `compact`. `reason`: `clear`, `prompt_input_exit`, `other` (tmux `kill-session`). `background_tasks` is a list on every `Stop` and `SubagentStop` (`[]` when none). `PermissionRequest` carries no `tool_use_id`. `StopFailure`: no event in any run. Two internal events: a `UserPromptSubmit` whose `prompt` starts `<task-notification>` arrives when a background subagent finishes (no owner input; fixture 52); a `SubagentStop` with `agent_type` `""` and an `agent_id` no `SubagentStart` announced follows about 0.6-1 s after nearly every `Stop` (fixture 23). The Agent tool always launches async in 2.1.329 (`tool_response.isAsync` true, `status` `async_launched`; fixture 44); the TUI shows "Waiting for 1 background agent to finish".
+Decision: default kept; the hook allowlist and core's field reads use the names in "Facts for builders". Core treats a `<task-notification>` `UserPromptSubmit` and a `SubagentStop` with empty `agent_type` as internal.
 
 Row 2: PASS
 Evidence: `ppid_chain` of all 172 sp1 events.
 Observed: chain = `[claude (pid = the pane's pane_pid), tmux server (ppid 1)]` for every event, including events from inside a subagent (parent = the main `claude` pid). No `sh`/`zsh` between: the pane pid IS the `claude` process. The recorder shim used `exec`; a shim without `exec` adds itself as the parent.
-Decision: default kept (hook parent = the `claude` pid; A2 builds the ancestor walk anyway).
-Tasks changed: none
+Decision: default kept (hook parent = the `claude` pid; the hook walks the ancestors anyway).
 
 Row 3: FAIL (AskUserQuestion and ExitPlanMode only)
 Evidence: byte compare of `PermissionRequest` vs the following `PostToolUse`/`PostToolUseFailure` per session, tool_name and agent_id (fixtures 07/21, 28/29/32, 09/20, 11/54, 17/22/60, 58/47/48, 57).
 Observed: `tool_input` identical for Bash, Edit, Write, MCP tools (incl. a `PostToolUseFailure` after Allow), Bash `exit 3` (`PostToolUseFailure`), and Bash inside a subagent (`agent_id`, `agent_type` equal on PreToolUse, PermissionRequest, PostToolUse). Differs: AskUserQuestion (`PostToolUse.tool_input` adds `answers` `{question: label}` and `annotations` `{}`); ExitPlanMode unedited (`PermissionRequest` `{plan, planFilePath}`, `PostToolUse` `{}`); ExitPlanMode edited with ctrl+g (`PostToolUse` `{plan: <edited text>}`, no `planFilePath`). `PreToolUse.tool_input` == `PermissionRequest.tool_input` in every case. `PermissionRequest` has no `tool_use_id`.
-Decision: fallback applied - C4's `(agent_id, tool_name)` match (oldest open request of the same agent and tool) is the rule; an exact `tool_input` match holds only for Bash, Edit, Write and MCP tools.
-Tasks changed: A2, C4
+Decision: fallback applied - core's `(agent_id, tool_name)` match (oldest open request of the same agent and tool) is the rule; an exact `tool_input` match holds only for Bash, Edit, Write and MCP tools.
 
 Row 4: PASS (both halves)
 Evidence: a piped detached pane's log, fixtures 04, 05, 18.
 Observed: detached half - no tmux client attached, `pipe-pane` streaming: `PermissionRequest` 1.5 s after the dialog drew, `Notification` `permission_prompt` "Claude needs your permission" 6.1 s after `PermissionRequest` (about 6 s in every detached session). Sandbox half - `curl -sI https://example.com` in the sandboxed folder: `PreToolUse` Bash, NO `PermissionRequest`, `permission_prompt` "A sandboxed command needs network access" 6.4 s later; dialog "Network request outside of sandbox", options `1. Yes` / `2. Yes, and don't ask again for example.com` / `3. No, and tell Claude what to do differently (esc)`.
-Decision: default kept (C4 rule 9: `permission_prompt` is the signal).
-Tasks changed: none
+Decision: default kept (`permission_prompt` is the signal).
 
 Row 5: PASS
 Evidence: fixtures 34-40, 49-50, 53, 55-56.
 Observed: `Elicitation` fires with `mcp_server_name`, `message`, `mode` (`form`), `requested_schema`; NO `elicitation_id`. `Notification` `elicitation_dialog` "Claude Code needs your input" about 6 s after it. On answer: `ElicitationResult` with `mcp_server_name`, `mode`, `action` (`accept`/`decline`/`cancel`), `content` (`{"color": "green"}`, `{"confirm": true}`), then at the same instant `Notification` `elicitation_response` ("Elicitation response for server \"probe1\": accept"), then `PostToolUse`. Order: PreToolUse, PermissionRequest, permission_prompt, Elicitation, elicitation_dialog, ElicitationResult, elicitation_response, PostToolUse. A server-side schema error (an `enum` from a `Literal` under `mcp<2`) ends as `PostToolUseFailure` with no Elicitation.
 Decision: default kept. Elicitation has no id: pair `Elicitation`/`ElicitationResult` by `(session_id, mcp_server_name)` (or `prompt_id`); `elicitation_response` is a Notification type to ignore or use as the clear signal.
-Tasks changed: A2, C4, C7
 
 Row 6: FAIL
-Evidence: two manual-mode sessions (Bash dialog answered Esc in one, "4. No" in the other), 258 s and 294 s watched; lane sp3's dialog runs.
+Evidence: two manual-mode sessions (Bash dialog answered Esc in one, "4. No" in the other), 258 s and 294 s watched; the dialog runs.
 Observed: after Esc or a manual Deny NO hook fires: no `idle_prompt`, no `Stop`, no `PermissionDenied`, no `PostToolUseFailure`. The screen shows "Interrupted · What should Claude do instead?" (Bash, MCP) or "Rejected update to <file>" (Edit). The transcript's `tool_result` entry carries `toolDenialKind` `user-rejected`, `toolDenialBeforeRun` true, `is_error` true. The next prompt gives `UserPromptSubmit` then `Stop` as usual. `PermissionDenied` fired once in the whole spike, for an auto-mode classifier denial (`permission_mode` `auto`, `reason` "[Destructive or Unwanted Actions]"). After a normal `Stop`, `idle_prompt` fires 60 s later.
-Decision: fallback applied - clear permission and notify kinds on the next `UserPromptSubmit` (or `SessionEnd`) only. The `Stop` clause of the fallback does not apply (a manual Deny ends the turn with no `Stop`): C4 rule 11's `stop_after_manual_deny` clause, C4 `test_stop_after_a_manual_deny_clears_the_permission_marker` and A2 `test_markers_follow_core_clearing_rules`'s row `stop_after_manual_deny` are not built. A `<task-notification>` `UserPromptSubmit` (row 1) is not owner input.
-Tasks changed: A2, C4
+Decision: fallback applied - clear permission and notify kinds on the next `UserPromptSubmit` (or `SessionEnd`) only. The `Stop` clause of the fallback does not apply (a manual Deny ends the turn with no `Stop`), so no clear on `Stop` after a manual deny is built. A `<task-notification>` `UserPromptSubmit` (row 1) is not owner input.
 
 Row 7: PASS
 Evidence: an AskUserQuestion left unanswered 142 s (fixtures 10, 11, 18, 54).
 Observed: `Notification` `permission_prompt` "Claude needs your permission" 6.0 s after `PermissionRequest`; nothing else until the answer (no `idle_prompt`, no `elicitation_dialog`). After the answer: `PostToolUse`, `Stop`, `idle_prompt` 60 s later.
-Decision: AskUserQuestion maps to `permission_prompt`; type and message are the same as a tool permission, so C4 tells them apart by the pending `tool_name` `AskUserQuestion` from `PreToolUse`/`PermissionRequest`.
-Tasks changed: C4
+Decision: AskUserQuestion maps to `permission_prompt`; type and message are the same as a tool permission, so core tells them apart by the pending `tool_name` `AskUserQuestion` from `PreToolUse`/`PermissionRequest`.
 
 Row 8: NOT OBSERVED
 Evidence: none (no account was driven to its limit on purpose).
 Observed: no `StopFailure` `rate_limit`, no `quota_auto_resume_*` Notification.
-Decision: the outline's fallback "every `StopFailure` is paused, silent" goes to the owner at G4.
-Tasks changed: C4 (after the owner's G4 decision)
+Decision: the fallback "every `StopFailure` is paused, silent" is the owner's call.
 
 Row 9: PASS (no `authentication_failed`)
-Evidence: lane sp4's 34 recorded events over one switch away and one switch back, 6 prompts each in the 60 s after the switch.
+Evidence: 34 recorded events over one switch away and one switch back, 6 prompts each in the 60 s after the switch.
 Observed: no `StopFailure` in the 60 s after either switch; all 12 prompts ended in `Stop` with the expected `last_assistant_message`. Not observed: a switch away from an account whose token is already dead.
-Decision: default kept - C3's `machines.switched_at` and C4's 60 s grace after a switch (the row-9-FAIL text) do not apply.
-Tasks changed: C3, C4 (their row-9 conditional text is marked "does not apply")
+Decision: default kept - no `machines.switched_at` and no 60 s grace after a switch.
 
 Row 10: PASS
 Evidence: one session started with `--session-id <uuid4>`, exited, resumed in a new pane.
 Observed: `claude --session-id <uuid> "say hi"` -> `SessionStart` `source` `startup` with that id. After `/exit`, `claude "continue" --resume <uuid>` -> `SessionStart` with the same `session_id`, `source` `resume`, same `transcript_path`; the history is drawn. A resumed session in tmux shows a hint line "tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf".
 Decision: default kept (core follows `SessionStart`'s id; the id does not change on resume).
-Tasks changed: none
 
 Row 11: PASS
 Evidence: four starts from one history id (row 10's).
 Observed: `claude "msg" --resume <id>` (cwd = the conversation's cwd) keeps `<id>`, `source` `resume`. `claude "msg" --resume <id> --session-id <new>` exits 1: `Error: --session-id with --continue or --resume also needs --fork-session.` `claude "msg" --resume <id> --fork-session --session-id <new>` starts with `<new>`, `source` `fork`, a new transcript file with the history copied. `claude "msg" --resume <id>` from a sibling folder under the same git root finds the conversation, keeps `<id>`, runs with the new cwd, and appends to the ORIGINAL project dir's transcript; its `SessionStart.transcript_path` names a file in the new cwd's project dir that does not exist (later events carry the real path). A folder outside that git root was not tried.
 Decision: default kept (pin cwd from the transcript, omit `--session-id`). A consumer that resumes from another cwd must not trust `SessionStart.transcript_path`.
-Tasks changed: A4, A6 (the argv in "Facts for builders", verbatim)
 
 Row 12: PASS
 Evidence: fixture 11.
 Observed: `PermissionRequest` fires for AskUserQuestion (`tool_input` `{questions: [...]}`, no `permission_suggestions`), 0.1 s after its `PreToolUse`. It also fires for ExitPlanMode (fixture 17).
 Decision: default kept (the skip rule stays).
-Tasks changed: none
 
 Row 13: PASS
 Evidence: one recorded session mid-conversation, `cswap switch` to another account and back, a prompt every 10 s for 60 s each way, account read from `/status` (email and Usage tab) and the status line; the owner's own repeated observation agrees.
 Observed: `cswap switch <n>` rc 0 in 0.28-0.35 s, prints "Switched to Account-<n>", the running CLI sessions by folder, and "Restart Claude Code to apply immediately \u2014 otherwise the session can take up to ~30 seconds to pick up the new account." The session answered on the new account from the FIRST prompt after the switch (+10.5 s, both directions), no restart, same session id. That first turn writes a transcript `system` entry (subtype `informational`, `level` `warning`) "Claude can't use thinking from another organization ..." and shows it on screen; it is not a hook event. The first turn took 3.3 s against about 1.5 s for later ones. The status-line usage figure lags one prompt.
 Decision: default kept (switch in place, no stop and resume).
-Tasks changed: none
 
 Row 14: PASS
 Evidence: one session started with a positional skill prompt.
 Observed: `claude "/wm-spike-skill go"` -> `UserPromptSubmit` `prompt` `/wm-spike-skill go`; the skill ran (`Write` of `skill-ran.txt` = `ready`).
 Decision: recorded for plan 4.
-Tasks changed: none
 
 Row 15: FAIL (`-x` passes, `doctor` fails)
 Evidence: two starts.
 Observed: `claude -- "-x"` starts an interactive session with `UserPromptSubmit` `prompt` `-x`. `claude -- "doctor"` runs the `doctor` subcommand (exit 0, no session, no hook). `--` protects a leading dash, not a subcommand name.
-Decision: default kept (A4 keeps the refusal rule).
-Tasks changed: none
+Decision: default kept (the argv keeps the refusal rule).
 
 Row 16: PASS
 Evidence: fixtures 47, 48, 58.
 Observed: a subagent's `PreToolUse`, `PermissionRequest` and `PostToolUse` carry `agent_type` (`general-purpose`) and `agent_id` (17 hex chars, as in `SubagentStart`/`SubagentStop`). Main-thread events carry neither key. The subagent ran async (row 1).
 Decision: recorded for plan 4.
-Tasks changed: none
 
 Row 17: PASS
 Evidence: one session in bypass mode writing two files under `state/`.
 Observed: `--permission-mode bypassPermissions --allow-dangerously-skip-permissions` -> `permission_mode` `bypassPermissions`; Bash and Write under `state/` ran with no dialog and no `PermissionRequest`. The test Mac's settings carry `skipDangerousModePermissionPrompt: true`; without it the one-time bypass-mode startup warning may show.
 Decision: recorded for plan 4.
-Tasks changed: none
 
 Row 18: PASS
 Evidence: 10 runs of 400 invocations (20/s for 20 s) of a throwaway uv tool, each with a `uv tool install --force` of the next git tag in the middle; 5 runs direct, 5 through an sh shim.
 Observed: the swap took 0.13-0.43 s (warm cache 0.16-0.18 s, cold 0.38-0.43 s), rc 0, and every invocation more than 0.2 s after it ran the new version. Direct: 5 failures in 2000, all inside the swap window - 4x rc 127 `/bin/sh: <bin>: No such file or directory` (the bin link is removed and recreated), 1x rc 1 `importlib.metadata.PackageNotFoundError` (half-rebuilt venv). Shim (`exec` of the bin link, `exit 0` when missing): 5 failures in 2000 - 4x silent rc 0, 1x the same rc 1. No rc 2 in either mode. `uv cache clean <pkg>` blocks while other uv-launched processes (MCP servers) hold the cache lock.
 Decision: default kept - the swap is clean and a hook fired during it loses only that event; the `state/bin/wm-hook` shim fallback is not needed (it loses as many events).
-Tasks changed: none
 
 Row 19: PASS
 Evidence: 7 conversations in one folder (plain chat, Bash/Read/Edit, a subagent, `/clear`, a resume, `/compact`, a 200 KB tool result, thinking); transcript fixtures.
 Observed: entry `type` counts: attachment 128, user 110, assistant 99, api-request 86, system 82, file-history-snapshot 61, api-request-blob 49, last-prompt 41, permission-mode 37, mode 36, session-owner 36, atis-latch 35, ai-title 31, tools-used 20, cost-state 15, api-request-shape 8, file-history-delta 4, agent-name 4, queue-operation 2; no `summary` entry. Shapes in "Facts for builders". One API response is split into one `assistant` line per content block, sharing `message.id`. Every `tool_use.id` has exactly one `user` line with the `tool_result` (49/49). No duplicate `uuid` after resume or compaction; only metadata lines repeat. `/clear` starts a new session id and a new file; resume and `/compact` keep the id and append to the same file. A 204819-byte `cat` result is offloaded to `<session>/tool-results/<id>.txt`. TodoWrite was not available in this build.
 Decision: default kept; the ported schemas take the arms listed in "Facts for builders"; "load full result" can use `toolUseResult.persistedOutputPath`.
-Tasks changed: none (the shapes feed A6, H1, H2, H3, H4)
 
 Row 20: PASS
 Evidence: `docs/spike/dialog-keys.md` (every dialog verified by the hook that followed and the screen).
 Observed: `send-keys -l` reaches the TUI for every dialog. In numbered menus a digit selects and confirms; Enter confirms the highlighted first row. A digit on a text row only focuses it; text then `\r` submits. Multi-select: a digit or Enter toggles, then a Submit row and a review screen (`1. Submit answers`). Elicitation forms need arrows, Space and Enter on Accept. Bash dialogs show 4 options in all three variants, Edit/Write and MCP 3, ExitPlanMode 3. `permission_suggestions` predicts the KIND of option 2 (`addRules` -> "don't ask again for: <prefix> *" or "... commands in <cwd>"; `addDirectories` -> "always allow access to <dir> from this project"; `setMode` only -> "switch to accept edits"), not its exact text (`ruleContent` is the exact command, the label shows `perl *`). AskUserQuestion and ExitPlanMode carry no `permission_suggestions`. No or Esc fires no hook. "Don't ask again" writes `.claude/settings.local.json` at the git root. Prompt submit: text and `\r` as two sends submit at 0 ms (about 30 ms real), 100 ms and 500 ms; `line one\nline two` + `\r` is ONE `UserPromptSubmit`. A dim (SGR 2) ghost suggestion in the input box is not input.
-Decision: default kept. A10's `ENTER_GAP_SECONDS` is not needed (0 works; 0.1 is harmless). "Allow always" is offered for Bash, Edit/Write and MCP (option 2 is always present there), with its label read from the screen or worded by kind; ExitPlanMode, AskUserQuestion and elicitation have none. Multi-select and elicitation forms have a clear multi-step mapping (dialog-keys.md); C7/G3/P4 may still send them to "Answer in the panel".
-Tasks changed: C7, G3, P4 (key bytes and labels from dialog-keys.md, verbatim)
+Decision: default kept. `ENTER_GAP_SECONDS` is not needed (0 works; 0.1 is harmless). "Allow always" is offered for Bash, Edit/Write and MCP (option 2 is always present there), with its label read from the screen or worded by kind; ExitPlanMode, AskUserQuestion and elicitation have none. Multi-select and elicitation forms have a clear multi-step mapping (dialog-keys.md); they may still go to "Answer in the panel".
 
 Row 21: pending
 Evidence: -
-Observed: the owner's iPhone Access test (SP5) has not run.
+Observed: the owner's iPhone Access test has not run.
 Decision: -
-Tasks changed: decided before W5 (P1, P5)
 
 Row 22: PASS (tmux stays)
 Evidence: two `claude --bg` sessions, `claude agents`, `logs`, `attach`, about 6 minutes of the 30.
@@ -140,13 +119,11 @@ Observed:
 2. Typing works only through an attach client in a terminal; `--bg` ignores `--session-id` ("warning: --bg manages the session id; ignoring --session-id"), and prints only an 8-hex prefix (full id from `claude agents --json` `sessionId` or the `SessionStart` hook).
 3. Sessions are daemon-pre-spawned spares: per-call env (`WM_*`) does not reach their hooks, and idle sessions are stopped by the daemon after about an hour.
 Decision: tmux stays (default).
-Tasks changed: none
 
 Row 23: PASS (dialog shows, no hook before it)
 Evidence: one session started with a prompt in a folder Claude Code had never seen, in the launchd-started server.
 Observed: at 14 s and 32 s the screen shows the folder-trust dialog: "Accessing workspace: <folder>", "Quick safety check: Is this a project you created or one you trust? ...", options `❯ No, exit` (highlighted by default) and `Yes, I trust this folder`, footer "Enter to confirm · Esc to cancel". No hook fired before it (42 s, all lanes' spool searched). Accept bytes (via `send-keys -l`): `\x1b[B` then `\r`; `SessionStart` `source` `startup` 0.15 s after the `\r`, then the prompt ran (`UserPromptSubmit`, reply, `Stop`). Accepting writes `projects["<folder>"].hasTrustDialogAccepted = true` into `~/.claude.json`.
-Decision: default kept ("dialog and no hook before it": A5's 20 s startup check spools `wm.startup_timeout`); the "dialog after a hook" branch does not apply.
-Tasks changed: none
+Decision: default kept ("dialog and no hook before it": the agent's 20 s startup check spools `wm.startup_timeout`); the "dialog after a hook" branch does not apply.
 
 ## Fixture index
 

@@ -12,8 +12,7 @@ data, brand and copy are ours. Every adapted file carries an `Adapted from`
 header and a row in `THIRD_PARTY.md`.
 
 Behaviour is not this document's: API calls, socket frames, guards, refusals
-and test-pinned copy follow the platform spec (sections 10-11) and do not move
-for a look.
+and test-pinned copy are the code's and do not move for a look.
 
 ---
 

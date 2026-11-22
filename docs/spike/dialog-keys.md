@@ -1,4 +1,4 @@
-# SP3 dialog keys (row 20)
+# Dialog keys
 
 An em-dash the TUI draws is written `\u2014` in this file (the repo allows only `-`).
 
