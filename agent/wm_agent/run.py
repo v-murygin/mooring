@@ -33,9 +33,9 @@ def _agent_is_up() -> str | None:
     try:
         age = time.time() - paths.alive_path().stat().st_mtime
     except OSError:
-        return "workflow-murygin agent is not running"
+        return "Tether agent is not running"
     if age >= ALIVE_FRESH_SECONDS:
-        return "workflow-murygin agent is not running"
+        return "Tether agent is not running"
     return None
 
 
@@ -58,7 +58,7 @@ def main(argv: list[str]) -> int:
     reason = _agent_is_up()
     creds = config.load_credentials() if reason is None else None
     if reason is None and creds is None:
-        reason = "workflow-murygin is not paired"
+        reason = "Tether is not paired"
     if reason is not None:
         return _exec_claude(argv, reason)
     client = CoreClient(creds.server, creds.token)
@@ -70,13 +70,13 @@ def main(argv: list[str]) -> int:
     except CoreUnreachable as error:
         if error.maybe_sent:
             # core may have queued the start: a direct claude would be a second one
-            print("workflow-murygin core did not answer in time; the agent may still open "
+            print("Tether core did not answer in time; the agent may still open "
                   f"the session: tmux -L {tmux.socket_name()} ls", file=sys.stderr)
             return 1
-        return _exec_claude(argv, "workflow-murygin core is unreachable")
+        return _exec_claude(argv, "Tether core is unreachable")
     session_id = payload.get("session_id")
     if not 200 <= status < 300 or type(session_id) is not int:
-        return _exec_claude(argv, f"workflow-murygin core refused the session (HTTP {status})")
+        return _exec_claude(argv, f"Tether core refused the session (HTTP {status})")
     name = tmux.session_name(session_id)
     deadline = monotonic() + ATTACH_WAIT_SECONDS
     while True:

@@ -184,7 +184,7 @@ def _wm_path(ctx):
     except FileNotFoundError:
         return _passed("No agent LaunchAgent to compare with")
     if ctx.wm is None:
-        return _failed(f"wm is not on PATH; launchd runs {launched}", REPAIR)
+        return _failed(f"tether is not on PATH; launchd runs {launched}", REPAIR)
     if os.path.realpath(launched) != os.path.realpath(ctx.wm):
         return _failed(f"launchd runs {launched}, not {ctx.wm}", REPAIR)
     return _passed(ctx.wm)
@@ -273,7 +273,7 @@ def _version_match(ctx):
     if agent is None or not running:
         return _passed(f"{status['wm_version']} on disk; the agent is not running")
     if agent.get("agent_version") != status["wm_version"]:
-        return _failed(f"The agent runs {agent.get('agent_version')}, wm on disk is "
+        return _failed(f"The agent runs {agent.get('agent_version')}, tether on disk is "
                        f"{status['wm_version']}", RESTART)
     return _passed(status["wm_version"])
 
@@ -350,7 +350,7 @@ def _fast_hook_path() -> Path:
 def _hooks(ctx):
     """Current when `wm install` would leave every one of our events as it is."""
     if ctx.wm is None:
-        return _failed("wm is not on PATH", REPAIR)
+        return _failed("tether is not on PATH", REPAIR)
     try:
         settings, _ = _value(ctx.settings)
         merged = install.merge_hooks(settings, shlex.quote(ctx.wm) + " hook",
@@ -369,7 +369,7 @@ def _hooks(ctx):
 def _fast_hook(ctx):
     path = _fast_hook_path()
     if ctx.wm is None:
-        return _failed("wm is not on PATH", REPAIR)
+        return _failed("tether is not on PATH", REPAIR)
     try:
         text = path.read_text()
     except OSError:
@@ -402,7 +402,7 @@ def _tool_cswap(ctx):
         return _passed(row["version"] or row["path"])
     agent = _agent_file(ctx) or {}
     if agent.get("cswap_version") or agent.get("accounts"):
-        return _failed("The agent reads cswap, but wm cannot find it",
+        return _failed("The agent reads cswap, but tether cannot find it",
                        action("tool:cswap", "Install cswap"))
     return _passed("Not installed: accounts are not shown")
 
@@ -469,7 +469,7 @@ def _keep_awake(ctx):
 
 
 CHECKS: tuple[Check, ...] = (
-    Check("wm_path", "error", "wm is the one launchd runs", _wm_path),
+    Check("wm_path", "error", "tether is the one launchd runs", _wm_path),
     Check("paired", "error", "This Mac is paired", _paired),
     Check("agent_plist", "error", "The agent's LaunchAgent exists", _agent_plist),
     Check("agent_loaded", "error", "The agent is loaded", _agent_loaded),
@@ -484,7 +484,7 @@ CHECKS: tuple[Check, ...] = (
     Check("core_health", "error", "The server answers", _core_health),
     Check("core_token", "error", "The server accepts this Mac", _core_token),
     Check("panel_link", "warn", "The panel link is open", _panel_link),
-    Check("hooks", "error", "Claude Code's hooks point at wm", _hooks),
+    Check("hooks", "error", "Claude Code's hooks point at tether", _hooks),
     Check("fast_hook", "error", "The fast hook is installed", _fast_hook),
     Check("tool_claude", "error", "Claude Code is installed", _tool("claude")),
     Check("tool_tmux", "error", "tmux is installed", _tool("tmux")),
@@ -531,7 +531,7 @@ def human(results: list[dict]) -> str:
     counts = {severity: sum(1 for r in failing if r["severity"] == severity)
               for severity in _ORDER}
     unknown = sum(1 for r in results if r["ok"] and r["detail"] == UNKNOWN)
-    lines = [(f"wm doctor: {counts['error']} errors, {counts['warn']} warnings, "
+    lines = [(f"tether doctor: {counts['error']} errors, {counts['warn']} warnings, "
               f"{counts['info']} notes") + (f", {unknown} unknown" if unknown else "")]
     for result in failing:
         lines.append(f"FAIL {result['severity']:<5} {result['title']}: {result['detail']}")
@@ -543,7 +543,7 @@ def human(results: list[dict]) -> str:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wm doctor")
+    parser = argparse.ArgumentParser(prog="tether doctor")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     results = run_checks(collect_context())

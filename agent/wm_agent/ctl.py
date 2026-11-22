@@ -99,7 +99,7 @@ def _act(action: str, tag: str | None) -> tuple[str | None, dict, str]:
 
 
 def _parse(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="wm ctl")
+    parser = argparse.ArgumentParser(prog="tether ctl")
     parser.add_argument("action", choices=("start", "stop", "restart", "update"))
     parser.add_argument("tag", nargs="?")
     parser.add_argument("--json", action="store_true")
@@ -124,7 +124,7 @@ def main(argv: list[str]) -> int:
         return cliout.emit_fail(code, exit_code=exit_code,
                                 partial={"action": args.action, "detail": detail}, **fields)
     if code is None:
-        print(f"wm ctl {args.action}: done" + (f"\n{detail}" if detail else ""))
+        print(f"tether ctl {args.action}: done" + (f"\n{detail}" if detail else ""))
         return 0
     print(cliout.message(code, **fields) + (f"\n{detail}" if detail else ""), file=sys.stderr)
     return exit_code

@@ -319,7 +319,7 @@ def test_run_busy_exits_4(agent_env, tmp_path, monkeypatch):
     assert code == 4
     assert events == [{"t": "done", "ok": False, "exit": None, "seconds": 0.0,
                        "error": {"code": "busy",
-                                 "message": f"Another wm action is running: restart since {since}"},
+                                 "message": f"Another tether action is running: restart since {since}"},
                        "tool": None}]
     contract.assert_shape(events[0], contract.load_lines("wm-tools-run-v1.jsonl")[-1])
     assert control_lock.holder() is None
@@ -365,8 +365,8 @@ def test_run_unknown_tool_and_no_action():
                                  "message": "No tool named vim; known: claude, cswap, tmux, uv, "
                                             "git, gh"},
                        "tool": None}]
-    for action_id, why in (("install", COPY), ("update", "wm has no such action for it"),
-                           ("frobnicate", "wm has no such action for it")):
+    for action_id, why in (("install", COPY), ("update", "tether has no such action for it"),
+                           ("frobnicate", "tether has no such action for it")):
         code, events = run("brew", action_id)
         assert code == 1 and len(events) == 1 and events[0]["exit"] is None
         assert events[0]["error"] == {

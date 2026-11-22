@@ -300,7 +300,7 @@ def _add_alias() -> None:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wm install")
+    parser = argparse.ArgumentParser(prog="tether install")
     parser.add_argument("--watchdog", action="store_true",
                         help="also install the watchdog LaunchAgent")
     parser.add_argument("--alias", action="store_true",
@@ -317,11 +317,11 @@ def main(argv: list[str]) -> int:
 def _install(args: argparse.Namespace) -> int:
     creds = load_credentials()
     if creds is None:
-        print("Run wm pair first", file=sys.stderr)
+        print("Run tether pair first", file=sys.stderr)
         return 1
     wm = current_wm()
     if wm is None:
-        print("wm is not on PATH; install it with uv tool install first", file=sys.stderr)
+        print("tether is not on PATH; install it with uv tool install first", file=sys.stderr)
         return 1
 
     fast = paths.state_dir() / "bin" / "wm-hook-fast"
@@ -357,12 +357,12 @@ def _install(args: argparse.Namespace) -> int:
             status, answer = client.request("POST", "/api/machine/watchdog-installed",
                                             {"installed": True})
         except CoreUnreachable as error:
-            print(f"Cannot reach {creds.server}: {error}; re-run wm install --watchdog",
+            print(f"Cannot reach {creds.server}: {error}; re-run tether install --watchdog",
                   file=sys.stderr)
             return 1
         if not 200 <= status < 300:
             print(f"{creds.server} refused the watchdog flag (HTTP {status}): "
-                  f"{answer.get('detail', '')}; re-run wm install --watchdog", file=sys.stderr)
+                  f"{answer.get('detail', '')}; re-run tether install --watchdog", file=sys.stderr)
             return 1
         print(f"Watchdog recorded with {creds.server}")
 

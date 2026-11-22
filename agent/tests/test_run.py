@@ -125,6 +125,6 @@ def test_wm_run_help_prints_wm_usage_and_starts_nothing(flag, execs, capsys):
     _paired()
     assert run.main([flag]) == 0
     out = capsys.readouterr().out
-    assert out.startswith("usage: wm run [claude arguments...]")
+    assert out.startswith("usage: tether run [claude arguments...]")
     assert "command claude --help" in out
     assert execs == [] and FakeClient.posts == []

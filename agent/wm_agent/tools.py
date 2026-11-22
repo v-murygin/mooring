@@ -105,7 +105,7 @@ CATALOG = (
           "uv tool install 'claude-swap[menubar]'", found=False, needs="uv"),
     Entry("cswap", "update", "run", ("<uv>", "tool", "upgrade", "claude-swap"),
           "uv tool upgrade claude-swap", found=True, managed_by="uv", needs="uv"),
-    Entry("cswap", "check", "check", (), "wm tools prepare cswap", found=True),
+    Entry("cswap", "check", "check", (), "tether tools prepare cswap", found=True),
     Entry("tmux", "install", "run", ("<brew>", "install", "tmux"), "brew install tmux",
           found=False, needs="brew"),
     Entry("tmux", "update", "run", ("<brew>", "upgrade", "tmux"), "brew upgrade tmux",
@@ -229,7 +229,7 @@ def _choose(tool_id: str, action_id: str, rows: Mapping[str, dict]) -> tuple[Ent
     entry the action is not offered here at all."""
     entries = [e for e in CATALOG if e.tool == tool_id and e.action == action_id]
     if not entries:
-        return None, "wm has no such action for it"
+        return None, "tether has no such action for it"
     holding = [e for e in entries if _state_holds(e, rows[tool_id])]
     for entry in holding:
         if entry.needs is None or rows[entry.needs]["found"]:
@@ -407,7 +407,7 @@ def _run_locked(tool_id: str, action_id: str, emit, live_sessions, timeout: floa
     if entry is not None and not why and entry.kind == "copy":
         why = "copy the command and run it in Terminal"
     elif entry is not None and not why and entry.kind == "check":
-        why = "it runs as wm tools prepare cswap"
+        why = "it runs as tether tools prepare cswap"
     if why:
         return _refuse(emit, "no_action", tool=tool.name,
                        action=LABELS.get(action_id, action_id).lower(), why=why)
@@ -540,7 +540,7 @@ def _agent_log() -> Iterator[None]:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wm tools")
+    parser = argparse.ArgumentParser(prog="tether tools")
     parser.add_argument("--json", action="store_true")
     commands = parser.add_subparsers(dest="command")
     run_parser = commands.add_parser("run")

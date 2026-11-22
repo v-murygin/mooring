@@ -409,7 +409,7 @@ class Watchdog:
         return ok
 
     def reexec(self) -> NoReturn:
-        log.info("re-executing wm watchdog on the updated install")
+        log.info("re-executing tether watchdog on the updated install")
         for handler in logging.getLogger().handlers:
             handler.flush()
         sys.stdout.flush()
@@ -609,7 +609,7 @@ def main(argv: list[str]) -> int:
     creds = load_credentials()
     client = (CoreClient(creds.server, creds.token, timeout=REQUEST_TIMEOUT_SECONDS)
               if creds else None)
-    log.info("wm watchdog %s starting%s", agent_version(),
+    log.info("tether watchdog %s starting%s", agent_version(),
              "" if client else " (no credentials: watching locally only)")
     Watchdog(client, install.AGENT_LABEL, paths.state_dir()).run_forever()
     return 0

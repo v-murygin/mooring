@@ -120,7 +120,7 @@ def test_the_request_shape_and_timeout(monkeypatch, sleeps):
     assert request.get_method() == "POST"
     assert json.loads(request.data) == {"a": 1}
     assert request.get_header("Content-type") == "application/json"
-    assert request.get_header("User-agent") == "workflow-murygin-agent"
+    assert request.get_header("User-agent") == "tether-agent"
     assert timeout == 7
     assert calls[1][1] == 2
 

@@ -1,6 +1,7 @@
 import importlib
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -70,14 +71,14 @@ def test_cli_help_prints_one_line_per_command(flag, capsys):
     out = capsys.readouterr().out.splitlines()
     assert out[0] == "usage:"
     assert [line.split()[1] for line in out[1:-1]] == list(cli.COMMANDS)
-    assert out[-1].strip() == "wm --version"
+    assert out[-1].strip() == "tether --version"
     assert set(cli.USAGE) == set(cli.COMMANDS)
 
 
 def test_cli_reads_sys_argv_when_called_without_arguments(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["wm", "--version"])
     assert cli.main() == 0
-    assert capsys.readouterr().out == f"wm {cli.agent_version()}\n"
+    assert capsys.readouterr().out == f"tether {cli.agent_version()}\n"
 
 
 def test_agent_version_reads_the_tether_distribution():
@@ -107,15 +108,31 @@ def test_new_subcommands_are_listed_with_usage(capsys):
     for name in ("status", "doctor", "ctl", "config", "tools"):
         module_name, function_name = cli.COMMANDS[name].split(":")
         assert callable(getattr(importlib.import_module(module_name), function_name))
-        assert cli.USAGE[name].startswith(f"wm {name} ")
+        assert cli.USAGE[name].startswith(f"tether {name} ")
         assert "[--json]" in cli.USAGE[name]
     assert cli.main(["--help"]) == 0
     listed = capsys.readouterr().out
-    assert all(f"  wm {name} " in listed for name in ("status", "doctor", "ctl", "config",
+    assert all(f"  tether {name} " in listed for name in ("status", "doctor", "ctl", "config",
                                                        "tools"))
 
 
-ROOT_REFUSED = "wm must not run as root"
+def test_version_line_says_tether(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["wm", "--version"])
+    assert cli.main() == 0
+    assert capsys.readouterr().out == f"tether {cli.agent_version()}\n"
+
+
+def test_usage_lines_all_start_with_tether():
+    assert all(line.startswith("tether ") for line in cli.USAGE.values())
+
+
+def test_no_printed_text_names_wm():
+    from wm_agent import cliout
+    texts = [*cli.USAGE.values(), *cliout.ERRORS.values()]
+    assert [text for text in texts if re.search(r"\bwm\b", text)] == []
+
+
+ROOT_REFUSED = "tether must not run as root"
 
 
 @pytest.mark.parametrize("command", sorted(set(cli.COMMANDS) - {"hook"}))

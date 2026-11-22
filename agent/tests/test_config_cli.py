@@ -206,7 +206,7 @@ def test_file_with_an_unmanaged_key_is_refused(agent_env, capsys, text, key):
     assert code == 1
     assert answer["error"] == {
         "code": "config_unknown_key",
-        "message": f"config.toml has a key wm does not manage: {key}; edit the file by hand"}
+        "message": f"config.toml has a key tether does not manage: {key}; edit the file by hand"}
     assert config_path().read_text() == text
     assert sorted(p.name for p in config_dir().iterdir()) == ["config.toml"]
 

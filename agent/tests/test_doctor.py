@@ -243,7 +243,7 @@ def test_the_human_summary_counts_unknown_checks(doc, mac, capsys, monkeypatch):
     doc.patch_main(monkeypatch)
     assert doctor.main([]) == 0
     assert capsys.readouterr().out.splitlines()[0] == (
-        f"wm doctor: 0 errors, 0 warnings, 0 notes, {len(LAUNCHD_CHECKS)} unknown")
+        f"tether doctor: 0 errors, 0 warnings, 0 notes, {len(LAUNCHD_CHECKS)} unknown")
 
 
 def test_not_loaded_with_no_answer_on_disabled_is_unknown(doc, mac):
@@ -440,7 +440,7 @@ def test_human_form_lists_failing_first(doc, capsys, monkeypatch):
     assert doctor.main([]) == 1
     lines = capsys.readouterr().out.splitlines()
     assert lines[:7] == [
-        "wm doctor: 1 errors, 1 warnings, 1 notes",
+        "tether doctor: 1 errors, 1 warnings, 1 notes",
         "FAIL error tmux is installed: Not found",
         "           fix: Install tmux",
         "FAIL warn  No agent thread is stuck: Stuck: pane-monitor",
@@ -448,7 +448,7 @@ def test_human_form_lists_failing_first(doc, capsys, monkeypatch):
         "FAIL info  Running on this Mac's own screen: Background",
         "           fix: Run over SSH: Keychain checks are unknown here",
     ]
-    assert lines[7] == "ok         wm is the one launchd runs: " + doc.mac.wm
+    assert lines[7] == "ok         tether is the one launchd runs: " + doc.mac.wm
     assert len(lines) == 7 + len(doctor.CHECK_IDS) - 3
 
 

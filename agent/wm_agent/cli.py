@@ -23,20 +23,20 @@ COMMANDS: dict[str, str] = {
 
 # One line per command, for `wm --help` and each command's own `-h`/`--help`.
 USAGE: dict[str, str] = {
-    "pair": "wm pair <code> --server <url>  pair this Mac with the platform, once",
-    "install": "wm install [--watchdog] [--alias]  install the hooks and the LaunchAgents",
-    "hook": "wm hook <event>  run by Claude Code's hooks, not by hand",
-    "agent": "wm agent  the agent; launchd runs it",
-    "watchdog": "wm watchdog  the watchdog; launchd runs it",
-    "run": "wm run [claude arguments...]  start claude as a tracked session of this Mac",
-    "ask": "wm ask <text...>  inside a session: ask the owner a question",
-    "report": "wm report --status done|failed --summary-file <file> [--attach <json file>]...",
-    "meta": "wm meta key=value...  inside a session: label it",
-    "status": "wm status [--json]  the agent, the watchdog and power on this Mac",
-    "doctor": "wm doctor [--json]  check the install and the agent, with a fix for each failure",
-    "ctl": "wm ctl start|stop|restart|update <tag> [--json]  control the agent's launchd job",
-    "config": "wm config get|set <key> <json value> [--json]  read or change config.toml",
-    "tools": "wm tools [run <tool> <action> | prepare cswap] [--json]  the tools the agent uses",
+    "pair": "tether pair <code> --server <url>  pair this Mac with the platform, once",
+    "install": "tether install [--watchdog] [--alias]  install the hooks and the LaunchAgents",
+    "hook": "tether hook <event>  run by Claude Code's hooks, not by hand",
+    "agent": "tether agent  the agent; launchd runs it",
+    "watchdog": "tether watchdog  the watchdog; launchd runs it",
+    "run": "tether run [claude arguments...]  start claude as a tracked session of this Mac",
+    "ask": "tether ask <text...>  inside a session: ask the owner a question",
+    "report": "tether report --status done|failed --summary-file <file> [--attach <json file>]...",
+    "meta": "tether meta key=value...  inside a session: label it",
+    "status": "tether status [--json]  the agent, the watchdog and power on this Mac",
+    "doctor": "tether doctor [--json]  check the install and the agent, with a fix for each failure",
+    "ctl": "tether ctl start|stop|restart|update <tag> [--json]  control the agent's launchd job",
+    "config": "tether config get|set <key> <json value> [--json]  read or change config.toml",
+    "tools": "tether tools [run <tool> <action> | prepare cswap] [--json]  the tools the agent uses",
 }
 
 
@@ -59,7 +59,7 @@ def agent_version() -> str:
 
 
 def _usage() -> str:
-    return "usage:\n" + "".join(f"  {line}\n" for line in USAGE.values()) + "  wm --version"
+    return "usage:\n" + "".join(f"  {line}\n" for line in USAGE.values()) + "  tether --version"
 
 
 def _refuse_root(args: list[str]) -> int:
@@ -76,7 +76,7 @@ def _refuse_root(args: list[str]) -> int:
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if args[:1] == ["--version"]:
-        print(f"wm {agent_version()}")
+        print(f"tether {agent_version()}")
         return 0
     if asks_for_help(args):
         print(_usage())

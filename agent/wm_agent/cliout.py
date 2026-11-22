@@ -7,12 +7,12 @@ import sys
 from datetime import datetime
 
 ERRORS: dict[str, str] = {
-    "root": "wm must not run as root",
-    "busy": "Another wm action is running: {action} since {since}",
+    "root": "tether must not run as root",
+    "busy": "Another tether action is running: {action} since {since}",
     "not_loaded": "The agent is not loaded - use Start",
     "launchd_unanswered": "launchctl did not answer in time; nothing more was done",
     "launchctl_failed": "launchctl {verb} failed (exit {exit}): {output}",
-    "background_disabled": "macOS blocks this background item: turn on Workflow Murygin in "
+    "background_disabled": "macOS blocks this background item: turn on Tether in "
                            "System Settings > General > Login Items & Extensions",
     "bad_tag": "Not a release tag: {tag} (expected vX.Y.Z)",
     "no_install_source": "Cannot find the install source: {detail}",
@@ -22,7 +22,7 @@ ERRORS: dict[str, str] = {
                "keep_awake.display",
     "bad_value": "{key}: {reason}",
     "config_unreadable": "config.toml is not valid TOML ({detail}); nothing was changed",
-    "config_unknown_key": "config.toml has a key wm does not manage: {key}; edit the file by hand",
+    "config_unknown_key": "config.toml has a key tether does not manage: {key}; edit the file by hand",
     "unknown_tool": "No tool named {tool}; known: claude, cswap, tmux, uv, git, gh",
     "no_action": "{tool}: {action} is not available here - {why}",
     "sessions_live": "Update tmux when no session runs: the running tmux server keeps its old "

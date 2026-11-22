@@ -6,7 +6,7 @@
       "id": "wm_path",
       "ok": false,
       "severity": "error",
-      "title": "wm is the one launchd runs",
+      "title": "tether is the one launchd runs",
       "detail": "launchd runs /Users/owner/.local/share/old/bin/wm, not /Users/owner/.local/bin/wm",
       "fix": {
         "kind": "action",
@@ -136,7 +136,7 @@
       "id": "hooks",
       "ok": true,
       "severity": "error",
-      "title": "Claude Code's hooks point at wm",
+      "title": "Claude Code's hooks point at tether",
       "detail": "13 of 13",
       "fix": null
     },

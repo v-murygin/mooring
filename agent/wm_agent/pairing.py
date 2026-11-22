@@ -36,7 +36,7 @@ def _fail(as_json: bool, code: str, exit_code: int = 1, note: str = "", **fields
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wm pair")
+    parser = argparse.ArgumentParser(prog="tether pair")
     parser.add_argument("code")
     parser.add_argument("--server", required=True)
     parser.add_argument("--json", action="store_true")

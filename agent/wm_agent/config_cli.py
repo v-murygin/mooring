@@ -161,7 +161,7 @@ def set_key(key: str, raw: str) -> dict:
 
 
 def _parse(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="wm config")
+    parser = argparse.ArgumentParser(prog="tether config")
     parser.add_argument("action", choices=("get", "set"))
     parser.add_argument("key", nargs="?")
     parser.add_argument("value", nargs="?")

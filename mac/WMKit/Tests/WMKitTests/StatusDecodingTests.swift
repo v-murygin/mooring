@@ -99,7 +99,7 @@ struct StatusDecodingTests {
         decoded.insert("wm-failure-v1.json")
         let failure = WmOutcome.answer(try ContractFiles.data("wm-failure-v1.json"), exit: 4)
         #expect(failure.reply(CtlAnswer.self) == .failed(WmFailure(
-            code: "busy", message: "Another wm action is running: restart since 05:01"
+            code: "busy", message: "Another tether action is running: restart since 05:01"
         )))
 
         decoded.insert("wm-tools-run-v1.jsonl")

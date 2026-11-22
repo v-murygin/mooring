@@ -65,7 +65,7 @@
           "label": "Check cswap Access",
           "kind": "check",
           "runnable": true,
-          "display": "wm tools prepare cswap",
+          "display": "tether tools prepare cswap",
           "downloads": null,
           "vendor": "claude-swap",
           "site": "https://pypi.org/project/claude-swap/",

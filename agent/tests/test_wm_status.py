@@ -387,7 +387,7 @@ def test_always_exit_0(agent_env, capsys, monkeypatch, breakage):
 
 def test_human_form(mac, monkeypatch):
     assert status_cli.human(mac.collect(), now=lambda: NOW).splitlines() == [
-        f"wm {cli.agent_version()} - paired with https://agents.murygin.app as machine 3 (MacBook)",
+        f"tether {cli.agent_version()} - paired with https://agents.murygin.app as machine 3 (MacBook)",
         ("agent     running, pid 4321, alive 3 s ago, core ok (last beat 7 s ago), "
          "panel link open"),
         "watchdog  running, pid 811, 0 restarts in the last hour",
@@ -406,9 +406,9 @@ def test_human_form(mac, monkeypatch):
     assert lines[1].endswith(" (unreachable), panel link open")
     assert lines[2] == "watchdog  not loaded"
     assert "keep awake off: no live session" in lines
-    assert lines[-1] == "restart   needed: the agent runs other code or roots than wm on disk"
+    assert lines[-1] == "restart   needed: the agent runs other code or roots than tether on disk"
     paths.credentials_path().unlink()
     mac.jobs[install.AGENT_LABEL].update(loaded=False, pid=None, disabled=True)
     lines = status_cli.human(mac.collect(), now=lambda: NOW).splitlines()
-    assert lines[0] == f"wm {cli.agent_version()} - not paired (wm pair)"
+    assert lines[0] == f"tether {cli.agent_version()} - not paired (tether pair)"
     assert lines[1] == "agent     stopped by you"

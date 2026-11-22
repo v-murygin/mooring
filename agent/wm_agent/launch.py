@@ -26,7 +26,7 @@ def main(argv: list[str] | None = None) -> NoReturn:
         os.environ.update(env)
         os.execvp(command[0], command)
     except Exception as exc:  # noqa: BLE001 - any failure is a dead pane with status 127
-        message = " ".join(f"wm launch: {type(exc).__name__}: {exc}".split())
+        message = " ".join(f"tether launch: {type(exc).__name__}: {exc}".split())
         print(message, file=sys.stderr, flush=True)
     os._exit(127)
 

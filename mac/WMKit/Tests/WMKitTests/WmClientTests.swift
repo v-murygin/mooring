@@ -115,7 +115,7 @@ struct WmClientTests {
             return
         }
         #expect(outcome.reply(CtlAnswer.self) == .failed(WmFailure(
-            code: "busy", message: "Another wm action is running: restart since 05:01"
+            code: "busy", message: "Another tether action is running: restart since 05:01"
         )))
     }
 

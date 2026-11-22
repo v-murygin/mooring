@@ -18,7 +18,7 @@ def test_fail_envelope_has_code_and_exact_message(capsys):
     assert cliout.emit_fail("busy", exit_code=4, action="restart", since="05:01") == 4
     assert json.loads(capsys.readouterr().out) == {
         "v": 1, "ok": False,
-        "error": {"code": "busy", "message": "Another wm action is running: restart since 05:01"}}
+        "error": {"code": "busy", "message": "Another tether action is running: restart since 05:01"}}
 
     assert cliout.emit_fail("launchctl_failed", partial={"action": "start", "detail": "log"},
                             verb="enable", exit=5, output="nope") == 1
@@ -27,7 +27,7 @@ def test_fail_envelope_has_code_and_exact_message(capsys):
     assert answer["error"] == {"code": "launchctl_failed",
                                "message": "launchctl enable failed (exit 5): nope"}
 
-    assert cliout.message("root") == "wm must not run as root"
+    assert cliout.message("root") == "tether must not run as root"
     assert cliout.message("bad_value", key="roots", reason="/ cannot be a root") == (
         "roots: / cannot be a root")
     assert cliout.message("unreachable", server="https://x.test", detail="{no} holes") == (
@@ -91,4 +91,4 @@ def test_busy_fields_name_the_holder_or_unknown():
     for holder in (None, unnamed, {}):
         assert cliout.busy_fields(holder) == {"action": "unknown", "since": "--:--"}
     assert cliout.message("busy", **cliout.busy_fields(None)) == \
-        "Another wm action is running: unknown since --:--"
+        "Another tether action is running: unknown since --:--"

@@ -307,7 +307,7 @@ def test_both_plists_carry_the_app_bundle_identifier():
 
 def test_install_needs_credentials(agent_env, launchctl, capsys):
     assert install.main([]) == 1
-    assert "Run wm pair first" in capsys.readouterr().err
+    assert "Run tether pair first" in capsys.readouterr().err
     assert launchctl.calls() == []
 
 
@@ -320,7 +320,7 @@ def test_install_runs_under_the_control_lock(ready, launchctl, capsys, monkeypat
     assert seen == ["install"] and control_lock.holder() is None
     with control_lock.hold("ctl restart"):
         assert install.main([]) == 4
-    assert capsys.readouterr().err.startswith("Another wm action is running: ctl restart since ")
+    assert capsys.readouterr().err.startswith("Another tether action is running: ctl restart since ")
     assert seen == ["install"], "a busy install changes nothing"
 
 
