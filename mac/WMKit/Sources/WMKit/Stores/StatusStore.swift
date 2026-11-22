@@ -63,6 +63,8 @@ public final class StatusStore {
     public private(set) var refreshing = false
     /// The `wm ctl` on its way.
     public private(set) var ctlRunning: CtlAction?
+    /// The cswap access check is on its way: it holds the Keychain, so no other action starts.
+    public internal(set) var accessChecking = false
     public private(set) var lastOwnerAction: Date?
     /// Since when `status.json` has been missing while launchd runs the agent.
     public private(set) var agentFileMissingSince: Date?

@@ -34,7 +34,7 @@ public struct RunResult: Equatable, Sendable {
 @MainActor
 @Observable
 public final class ActionRunner {
-    public static let busyMessage = "Another install is running"
+    public nonisolated static let busyMessage = "Another install is running"
     public static let keptLines = 200
     /// wm's exit code while another wm action holds the control lock.
     public static let busyExit: Int32 = 4
@@ -60,7 +60,7 @@ public final class ActionRunner {
     public var isBusy: Bool { running != nil }
 
     /// Every other action on the agent waits: a run is on its way, or a `wm ctl`.
-    public var actionsLocked: Bool { isBusy || status.ctlRunning != nil }
+    public var actionsLocked: Bool { isBusy || status.ctlRunning != nil || status.accessChecking }
 
     /// Runs `command` to its end, then a fresh `wm status`. While another run or a `wm ctl` is on
     /// its way the run is refused: the refusal becomes the shown result, unless this runner's own
@@ -70,7 +70,7 @@ public final class ActionRunner {
         if isBusy {
             return RunResult(ok: false, exit: nil, message: Self.busyMessage)
         }
-        if status.ctlRunning != nil {
+        if status.ctlRunning != nil || status.accessChecking {
             return refuse(command, title: title, Self.busyMessage)
         }
         guard VersionCheck.allows(command, availability: status.availability) else {
