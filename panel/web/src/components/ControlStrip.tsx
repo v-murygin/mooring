@@ -13,7 +13,7 @@ import { ComposerAbove } from '@/components/composer/ComposerAbove'
 import { ComposerAttachments } from '@/components/composer/ComposerAttachments'
 import { ComposerAutocomplete } from '@/components/composer/ComposerAutocomplete'
 import { ComposerChips } from '@/components/composer/ComposerChips'
-import { ComposerContext, type ComposerApi } from '@/components/composer/ComposerContext'
+import { ComposerContext, type ComposerApi, type CommandVerdict } from '@/components/composer/ComposerContext'
 import { ComposerTools } from '@/components/composer/ComposerTools'
 import { Lamp } from '@/components/Lamp'
 import { Notice } from '@/components/Notice'
@@ -23,7 +23,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { primaryAction } from '@/lib/composerAction'
 import { clearDraft, loadDraft, saveDraft } from '@/lib/drafts'
-import { finalizeMessage } from '@/lib/mentions'
+import { finalizeMessage, loneCommand } from '@/lib/mentions'
 import type { ClaimState, Connection, SessionSocket } from '@/lib/sessionSocket'
 import { statusLabel, statusTone, toneText } from '@/lib/tone'
 import { cn } from '@/lib/utils'
@@ -43,6 +43,7 @@ const DIALOG_HINT = 'Off while a dialog is open - typing here would answer it'
 const DIALOG_OPEN = 'Not sent - a dialog is open. Answer it with the buttons or in the terminal'
 const NOT_CONFIRMED = 'Not confirmed - check the terminal before sending again'
 const TOO_LONG = 'Too long to send - a message is at most 8192 characters'
+const notACommand = (name: string) => `Pick a command from the list - /${name} is not one`
 
 /** The Esc key's bytes: what the Esc key chip sends, and what Interrupt sends. */
 const ESC = '\x1b'
@@ -245,6 +246,7 @@ export function ControlStrip({ socket, detail, onAnswered, features = false, mac
   const typed = useRef(false)
   const caret = useRef<number | null>(null)
   const sentListeners = useRef(new Set<() => void>())
+  const commandGate = useRef<((message: string) => CommandVerdict) | null>(null)
 
   useEffect(() => {
     const offs = [socket.onClaim(setClaim), socket.onAgent(setOnline), socket.onConnection(setConnection)]
@@ -286,6 +288,10 @@ export function ControlStrip({ socket, detail, onAnswered, features = false, mac
       onSent(listener: () => void) {
         sentListeners.current.add(listener)
         return () => { sentListeners.current.delete(listener) }
+      },
+      commandGate(gate: (message: string) => CommandVerdict) {
+        commandGate.current = gate
+        return () => { if (commandGate.current === gate) commandGate.current = null }
       },
     }
   }, [])
@@ -343,6 +349,14 @@ export function ControlStrip({ socket, detail, onAnswered, features = false, mac
     const message = finalizeMessage(text)
     if (message.length > MAX_TEXT) {
       setNote(TOO_LONG)
+      return
+    }
+    // Claude Code runs its menu's top entry for a partial `/word` (`/hel` ran
+    // `/help`): the `/` list completes it or refuses it, it is never sent.
+    const name = loneCommand(message)
+    const verdict = commandGate.current?.(message) ?? (name === null ? 'send' : 'refused')
+    if (verdict !== 'send') {
+      setNote(verdict === 'refused' && name !== null ? notACommand(name) : null)
       return
     }
     setSending(true)

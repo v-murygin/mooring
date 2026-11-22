@@ -1,6 +1,9 @@
 """Replies to session messages: the routing order, "Sent" only after the panel's ack,
 and the panel input client's mapping of every answer."""
 
+import re
+from pathlib import Path
+
 import pytest
 from fake_core import FakeCore
 from fake_panel import FakePanel
@@ -9,7 +12,7 @@ from wm_telegram import answer_buttons, bot, newsession
 from wm_telegram.bot import BotContext
 from wm_telegram.core import Core
 from wm_telegram.panel_input import PanelInput
-from wm_telegram.replies import DIALOG_KINDS, handle_reply, outcome_text
+from wm_telegram.replies import BUILTIN_COMMANDS, DIALOG_KINDS, handle_reply, outcome_text
 
 OWNER = 42
 TOKEN = "telegram-token-for-tests"
@@ -325,3 +328,27 @@ def test_a_hung_or_absent_panel_is_unreachable_and_the_token_never_leaks(panel, 
     assert PanelInput("", TOKEN).send_text(42, "hi") == "unreachable"  # unset URL
     out = capsys.readouterr()
     assert TOKEN not in out.out + out.err
+
+
+def test_a_partial_slash_command_is_never_typed(ctx, core, panel, tg):
+    # F25 FAIL-2: Claude Code ran `/help` for a typed `/hel`.
+    core.lookup(555, session_id=42)
+    for text in ("/hel", "/hel \n", "/", "/knap"):
+        handle_reply(ctx, reply(text=text))
+    assert panel.calls == []
+    refusal = "Not sent - /{} is not a built-in command. Pick it from the / list in the panel"
+    assert answers(tg) == [refusal.format(name) for name in ("hel", "hel", "", "knap")]
+
+
+def test_an_exact_built_in_a_command_with_words_and_a_path_are_typed(ctx, core, panel, tg):
+    core.lookup(555, session_id=42)
+    texts = ["/compact", "/help ", "/review the diff", "/Users/me/a.png"]
+    for text in texts:
+        handle_reply(ctx, reply(text=text))
+    assert [body["text"] for _, _, body in panel.calls] == texts
+    assert answers(tg) == ["Sent to cs-42"] * 4
+
+
+def test_the_built_in_names_are_the_panels():
+    source = Path(__file__).resolve().parents[2] / "panel/web/src/lib/builtinCommands.ts"
+    assert BUILTIN_COMMANDS == set(re.findall(r"\{ name: '([^']+)'", source.read_text()))

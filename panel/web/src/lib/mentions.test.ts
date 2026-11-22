@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { activeToken, applyChoice, finalizeMessage } from '@/lib/mentions'
+import { activeToken, applyChoice, finalizeMessage, loneCommand } from '@/lib/mentions'
 
 describe('activeToken', () => {
   it('a slash only counts at position 0', () => {
@@ -54,6 +54,21 @@ describe('finalizeMessage', () => {
     }
     for (const text of ['mail me@example.com', '@a then', '/review', 'plain']) {
       expect(finalizeMessage(text)).toBe(text)
+    }
+  })
+})
+
+describe('loneCommand', () => {
+  it('is the name of a message that is one /word and nothing else', () => {
+    expect(loneCommand('/hel')).toBe('hel')
+    expect(loneCommand('/help ')).toBe('help')
+    expect(loneCommand('/code-review:code-review\n')).toBe('code-review:code-review')
+    expect(loneCommand('/')).toBe('')
+  })
+
+  it('is null for words after it, a path, a leading space or plain text', () => {
+    for (const text of ['/review the diff', '/Users/me/a.png', ' /hel', 'hel', '@a.md', '']) {
+      expect(loneCommand(text)).toBeNull()
     }
   })
 })

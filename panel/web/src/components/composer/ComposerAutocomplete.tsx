@@ -5,7 +5,7 @@ import { ApiError } from '@/api/client'
 import { listCommands, listFiles, type CommandItem, type FileItem } from '@/api/sessions'
 import { useComposer } from '@/components/composer/ComposerContext'
 import { BUILTIN_COMMANDS, INTERACTIVE_LINE } from '@/lib/builtinCommands'
-import { activeToken, applyChoice, type Token } from '@/lib/mentions'
+import { activeToken, applyChoice, loneCommand, type Token } from '@/lib/mentions'
 import { cn } from '@/lib/utils'
 
 /** The agent's `/` answer is asked for once per session per minute (spec P4). */
@@ -99,9 +99,15 @@ function fileOptions(items: FileItem[]): Option[] {
  *  The keys are taken by a native listener on the box, which stops them
  *  before React sees them, so the composer's own keys (a plain Enter is a
  *  newline) never act on a key the list took. The box gets the combobox
- *  attributes the same way; `aria-describedby` stays the composer's. */
+ *  attributes the same way; `aria-describedby` stays the composer's.
+ *
+ *  A send (the button or Cmd+Enter) asks this list first (`commandGate`): a
+ *  message that is one `/word` goes only when the word is a command's exact
+ *  name; else the list's highlighted command replaces it in the box, or with
+ *  no list the send is refused. The list's options and highlight outlive the
+ *  blur a tap on Send causes, so that tap still completes. */
 export function ComposerAutocomplete() {
-  const { session, text, setText, textareaRef, features, offline } = useComposer()
+  const { session, text, setText, textareaRef, features, offline, commandGate } = useComposer()
   const [caret, setCaret] = useState(0)
   const [focused, setFocused] = useState(false)
   const [dismissed, setDismissed] = useState<string | null>(null)
@@ -149,8 +155,10 @@ export function ComposerAutocomplete() {
   const token = activeToken(text, caret)
   const key = token ? `${token.kind}${token.start}` : null
   if (dismissed !== null && dismissed !== key) setDismissed(null)
-  const shown: Token | null = token !== null && focused && dismissed !== key
+  // The token the list is for, focused or not; it shows only under a focused box.
+  const listed: Token | null = token !== null && dismissed !== key
     && (token.kind === '/' || features) ? token : null
+  const shown = focused ? listed : null
   const open = shown !== null
   const kind = shown?.kind ?? null
   const query = shown?.query ?? ''
@@ -201,14 +209,17 @@ export function ComposerAutocomplete() {
 
   // Until the answer to the query in the box arrives, the one in hand is
   // another query's: nothing of it shows, and the list says Loading...
-  const filesFresh = kind === '@' && files.q === query
-  const options = kind === '/'
-    ? rank(commandOptions(features ? commands.items : []), query)
+  const listKind = listed?.kind ?? null
+  const listQuery = listed?.query ?? ''
+  const filesFresh = listKind === '@' && files.q === listQuery
+  const commandList = commandOptions(features ? commands.items : [])
+  const options = listKind === '/'
+    ? rank(commandList, listQuery)
     : filesFresh ? fileOptions(files.items) : []
-  const load = kind === '/' ? (features ? commands.status : 'ok') : filesFresh ? files.status : 'loading'
+  const load = listKind === '/' ? (features ? commands.status : 'ok') : filesFresh ? files.status : 'loading'
   const index = options.length ? Math.min(active, options.length - 1) : -1
 
-  useEffect(() => { setActive(0) }, [kind, query])
+  useEffect(() => { setActive(0) }, [listKind, listQuery])
 
   const line = load === 'loading'
     ? (options.length ? null : 'Loading...')
@@ -223,9 +234,20 @@ export function ComposerAutocomplete() {
     setCaret(next.caret)
   }
 
-  // The latest of everything the key listener reads.
-  const latest = useRef({ options, index, token: shown, accept, close: () => {} })
-  latest.current = { options, index, token: shown, accept, close: () => setDismissed(key) }
+  // The latest of everything the key listener and the send gate read.
+  const known = new Set(commandList.map((o) => o.value))
+  const latest = useRef({ options, index, token: shown, listed, known, accept, close: () => {} })
+  latest.current = { options, index, token: shown, listed, known, accept, close: () => setDismissed(key) }
+
+  useEffect(() => commandGate((message) => {
+    const name = loneCommand(message)
+    const s = latest.current
+    if (name === null || s.known.has(name)) return 'send'
+    if (s.listed?.kind !== '/' || s.options.length === 0) return 'refused'
+    s.accept(s.options[s.index], s.listed)
+    textareaRef.current?.focus()
+    return 'completed'
+  }), [commandGate, textareaRef])
 
   useEffect(() => {
     const box = textareaRef.current

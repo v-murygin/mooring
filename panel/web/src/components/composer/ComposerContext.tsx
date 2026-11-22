@@ -17,7 +17,9 @@ import type { SessionSocket } from '@/lib/sessionSocket'
  *  - `note`: says one line in the composer's outcome note (as a refused send
  *    does).
  *  - `onSent`: called after every message the agent acked as sent; answers
- *    its own unsubscribe. */
+ *    its own unsubscribe.
+ *  - `commandGate`: the `/` list registers its check of a message about to be
+ *    sent (see `CommandVerdict`); answers its own unregister. */
 export type ComposerApi = {
   session: SessionRow
   socket: SessionSocket
@@ -31,7 +33,14 @@ export type ComposerApi = {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>
   note(message: string): void
   onSent(listener: () => void): () => void
+  commandGate(gate: (message: string) => CommandVerdict): () => void
 }
+
+/** What the `/` list makes of a message about to be sent: `send` it, or not
+ *  send it because the box now holds the list's highlighted command
+ *  (`completed`), or because it is a lone `/word` that names no command
+ *  (`refused`). */
+export type CommandVerdict = 'send' | 'completed' | 'refused'
 
 export const ComposerContext = createContext<ComposerApi | null>(null)
 

@@ -303,15 +303,78 @@ describe('ComposerAutocomplete', () => {
     }
   })
 
-  it('Cmd+Enter with the list open sends what was typed', async () => {
+  it('Cmd+Enter with the list open completes a partial /word and sends nothing', async () => {
     const { ws, box } = setup()
-    type(box, '/re')
+    type(box, '/revi')
     await screen.findByRole('listbox')
-    // The list leaves it alone: it reaches the composer, which sends (and
-    // prevents it itself).
+    // The list leaves the key alone: the composer's send asks the list, which
+    // puts its highlighted command in the box instead (F25 FAIL-2).
     key(box, 'Enter', { metaKey: true })
-    expect(keysSent(ws)).toEqual([expect.objectContaining({ text: '/re', enter: true })])
-    expect(box).toHaveValue('/re')
+    expect(keysSent(ws)).toEqual([])
+    expect(box).toHaveValue('/review ')
+    key(box, 'Enter', { metaKey: true })
+    expect(keysSent(ws)).toEqual([expect.objectContaining({ text: '/review ', enter: true })])
+  })
+
+  it('/hel + Send sends nothing: the tap completes it to /help', async () => {
+    const { ws, box } = setup()
+    type(box, '/hel')
+    await screen.findByRole('listbox')
+    // A tap on Send takes the focus first, which closes the list.
+    act(() => box.blur())
+    expect(screen.queryByRole('listbox')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(keysSent(ws)).toEqual([])
+    expect(box).toHaveValue('/help ')
+    expect(document.activeElement).toBe(box)
+  })
+
+  it('a partial /word with no list to complete from is refused with a note', async () => {
+    const { ws, box } = setup()
+    // No match at all: nothing to complete to.
+    type(box, '/zzzq')
+    await screen.findByText('No matches')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(keysSent(ws)).toEqual([])
+    expect(box).toHaveValue('/zzzq')
+    expect(screen.getByText('Pick a command from the list - /zzzq is not one')).toBeInTheDocument()
+    // The list closed with Esc: nothing is highlighted.
+    type(box, '/hel')
+    await screen.findByText('/help')
+    key(box, 'Escape')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(keysSent(ws)).toEqual([])
+    expect(box).toHaveValue('/hel')
+    expect(screen.getByText('Pick a command from the list - /hel is not one')).toBeInTheDocument()
+  })
+
+  it('an exact name, a command with words after it and a path are sent as typed', async () => {
+    const { ws, box } = setup()
+    type(box, '/de')
+    await screen.findByText('/deploy')
+    const sent: string[] = []
+    for (const typed of ['/deploy', '/help', '/review the diff', '/Users/me/shot.png']) {
+      type(box, typed)
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      const frame = keysSent(ws).at(-1) as { text: string; ack: string } | undefined
+      expect(frame?.text).toBe(typed)
+      sent.push(frame!.text)
+      ws.push({ t: 'ack', ack: frame!.ack, ok: false, reason: 'offline' })
+      await waitFor(() => expect(box).toBeEnabled())
+    }
+    expect(sent).toHaveLength(4)
+  })
+
+  it('below agent 0.4.0 only a built-in name is a command', async () => {
+    const { ws, box } = setup({ features: false })
+    type(box, '/deploy')
+    key(box, 'Escape')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(keysSent(ws)).toEqual([])
+    expect(screen.getByText('Pick a command from the list - /deploy is not one')).toBeInTheDocument()
+    type(box, '/clear')
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(keysSent(ws)).toEqual([expect.objectContaining({ text: '/clear', enter: true })])
   })
 
   it('Enter during IME composition changes nothing', async () => {

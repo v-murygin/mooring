@@ -5,11 +5,14 @@ looked up in core (`prompts.route_reply`). A reply to a message core sent about 
 types the reply's text into that session through the panel's input route. The checks run
 in a fixed order: the lookup (an unknown message is a new-session draft), an "Other..."
 prompt, an ended session (offered a resume with this text), a read-only external one, an
-open dialog, a startup or usage-limit menu, and only then the panel. "Sent" is said only
+open dialog, a startup or usage-limit menu, a lone `/word` that is no built-in command, and
+only then the panel. "Sent" is said only
 after the panel answered that the agent acked the keys.
 
 Every answer is a reply to the owner's message, in parse_mode HTML.
 """
+
+import re
 
 from . import answer_buttons, nav, newsession, prompts, ui
 from .core import CoreDown, CoreRefused
@@ -22,6 +25,16 @@ DIALOG_KINDS = frozenset({"permission", "question", "elicitation", "notify"})
 # at startup, the usage-limit menu): text plus Enter would pick its highlighted option, and no
 # button answers it, so a reply is never typed and nothing goes to the panel.
 TERMINAL_KINDS = frozenset({"startup", "quota"})
+
+# A reply that is one `/word` and nothing else: Claude Code completes a partial name to its
+# menu's top entry on Enter (`/hel` ran `/help`, F25 FAIL-2), and the bot has no list to
+# complete from, so only an exact built-in is typed. The names of the panel's vetted list
+# (`panel/web/src/lib/builtinCommands.ts`; a test keeps the two equal).
+LONE_COMMAND = re.compile(r"/([\w:.-]*)\s*", re.ASCII)
+BUILTIN_COMMANDS = frozenset({"add-dir", "agents", "clear", "compact", "config", "context", "cost",
+    "doctor", "export", "help", "hooks", "init", "mcp", "memory", "permissions", "plugin",
+    "pr-comments", "review", "rewind", "security-review", "status", "todos", "usage"})
+NOT_A_COMMAND = "Not sent - /{name} is not a built-in command. Pick it from the / list in the panel"
 
 USE_BUTTONS = "Use the buttons above"
 ANSWER_IN_PANEL = "Answer in the panel"
@@ -126,6 +139,10 @@ def type_into(ctx, message: dict, target: dict) -> None:
         answer(OPEN_TERMINAL)
         return
 
+    lone = LONE_COMMAND.fullmatch(text)
+    if lone is not None and lone[1] not in BUILTIN_COMMANDS:
+        answer(NOT_A_COMMAND.format(name=esc(lone[1])))
+        return
     result = ctx.panel.send_text(session_id, text)
     if result == "dialog_open":  # the agent saw a dialog core did not know of yet
         answer(dialog_answer)
