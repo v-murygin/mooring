@@ -19,12 +19,22 @@ COMMANDS: dict[str, str] = {
     "ctl": "wm_agent.ctl:main",
     "config": "wm_agent.config_cli:main",
     "tools": "wm_agent.tools:main",
+    "accounts": "wm_agent.accounts_cli:main",
+    "machine": "wm_agent.machine_cli:main",
+    "join": "wm_agent.join:main",
 }
+
+# The commands added after 0.5.0, as `tether status --json` lists them under `commands`: the app
+# turns a feature on only when its entry is there, so an entry is added only once it runs.
+# Sorted, one per line.
+ADDED_COMMANDS: tuple[str, ...] = (
+)
 
 # One line per command, for `wm --help` and each command's own `-h`/`--help`.
 USAGE: dict[str, str] = {
     "pair": "tether pair <code> --server <url>  pair this Mac with the platform, once",
-    "install": "tether install [--watchdog] [--alias]  install the hooks and the LaunchAgents",
+    "install": "tether install [--watchdog] [--alias] [--launcher <path> | --no-launcher]  "
+               "install the hooks and the LaunchAgents",
     "hook": "tether hook <event>  run by Claude Code's hooks, not by hand",
     "agent": "tether agent  the agent; launchd runs it",
     "watchdog": "tether watchdog  the watchdog; launchd runs it",
@@ -36,7 +46,12 @@ USAGE: dict[str, str] = {
     "doctor": "tether doctor [--json]  check the install and the agent, with a fix for each failure",
     "ctl": "tether ctl start|stop|restart|update <tag> [--json]  control the agent's launchd job",
     "config": "tether config get|set <key> <json value> [--json]  read or change config.toml",
-    "tools": "tether tools [run <tool> <action> | prepare cswap] [--json]  the tools the agent uses",
+    "tools": "tether tools [run <tool> <action> | prepare cswap | latest] [--json]  "
+             "the tools the agent uses",
+    "accounts": "tether accounts switch <number> [--json]  make a cswap account the active one",
+    "machine": "tether machine rename <name> [--json]  rename this Mac on the platform",
+    "join": "tether join --server <url> --name <name> [--json]  "
+            "ask to connect this Mac; approve it in the panel",
 }
 
 

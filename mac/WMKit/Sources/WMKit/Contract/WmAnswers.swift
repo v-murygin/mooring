@@ -12,6 +12,30 @@ public struct PairAnswer: Decodable, Sendable, Equatable {
     public let replacedMachineId: Int?
 }
 
+/// `wm accounts switch <number> --json`.
+public struct AccountsSwitchAnswer: Decodable, Sendable, Equatable {
+    public let account: Int
+    /// False when the account was already the active one.
+    public let changed: Bool
+
+    public init(account: Int, changed: Bool) {
+        self.account = account
+        self.changed = changed
+    }
+}
+
+/// `wm machine rename <name> --json`.
+public struct MachineRenameAnswer: Decodable, Sendable, Equatable {
+    public let machineId: Int
+    /// The name as core saved it.
+    public let name: String
+
+    public init(machineId: Int, name: String) {
+        self.machineId = machineId
+        self.name = name
+    }
+}
+
 /// The `error` of an `ok: false` answer. The app shows `message` verbatim; `code` picks
 /// the buttons.
 public struct WmFailure: Decodable, Sendable, Equatable {

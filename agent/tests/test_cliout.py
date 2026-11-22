@@ -2,6 +2,8 @@ import json
 import sys
 from datetime import datetime
 
+import pytest
+
 from tests import contract
 from wm_agent import cliout
 
@@ -41,7 +43,35 @@ def test_errors_match_the_contract_codes():
         "no_install_source", "install_failed", "not_paired", "bad_key", "bad_value",
         "config_unreadable", "config_unknown_key", "unknown_tool", "no_action",
         "sessions_live", "timeout", "cancelled", "not_console", "cswap_failed", "bad_server",
-        "unreachable", "refused", "bad_answer", "launchd_unanswered"}
+        "unreachable", "refused", "bad_answer", "launchd_unanswered", "bad_launcher",
+        "cswap_missing", "bad_account", "switch_failed", "bad_name", "name_taken",
+        "join_unsupported", "join_busy", "join_denied", "join_expired", "latest_failed"}
+
+
+NEW_MESSAGES = [
+    ("bad_launcher", {"path": "/tmp/x/agent-launcher", "reason": "not found"},
+     "Not a Tether launcher: /tmp/x/agent-launcher (not found)"),
+    ("cswap_missing", {}, "cswap is not installed"),
+    ("bad_account", {"n": 4, "known": "1, 2"}, "No cswap account 4; known: 1, 2"),
+    ("switch_failed", {"message": "account 2 has no login"},
+     "cswap could not switch: account 2 has no login"),
+    ("bad_name", {"detail": "name must be at most 100 characters"},
+     "name must be at most 100 characters"),
+    ("name_taken", {}, "Another machine already has this name"),
+    ("join_unsupported", {"server": "https://agents.example.com"},
+     "https://agents.example.com does not take connect requests - pair with a code"),
+    ("join_busy", {}, ("Too many Macs are waiting to connect. Approve or deny them in the panel, "
+                       "or pair with a code.")),
+    ("join_denied", {}, "The request was denied in the panel"),
+    ("join_expired", {}, "Nobody approved the request in time - ask again"),
+    ("latest_failed", {"tool": "uv", "detail": "unexpected answer"},
+     "Could not check uv: unexpected answer"),
+]
+
+
+@pytest.mark.parametrize(("code", "fields", "text"), NEW_MESSAGES, ids=[m[0] for m in NEW_MESSAGES])
+def test_new_error_messages_exact(code, fields, text):
+    assert cliout.message(code, **fields) == text
 
 
 def test_emit_line_is_one_flushed_json_line(monkeypatch):

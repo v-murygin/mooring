@@ -51,7 +51,8 @@ def within(run, seconds: float, mono=time.monotonic):
 def _job(label: str, wm: str | None, run) -> dict:
     state = watchdog.job_state(label, run=run)
     return {"label": label, "plist": plist_path(label).exists(),
-            "plist_current": plist_current(label, wm), **state}
+            "plist_current": plist_current(label, wm), **state,
+            "program": None, "launcher": None, "launcher_ok": None}
 
 
 def _fuse() -> dict:
@@ -106,6 +107,7 @@ def local_facts(*, run=watchdog.run, now=time.time) -> dict:
     agent = statefile.read_json(paths.status_path())
     return {
         "wm_version": wm_version,
+        "commands": list(cli.ADDED_COMMANDS),
         "paired": creds is not None,
         "server": creds.server if creds else None,
         "machine_id": creds.machine_id if creds else None,

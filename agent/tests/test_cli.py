@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tests import contract
 from wm_agent import cli
 
 AGENT_DIR = Path(__file__).resolve().parent.parent
@@ -22,8 +23,18 @@ def test_commands_name_every_subcommand():
         "meta": "wm_agent.session_cli:meta_main",
         "status": "wm_agent.status_cli:main", "doctor": "wm_agent.doctor:main",
         "ctl": "wm_agent.ctl:main", "config": "wm_agent.config_cli:main",
-        "tools": "wm_agent.tools:main",
+        "tools": "wm_agent.tools:main", "accounts": "wm_agent.accounts_cli:main",
+        "machine": "wm_agent.machine_cli:main", "join": "wm_agent.join:main",
     }
+
+
+def test_added_commands_are_listed_in_usage():
+    assert list(cli.ADDED_COMMANDS) == sorted(cli.ADDED_COMMANDS)
+    assert set(cli.ADDED_COMMANDS) <= set(contract.load("wm-status-v1.json")["commands"])
+    for entry in cli.ADDED_COMMANDS:
+        command, *rest = entry.split()
+        assert command in cli.COMMANDS, entry
+        assert all(word in cli.USAGE[command].split(maxsplit=2)[2] for word in rest), entry
 
 
 def test_cli_imports_a_subcommand_only_when_called(monkeypatch):
@@ -104,16 +115,23 @@ def test_agent_version_without_the_distribution(monkeypatch):
     assert cli.agent_version() == "0+unknown"
 
 
+JSON_COMMANDS = ("status", "doctor", "ctl", "config", "tools", "accounts", "machine", "join")
+
+
 def test_new_subcommands_are_listed_with_usage(capsys):
-    for name in ("status", "doctor", "ctl", "config", "tools"):
+    for name in JSON_COMMANDS:
         module_name, function_name = cli.COMMANDS[name].split(":")
         assert callable(getattr(importlib.import_module(module_name), function_name))
         assert cli.USAGE[name].startswith(f"tether {name} ")
         assert "[--json]" in cli.USAGE[name]
+    assert cli.USAGE["accounts"].startswith("tether accounts switch <number> [--json]")
+    assert cli.USAGE["machine"].startswith("tether machine rename <name> [--json]")
+    assert cli.USAGE["join"].startswith("tether join --server <url> --name <name> [--json]")
+    assert cli.USAGE["install"].startswith(
+        "tether install [--watchdog] [--alias] [--launcher <path> | --no-launcher]")
     assert cli.main(["--help"]) == 0
     listed = capsys.readouterr().out
-    assert all(f"  tether {name} " in listed for name in ("status", "doctor", "ctl", "config",
-                                                       "tools"))
+    assert all(f"  tether {name} " in listed for name in JSON_COMMANDS)
 
 
 def test_version_line_says_tether(monkeypatch, capsys):

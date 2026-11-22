@@ -1,0 +1,205 @@
+{
+  "v": 1,
+  "ok": true,
+  "busy": null,
+  "latest_checked_at": "2026-11-22T05:12:00Z",
+  "tools": [
+    {
+      "id": "claude",
+      "name": "Claude Code",
+      "required": true,
+      "found": true,
+      "path": "/Users/owner/.local/bin/claude",
+      "version": "2.1.330",
+      "managed_by": "native",
+      "latest": {
+        "version": "2.1.330",
+        "checked_at": "2026-11-22T05:12:00Z",
+        "error": null
+      },
+      "update": "current",
+      "actions": [
+        {
+          "id": "update",
+          "label": "Update",
+          "kind": "run",
+          "runnable": true,
+          "display": "claude update",
+          "downloads": null,
+          "vendor": "Anthropic",
+          "site": "https://code.claude.com/docs/en/setup",
+          "unavailable": null
+        },
+        {
+          "id": "signin",
+          "label": "Sign In",
+          "kind": "copy",
+          "runnable": true,
+          "display": "claude, then /login",
+          "downloads": null,
+          "vendor": "Anthropic",
+          "site": "https://code.claude.com/docs/en/setup",
+          "unavailable": null
+        }
+      ]
+    },
+    {
+      "id": "cswap",
+      "name": "cswap (claude-swap)",
+      "required": false,
+      "found": true,
+      "path": "/Users/owner/.local/bin/cswap",
+      "version": "0.29.0",
+      "managed_by": "uv",
+      "latest": {
+        "version": "1.2.0",
+        "checked_at": "2026-11-22T05:12:00Z",
+        "error": null
+      },
+      "update": "available",
+      "actions": [
+        {
+          "id": "update",
+          "label": "Update",
+          "kind": "run",
+          "runnable": true,
+          "display": "uv tool upgrade claude-swap",
+          "downloads": null,
+          "vendor": "claude-swap",
+          "site": "https://pypi.org/project/claude-swap/",
+          "unavailable": null
+        },
+        {
+          "id": "check",
+          "label": "Check cswap Access",
+          "kind": "check",
+          "runnable": true,
+          "display": "tether tools prepare cswap",
+          "downloads": null,
+          "vendor": "claude-swap",
+          "site": "https://pypi.org/project/claude-swap/",
+          "unavailable": null
+        }
+      ]
+    },
+    {
+      "id": "tmux",
+      "name": "tmux",
+      "required": true,
+      "found": true,
+      "path": "/opt/homebrew/bin/tmux",
+      "version": "3.8",
+      "managed_by": "brew",
+      "latest": {
+        "version": "3.8",
+        "checked_at": "2026-11-22T05:12:00Z",
+        "error": null
+      },
+      "update": "current",
+      "actions": [
+        {
+          "id": "update",
+          "label": "Update",
+          "kind": "run",
+          "runnable": true,
+          "display": "brew upgrade tmux",
+          "downloads": null,
+          "vendor": "tmux",
+          "site": "https://github.com/tmux/tmux",
+          "unavailable": null
+        }
+      ]
+    },
+    {
+      "id": "uv",
+      "name": "uv",
+      "required": true,
+      "found": true,
+      "path": "/opt/homebrew/bin/uv",
+      "version": "0.13.9",
+      "managed_by": "brew",
+      "latest": {
+        "version": "0.13.9",
+        "checked_at": "2026-11-22T05:12:00Z",
+        "error": null
+      },
+      "update": "current",
+      "actions": [
+        {
+          "id": "update",
+          "label": "Update",
+          "kind": "run",
+          "runnable": true,
+          "display": "brew upgrade uv",
+          "downloads": null,
+          "vendor": "Astral",
+          "site": "https://docs.astral.sh/uv/",
+          "unavailable": null
+        }
+      ]
+    },
+    {
+      "id": "git",
+      "name": "git",
+      "required": true,
+      "found": true,
+      "path": "/usr/bin/git",
+      "version": "2.54.0",
+      "managed_by": "system",
+      "latest": null,
+      "update": null,
+      "actions": []
+    },
+    {
+      "id": "gh",
+      "name": "GitHub CLI",
+      "required": false,
+      "found": true,
+      "path": "/opt/homebrew/bin/gh",
+      "version": "2.102.0",
+      "managed_by": "brew",
+      "latest": {
+        "version": "2.105.0",
+        "checked_at": "2026-11-22T05:12:00Z",
+        "error": null
+      },
+      "update": "available",
+      "actions": [
+        {
+          "id": "update",
+          "label": "Update",
+          "kind": "run",
+          "runnable": true,
+          "display": "brew upgrade gh",
+          "downloads": null,
+          "vendor": "GitHub",
+          "site": "https://cli.github.com",
+          "unavailable": null
+        },
+        {
+          "id": "signin",
+          "label": "Sign In",
+          "kind": "copy",
+          "runnable": true,
+          "display": "gh auth login",
+          "downloads": null,
+          "vendor": "GitHub",
+          "site": "https://cli.github.com",
+          "unavailable": null
+        }
+      ]
+    },
+    {
+      "id": "brew",
+      "name": "Homebrew",
+      "required": false,
+      "found": true,
+      "path": "/opt/homebrew/bin/brew",
+      "version": "7.0.15",
+      "managed_by": "brew",
+      "latest": null,
+      "update": null,
+      "actions": []
+    }
+  ]
+}

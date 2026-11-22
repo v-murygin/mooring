@@ -6,6 +6,8 @@ public struct AgentStatus: Decodable, Sendable, Equatable {
     public let writtenAt: Date
     public let agentVersion: String
     public let pid: Int
+    /// The launcher that started this agent; nil when launchd started wm itself.
+    public let launcherPID: Int?
     public let startedAt: Date
     public let machineId: Int
     public let machineName: String?
@@ -22,6 +24,12 @@ public struct AgentStatus: Decodable, Sendable, Equatable {
     public let cswapVersion: String?
     public let roots: [String]
     public let keepAwake: KeepAwakeState?
+
+    private enum CodingKeys: String, CodingKey {
+        case v, writtenAt, agentVersion, pid, startedAt, machineId, machineName, server, stuck, core
+        case panel, sessions, sessionsLive, sessionsWaiting, accounts, cswapVersion, roots, keepAwake
+        case launcherPID = "launcherPid"
+    }
 }
 
 /// The heartbeat to core.

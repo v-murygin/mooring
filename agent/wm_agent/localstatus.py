@@ -198,6 +198,7 @@ class LocalStatus:
             "written_at": _utc(self._wall()),
             "agent_version": self._version,
             "pid": self._pid,
+            "launcher_pid": None,
             "started_at": _utc(self._started_at),
             "machine_id": self._machine_id,
             "machine_name": self._machine_name,

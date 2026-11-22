@@ -1,8 +1,20 @@
+import Foundation
+
 public enum CtlAction: Equatable, Hashable, Sendable {
     case start
     case stop
     case restart
     case update(tag: String)
+}
+
+/// Which program `wm install` writes into the plists.
+public enum LauncherChoice: Equatable, Hashable, Sendable {
+    /// wm chooses: the launcher the plist names now, else one in an Applications folder, else wm.
+    case keep
+    /// This launcher, refused by wm unless it verifies.
+    case use(URL)
+    /// wm itself.
+    case noLauncher
 }
 
 /// One `wm` subcommand the app runs, always with `--json` where wm has it.
@@ -17,7 +29,12 @@ public enum WmCommand: Equatable, Hashable, Sendable {
     case toolsRun(tool: String, action: String)
     case prepareCswap
     case pair(code: String, server: String)
-    case install(watchdog: Bool)
+    case install(watchdog: Bool, launcher: LauncherChoice = .keep)
+    case toolsLatest
+    case accountsSwitch(number: Int)
+    case machineRename(name: String)
+    /// JSON Lines until the panel approves or denies, or the request expires.
+    case join(server: URL, name: String)
 
     /// The arguments after the program.
     public var argv: [String] {
@@ -34,7 +51,11 @@ public enum WmCommand: Equatable, Hashable, Sendable {
         case .toolsRun(let tool, let action): ["tools", "run", tool, action, "--json"]
         case .prepareCswap: ["tools", "prepare", "cswap", "--json"]
         case .pair(let code, let server): ["pair", code, "--server", server, "--json"]
-        case .install(let watchdog): watchdog ? ["install", "--watchdog"] : ["install"]
+        case .install(let watchdog, let launcher): ["install"] + (watchdog ? ["--watchdog"] : []) + launcher.argv
+        case .toolsLatest: ["tools", "latest", "--json"]
+        case .accountsSwitch(let number): ["accounts", "switch", String(number), "--json"]
+        case .machineRename(let name): ["machine", "rename", name, "--json"]
+        case .join(let server, let name): ["join", "--server", server.absoluteString, "--name", name, "--json"]
         }
     }
 
@@ -42,7 +63,9 @@ public enum WmCommand: Equatable, Hashable, Sendable {
     public var timeout: Duration {
         switch self {
         case .status, .configGet, .configSet: .seconds(10)
-        case .doctor, .tools, .pair: .seconds(30)
+        case .doctor, .tools, .pair, .toolsLatest, .machineRename: .seconds(30)
+        case .accountsSwitch: .seconds(40)
+        case .join: .seconds(660)
         case .ctl(.update): .seconds(960)
         case .ctl: .seconds(60)
         case .toolsRun: .seconds(960)
@@ -59,7 +82,7 @@ public enum WmCommand: Equatable, Hashable, Sendable {
     /// The output is read line by line as it comes: JSON Lines, or text for the owner.
     public var streams: Bool {
         switch self {
-        case .toolsRun, .install: true
+        case .toolsRun, .install, .join: true
         default: false
         }
     }
@@ -91,6 +114,20 @@ public enum WmCommand: Equatable, Hashable, Sendable {
         case .prepareCswap: "tools prepare cswap"
         case .pair: "pair"
         case .install: "install"
+        case .toolsLatest: "tools latest"
+        case .accountsSwitch: "accounts switch"
+        case .machineRename: "machine rename"
+        case .join: "join"
+        }
+    }
+}
+
+extension LauncherChoice {
+    var argv: [String] {
+        switch self {
+        case .keep: []
+        case .use(let launcher): ["--launcher", launcher.path]
+        case .noLauncher: ["--no-launcher"]
         }
     }
 }

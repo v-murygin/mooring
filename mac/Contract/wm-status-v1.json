@@ -2,6 +2,13 @@
   "v": 1,
   "ok": true,
   "wm_version": "0.5.0",
+  "commands": [
+    "accounts switch",
+    "install --launcher",
+    "join",
+    "machine rename",
+    "tools latest"
+  ],
   "paired": true,
   "server": "https://agents.murygin.app",
   "machine_id": 3,
@@ -13,7 +20,10 @@
       "loaded": true,
       "running": true,
       "pid": 4321,
-      "enabled": true
+      "enabled": true,
+      "program": "launcher",
+      "launcher": "/Applications/Tether.app/Contents/MacOS/agent-launcher",
+      "launcher_ok": true
     },
     "watchdog": {
       "label": "com.murygin.workflow-murygin.watchdog",
@@ -22,7 +32,10 @@
       "loaded": true,
       "running": true,
       "pid": 811,
-      "enabled": true
+      "enabled": true,
+      "program": "launcher",
+      "launcher": "/Applications/Tether.app/Contents/MacOS/agent-launcher",
+      "launcher_ok": true
     }
   },
   "fuse": {
@@ -36,6 +49,7 @@
     "written_at": "2026-11-22T05:01:12Z",
     "agent_version": "0.5.0",
     "pid": 4321,
+    "launcher_pid": null,
     "started_at": "2026-11-22T04:59:40Z",
     "machine_id": 3,
     "machine_name": "MacBook",

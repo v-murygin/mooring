@@ -3,6 +3,7 @@
   "written_at": "2026-11-22T05:01:12Z",
   "agent_version": "0.5.0",
   "pid": 4321,
+  "launcher_pid": null,
   "started_at": "2026-11-22T04:59:40Z",
   "machine_id": 3,
   "machine_name": "MacBook",

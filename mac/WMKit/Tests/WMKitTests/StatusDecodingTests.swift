@@ -111,7 +111,129 @@ struct StatusDecodingTests {
         #expect(catalog["v"] as? Int == 1)
         #expect((catalog["codes"] as? [String: String])?["busy"] != nil)
 
-        #expect(decoded == Set(try ContractFiles.names()))
+        #expect(decoded.union(Self.addedFixtures) == Set(try ContractFiles.names()))
+    }
+
+    /// The fixtures of the commands and keys added after agent 0.5.0, decoded by `everyNewFixtureDecodes`.
+    static let addedFixtures: Set<String> = [
+        "wm-status-0.5-v1.json", "wm-tools-0.5-v1.json", "wm-tools-latest-v1.json",
+        "wm-accounts-switch-v1.json", "wm-machine-rename-v1.json", "wm-join-v1.jsonl",
+        "wm-join-denied-v1.jsonl", "gh-release-view.json",
+    ]
+
+    @Test func everyNewFixtureDecodes() throws {
+        let wm = try decode(WmStatus.self, ContractFiles.data("wm-status-v1.json"))
+        #expect(wm.commands == ["accounts switch", "install --launcher", "join", "machine rename", "tools latest"])
+        #expect(wm.jobs.agent.program == .known(.launcher))
+        #expect(wm.jobs.agent.launcher == "/Applications/Tether.app/Contents/MacOS/agent-launcher")
+        #expect(wm.jobs.agent.launcherOK == true)
+        #expect(wm.agent?.launcherPID == nil)
+        let noPlist = try decode(WmStatus.self, ContractFiles.data("wm-status-noplist-v1.json"))
+        #expect(noPlist.jobs.watchdog.program == nil && noPlist.jobs.watchdog.launcher == nil)
+        #expect(noPlist.jobs.agent.program == .known(.launcher))
+
+        let tools = try decode(ToolsReport.self, ContractFiles.data("wm-tools-v1.json"))
+        #expect(tools.latestCheckedAt == utc("2026-11-22T05:00:00Z"))
+        let rows = Dictionary(uniqueKeysWithValues: tools.tools.map { ($0.id, $0) })
+        #expect(rows["claude"]?.update == .current)
+        #expect(rows["claude"]?.latest == ToolLatest(version: "2.1.330", checkedAt: utc("2026-11-22T05:00:00Z"), error: nil))
+        #expect(rows["cswap"]?.update == .available && rows["cswap"]?.latest?.version == "1.2.0")
+        #expect(rows["uv"]?.update == .unknown && rows["uv"]?.latest?.version == nil)
+        #expect(rows["uv"]?.latest?.error == WmFailure(code: "latest_failed", message: "Could not check uv: unexpected answer"))
+        #expect(rows["git"]?.update == nil && rows["git"]?.latest == nil)
+
+        let latest = try decode(ToolsReport.self, ContractFiles.data("wm-tools-latest-v1.json"))
+        let gh = try #require(latest.tools.first { $0.id == "gh" })
+        #expect(gh.update == .available && gh.latest?.version == "2.105.0")
+        #expect(gh.actions.map(\.id) == ["update", "signin"])
+        #expect(gh.actions.first?.display == "brew upgrade gh" && gh.actions.first?.runnable == true)
+        #expect(latest.latestCheckedAt == utc("2026-11-22T05:12:00Z"))
+
+        let switched = try decode(AccountsSwitchAnswer.self, ContractFiles.data("wm-accounts-switch-v1.json"))
+        #expect(switched == AccountsSwitchAnswer(account: 2, changed: true))
+
+        let renamed = try decode(MachineRenameAnswer.self, ContractFiles.data("wm-machine-rename-v1.json"))
+        #expect(renamed == MachineRenameAnswer(machineId: 3, name: "MacBook"))
+
+        #expect(try ContractFiles.lines("wm-join-v1.jsonl").map { try decode(JoinEvent.self, $0) }.count == 4)
+        #expect(try ContractFiles.lines("wm-join-denied-v1.jsonl").map { try decode(JoinEvent.self, $0) }.count == 2)
+
+        let release = try JSONDecoder().decode(GhRelease.self, from: ContractFiles.data("gh-release-view.json"))
+        #expect(release == GhRelease(tagName: "v0.6.1", isDraft: false, isPrerelease: false, assets: [
+            GhAsset(name: "Tether-0.6.1.dmg", size: 9_123_456), GhAsset(name: "Tether-0.6.1.dmg.sha256", size: 83),
+        ]))
+
+        let old = try decode(WmStatus.self, ContractFiles.data("wm-status-0.5-v1.json"))
+        let oldTools = try decode(ToolsReport.self, ContractFiles.data("wm-tools-0.5-v1.json"))
+        #expect(old.wmVersion == "0.5.0" && oldTools.tools.count == 7)
+    }
+
+    @Test func theFrozenOldAgentFixturesDecodeWithTheNewModels() throws {
+        let old = try decode(WmStatus.self, ContractFiles.data("wm-status-0.5-v1.json"))
+        let new = try decode(WmStatus.self, ContractFiles.data("wm-status-v1.json"))
+        #expect(old.commands == [])
+        for job in [old.jobs.agent, old.jobs.watchdog] {
+            #expect(job.program == nil && job.launcher == nil && job.launcherOK == nil)
+        }
+        #expect(old.jobs.agent.pid == new.jobs.agent.pid && old.jobs.agent.plistCurrent == true)
+        #expect(old.agent?.launcherPID == nil && old.agent?.machineName == "MacBook")
+
+        let tools = try decode(ToolsReport.self, ContractFiles.data("wm-tools-0.5-v1.json"))
+        #expect(tools.latestCheckedAt == nil)
+        for row in tools.tools {
+            #expect(row.update == nil && row.latest == nil, "\(row.id)")
+        }
+        #expect(tools.tools.map(\.id) == ["claude", "cswap", "tmux", "uv", "git", "gh", "brew"])
+    }
+
+    @Test func joinStreamsDecodeInOrder() throws {
+        let approved = try ContractFiles.lines("wm-join-v1.jsonl").map { try decode(JoinEvent.self, $0) }
+        let request = JoinEvent.request(
+            id: "6f2c4e1a-8b3d-4f5e-9a7c-1d2e3f4a5b6c", fingerprint: "BRW6-K5HH",
+            expiresAt: utc("2026-11-22T10:52:00Z"), server: "https://agents.murygin.app"
+        )
+        #expect(approved == [
+            request, .waiting(reachable: false), .waiting(reachable: true),
+            .done(ok: true, machineID: 3, name: "MacBook", error: nil),
+        ])
+
+        let denied = try ContractFiles.lines("wm-join-denied-v1.jsonl").map { try decode(JoinEvent.self, $0) }
+        #expect(denied == [
+            request,
+            .done(ok: false, machineID: nil, name: nil,
+                  error: WmFailure(code: "join_denied", message: "The request was denied in the panel")),
+        ])
+        #expect(throws: DecodingError.self) {
+            try decode(JoinEvent.self, Data(#"{"t": "later"}"#.utf8))
+        }
+    }
+
+    @Test func anUnknownUpdateVerdictReadsAsUnknown() throws {
+        let tools = try ContractFiles.decode(ToolsReport.self, "wm-tools-v1.json") { object in
+            var rows = object["tools"] as! [[String: Any]]
+            rows[0]["update"] = "someday"
+            rows[1]["latest"] = ["version": NSNull(), "checked_at": NSNull(), "error": NSNull()]
+            object["tools"] = rows
+        }
+        #expect(tools.tools[0].update == .unknown)
+        #expect(tools.tools[1].latest == ToolLatest(version: nil, checkedAt: nil, error: nil))
+    }
+
+    @Test func aLauncherPidDecodes() throws {
+        let agent = try ContractFiles.decode(AgentStatus.self, "status-v1.json") { $0["launcher_pid"] = 4320 }
+        #expect(agent.launcherPID == 4320 && agent.pid == 4321)
+    }
+
+    @Test func anUnknownProgramKeepsTheJob() throws {
+        let wm = try ContractFiles.decode(WmStatus.self, "wm-status-v1.json") { object in
+            var jobs = object["jobs"] as! [String: Any]
+            var agent = jobs["agent"] as! [String: Any]
+            agent["program"] = "something-later"
+            jobs["agent"] = agent
+            object["jobs"] = jobs
+        }
+        #expect(wm.jobs.agent.program == .unknown("something-later"))
+        #expect(wm.jobs.agent.pid == 4321)
     }
 
     @Test func unknownExtraKeysAreIgnored() throws {

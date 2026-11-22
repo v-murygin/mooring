@@ -37,6 +37,18 @@ ERRORS: dict[str, str] = {
     "unreachable": "Cannot reach {server}: {detail}",
     "refused": "Pairing refused by {server} (HTTP {status}): {detail}",
     "bad_answer": "Unexpected pairing answer from {server}: nothing was saved",
+    "bad_launcher": "Not a Tether launcher: {path} ({reason})",
+    "cswap_missing": "cswap is not installed",
+    "bad_account": "No cswap account {n}; known: {known}",
+    "switch_failed": "cswap could not switch: {message}",
+    "bad_name": "{detail}",
+    "name_taken": "Another machine already has this name",
+    "join_unsupported": "{server} does not take connect requests - pair with a code",
+    "join_busy": "Too many Macs are waiting to connect. Approve or deny them in the panel, "
+                 "or pair with a code.",
+    "join_denied": "The request was denied in the panel",
+    "join_expired": "Nobody approved the request in time - ask again",
+    "latest_failed": "Could not check {tool}: {detail}",
 }
 
 

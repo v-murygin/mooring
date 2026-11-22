@@ -175,6 +175,14 @@ def test_status_json_matches_the_contract(mac, capsys, monkeypatch):
     assert got["restart_needed"] is False and got["busy"] is None
 
 
+def test_status_lists_the_added_commands(mac, capsys, monkeypatch):
+    mac.patch_main(monkeypatch)
+    got = run_json(capsys)
+    assert got["commands"] == list(cli.ADDED_COMMANDS)
+    # Only what this wm runs: a subset of the full list the contract fixture holds.
+    assert set(got["commands"]) <= set(contract.load("wm-status-v1.json")["commands"])
+
+
 def test_an_empty_mac_still_matches_the_contract(agent_env, capsys, monkeypatch):
     mac = Mac(agent_env)
     for path in [paths.credentials_path(), paths.status_path(), paths.watchdog_status_path(),
@@ -190,12 +198,20 @@ def test_an_empty_mac_still_matches_the_contract(agent_env, capsys, monkeypatch)
         False, None, None, None, None)
     assert got["jobs"]["agent"] == {"label": install.AGENT_LABEL, "plist": False,
                                     "plist_current": None, "loaded": False, "running": False,
-                                    "pid": None, "enabled": True}
+                                    "pid": None, "enabled": True, "program": None,
+                                    "launcher": None, "launcher_ok": None}
+
+
+LAUNCHER_KEYS = ("program", "launcher", "launcher_ok")
+
+
+def launchd_part(job: dict) -> dict:
+    return {key: value for key, value in job.items() if key not in LAUNCHER_KEYS}
 
 
 def test_jobs_loaded_running_and_disabled(mac):
     agent = mac.jobs[install.AGENT_LABEL]
-    assert mac.collect()["jobs"]["agent"] == {
+    assert launchd_part(mac.collect()["jobs"]["agent"]) == {
         "label": install.AGENT_LABEL, "plist": True, "plist_current": True, "loaded": True,
         "running": True, "pid": 4321, "enabled": True}
     agent["pid"] = None
@@ -276,7 +292,8 @@ def test_a_launchctl_that_does_not_answer_is_the_unknown_example(mac, capsys, mo
     got = run_json(capsys)
     unknown = contract.load("wm-status-unknown-v1.json")
     contract.assert_shape(got, unknown)
-    assert got["jobs"] == unknown["jobs"]
+    assert {name: launchd_part(job) for name, job in got["jobs"].items()} == {
+        name: launchd_part(job) for name, job in unknown["jobs"].items()}
     assert got["restart_needed"] is False
 
 

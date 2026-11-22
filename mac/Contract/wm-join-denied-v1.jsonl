@@ -1,0 +1,2 @@
+{"t": "request", "id": "6f2c4e1a-8b3d-4f5e-9a7c-1d2e3f4a5b6c", "fingerprint": "BRW6-K5HH", "expires_at": "2026-11-22T10:52:00Z", "server": "https://agents.murygin.app"}
+{"t": "done", "ok": false, "machine_id": null, "name": null, "replaced_machine_id": null, "error": {"code": "join_denied", "message": "The request was denied in the panel"}}

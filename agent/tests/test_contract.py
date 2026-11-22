@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import re
 
 import pytest
@@ -9,12 +10,91 @@ OBJECTS = ["status-v1.json", "watchdog-v1.json", "wm-status-v1.json",
            "wm-status-noplist-v1.json", "wm-status-unknown-v1.json", "wm-doctor-v1.json",
            "wm-ctl-v1.json", "wm-config-v1.json", "wm-config-set-v1.json", "wm-tools-v1.json",
            "wm-tools-prepare-v1.json", "wm-pair-v1.json", "wm-failure-v1.json",
-           "wm-errors-v1.json"]
-LINES = ["wm-tools-run-v1.jsonl"]
+           "wm-errors-v1.json", "wm-status-0.5-v1.json", "wm-tools-0.5-v1.json",
+           "wm-tools-latest-v1.json", "wm-accounts-switch-v1.json", "wm-machine-rename-v1.json"]
+LINES = ["wm-tools-run-v1.jsonl", "wm-join-v1.jsonl", "wm-join-denied-v1.jsonl"]
+# gh's own answer, read only by the app: it has no "v".
+FOREIGN = ["gh-release-view.json"]
+LINE_KINDS = {"wm-tools-run-v1.jsonl": ("start", "line", "done"),
+              "wm-join-v1.jsonl": ("request", "waiting", "done"),
+              "wm-join-denied-v1.jsonl": ("request", "waiting", "done")}
+# The answers of agent 0.5.0, kept byte for byte so the app keeps reading an older agent.
+FROZEN = {
+    "wm-status-0.5-v1.json": "c2c01095367d4139b4bf1bcf8f868bc775115d4beb4e817cb498a81d857d8ff9",
+    "wm-tools-0.5-v1.json": "9bb1dc61ea199a43b41b6c4339a726b7bab6212e7ad19634cd78ac6a8c549d5f",
+}
 
 
 def test_the_contract_dir_holds_exactly_these_fixtures():
-    assert sorted(p.name for p in contract.CONTRACT_DIR.iterdir()) == sorted(OBJECTS + LINES)
+    assert sorted(p.name for p in contract.CONTRACT_DIR.iterdir()) == sorted(
+        OBJECTS + LINES + FOREIGN)
+
+
+@pytest.mark.parametrize("name", sorted(FROZEN))
+def test_frozen_05_fixtures_are_byte_identical(name):
+    data = (contract.CONTRACT_DIR / name).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == FROZEN[name]
+
+
+def without(value: dict, *keys: str) -> dict:
+    return {key: item for key, item in value.items() if key not in keys}
+
+
+def test_the_06_status_only_adds_keys_to_the_05_one():
+    now, then = contract.load("wm-status-v1.json"), contract.load("wm-status-0.5-v1.json")
+    assert now["commands"] == ["accounts switch", "install --launcher", "join",
+                               "machine rename", "tools latest"]
+    added = ("program", "launcher", "launcher_ok")
+    assert {name: without(job, *added) for name, job in now["jobs"].items()} == then["jobs"]
+    assert without(now["agent"], "launcher_pid") == then["agent"]
+    assert without(now, "commands", "jobs", "agent") == without(then, "jobs", "agent")
+    assert "commands" not in then and "launcher_pid" not in then["agent"]
+
+
+def test_the_06_tools_only_add_keys_to_the_05_ones():
+    now, then = contract.load("wm-tools-v1.json"), contract.load("wm-tools-0.5-v1.json")
+    assert [without(row, "latest", "update") for row in now["tools"]] == then["tools"]
+    assert without(now, "latest_checked_at", "tools") == without(then, "tools")
+    for row in now["tools"]:
+        assert (row["latest"] is None) == (row["update"] is None), row["id"]
+        assert row["update"] in (None, "available", "current", "unknown"), row["id"]
+
+
+def test_tools_latest_answers_like_tools():
+    latest = contract.load("wm-tools-latest-v1.json")
+    contract.assert_shape(latest, contract.load("wm-tools-v1.json"))
+    rows = {row["id"]: row for row in latest["tools"]}
+    assert list(rows) == ["claude", "cswap", "tmux", "uv", "git", "gh", "brew"]
+    assert rows["gh"]["update"] == "available"
+    gh_update = next(action for action in rows["gh"]["actions"] if action["id"] == "update")
+    assert (gh_update["kind"], gh_update["runnable"], gh_update["display"]) == (
+        "run", True, "brew upgrade gh")
+    assert (rows["git"]["update"], rows["brew"]["update"]) == (None, None)
+
+
+def test_join_streams_end_with_one_done_line():
+    approved = contract.load_lines("wm-join-v1.jsonl")
+    denied = contract.load_lines("wm-join-denied-v1.jsonl")
+    assert [line["t"] for line in approved] == ["request", "waiting", "waiting", "done"]
+    assert [line["reachable"] for line in approved[1:3]] == [False, True]
+    assert [line["t"] for line in denied] == ["request", "done"]
+    for lines in (approved, denied):
+        assert [line["t"] for line in lines].count("done") == 1
+        assert re.fullmatch(r"[0-9A-Z]{4}-[0-9A-Z]{4}", lines[0]["fingerprint"])
+        assert "token" not in lines[-1] and "secret" not in str(lines)
+    assert approved[-1]["ok"] is True and approved[-1]["error"] is None
+    assert (approved[-1]["machine_id"], approved[-1]["name"]) == (3, "MacBook")
+    assert denied[-1]["ok"] is False and denied[-1]["error"]["code"] == "join_denied"
+    contract.assert_shape(denied[-1], approved[-1])
+    contract.assert_shape(denied[-1]["error"], contract.load("wm-failure-v1.json")["error"])
+
+
+def test_the_gh_release_answer_names_both_assets():
+    release = contract.load("gh-release-view.json")
+    assert (release["tagName"], release["isDraft"], release["isPrerelease"]) == (
+        "v0.6.1", False, False)
+    assert [(a["name"], a["size"]) for a in release["assets"]] == [
+        ("Tether-0.6.1.dmg", 9123456), ("Tether-0.6.1.dmg.sha256", 83)]
 
 
 @pytest.mark.parametrize("name", OBJECTS)
@@ -31,6 +111,13 @@ def test_assert_shape_accepts_each_line_against_itself():
     contract.assert_shape(lines[-1]["tool"], contract.load("wm-tools-v1.json")["tools"][0])
 
 
+def test_join_lines_of_one_kind_share_one_shape():
+    lines = contract.load_lines("wm-join-v1.jsonl") + contract.load_lines("wm-join-denied-v1.jsonl")
+    first = {}
+    for line in lines:
+        contract.assert_shape(line, first.setdefault(line["t"], line))
+
+
 def test_the_status_answer_nests_both_state_files():
     status = contract.load("wm-status-v1.json")
     assert status["agent"] == contract.load("status-v1.json")
@@ -44,7 +131,8 @@ def test_the_noplist_status_is_the_healthy_one_with_the_watchdog_plist_gone():
     assert (healthy["jobs"]["watchdog"]["plist"],
             healthy["jobs"]["watchdog"]["plist_current"]) == (True, True)
     assert noplist["jobs"]["watchdog"] == {**healthy["jobs"]["watchdog"], "plist": False,
-                                           "plist_current": None}
+                                           "plist_current": None, "program": None,
+                                           "launcher": None, "launcher_ok": None}
     noplist["jobs"]["watchdog"] = healthy["jobs"]["watchdog"]
     assert noplist == healthy
 
@@ -97,10 +185,11 @@ def test_every_fixture_is_version_1(name):
     assert contract.load(name)["v"] == 1
 
 
-def test_every_line_carries_its_kind():
-    for line in contract.load_lines("wm-tools-run-v1.jsonl"):
+@pytest.mark.parametrize("name", LINES)
+def test_every_line_carries_its_kind(name):
+    for line in contract.load_lines(name):
         assert next(iter(line)) == "t"
-        assert line["t"] in ("start", "line", "done")
+        assert line["t"] in LINE_KINDS[name]
 
 
 def strings(value):
@@ -115,7 +204,7 @@ def strings(value):
         yield value
 
 
-@pytest.mark.parametrize("name", OBJECTS + LINES)
+@pytest.mark.parametrize("name", OBJECTS + LINES + FOREIGN)
 def test_fixtures_hold_neutral_values_only(name):
     text = (contract.CONTRACT_DIR / name).read_text()
     data = contract.load_lines(name) if name.endswith(".jsonl") else contract.load(name)
@@ -153,3 +242,13 @@ def test_every_open_type_has_a_non_null_example():
     assert isinstance(first_non_null(done["tool"]["actions"], "downloads"), str)
     account = contract.load("status-v1.json")["accounts"]["accounts"][0]
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", account["login_expires_at"])
+    rows = contract.load("wm-tools-v1.json")["tools"]
+    latest = [row["latest"] for row in rows if row["latest"] is not None]
+    assert isinstance(first_non_null(latest, "version"), str)
+    failed = first_non_null(latest, "error")
+    contract.assert_shape(failed, contract.load("wm-failure-v1.json")["error"])
+    assert failed["code"] == "latest_failed"
+    assert {row["update"] for row in rows} == {None, "available", "current", "unknown"}
+    job = contract.load("wm-status-v1.json")["jobs"]["agent"]
+    assert (job["program"], job["launcher_ok"]) == ("launcher", True)
+    assert job["launcher"].endswith(".app/Contents/MacOS/agent-launcher")

@@ -3,6 +3,8 @@ import Foundation
 /// `wm status --json`: local facts and launchd's view of both jobs.
 public struct WmStatus: Decodable, Sendable, Equatable {
     public let wmVersion: String
+    /// The commands this wm added after 0.5.0 (`"tools latest"`, ...); empty for an older wm.
+    public let commands: [String]
     public let paired: Bool
     public let server: String?
     public let machineId: Int?
@@ -26,13 +28,14 @@ public struct WmStatus: Decodable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case wmVersion, paired, server, machineId, jobs, fuse, aliveAgeSeconds, agent, agentAgeSeconds
+        case wmVersion, commands, paired, server, machineId, jobs, fuse, aliveAgeSeconds, agent, agentAgeSeconds
         case watchdog, watchdogAgeSeconds, restartNeeded, power, busy
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         wmVersion = try container.decode(String.self, forKey: .wmVersion)
+        commands = try container.decodeIfPresent([String].self, forKey: .commands) ?? []
         paired = try container.decode(Bool.self, forKey: .paired)
         server = try container.decodeIfPresent(String.self, forKey: .server)
         machineId = try container.decodeIfPresent(Int.self, forKey: .machineId)
@@ -64,6 +67,24 @@ public struct JobState: Decodable, Sendable, Equatable {
     public let pid: Int?
     /// False after the owner stopped it; nil when launchctl did not answer in time.
     public let enabled: Bool?
+    /// What the plist starts; nil when there is no plist, or from an older wm.
+    public let program: ContractEnum<JobProgram>?
+    /// The launcher the plist names, when it starts one.
+    public let launcher: String?
+    /// The launcher exists and is executable; its signature is checked by `wm doctor`.
+    public let launcherOK: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case label, plist, plistCurrent, loaded, running, pid, enabled, program, launcher
+        case launcherOK = "launcherOk"
+    }
+}
+
+public enum JobProgram: String, Sendable {
+    /// Tether's agent launcher, which starts wm.
+    case launcher
+    /// wm itself.
+    case wm
 }
 
 /// `agent.crashloop`: the agent stopped itself after repeated crashes.

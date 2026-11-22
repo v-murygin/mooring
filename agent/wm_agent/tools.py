@@ -205,7 +205,8 @@ def _row(tool: Tool, home: Path, path_env: str, run) -> dict:
     return {"id": tool.id, "name": tool.name, "required": tool.required,
             "found": path is not None, "path": path,
             "version": _version(tool.id, path, home, run) if path else None,
-            "managed_by": managed_by(path, home) if path else None, "actions": []}
+            "managed_by": managed_by(path, home) if path else None,
+            "latest": None, "update": None, "actions": []}
 
 
 def _state_holds(entry: Entry, row: dict) -> bool:
@@ -568,6 +569,7 @@ def main(argv: list[str]) -> int:
         return 0 if answer["ok"] else 1
     rows = discover()
     if as_json:
-        return cliout.emit_ok({"busy": control_lock.holder(), "tools": rows})
+        return cliout.emit_ok({"busy": control_lock.holder(), "latest_checked_at": None,
+                               "tools": rows})
     _print_rows(rows)
     return 0

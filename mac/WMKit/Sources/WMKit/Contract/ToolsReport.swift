@@ -3,6 +3,8 @@ import Foundation
 /// `wm tools --json`: discovery of the agent's tools, no installs.
 public struct ToolsReport: Decodable, Sendable, Equatable {
     public let busy: LockHolder?
+    /// When `wm tools latest` last looked up the newest versions; nil before the first look.
+    public let latestCheckedAt: Date?
     public let tools: [ToolRow]
 }
 
@@ -15,7 +17,37 @@ public struct ToolRow: Decodable, Sendable, Equatable {
     public let version: String?
     /// `native`, `brew`, `uv`, `script`, `system` or `unknown`.
     public let managedBy: String?
+    /// The newest version found; nil when this tool is not checked or was never checked.
+    public let latest: ToolLatest?
+    /// nil when there is no verdict for this tool.
+    public let update: ToolUpdate?
     public let actions: [ToolAction]
+}
+
+public struct ToolLatest: Decodable, Sendable, Equatable {
+    public let version: String?
+    public let checkedAt: Date?
+    /// Why the check failed (`latest_failed`).
+    public let error: WmFailure?
+
+    public init(version: String?, checkedAt: Date?, error: WmFailure?) {
+        self.version = version
+        self.checkedAt = checkedAt
+        self.error = error
+    }
+}
+
+public enum ToolUpdate: String, Decodable, Sendable {
+    /// The newest version is above the installed one.
+    case available
+    case current
+    /// The check failed, or a version did not parse.
+    case unknown
+
+    /// A verdict this app does not know offers no update.
+    public init(from decoder: Decoder) throws {
+        self = ToolUpdate(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+    }
 }
 
 public enum ToolActionKind: String, Sendable {
