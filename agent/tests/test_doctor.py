@@ -4,6 +4,7 @@ injected, and nothing reaches launchd or the network."""
 import functools
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -12,9 +13,10 @@ from tests import contract
 from tests.test_wm_status import NOW, TOKEN, Mac
 from wm_agent import config, doctor, fuse, install, paths, status_cli, tools
 
-PROTECTED_NOTE = ("Folders inside Desktop, Documents, Downloads, iCloud Drive or external disks are "
-             "protected by macOS. The agent may be refused or may trigger a permission prompt "
-             "there; prefer folders outside them, such as ~/Development.")
+PROTECTED_NOTE = ("Folders inside Desktop, Documents, Downloads, iCloud Drive or external "
+                  "disks are protected by macOS. The agent may be refused or may trigger a "
+                  "permission prompt there; prefer folders outside them, such as "
+                  "~/Development.")
 
 
 class Doctor:
@@ -183,6 +185,46 @@ def test_a_dependent_check_passes_while_its_cause_fails(doc, mac):
     paths.credentials_path().unlink()
     doc.health_calls.clear()
     assert doc.results()["core_health"]["ok"] is True and doc.health_calls == []
+
+
+def test_a_dead_agents_leftover_status_file_is_not_judged(doc, mac):
+    mac.write_status(stuck=["pane-monitor"], agent_version="0.4.0")
+    _agent(mac, pid=None)
+    results = doc.results()
+    assert results["agent_running"]["ok"] is False
+    for check_id in ("stuck_threads", "version_match"):
+        assert results[check_id]["ok"] is True, check_id
+    assert results["stuck_threads"]["detail"] == "Not running"
+    assert results["version_match"]["detail"].endswith("the agent is not running")
+
+
+def test_a_loaded_job_the_owner_disabled_reads_stopped_by_you(doc, mac):
+    _agent(mac, disabled=True)
+    results = doc.results()
+    assert results["agent_loaded"]["detail"] == "Loaded in launchd"
+    assert (results["agent_running"]["ok"], results["agent_running"]["detail"]) == (
+        True, "Stopped by you")
+
+
+def test_a_fast_hook_from_an_older_template_is_out_of_date(doc, mac):
+    mac.fast_hook().write_text(mac.fast_hook().read_text() + "# an older line\n")
+    result = doc.results()["fast_hook"]
+    assert (result["ok"], result["detail"]) == (False, f"Out of date: {mac.fast_hook()}")
+
+
+def test_the_readings_run_at_once(doc, mac):
+    def slow_health(server):
+        time.sleep(0.5)
+        return 200, "200"
+
+    def slow_tools(*, run):
+        time.sleep(0.5)
+        return doc.tools(run=run)
+
+    started = time.monotonic()
+    ctx = doctor.collect_context(run=mac, health=slow_health, tools=slow_tools, now=lambda: NOW)
+    assert time.monotonic() - started < 0.9, "the slowest reading, not the sum"
+    assert ctx.health == (200, "200") and len(ctx.tools) == len(tools.TOOLS)
 
 
 def test_the_fuse_detail_is_its_note(doc):

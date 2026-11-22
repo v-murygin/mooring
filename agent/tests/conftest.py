@@ -4,7 +4,9 @@ import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
+import psutil
 import pytest
 
 from tests import fakes
@@ -76,3 +78,11 @@ def fake_caffeinate(agent_env, monkeypatch) -> Path:
     path = fakes.install_caffeinate(agent_env.bin_dir, agent_env.fake_log)
     monkeypatch.setattr(keepawake, "CAFFEINATE", str(path))
     return path
+
+
+@pytest.fixture(autouse=True)
+def fake_battery(monkeypatch):
+    """No test reads this Mac's own battery: a laptop on power, unless a test says otherwise."""
+    reading = SimpleNamespace(percent=100, secsleft=-2, power_plugged=True)
+    monkeypatch.setattr(psutil, "sensors_battery", lambda: reading)
+    return reading

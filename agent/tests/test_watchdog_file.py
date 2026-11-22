@@ -3,6 +3,8 @@ against the fake launchctl and fake core of the watchdog tests."""
 import json
 import os
 import stat
+import threading
+import time
 
 import pytest
 
@@ -13,6 +15,7 @@ from wm_agent import control_lock, ctl, fuse, paths, statefile, watchdog
 
 fake_tools, launchd, core, clock, wd = (test_watchdog.fake_tools, test_watchdog.launchd,
                                         test_watchdog.core, test_watchdog.clock, test_watchdog.wd)
+receipt, execs = test_watchdog.receipt, test_watchdog.execs
 
 # The wall clock sits this far ahead of the monotonic one, so a test can tell them apart.
 EPOCH = 1_795_300_000.0
@@ -161,3 +164,32 @@ def test_a_local_restart_mid_pass_gets_no_second_kick_that_pass(
     assert launchd.kicks() == [["launchctl", "kickstart", "-k", SERVICE]]
     assert not paths.owner_marker_path().exists()
     assert written()["restarts_last_hour"] == 0
+
+
+def test_watchdog_json_is_written_while_a_long_update_runs(launchd, receipt, core, clock, wd,
+                                                           execs, monkeypatch):
+    monkeypatch.setattr(watchdog, "PERIOD_SECONDS", 0.05)
+    seen = []
+
+    def slow_install(argv):
+        if argv[:3] == ["uv", "tool", "install"]:
+            path = paths.watchdog_status_path()
+            before = path.exists()
+            time.sleep(0.5)
+            seen.append((before, statefile.read_json(path)))
+
+    launchd.on_call = slow_install
+    core.commands.append({"id": 7, "command": "update", "args": {"tag": "v0.5.0"}})
+    wd.run_pass()
+    assert execs, "the update re-executed the watchdog"
+    [(before, during)] = seen
+    assert before is False, "no pass had written the file yet"
+    assert_shape(during, load("watchdog-v1.json"))
+    assert during["agent"]["loaded"] is True
+    assert not [t for t in threading.enumerate() if t.name == "wm-watchdog-status"]
+
+
+def test_a_quick_command_leaves_no_writer_behind(core, clock, wd):
+    core.commands.append({"id": 8, "command": "restart"})
+    wd.run_pass()
+    assert not [t for t in threading.enumerate() if t.name == "wm-watchdog-status"]

@@ -4,6 +4,7 @@ Success is `{"v": 1, "ok": true, ...}`; failure is `{"v": 1, "ok": false, "error
 "message"}, ...}`. The app shows `message` verbatim and keys its buttons on `code`."""
 import json
 import sys
+from datetime import datetime
 
 ERRORS: dict[str, str] = {
     "root": "wm must not run as root",
@@ -40,6 +41,28 @@ ERRORS: dict[str, str] = {
 
 def message(code: str, **fields) -> str:
     return ERRORS[code].format(**fields)
+
+
+def clock(text: str | None) -> str:
+    """A contract time as the Mac's local HH:MM; `--:--` when it does not parse."""
+    try:
+        return datetime.fromisoformat(text).astimezone().strftime("%H:%M")
+    except (TypeError, ValueError):
+        return "--:--"
+
+
+def ago(text: str | None, at: float) -> int | None:
+    """Whole seconds from a contract time to `at`; None when it does not parse."""
+    try:
+        return max(0, int(at - datetime.fromisoformat(text).timestamp()))
+    except (TypeError, ValueError):
+        return None
+
+
+def busy_fields(holder: dict | None) -> dict:
+    """The fields of the `busy` message for whoever holds `control.lock`."""
+    holder = holder or {}
+    return {"action": holder.get("action") or "unknown", "since": clock(holder.get("since"))}
 
 
 def _print(obj: dict) -> None:

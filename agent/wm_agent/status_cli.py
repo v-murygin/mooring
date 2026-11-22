@@ -4,15 +4,14 @@ No network call: credentials, launchd, the state files and pmset. Always exit 0;
 cannot be read is null."""
 import argparse
 import time
-from datetime import datetime
 from pathlib import Path
-
-import psutil
 
 from wm_agent import cli, cliout, control_lock, fuse, install, paths, power, statefile, watchdog
 from wm_agent.config import load_config, load_credentials
 
 NOTE_CHARS = 500
+# The app waits 10 s for `wm status`: every launchctl and pmset call of one answer shares this.
+BUDGET_SECONDS = 8.0
 _LABELS = {"agent": install.AGENT_LABEL, "watchdog": install.WATCHDOG_LABEL}
 
 
@@ -32,6 +31,21 @@ def plist_current(label: str, wm: str | None) -> bool | None:
     wanted = install.render_plist(label, [wm, install._SUBCOMMANDS[label]],
                                   install.launchd_path_env())
     return on_disk == wanted
+
+
+def within(run, seconds: float, mono=time.monotonic):
+    """`run` with each call's timeout cut to what is left of `seconds` from now; once they are
+    spent a call does not start and reads as timed out."""
+    deadline = mono() + seconds
+
+    def bounded(argv: list[str], timeout: float = watchdog.COMMAND_TIMEOUT_SECONDS,
+                env: dict | None = None) -> tuple[int, str]:
+        left = deadline - mono()
+        if left <= 0:
+            return 124, "timed out: no time left for this answer"
+        return run(argv, timeout=min(timeout, left), env=env)
+
+    return bounded
 
 
 def _job(label: str, wm: str | None, run) -> dict:
@@ -107,26 +121,12 @@ def local_facts(*, run=watchdog.run, now=time.time) -> dict:
     }
 
 
-def collect(*, run=watchdog.run, battery=psutil.sensors_battery, now=time.time) -> dict:
+def collect(*, run=watchdog.run, battery=None, now=time.time) -> dict:
     """The `wm status` answer, without the envelope."""
+    run = within(run, BUDGET_SECONDS)
     status = local_facts(run=run, now=now)
     status["power"] = power.facts(run=run, battery=battery, exclude_pids=_ours(status["agent"]))
     return status
-
-
-def _clock(text: str | None) -> str:
-    """A contract time as the Mac's local HH:MM."""
-    try:
-        return datetime.fromisoformat(text).astimezone().strftime("%H:%M")
-    except (TypeError, ValueError):
-        return "--:--"
-
-
-def _ago(text: str | None, at: float) -> int | None:
-    try:
-        return max(0, int(at - datetime.fromisoformat(text).timestamp()))
-    except (TypeError, ValueError):
-        return None
 
 
 def _header(status: dict) -> str:
@@ -141,15 +141,15 @@ def _header(status: dict) -> str:
 def _core(agent: dict, at: float) -> str:
     core = agent.get("core") or {}
     if core.get("reason"):
-        return f"core failing since {_clock(core.get('failing_since'))} ({core['reason']})"
-    age = _ago(core.get("last_ok_at"), at)
+        return f"core failing since {cliout.clock(core.get('failing_since'))} ({core['reason']})"
+    age = cliout.ago(core.get("last_ok_at"), at)
     return "core not answered yet" if age is None else f"core ok (last beat {age} s ago)"
 
 
 def _agent_line(status: dict, at: float) -> str:
     job, agent, fuse_state = status["jobs"]["agent"], status["agent"], status["fuse"]
     if fuse_state["tripped"]:
-        return f"stopped by the crash-loop fuse at {_clock(fuse_state['since'])}"
+        return f"stopped by the crash-loop fuse at {cliout.clock(fuse_state['since'])}"
     if not job["plist"]:
         return "not installed (wm install)"
     if not job["loaded"]:
@@ -212,9 +212,8 @@ def human(status: dict, now=time.time) -> str:
     if status["restart_needed"]:
         lines.append("restart   needed: the agent runs other code or roots than wm on disk")
     if status["busy"] is not None:
-        busy = status["busy"]
-        lines.append(f"busy      {busy.get('action') or 'unknown'} since "
-                     f"{_clock(busy.get('since'))}")
+        busy = cliout.busy_fields(status["busy"])
+        lines.append(f"busy      {busy['action']} since {busy['since']}")
     return "\n".join(lines)
 
 

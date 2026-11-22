@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests import fakes
-from wm_agent import install, paths
+from wm_agent import control_lock, install, paths
 from wm_agent.config import Credentials, save_credentials
 from wm_agent.http import CoreClient
 
@@ -251,6 +251,19 @@ def test_install_needs_credentials(agent_env, launchctl, capsys):
     assert install.main([]) == 1
     assert "Run wm pair first" in capsys.readouterr().err
     assert launchctl.calls() == []
+
+
+def test_install_runs_under_the_control_lock(ready, launchctl, capsys, monkeypatch):
+    seen = []
+    real = install._install
+    monkeypatch.setattr(install, "_install",
+                        lambda args: seen.append(control_lock.holder()["action"]) or real(args))
+    assert install.main([]) == 0
+    assert seen == ["install"] and control_lock.holder() is None
+    with control_lock.hold("ctl restart"):
+        assert install.main([]) == 4
+    assert capsys.readouterr().err.startswith("Another wm action is running: ctl restart since ")
+    assert seen == ["install"], "a busy install changes nothing"
 
 
 def test_install_writes_settings_when_there_were_none(ready, capsys):

@@ -1,8 +1,11 @@
+import fcntl
 import json
 import os
 import signal
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -97,3 +100,71 @@ def test_lock_fd_is_not_inheritable(tmp_path):
         child.stdout.close()
         if grandchild:
             os.kill(grandchild, signal.SIGKILL)
+
+
+def _held_by(action: str | None, path: Path, seconds: float) -> threading.Thread:
+    """Another holder for `seconds`: named `action`, or flocked with no name written yet."""
+    taken = threading.Event()
+
+    def hold():
+        if action is None:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            taken.set()
+            time.sleep(seconds)
+            os.close(fd)
+            return
+        with control_lock.hold(action, path=path):
+            taken.set()
+            time.sleep(seconds)
+
+    thread = threading.Thread(target=hold, daemon=True)
+    thread.start()
+    assert taken.wait(5)
+    return thread
+
+
+@pytest.mark.parametrize("holder", ["watchdog", None])
+def test_a_local_action_waits_out_the_watchdogs_claim(tmp_path, holder):
+    path = tmp_path / "control.lock"
+    other = _held_by(holder, path, 0.4)
+    started = time.monotonic()
+    with control_lock.hold("ctl restart", path=path, wait=control_lock.CLAIM_WAIT_SECONDS):
+        waited = time.monotonic() - started
+        assert control_lock.holder(path)["action"] == "ctl restart"
+    other.join(5)
+    assert 0.2 < waited < 5
+
+
+def test_another_local_action_is_busy_at_once(tmp_path):
+    path = tmp_path / "control.lock"
+    other = _held_by("tools run uv update", path, 1.0)
+    started = time.monotonic()
+    with pytest.raises(control_lock.Busy) as raised, control_lock.hold(
+            "ctl restart", path=path, wait=control_lock.CLAIM_WAIT_SECONDS):
+        pytest.fail("got in while another action held the lock")
+    assert time.monotonic() - started < 0.5
+    assert raised.value.holder["action"] == "tools run uv update"
+    other.join(5)
+
+
+def test_the_wait_for_the_watchdog_is_bounded(tmp_path):
+    path = tmp_path / "control.lock"
+    other = _held_by("watchdog", path, 1.5)
+    clock = iter(range(1000))
+    with pytest.raises(control_lock.Busy) as raised, control_lock.hold(
+            "ctl restart", path=path, wait=3, mono=lambda: next(clock)):
+        pytest.fail("got in while the watchdog held the lock")
+    assert raised.value.holder["action"] == "watchdog"
+    assert next(clock) == 4, "checked at 1, 2 and 3 s after a start at 0, then gave up"
+    other.join(5)
+
+
+def test_the_watchdog_itself_does_not_wait(tmp_path):
+    path = tmp_path / "control.lock"
+    other = _held_by("watchdog", path, 1.0)
+    started = time.monotonic()
+    with pytest.raises(control_lock.Busy), control_lock.hold("watchdog", path=path):
+        pass
+    assert time.monotonic() - started < 0.5
+    other.join(5)

@@ -122,5 +122,5 @@ def test_a_pmset_failure_leaves_that_field_null(failing, nulls):
 def test_each_pmset_call_has_a_5s_timeout():
     pmset = Pmset()
     power.facts(run=pmset, battery=battery())
-    assert pmset.calls == [([power.PMSET, "-g", "custom"], 5), ([power.PMSET, "-g", "assertions"], 5),
-                           ([power.PMSET, "-g"], 5)]
+    assert pmset.calls == [([power.PMSET, "-g", "custom"], 5),
+                           ([power.PMSET, "-g", "assertions"], 5), ([power.PMSET, "-g"], 5)]

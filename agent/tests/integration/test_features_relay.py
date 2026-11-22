@@ -2,35 +2,21 @@
 the assembled agent on a private tmux socket, driving the fake `claude`. These pin the
 `query`/`answer`, `mode` and `upload-*` frames, the `fork_from` / `worktree` start args, the
 automatic `worktree_remove` and its `has_changes` answer, and the version gate.
-
-Knobs beside the conftest's: `WM_IT_PANEL_PORT` (default 58150), `WM_IT_PANEL_INTERNAL_PORT`
-(default 58151).
 """
 import json
 import os
 import signal
-import socket
 import stat
 import subprocess
 import time
-import urllib.error
-import urllib.request
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from websockets.sync.client import connect
 
-from tests.integration.conftest import PANEL_TOKEN, REPO, TELEGRAM_TOKEN, sql
+from tests.integration.conftest import PANEL_PORT, Panel, sql
 from wm_agent import assemble, cli, paths, worktrees
 from wm_agent.claude_paths import project_dir_for
 
-PANEL_DIR = REPO / "panel"
-PANEL_PYTHON = PANEL_DIR / ".venv" / "bin" / "python"
-PANEL_PORT = int(os.environ.get("WM_IT_PANEL_PORT", "58150"))
-PANEL_INTERNAL_PORT = int(os.environ.get("WM_IT_PANEL_INTERNAL_PORT", "58151"))
-PUBLIC_URL = f"http://127.0.0.1:{PANEL_PORT}"
-LAUNCHER = Path(__file__).resolve().parent / "panel_launcher.py"
 FEATURES_VERSION = "0.4.0"
 START = {"model": "opus", "effort": "high", "permission_mode": "manual", "title": "it"}
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 8
@@ -65,87 +51,6 @@ def make_repo(path: Path) -> str:
     git(path, "add", "README.md")
     git(path, "commit", "-q", "-m", "init")
     return git(path, "rev-parse", "HEAD")
-
-
-@dataclass(frozen=True)
-class Panel:
-    log: Path
-    assertion: str
-
-    def call(self, method: str, path: str, body: dict | bytes | None = None,
-             headers: dict | None = None) -> tuple[int, dict]:
-        """A browser request through Access to `/_api/<path>`."""
-        data = json.dumps(body).encode() if isinstance(body, dict) else body
-        sent = {"cf-access-jwt-assertion": self.assertion, "Origin": PUBLIC_URL,
-                "Content-Type": "application/json", **(headers or {})}
-        request = urllib.request.Request(f"{PUBLIC_URL}/_api/{path}", data=data, method=method,
-                                         headers=sent)
-        try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                return response.status, json.loads(response.read() or b"{}")
-        except urllib.error.HTTPError as error:
-            with error:
-                return error.code, json.loads(error.read() or b"{}")
-
-    def post(self, path: str, body: dict) -> dict:
-        status, answer = self.call("POST", path, body)
-        assert 200 <= status < 300, f"POST {path}: HTTP {status} {answer}"
-        return answer
-
-    def session_socket(self, session_id: int):
-        return connect(f"ws://127.0.0.1:{PANEL_PORT}/ws/session/{session_id}",
-                       origin=PUBLIC_URL,
-                       additional_headers={"cf-access-jwt-assertion": self.assertion},
-                       open_timeout=10)
-
-
-def _port_is_free(port: int) -> bool:
-    with socket.socket() as probe:
-        return probe.connect_ex(("127.0.0.1", port)) != 0
-
-
-@pytest.fixture
-def panel(core_server, tmp_path) -> Panel:
-    if not PANEL_PYTHON.exists():
-        raise RuntimeError(f"{PANEL_PYTHON} is missing: run cd {PANEL_DIR} && uv sync")
-    for port, knob in ((PANEL_PORT, "WM_IT_PANEL_PORT"),
-                       (PANEL_INTERNAL_PORT, "WM_IT_PANEL_INTERNAL_PORT")):
-        if not _port_is_free(port):
-            raise RuntimeError(f"127.0.0.1:{port} is taken; set {knob}")
-    log = tmp_path / "panel.log"
-    assertion_file = tmp_path / "access-assertion"
-    env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"],
-           "PYTHONPATH": str(PANEL_DIR), "WM_CORE_URL": core_server.url,
-           "WM_PANEL_TOKEN": PANEL_TOKEN, "WM_TELEGRAM_TOKEN": TELEGRAM_TOKEN,
-           "WM_PANEL_PORT": str(PANEL_PORT), "WM_PANEL_INTERNAL_PORT": str(PANEL_INTERNAL_PORT),
-           "WM_PANEL_PUBLIC_URL": PUBLIC_URL, "WM_ACCESS_TEAM_DOMAIN": "it.example.invalid",
-           "WM_ACCESS_AUD": "it-aud"}
-    with open(log, "wb") as out:
-        proc = subprocess.Popen([str(PANEL_PYTHON), str(LAUNCHER), str(assertion_file)],
-                                cwd=PANEL_DIR, env=env, stdout=out, stderr=subprocess.STDOUT)
-    try:
-        deadline = time.monotonic() + 20
-        while True:
-            try:
-                with urllib.request.urlopen(PUBLIC_URL + "/healthz", timeout=2) as response:
-                    if response.status == 200 and assertion_file.exists():
-                        break
-            except OSError:
-                pass
-            if proc.poll() is not None:
-                raise RuntimeError(f"the panel exited during boot; see {log}")
-            if time.monotonic() > deadline:
-                raise RuntimeError(f"the panel did not answer /healthz in 20 s; see {log}")
-            time.sleep(0.1)
-        yield Panel(log, assertion_file.read_text())
-    finally:
-        if proc.poll() is None:
-            proc.send_signal(signal.SIGTERM)
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
 
 
 @pytest.fixture

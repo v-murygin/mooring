@@ -1,12 +1,16 @@
-"""The integration harness: a real core on a real Postgres, a real tmux on a private socket, the
-assembled agent in a thread, and a fake `claude` that fires hooks through `wm hook`.
+"""The integration harness: a real core on a real Postgres, the real panel behind a test Access
+key, a real tmux on a private socket, the assembled agent in a thread, and a fake `claude` that
+fires hooks through `wm hook`.
 
 Knobs: `WM_TEST_DSN` (default port 56129; unreachable is an ERROR, never a skip),
-`WM_IT_CORE_PORT` (default 58129) and `WM_IT_TMUX_SOCKET` (required, `wm-test-*` only).
+`WM_IT_CORE_PORT` (default 58129), `WM_IT_PANEL_PORT` (default 58150),
+`WM_IT_PANEL_INTERNAL_PORT` (default 58151) and `WM_IT_TMUX_SOCKET` (required, `wm-test-*`
+only).
 Core and every SQL here run with core's interpreter: the agent's venv has no psycopg.
 """
 import json
 import os
+import shutil
 import signal
 import socket
 import stat
@@ -21,6 +25,7 @@ from pathlib import Path
 
 import psutil
 import pytest
+from websockets.sync.client import connect
 
 from tests import realtmux
 from wm_agent import assemble, install, keepawake, pairing, paths
@@ -38,6 +43,12 @@ TMUX_SOCKET = os.environ.get("WM_IT_TMUX_SOCKET", "")
 PANEL_TOKEN = "it-panel-token"
 TELEGRAM_TOKEN = "it-telegram-token"
 WM = Path(sys.executable).parent / "wm"
+PANEL_DIR = REPO / "panel"
+PANEL_PYTHON = PANEL_DIR / ".venv" / "bin" / "python"
+PANEL_PORT = int(os.environ.get("WM_IT_PANEL_PORT", "58150"))
+PANEL_INTERNAL_PORT = int(os.environ.get("WM_IT_PANEL_INTERNAL_PORT", "58151"))
+PUBLIC_URL = f"http://127.0.0.1:{PANEL_PORT}"
+LAUNCHER = INTEGRATION_DIR / "panel_launcher.py"
 
 IT_TIMINGS = Timings(heartbeat=1, panes=0.5, claim_wait=2, claim_timeout=5, ack_linger=2,
                      alive=0.5)
@@ -118,6 +129,16 @@ class Api:
 class Core:
     url: str
     log: Path
+    process: subprocess.Popen
+
+    def stop(self) -> None:
+        if self.process.poll() is None:
+            self.process.send_signal(signal.SIGTERM)
+            try:
+                self.process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
 
 
 def _port_is_free(port: int) -> bool:
@@ -153,15 +174,9 @@ def core_server(_database, tmp_path):
             if time.monotonic() > deadline:
                 raise RuntimeError(f"core did not answer /api/health in 20 s; see {log}")
             time.sleep(0.2)
-        yield Core(url, log)
+        yield Core(url, log, proc)
     finally:
-        if proc.poll() is None:
-            proc.send_signal(signal.SIGTERM)
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+        Core(url, log, proc).stop()
 
 
 @pytest.fixture
@@ -190,6 +205,82 @@ def outbox(telegram):
             rows.append(row)
 
     return drain
+
+
+@dataclass(frozen=True)
+class Panel:
+    log: Path
+    assertion: str
+
+    def call(self, method: str, path: str, body: dict | bytes | None = None,
+             headers: dict | None = None) -> tuple[int, dict]:
+        """A browser request through Access to `/_api/<path>`."""
+        data = json.dumps(body).encode() if isinstance(body, dict) else body
+        sent = {"cf-access-jwt-assertion": self.assertion, "Origin": PUBLIC_URL,
+                "Content-Type": "application/json", **(headers or {})}
+        request = urllib.request.Request(f"{PUBLIC_URL}/_api/{path}", data=data, method=method,
+                                         headers=sent)
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return response.status, json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, json.loads(error.read() or b"{}")
+
+    def post(self, path: str, body: dict) -> dict:
+        status, answer = self.call("POST", path, body)
+        assert 200 <= status < 300, f"POST {path}: HTTP {status} {answer}"
+        return answer
+
+    def session_socket(self, session_id: int):
+        return connect(f"ws://127.0.0.1:{PANEL_PORT}/ws/session/{session_id}",
+                       origin=PUBLIC_URL,
+                       additional_headers={"cf-access-jwt-assertion": self.assertion},
+                       open_timeout=10)
+
+
+@pytest.fixture
+def panel(core_server, tmp_path) -> Panel:
+    if not PANEL_PYTHON.exists():
+        raise RuntimeError(f"{PANEL_PYTHON} is missing: run cd {PANEL_DIR} && uv sync")
+    for port, knob in ((PANEL_PORT, "WM_IT_PANEL_PORT"),
+                       (PANEL_INTERNAL_PORT, "WM_IT_PANEL_INTERNAL_PORT")):
+        if not _port_is_free(port):
+            raise RuntimeError(f"127.0.0.1:{port} is taken; set {knob}")
+    log = tmp_path / "panel.log"
+    assertion_file = tmp_path / "access-assertion"
+    env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"],
+           "PYTHONPATH": str(PANEL_DIR), "WM_CORE_URL": core_server.url,
+           "WM_PANEL_TOKEN": PANEL_TOKEN, "WM_TELEGRAM_TOKEN": TELEGRAM_TOKEN,
+           "WM_PANEL_PORT": str(PANEL_PORT), "WM_PANEL_INTERNAL_PORT": str(PANEL_INTERNAL_PORT),
+           "WM_PANEL_PUBLIC_URL": PUBLIC_URL, "WM_ACCESS_TEAM_DOMAIN": "it.example.invalid",
+           "WM_ACCESS_AUD": "it-aud"}
+    with open(log, "wb") as out:
+        proc = subprocess.Popen([str(PANEL_PYTHON), str(LAUNCHER), str(assertion_file)],
+                                cwd=PANEL_DIR, env=env, stdout=out, stderr=subprocess.STDOUT)
+    try:
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                with urllib.request.urlopen(PUBLIC_URL + "/healthz", timeout=2) as response:
+                    if response.status == 200 and assertion_file.exists():
+                        break
+            except OSError:
+                pass
+            if proc.poll() is not None:
+                raise RuntimeError(f"the panel exited during boot; see {log}")
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"the panel did not answer /healthz in 20 s; see {log}")
+            time.sleep(0.1)
+        yield Panel(log, assertion_file.read_text())
+    finally:
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGTERM)
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
 
 
 @dataclass(frozen=True)
@@ -340,12 +431,20 @@ def _cmdline(process: psutil.Process) -> list[str]:
         return []
 
 
+# What the agent and wm run by name; each must be the suite's fake, never this Mac's own.
+FAKED = ("launchctl", "uv", "brew", "gh", "cswap", "caffeinate", "xcode-select")
+
+
 @pytest.fixture
-def agent(paired, real_tmux, core_server, fake_claude, work):
+def agent(agent_env, paired, real_tmux, core_server, fake_claude, work):
     """A factory: build the agent with the test timings and run it in a thread."""
     running: list[AgentHandle] = []
     config = AgentConfig(roots=(work,), models=DEFAULT_MODELS, forbidden_modes=())
     assert keepawake.CAFFEINATE != "/usr/bin/caffeinate", "the agent must get the fake caffeinate"
+    for name in FAKED:
+        found = shutil.which(name)
+        assert found is not None and Path(found).parent == agent_env.bin_dir, \
+            f"{name} resolves to {found}, not the fake"
 
     def start() -> AgentHandle:
         daemon = assemble.build(config, paired.creds, timings=IT_TIMINGS)

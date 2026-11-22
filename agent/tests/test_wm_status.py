@@ -5,6 +5,7 @@ import json
 import os
 import shlex
 import socket
+import time
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -226,6 +227,31 @@ def test_plist_current_true_then_false(mac):
     plist.unlink()
     job = mac.collect()["jobs"]["agent"]
     assert (job["plist"], job["plist_current"]) == (False, None)
+
+
+def test_a_loaded_job_whose_plist_is_gone_is_the_null_example(mac):
+    example = contract.load("wm-status-v1.json")["jobs"]["watchdog"]
+    status_cli.plist_path(install.WATCHDOG_LABEL).unlink()
+    job = mac.collect()["jobs"]["watchdog"]
+    assert job == {**example, "pid": 811}
+    assert (job["plist"], job["plist_current"], job["loaded"]) == (False, None, True)
+
+
+def test_a_hung_launchctl_and_pmset_share_one_time_budget(mac, monkeypatch):
+    monkeypatch.setattr(status_cli, "BUDGET_SECONDS", 0.6)
+    timeouts = []
+
+    def hung(argv, timeout=None, env=None):
+        timeouts.append(timeout)
+        time.sleep(timeout)
+        return 124, f"timed out after {timeout}s"
+
+    started = time.monotonic()
+    status = status_cli.collect(run=hung, battery=lambda: mac.battery, now=lambda: NOW)
+    assert time.monotonic() - started < 1.5
+    assert timeouts and all(timeout <= 0.6 for timeout in timeouts)
+    assert status["jobs"]["agent"]["running"] is False
+    assert (status["power"]["holders"], status["power"]["sleep_disabled"]) == (None, None)
 
 
 def test_restart_needed_by_version_and_by_roots(mac):

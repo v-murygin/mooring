@@ -5,15 +5,11 @@ under the control lock. A start, restart or update leaves `watchdog.owner` behin
 running watchdog treats it as the owner's fresh start too."""
 import argparse
 import os
-import re
 import sys
 import time
-from datetime import UTC, datetime
 
 from wm_agent import cliout, control_lock, install, paths, watchdog
 
-# What launchctl prints for a job whose item the owner switched off in Login Items & Extensions.
-DISABLED_PATTERN = re.compile(r"Service is disabled")
 OUTPUT_CHARS = 300
 # The launchctl verbs that change a job; `print` and `print-disabled` only look.
 _CHANGES = frozenset({"enable", "disable", "kickstart", "bootstrap", "bootout"})
@@ -46,6 +42,14 @@ class _Steps:
 
     def exit_of(self, prefix: list[str]) -> int | None:
         return next((rc for argv, rc, _ in self.calls if argv[:len(prefix)] == prefix), None)
+
+
+def _kept_disabled(run: _Steps) -> bool:
+    """macOS keeps the job off although Start enabled it. `print-disabled` is the one reliable
+    sign: a bootstrap of a disabled job prints the same `5: Input/output error` as one of a
+    loaded job or a missing plist (measured on macOS 27.2)."""
+    _, out = run(["launchctl", "print-disabled", f"gui/{os.getuid()}"])
+    return watchdog.is_disabled(out, install.AGENT_LABEL)
 
 
 def _kick_watchdog(run: _Steps) -> str:
@@ -81,21 +85,11 @@ def _act(action: str, tag: str | None) -> tuple[str | None, dict, str]:
     if failed is None:
         return None, {}, log
     argv, rc, out = failed
-    if DISABLED_PATTERN.search(out):
+    if action == "start" and _kept_disabled(steps):
         return "background_disabled", {}, log
     verb = argv[1] + (" -k" if "-k" in argv else "")
     return "launchctl_failed", {"verb": verb, "exit": rc,
                                 "output": out.strip()[:OUTPUT_CHARS]}, log
-
-
-def _busy_fields(holder: dict | None) -> dict:
-    holder = holder or {}
-    try:
-        since = datetime.strptime(holder["since"], "%Y-%m-%dT%H:%M:%SZ")
-        clock = since.replace(tzinfo=UTC).astimezone().strftime("%H:%M")
-    except (KeyError, TypeError, ValueError):
-        clock = "--:--"
-    return {"action": holder.get("action") or "another action", "since": clock}
 
 
 def _parse(argv: list[str]) -> argparse.Namespace:
@@ -112,10 +106,10 @@ def _parse(argv: list[str]) -> argparse.Namespace:
 def main(argv: list[str]) -> int:
     args = _parse(argv)
     try:
-        with control_lock.hold(f"ctl {args.action}"):
+        with control_lock.hold(f"ctl {args.action}", wait=control_lock.CLAIM_WAIT_SECONDS):
             code, fields, log = _act(args.action, args.tag)
     except control_lock.Busy as busy:
-        code, fields, log = "busy", _busy_fields(busy.holder), ""
+        code, fields, log = "busy", cliout.busy_fields(busy.holder), ""
     detail = watchdog._tail(log)
     exit_code = 4 if code == "busy" else 1
     if args.json:

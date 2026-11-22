@@ -6,19 +6,26 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 
-def write_json(path: Path, payload: dict) -> None:
+def write_text(path: Path, text: str, *, dir_mode: int | None = None) -> None:
     """A temp file of this write's own in the same directory, mode 0600, then `os.replace`:
-    writers to one file from several threads never share a temp."""
+    writers to one file from several threads never share a temp. `dir_mode` also sets the
+    directory's mode."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    if dir_mode is not None:
+        os.chmod(path.parent, dir_mode)
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w") as handle:
-            handle.write(json.dumps(payload) + "\n")
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
         os.replace(temp, path)
     except BaseException:
         Path(temp).unlink(missing_ok=True)
         raise
+
+
+def write_json(path: Path, payload: dict) -> None:
+    write_text(path, json.dumps(payload) + "\n")
 
 
 def read_json(path: Path) -> dict | None:

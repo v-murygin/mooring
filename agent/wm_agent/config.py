@@ -2,7 +2,6 @@
 import json
 import logging
 import os
-import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -166,18 +165,3 @@ def dump_toml(data: dict) -> str:
             lines += [*([""] if lines else []), f"[{name}]",
                       *(f"{key} = {_toml_value(value)}" for key, value in table.items())]
     return "".join(line + "\n" for line in lines)
-
-
-def write_private(path: Path, text: str) -> None:
-    """Directory 0700, file 0600, through a temp file of this write's own and `os.replace`."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    os.chmod(path.parent, 0o700)
-    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        os.replace(temp, path)
-    except BaseException:
-        Path(temp).unlink(missing_ok=True)
-        raise

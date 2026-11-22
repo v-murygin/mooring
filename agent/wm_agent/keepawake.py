@@ -38,7 +38,7 @@ def _sessions(live: int) -> str:
 
 class KeepAwake:
     def __init__(self, *, agent_pid: int, spawn: Callable[..., subprocess.Popen] = subprocess.Popen,
-                 battery: Callable[[], object] = psutil.sensors_battery,
+                 battery: Callable[[], object] | None = None,
                  mono: Callable[[], float] = time.monotonic,
                  wall: Callable[[], float] = time.time, caffeinate: str | None = None) -> None:
         self._agent_pid = agent_pid
@@ -93,7 +93,12 @@ class KeepAwake:
             self._end_child()
 
     def _on_power(self) -> bool:
-        battery = self._battery()
+        """Unless the battery says it is unplugged; a Mac with no battery, an unknown plug
+        state and a reading that fails all count as on power."""
+        try:
+            battery = (self._battery or psutil.sensors_battery)()
+        except Exception:  # noqa: BLE001 - an IOKit failure is an unknown plug state
+            return True
         return battery is None or getattr(battery, "power_plugged", None) is not False
 
     def _wanted(self, live: int, config: KeepAwakeConfig, now: float) -> tuple[bool, str]:

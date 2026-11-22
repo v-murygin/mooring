@@ -82,7 +82,7 @@ def _pmset(run, *args: str) -> str | None:
 
 def _battery(battery) -> dict:
     try:
-        reading = battery()
+        reading = (battery or psutil.sensors_battery)()
     except Exception:  # noqa: BLE001 - an unreadable battery is an unknown source
         return {"source": None, "battery_percent": None, "is_laptop": None}
     if reading is None:
@@ -93,8 +93,7 @@ def _battery(battery) -> dict:
             "is_laptop": True}
 
 
-def facts(*, run=watchdog.run, battery=psutil.sensors_battery,
-          exclude_pids: frozenset[int] = frozenset()) -> dict:
+def facts(*, run=watchdog.run, battery=None, exclude_pids: frozenset[int] = frozenset()) -> dict:
     """The `power` object of `wm status`. A pmset call that fails leaves its fields None."""
     custom = _pmset(run, "-g", "custom")
     sleep = parse_custom(custom) if custom is not None else None

@@ -11,7 +11,7 @@ import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
 
-from wm_agent import cliout
+from wm_agent import cliout, statefile
 from wm_agent.config import (
     DEFAULT_MODELS,
     KEEP_AWAKE_CHOICES,
@@ -20,7 +20,6 @@ from wm_agent.config import (
     dump_toml,
     is_protected,
     keep_awake_from,
-    write_private,
 )
 from wm_agent.paths import config_path
 
@@ -89,7 +88,7 @@ def _roots(value) -> list[str]:
         path = Path(text).expanduser()
         if not path.is_absolute():
             raise bad(f"{text} is not an absolute path")
-        if os.path.normpath(path) == "/":
+        if path.resolve() == Path("/"):
             raise bad("/ cannot be a root")
         if not path.is_dir():
             raise bad(f"{text} is not a folder")
@@ -109,8 +108,14 @@ def _ordered(data: dict) -> dict:
 
 
 def _backup_path(now: float) -> Path:
+    """A name no earlier backup has: a second one in the same second gets `-2`, then `-3`."""
     stamp = datetime.fromtimestamp(now, UTC).strftime("%Y%m%dT%H%M%SZ")
-    return config_path().with_name(f"config.toml.wm-backup-{stamp}")
+    base = config_path().with_name(f"config.toml.wm-backup-{stamp}")
+    path, n = base, 1
+    while path.exists():
+        n += 1
+        path = base.with_name(f"{base.name}-{n}")
+    return path
 
 
 def get() -> dict:
@@ -132,7 +137,8 @@ def set_key(key: str, raw: str) -> dict:
     try:
         value = json.loads(raw)
     except ValueError:
-        value = _NOT_JSON
+        # `keep_awake.when off` typed in Terminal means the word, as `"off"` does
+        value = raw if key.startswith("keep_awake.") else _NOT_JSON
     text, data = _read()
     _check_writable(data)
     current = dump_toml(_ordered(data))
@@ -149,8 +155,8 @@ def set_key(key: str, raw: str) -> dict:
         data["keep_awake"] = {**data.get("keep_awake", {}), name: value}
         applies, warnings = "live", []
     if text is not None and text != current:
-        write_private(_backup_path(time.time()), text)
-    write_private(config_path(), dump_toml(_ordered(data)))
+        statefile.write_text(_backup_path(time.time()), text, dir_mode=0o700)
+    statefile.write_text(config_path(), dump_toml(_ordered(data)), dir_mode=0o700)
     return {"key": key, "value": value, "applies": applies, "warnings": warnings}
 
 

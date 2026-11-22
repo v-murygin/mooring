@@ -1,7 +1,10 @@
 """`wm ctl` against the fake launchctl and fake uv of the watchdog tests: `watchdog.run` is
 swapped for the fake, so nothing here runs launchctl or uv for real."""
+import fcntl
 import json
 import os
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -12,12 +15,15 @@ from tests.contract import assert_shape, load
 from tests.test_watchdog import DOMAIN, LABEL, SERVICE
 from wm_agent import cliout, ctl, fuse, http, install, paths, watchdog
 
-fake_tools, launchd, receipt = test_watchdog.fake_tools, test_watchdog.launchd, test_watchdog.receipt
+fake_tools, launchd = test_watchdog.fake_tools, test_watchdog.launchd
+receipt = test_watchdog.receipt
 
 WATCHDOG_SERVICE = f"gui/{os.getuid()}/{install.WATCHDOG_LABEL}"
 NOW = 1_795_323_672.0
-# What launchctl is expected to print for an item switched off in Login Items.
-DISABLED_OUTPUT = "Bootstrap failed: 119: Service is disabled"
+# What `launchctl bootstrap` prints for a disabled job, an already loaded one and a missing
+# plist alike (measured on macOS 27.2).
+BOOTSTRAP_EIO = ("Bootstrap failed: 5: Input/output error\n"
+                 "Try re-running the command as root for richer errors.")
 
 
 @pytest.fixture(autouse=True)
@@ -102,6 +108,36 @@ def test_ctl_busy_exits_4(launchd, capsys):
     assert marker() is None
 
 
+def test_ctl_waits_for_the_watchdogs_claim(launchd, capsys):
+    released = threading.Event()
+
+    def claim():
+        with ctl.control_lock.hold("watchdog"):
+            taken.set()
+            time.sleep(0.4)
+        released.set()
+
+    taken = threading.Event()
+    threading.Thread(target=claim, daemon=True).start()
+    assert taken.wait(5)
+    got = answer(capsys, ["restart", "--json"], 0)
+    assert got["ok"] is True and released.is_set()
+    assert launchd.kicks() == [["launchctl", "kickstart", "-k", SERVICE]]
+
+
+def test_an_unnamed_holder_reads_unknown(launchd, capsys, monkeypatch):
+    monkeypatch.setattr(ctl.control_lock, "CLAIM_WAIT_SECONDS", 0.2)
+    path = paths.control_lock_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        got = failed(capsys, ["restart", "--json"], "busy", exit_code=4)
+    finally:
+        os.close(fd)
+    assert got["error"]["message"] == "Another wm action is running: unknown since --:--"
+
+
 def test_ctl_holds_the_lock_while_it_acts(launchd, capsys):
     seen = []
     launchd.on_call = lambda argv: seen.append(ctl.control_lock.holder()["action"])
@@ -112,7 +148,8 @@ def test_ctl_holds_the_lock_while_it_acts(launchd, capsys):
 
 @pytest.mark.parametrize(("action", "verb", "setup"), [
     ("restart", "kickstart -k", lambda fake: fake.fail.add("kickstart")),
-    ("start", "bootstrap", lambda fake: setattr(fake, "loaded", False) or fake.fail.add("bootstrap")),
+    ("start", "bootstrap",
+     lambda fake: setattr(fake, "loaded", False) or fake.fail.add("bootstrap")),
     ("stop", "disable", lambda fake: fake.fail.add("disable")),
 ])
 def test_failing_step_maps_to_launchctl_failed(launchd, capsys, action, verb, setup):
@@ -123,20 +160,41 @@ def test_failing_step_maps_to_launchctl_failed(launchd, capsys, action, verb, se
     assert f"rc=5 {name} failed" in got["detail"]
 
 
-def test_disabled_item_output_maps_to_background_disabled(launchd, capsys, monkeypatch):
-    assert ctl.DISABLED_PATTERN.search(DISABLED_OUTPUT)
-    launchd.loaded, launchd.pid = False, None
-
-    def disabled(argv, timeout=None, env=None):
+def _bootstrap_fails(launchd, *, keep_disabled: bool):
+    def run(argv, timeout=None, env=None):
         if argv[:2] == ["launchctl", "bootstrap"]:
             launchd.calls.append(list(argv))
-            return 5, DISABLED_OUTPUT + "\n"
-        return launchd(argv, timeout, env)
+            return 5, BOOTSTRAP_EIO + "\n"
+        rc, out = launchd(argv, timeout, env)
+        if argv[:2] == ["launchctl", "enable"] and keep_disabled:
+            launchd.disabled = True
+        return rc, out
+    return run
 
-    monkeypatch.setattr(watchdog, "run", disabled)
+
+def test_a_job_macos_keeps_disabled_maps_to_background_disabled(launchd, capsys, monkeypatch):
+    launchd.loaded, launchd.pid, launchd.disabled = False, None, True
+    monkeypatch.setattr(watchdog, "run", _bootstrap_fails(launchd, keep_disabled=True))
     got = failed(capsys, ["start", "--json"], "background_disabled")
     assert got["error"]["message"] == cliout.message("background_disabled")
-    assert DISABLED_OUTPUT in got["detail"]
+    assert "Bootstrap failed: 5: Input/output error" in got["detail"]
+    assert launchd.verbs()[-1] == "print-disabled"
+
+
+def test_the_bootstrap_error_alone_is_launchctl_failed(launchd, capsys, monkeypatch):
+    launchd.loaded, launchd.pid, launchd.disabled = False, None, True
+    monkeypatch.setattr(watchdog, "run", _bootstrap_fails(launchd, keep_disabled=False))
+    got = failed(capsys, ["start", "--json"], "launchctl_failed")
+    assert got["error"]["message"] == ("launchctl bootstrap failed (exit 5): "
+                                       + BOOTSTRAP_EIO[:ctl.OUTPUT_CHARS])
+
+
+def test_a_stop_or_restart_never_reads_as_background_disabled(launchd, capsys):
+    launchd.disabled = True
+    launchd.fail.add("kickstart")
+    assert failed(capsys, ["restart", "--json"], "launchctl_failed")
+    launchd.fail.add("bootout")
+    assert failed(capsys, ["stop", "--json"], "launchctl_failed")
 
 
 @pytest.mark.parametrize("tag", ["main", "v1.2", "1.2.3", "v1.2.3-rc1", "v1.2.3@evil"])

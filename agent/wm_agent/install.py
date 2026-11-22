@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from wm_agent import paths
+from wm_agent import cliout, control_lock, paths
 from wm_agent.config import load_credentials
 from wm_agent.http import CoreClient, CoreUnreachable
 
@@ -296,7 +296,15 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--alias", action="store_true",
                         help=f"add {ALIAS_LINE} to ~/.zshrc")
     args = parser.parse_args(argv)
+    try:
+        with control_lock.hold("install", wait=control_lock.CLAIM_WAIT_SECONDS):
+            return _install(args)
+    except control_lock.Busy as busy:
+        print(cliout.message("busy", **cliout.busy_fields(busy.holder)), file=sys.stderr)
+        return 4
 
+
+def _install(args: argparse.Namespace) -> int:
     creds = load_credentials()
     if creds is None:
         print("Run wm pair first", file=sys.stderr)

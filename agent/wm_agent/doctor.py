@@ -10,8 +10,8 @@ import plistlib
 import shlex
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 
 import psutil
@@ -94,18 +94,22 @@ def _managername(run) -> str:
 
 def collect_context(*, run=watchdog.run, health=public_health, tools=tools.discover,
                     now=time.time) -> DoctorContext:
+    """Every reading at once, so the slowest one, not their sum, is what the app waits for."""
     creds = load_credentials()
-    return DoctorContext(
-        now=now(),
-        wm=install.current_wm(),
-        status=_attempt(lambda: status_cli.local_facts(run=run, now=now)),
-        health=_attempt(lambda: health(creds.server) if creds else None),
-        tools=_attempt(lambda: tools(run=run)),
-        settings=_attempt(lambda: install._read_settings(install._settings_path())),
-        roots=_attempt(lambda: load_config().roots),
-        keep_awake=_attempt(load_keep_awake),
-        managername=_attempt(lambda: _managername(run)),
-    )
+    reads = {
+        "status": lambda: status_cli.local_facts(
+            run=status_cli.within(run, status_cli.BUDGET_SECONDS), now=now),
+        "health": lambda: health(creds.server) if creds else None,
+        "tools": lambda: tools(run=run),
+        "settings": lambda: install._read_settings(install._settings_path()),
+        "roots": lambda: load_config().roots,
+        "keep_awake": load_keep_awake,
+        "managername": lambda: _managername(run),
+    }
+    with ThreadPoolExecutor(max_workers=len(reads)) as pool:
+        found = {name: pool.submit(_attempt, read) for name, read in reads.items()}
+    return DoctorContext(now=now(), wm=install.current_wm(),
+                         **{name: future.result() for name, future in found.items()})
 
 
 # -- results -------------------------------------------------------------------------------
@@ -157,13 +161,6 @@ def _agent_file(ctx: DoctorContext) -> dict | None:
     return _status(ctx)["agent"]
 
 
-def _ago(text: str | None, at: float) -> int | None:
-    try:
-        return max(0, int(at - datetime.fromisoformat(text).timestamp()))
-    except (TypeError, ValueError):
-        return None
-
-
 # -- the checks ----------------------------------------------------------------------------
 
 def _wm_path(ctx):
@@ -204,8 +201,10 @@ def _agent_loaded(ctx):
 
 def _agent_running(ctx):
     job = _agent_job(ctx)
-    if not job["loaded"] or not job["enabled"]:
+    if not job["loaded"]:
         return _passed("Not loaded")
+    if not job["enabled"]:
+        return _passed("Stopped by you")
     if not job["running"]:
         return _failed("The job is loaded but has no process", RESTART)
     return _passed(f"pid {job['pid']}")
@@ -242,6 +241,8 @@ def _agent_status(ctx):
 
 
 def _stuck_threads(ctx):
+    if not _running(ctx):
+        return _passed("Not running")
     agent = _agent_file(ctx)
     stuck = agent.get("stuck") if agent else None
     if stuck:
@@ -252,7 +253,7 @@ def _stuck_threads(ctx):
 def _version_match(ctx):
     status = _status(ctx)
     agent = status["agent"]
-    if agent is None:
+    if agent is None or not _running(ctx):
         return _passed(f"{status['wm_version']} on disk; the agent is not running")
     if agent.get("agent_version") != status["wm_version"]:
         return _failed(f"The agent runs {agent.get('agent_version')}, wm on disk is "
@@ -316,12 +317,12 @@ def _panel_link(ctx):
     if not panel:
         return _passed("No status.json")
     if panel.get("open"):
-        return _passed(f"Open since {status_cli._clock(panel.get('since'))}")
-    closed = _ago(panel.get("since"), ctx.now)
+        return _passed(f"Open since {cliout.clock(panel.get('since'))}")
+    closed = cliout.ago(panel.get("since"), ctx.now)
     if closed is not None and closed < PANEL_GRACE_SECONDS:
         return _passed(f"Closed {closed} s ago, reconnecting")
     error = panel.get("last_error")
-    return _failed(f"Closed since {status_cli._clock(panel.get('since'))}"
+    return _failed(f"Closed since {cliout.clock(panel.get('since'))}"
                    + (f" ({error})" if error else ""), info(PANEL_LINK_NOTE))
 
 
@@ -361,7 +362,7 @@ def _fast_hook(ctx):
     wanted = install.render_fast_hook(install.fast_hook_source().read_text(), ctx.wm,
                                       str(paths.spool_dir()))
     if text != wanted:
-        return _failed(f"Names another wm: {path}", REPAIR)
+        return _failed(f"Out of date: {path}", REPAIR)
     return _passed(str(path))
 
 
@@ -395,7 +396,7 @@ def _cswap_reads(ctx):
     if not _running(ctx):
         return _passed("Not running")
     accounts = (_agent_file(ctx) or {}).get("accounts")
-    age = _ago(accounts.get("read_at") if isinstance(accounts, dict) else None, ctx.now)
+    age = cliout.ago(accounts.get("read_at") if isinstance(accounts, dict) else None, ctx.now)
     fix = action("tool:cswap", "Check cswap access")
     if age is None:
         return _failed("The agent has not read cswap yet", fix)

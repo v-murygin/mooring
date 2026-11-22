@@ -126,7 +126,8 @@ def test_pair_json_unreachable_refused_bad_answer(core, capsys):
     core["answer"] = (200, {"machine_id": True, "token": TOKEN})
     code, answer = pair_json(capsys)
     assert (code, answer["error"]) == (1, {
-        "code": "bad_answer", "message": f"Unexpected pairing answer from {server}: nothing was saved"})
+        "code": "bad_answer",
+        "message": f"Unexpected pairing answer from {server}: nothing was saved"})
     contract.assert_shape(answer, contract.load("wm-failure-v1.json"))
     assert not paths.credentials_path().exists()
 

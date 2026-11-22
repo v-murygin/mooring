@@ -399,6 +399,24 @@ def test_an_unknown_plug_state_counts_as_power(plugged):
     assert awake.tick(1, DEFAULT)["reason"] == "1 live session, on power"
 
 
+def test_a_battery_read_that_raises_counts_as_power():
+    def broken():
+        raise OSError(5, "IOKit failed")
+
+    awake, spawn, _ = make(power=broken)
+    state = awake.tick(1, DEFAULT)
+    assert state["active"] is True and state["reason"] == "1 live session, on power"
+    assert len(spawn.procs) == 1
+
+
+def test_the_default_battery_is_read_at_each_tick(monkeypatch):
+    awake = KeepAwake(agent_pid=AGENT_PID, spawn=FakeSpawn(), caffeinate="/fake/caffeinate")
+    monkeypatch.setattr(psutil, "sensors_battery", lambda: UNPLUGGED)
+    assert awake.tick(1, DEFAULT)["reason"] == keepawake.ON_BATTERY
+    monkeypatch.setattr(psutil, "sensors_battery", lambda: PLUGGED)
+    assert awake.tick(1, DEFAULT)["reason"] == "1 live session, on power"
+
+
 def test_the_default_spawn_runs_the_fake_and_stop_ends_it(agent_env):
     awake = KeepAwake(agent_pid=os.getpid(), battery=lambda: None)
     state = awake.tick(1, DEFAULT)

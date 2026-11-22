@@ -17,7 +17,6 @@ import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 
 from wm_agent import cliout, control_lock, paths, statefile, tmux, watchdog
@@ -307,18 +306,6 @@ def clean_line(raw: bytes) -> str:
     return _CONTROL.sub("", text.rsplit("\r", 1)[-1])[:LINE_CHARS]
 
 
-def _hhmm(since: str | None) -> str:
-    try:
-        return datetime.fromisoformat(since).astimezone().strftime("%H:%M")
-    except (TypeError, ValueError):
-        return "--:--"
-
-
-def _busy_fields(holder: dict | None) -> dict:
-    holder = holder or {}
-    return {"action": holder.get("action") or "unknown", "since": _hhmm(holder.get("since"))}
-
-
 def _done(ok: bool, exit_code: int | None, seconds: float, error: dict | None,
           row: dict | None) -> dict:
     return {"t": "done", "ok": ok, "exit": exit_code, "seconds": seconds, "error": error,
@@ -461,10 +448,11 @@ def run_action(tool_id: str, action_id: str, *, emit: Callable[[dict], None],
     if tool_id not in _BY_ID:
         return _refuse(emit, "unknown_tool", tool=tool_id)
     try:
-        with control_lock.hold(f"tools run {tool_id} {action_id}"):
+        with control_lock.hold(f"tools run {tool_id} {action_id}",
+                               wait=control_lock.CLAIM_WAIT_SECONDS):
             return _run_locked(tool_id, action_id, emit, live_sessions, timeout, popen, resolve)
     except control_lock.Busy as busy:
-        return _refuse(emit, "busy", exit_code=4, **_busy_fields(busy.holder))
+        return _refuse(emit, "busy", exit_code=4, **cliout.busy_fields(busy.holder))
 
 
 def _managername() -> str:

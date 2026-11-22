@@ -1,5 +1,6 @@
 import json
 import sys
+from datetime import datetime
 
 from tests import contract
 from wm_agent import cliout
@@ -66,3 +67,28 @@ def test_json_mode():
     assert cliout.json_mode(["restart", "--json"])
     assert not cliout.json_mode(["restart"])
     assert not cliout.json_mode([])
+
+
+def test_clock_is_local_hh_mm_of_a_contract_time():
+    text = "2026-11-22T05:01:12Z"
+    wanted = datetime.fromisoformat(text).astimezone().strftime("%H:%M")
+    assert cliout.clock(text) == wanted
+    assert cliout.clock(None) == cliout.clock("yesterday") == "--:--"
+
+
+def test_ago_is_whole_seconds_or_none():
+    at = datetime.fromisoformat("2026-11-22T05:01:12Z").timestamp()
+    assert cliout.ago("2026-11-22T05:00:02Z", at) == 70
+    assert cliout.ago("2026-11-22T05:01:20Z", at) == 0
+    assert cliout.ago(None, at) is None and cliout.ago("soon", at) is None
+
+
+def test_busy_fields_name_the_holder_or_unknown():
+    since = "2026-11-22T05:01:12Z"
+    assert cliout.busy_fields({"action": "watchdog", "pid": 811, "since": since}) == {
+        "action": "watchdog", "since": cliout.clock(since)}
+    unnamed = {"action": None, "pid": None, "since": None}
+    for holder in (None, unnamed, {}):
+        assert cliout.busy_fields(holder) == {"action": "unknown", "since": "--:--"}
+    assert cliout.message("busy", **cliout.busy_fields(None)) == \
+        "Another wm action is running: unknown since --:--"

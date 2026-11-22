@@ -44,6 +44,7 @@ struct StatusDecodingTests {
         #expect(wm.wmVersion == "0.5.0")
         #expect(wm.jobs.agent.pid == 4321 && wm.jobs.watchdog.pid == 811)
         #expect(wm.jobs.agent.plistCurrent == true)
+        #expect(!wm.jobs.watchdog.plist && wm.jobs.watchdog.plistCurrent == nil)
         #expect(!wm.fuse.tripped)
         #expect(wm.agent == agent)
         #expect(wm.watchdog == watchdog)

@@ -136,11 +136,44 @@ def test_set_keep_awake_keys_apply_live(agent_env, capsys, key, value, reason):
         assert not config_path().exists()
 
 
-def test_a_value_that_is_not_json_is_a_bad_value(agent_env, capsys):
+def test_a_bare_word_is_the_word_for_a_keep_awake_key(agent_env, capsys):
     code, answer = run(capsys, "set", "keep_awake.when", "off", "--json")
+    assert code == 0 and answer["value"] == "off"
+    assert load_config().keep_awake.when == "off"
+    code, answer = run(capsys, "set", "keep_awake.when", "sometimes", "--json")
     assert code == 1
     assert answer["error"] == {"code": "bad_value",
                                "message": "keep_awake.when: must be off, sessions or always"}
+
+
+def test_roots_that_are_not_json_are_a_bad_value(agent_env, capsys):
+    folder(agent_env, "good")
+    code, answer = run(capsys, "set", "roots", "~/good", "--json")
+    assert code == 1
+    assert answer["error"] == {"code": "bad_value",
+                               "message": "roots: must be a list of absolute paths"}
+
+
+@pytest.mark.parametrize("root", ["//", "/./", "link to /"])
+def test_every_spelling_of_the_disk_root_is_refused(agent_env, capsys, root):
+    if root == "link to /":
+        (agent_env.home / "rootlink").symlink_to("/")
+        root = str(agent_env.home / "rootlink")
+    code, answer = run(capsys, "set", "roots", json.dumps([root]), "--json")
+    assert code == 1
+    assert answer["error"] == {"code": "bad_value", "message": "roots: / cannot be a root"}
+    assert not config_path().exists()
+
+
+def test_two_backups_in_one_second_keep_both_hand_edits(agent_env, capsys, monkeypatch):
+    monkeypatch.setattr(config_cli.time, "time", lambda: 1_795_000_000.0)
+    write_config('# first\nroots = ["/tmp"]\n')
+    assert run(capsys, "set", "keep_awake.when", '"off"', "--json")[0] == 0
+    write_config('# second\nroots = ["/tmp"]\n')
+    assert run(capsys, "set", "keep_awake.when", '"always"', "--json")[0] == 0
+    stamp = "config.toml.wm-backup-20261118T110640Z"
+    assert (config_dir() / stamp).read_text().startswith("# first")
+    assert (config_dir() / f"{stamp}-2").read_text().startswith("# second")
 
 
 def test_setting_one_key_keeps_the_others(agent_env, capsys):

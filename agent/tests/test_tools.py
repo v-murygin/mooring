@@ -5,6 +5,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -249,7 +250,8 @@ COPY = "copy the command and run it in Terminal"
                  ["/c/claude", "update"], None, id="claude-update-native"),
     pytest.param({"claude": ("/c/claude", "brew")}, "claude", "update", 0, None,
                  ("no_action", ("Claude Code: update is not available here - it was not "
-                                "installed by the Claude Code installer")), id="claude-update-brew"),
+                                "installed by the Claude Code installer")),
+                 id="claude-update-brew"),
     pytest.param({"claude": ("/c/claude", "native")}, "claude", "install", 0, None,
                  ("no_action", ("Claude Code: install is not available here - it is already "
                                 "installed")), id="claude-install-when-found"),
@@ -321,6 +323,26 @@ def test_run_busy_exits_4(agent_env, tmp_path, monkeypatch):
                        "tool": None}]
     contract.assert_shape(events[0], contract.load_lines("wm-tools-run-v1.jsonl")[-1])
     assert control_lock.holder() is None
+
+
+def test_run_prints_nothing_while_it_waits_for_the_watchdogs_claim(tmp_path):
+    taken, released, seen = threading.Event(), threading.Event(), []
+
+    def claim():
+        with control_lock.hold("watchdog"):
+            taken.set()
+            time.sleep(0.4)
+            seen.append(("released", len(events)))
+        released.set()
+
+    events = []
+    threading.Thread(target=claim, daemon=True).start()
+    assert taken.wait(5)
+    code = tools.run_action("claude", "install", emit=events.append, live_sessions=lambda: 0,
+                            resolve=lambda *_: installer(tmp_path, "print('x', flush=True)"))
+    assert code == 0 and released.is_set()
+    assert seen == [("released", 0)], "no line before the watchdog let go"
+    assert [event["t"] for event in events] == ["start", "line", "done"]
 
 
 def test_run_holds_the_lock_while_the_child_runs(tmp_path):

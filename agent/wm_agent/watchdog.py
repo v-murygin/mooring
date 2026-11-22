@@ -13,9 +13,12 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 import urllib.parse
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import NoReturn
 
@@ -444,10 +447,32 @@ class Watchdog:
             return
         command_id, name = command["id"], command.get("command")
         log.info("owner command #%s: %s", command_id, name)
-            # a claimed command always gets a result, or it would sit `claimed` for ever
+        with self._writing_status():
+            self._run_command(command_id, name, command.get("args"))
+
+    @contextmanager
+    def _writing_status(self) -> Iterator[None]:
+        """watchdog.json goes on being written while a command runs: an update installs for
+        up to INSTALL_TIMEOUT_SECONDS, and a file that stops changing reads as a dead
+        watchdog."""
+        done = threading.Event()
+
+        def keep_writing():
+            while not done.wait(PERIOD_SECONDS):
+                self._write_status(self.probe())
+
+        writer = threading.Thread(target=keep_writing, name="wm-watchdog-status", daemon=True)
+        writer.start()
+        try:
+            yield
+        finally:
+            done.set()
+            writer.join()
+
+    def _run_command(self, command_id: int, name, args) -> None:
+        # a claimed command always gets a result, or it would sit `claimed` for ever
         try:
             if name == "update":
-                args = command.get("args")
                 self.update(command_id, args.get("tag") if isinstance(args, dict) else None)
                 return
             handler = {"start": self.start, "stop": self.stop,
@@ -509,7 +534,7 @@ class Watchdog:
         """A command is claimed only while no local `wm` action holds the control lock; one
         that finds it held stays queued in core for a later pass."""
         try:
-            with control_lock.hold("watchdog"):
+            with control_lock.hold(control_lock.WATCHDOG):
                 self._note("control.lock", None)
                 self.take_command()
         except control_lock.Busy as busy:

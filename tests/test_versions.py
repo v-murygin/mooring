@@ -9,7 +9,8 @@ XCCONFIG = ROOT / "mac" / "Config" / "Version.xcconfig"
 
 def marketing_version(text: str) -> str:
     found = re.findall(r"^\s*MARKETING_VERSION\s*=\s*(\S+)\s*$", text, re.MULTILINE)
-    assert len(found) == 1, f"{XCCONFIG.relative_to(ROOT)} sets MARKETING_VERSION {len(found)} times"
+    where = XCCONFIG.relative_to(ROOT)
+    assert len(found) == 1, f"{where} sets MARKETING_VERSION {len(found)} times"
     return found[0]
 
 
