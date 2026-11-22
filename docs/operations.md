@@ -151,7 +151,6 @@ The panel pushes the same notices Telegram gets, to a phone or computer that ins
 **Setup, once.** Make the VAPID key pair on the owner's Mac without printing it, set the panel's variables from the file (names in [deploy.md](deploy.md)), and redeploy the panel:
 
 ```bash
-mkdir -p ~/.credentials/workflow-murygin
 uv run --with cryptography python - <<'EOF'
 import base64, os
 from cryptography.hazmat.primitives import serialization
@@ -164,8 +163,8 @@ key = ec.generate_private_key(ec.SECP256R1())
 public = key.public_key().public_bytes(serialization.Encoding.X962,
                                        serialization.PublicFormat.UncompressedPoint)
 private = key.private_numbers().private_value.to_bytes(32, "big")
-path = os.path.expanduser("~/.credentials/workflow-murygin/vapid.env")
-with open(path, "w", opener=lambda p, f: os.open(p, f, 0o600)) as out:
+path = os.path.expanduser("~/.credentials/workflow-murygin.env")
+with open(path, "a", opener=lambda p, f: os.open(p, f, 0o600)) as out:
     out.write(f"WM_VAPID_PUBLIC_KEY={b64(public)}\nWM_VAPID_PRIVATE_KEY={b64(private)}\n")
 EOF
 ```

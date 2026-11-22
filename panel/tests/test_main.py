@@ -131,3 +131,11 @@ def test_both_listeners_run_on_one_event_loop(monkeypatch):
     assert {id(app) for app, _, _ in served} == {id(main.app), id(internal.internal_app)}
     loops = {id(loop) for _, _, loop in served}
     assert len(loops) == 1, "the public and internal listeners run on different event loops"
+
+
+def test_logging_setup_quiets_httpx():
+    import logging
+
+    main._configure_logging()
+    assert logging.getLogger("httpx").level == logging.WARNING
+    assert logging.getLogger("httpcore").level == logging.WARNING

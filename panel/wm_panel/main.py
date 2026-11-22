@@ -117,8 +117,15 @@ async def _serve() -> None:
     await asyncio.gather(*(server.serve() for server in servers))
 
 
-def main() -> None:
+def _configure_logging() -> None:
     logging.basicConfig(level=logging.INFO)
+    # httpx logs every request at INFO; the push claim polls every ~2 s.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
+def main() -> None:
+    _configure_logging()
     asyncio.run(_serve())
 
 
