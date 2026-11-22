@@ -1,4 +1,4 @@
-"""A real tmux server on a lane's own socket, and a fake `claude` to run in it.
+"""A real tmux server on a test run's own socket, and a fake `claude` to run in it.
 
 `use_real_tmux` runs on the socket `WM_TEST_TMUX_SOCKET` names, and refuses unless it names a
 `wm-test-*` socket: its teardown runs `kill-server` on it. Each test gets a fresh server, since
@@ -37,7 +37,7 @@ def use_real_tmux(monkeypatch) -> str:
     """Point `tmux` at a fresh real server on `$WM_TEST_TMUX_SOCKET`; the socket name."""
     socket = os.environ.get("WM_TEST_TMUX_SOCKET")
     if not socket:
-        pytest.fail("WM_TEST_TMUX_SOCKET is not set: name this lane's own tmux socket")
+        pytest.fail("WM_TEST_TMUX_SOCKET is not set: name this run's own tmux socket")
     if socket in ("wm", "default") or not socket.startswith("wm-test-"):
         pytest.fail(f"refusing tmux socket {socket!r}: only wm-test-* sockets are test sockets")
     real = shutil.which("tmux", path=_REAL_TMUX_PATH)

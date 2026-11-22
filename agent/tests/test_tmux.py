@@ -1,5 +1,5 @@
 """The tmux surface: the argv each call produces, and one pass against a real tmux on the
-lane's own socket (`real_tmux`)."""
+run's own socket (`real_tmux`)."""
 import subprocess
 import time
 

@@ -1,6 +1,6 @@
 """Platform sessions in tmux: one-invocation start and respawn, the launch spec,
 dead-pane status and the generation guard. Most tests run a real tmux on this
-lane's socket with a fake `claude` that records what it was started with."""
+run's socket with a fake `claude` that records what it was started with."""
 import os
 import signal
 import stat

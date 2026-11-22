@@ -1,4 +1,4 @@
-"""The six command handlers. Session tests run a real tmux on this lane's socket
+"""The six command handlers. Session tests run a real tmux on this run's socket
 with a fake `claude` (in `$HOME/.local/bin`, which the launch spec's PATH names
 first) and a fake `cswap` that append to ONE log, so their order is visible."""
 import json
