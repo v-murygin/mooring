@@ -12,6 +12,24 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+const MAC_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15'
+
+async function createCode(ua: string, touch: number) {
+  vi.stubGlobal('navigator', { userAgent: ua, maxTouchPoints: touch })
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === '/_api/config') return reply({ install_command: 'x' })
+    if (url === '/_api/machines' && init?.method === 'POST') {
+      return reply({ machine_id: 9, code: 'ABCD2345', expires_at: '2026-11-20T12:00:00Z' }, 201)
+    }
+    return reply({}, 404)
+  }))
+  render(<AddMachine onAdded={() => {}} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Add machine' }))
+  fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'studio' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create code' }))
+  await screen.findByText('ABCD2345')
+}
+
 describe('AddMachine', () => {
   it('add machine shows the code and the install line once', async () => {
     const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
@@ -57,5 +75,35 @@ describe('AddMachine', () => {
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'studio' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create code' }))
     expect(await screen.findByText('name already taken')).toBeInTheDocument()
+  })
+
+  it('a Mac browser shows Open in Workflow Murygin with the pair link', async () => {
+    await createCode(MAC_UA, 0)
+    const link = screen.getByRole('link', { name: 'Open in Workflow Murygin' })
+    expect(link.getAttribute('href')).toMatch(/^wm-murygin:\/\/pair\?/)
+    expect(link).toHaveAccessibleDescription(/Opens the Mac app with the code filled in/)
+    expect(screen.getByText('Opens the Mac app with the code filled in. Needs the app on this Mac.'))
+      .toBeInTheDocument()
+  })
+
+  it('the link carries the shown code and this origin', async () => {
+    await createCode(MAC_UA, 0)
+    const href = screen.getByRole('link', { name: 'Open in Workflow Murygin' }).getAttribute('href')!
+    const url = new URL(href)
+    expect(url.searchParams.get('code')).toBe('ABCD2345')
+    expect(url.searchParams.get('server')).toBe(window.location.origin)
+  })
+
+  it('a phone shows no Open in Workflow Murygin', async () => {
+    await createCode('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', 5)
+    expect(screen.queryByRole('link', { name: 'Open in Workflow Murygin' })).toBeNull()
+    expect(screen.queryByText(/Opens the Mac app/)).toBeNull()
+  })
+
+  it('the three copy lines stay', async () => {
+    await createCode(MAC_UA, 0)
+    expect(screen.getByText(`wm pair ABCD2345 --server ${window.location.origin}`)).toBeInTheDocument()
+    expect(screen.getByText('wm install --watchdog')).toBeInTheDocument()
+    expect(screen.getByText("uv tool install 'x'")).toBeInTheDocument()
   })
 })

@@ -10,6 +10,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { isMacDesktop, pairLink } from '@/lib/pairLink'
 
 type Created = { code: string; expires_at: string }
 
@@ -56,6 +57,16 @@ function AddMachineForm({ onAdded }: { onAdded: () => void }) {
             {new Date(created.expires_at).toLocaleString()}
           </time>. It is not shown again.
         </p>
+        {isMacDesktop() && (
+          <div className="flex flex-col gap-1.5">
+            <Button asChild variant="pill" className="self-start">
+              <a href={pairLink(window.location.origin, created.code)} aria-describedby="open-in-app-hint">Open in Workflow Murygin</a>
+            </Button>
+            <p id="open-in-app-hint" className="text-meta text-muted-foreground">
+              Opens the Mac app with the code filled in. Needs the app on this Mac.
+            </p>
+          </div>
+        )}
         <p className="text-meta text-muted-foreground">Run these on the new Mac, in order.</p>
         <div className="flex flex-col gap-2">
           {/* The panel's WM_AGENT_INSTALL is a uv requirement (a pinned tag of the
