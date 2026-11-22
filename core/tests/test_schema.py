@@ -155,3 +155,46 @@ def test_command_check_block_is_idempotent(conn):
     ).fetchall()
     assert len(defs) == 1
     assert defs[0]["d"].count("worktree_remove") == 1
+
+
+def test_schedule_tables_and_session_column(conn):
+    db.apply_schema(conn)
+    rows = conn.execute(
+        "SELECT table_name, column_name, data_type, column_default FROM information_schema.columns "
+        "WHERE table_schema = 'public' AND table_name IN ('schedules', 'schedule_runs', 'sessions')"
+    ).fetchall()
+    cols = {(r["table_name"], r["column_name"]): r for r in rows}
+    assert cols[("sessions", "schedule_id")]["data_type"] == "integer"
+    assert cols[("schedules", "recurrence")]["data_type"] == "jsonb"
+    assert cols[("schedules", "tz")]["column_default"] == "'America/New_York'::text"
+    assert cols[("schedules", "catch_up_minutes")]["column_default"] == "720"
+    assert cols[("schedules", "overlap")]["column_default"] == "'skip'::text"
+    assert {c for t, c in cols if t == "schedule_runs"} == {
+        "id", "schedule_id", "due_at", "manual", "status", "reason", "session_id", "created_at",
+        "updated_at"}
+    idx = {r["indexname"] for r in conn.execute("SELECT indexname FROM pg_indexes").fetchall()}
+    assert {"idx_schedules_due", "uq_schedule_runs_waiting", "idx_schedule_runs_schedule"} <= idx
+    mid = _machine(conn)
+    sql = ("INSERT INTO schedules (name, machine_id, cwd, prompt, model, effort, permission_mode, "
+           "recurrence, created_by, overlap, catch_up_minutes) VALUES ('n', %s, '/x', 'p', 'm', "
+           "'high', 'auto', '{}', 't', %s, %s) RETURNING id")
+    sid = conn.execute(sql, (mid, "skip", 720)).fetchone()["id"]
+    conn.commit()
+    for overlap, catch_up in (("queue", 720), ("skip", 2881), ("skip", -1)):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute(sql, (mid, overlap, catch_up))
+        conn.rollback()
+    run = "INSERT INTO schedule_runs (schedule_id, due_at, status) VALUES (%s, %s, %s)"
+    conn.execute(run, (sid, "2030-01-01T00:00:00Z", "waiting"))
+    conn.commit()
+    # one waiting run per schedule, one run per due
+    for due, status in (("2030-01-02T00:00:00Z", "waiting"), ("2030-01-01T00:00:00Z", "missed")):
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            conn.execute(run, (sid, due, status))
+        conn.rollback()
+    with pytest.raises(psycopg.errors.CheckViolation):
+        conn.execute(run, (sid, "2030-01-03T00:00:00Z", "done"))
+    conn.rollback()
+    conn.execute("INSERT INTO sessions (machine_id, origin, cwd, state, created_by, schedule_id) "
+                 "VALUES (%s, 'platform', '/x', 'starting', 't', %s)", (mid, sid))
+    conn.commit()

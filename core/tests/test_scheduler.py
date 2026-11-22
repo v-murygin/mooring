@@ -424,3 +424,50 @@ def test_the_duration_reads_in_minutes_hours_and_days():
     assert scheduler._duration(17 * 60 + 5) == "17 min"
     assert scheduler._duration(3 * 3600 + 4 * 60) == "3 h 4 min"
     assert scheduler._duration(2 * 86400 + 5 * 3600 + 59) == "2 d 5 h"
+
+
+def test_run_tick_runs_schedules_in_own_savepoint(conn, monkeypatch):
+    from wm_core import http
+
+    calls = []
+
+    def failing(c, now):
+        calls.append(("schedules", c, now))
+        # a write the failing step made must not survive it
+        db.insert_notification(c, "half", "x", dedupe_key="schedules-half-written")
+        raise RuntimeError("schedules failed")
+
+    monkeypatch.setattr(
+        scheduler.commands, "expire_stale", lambda c, now: calls.append(("commands", c, now))
+    )
+    monkeypatch.setattr(scheduler.schedules, "tick", failing)
+    monkeypatch.setattr(
+        scheduler.sessions, "queue_worktree_cleanup", lambda c, now: calls.append(("cleanup", c))
+    )
+    monkeypatch.setattr(scheduler.watchdog, "expire_stale", lambda c: calls.append(("watchdog", c)))
+    logs = []
+    _tick(conn, NOW, {}, logs.append)
+    assert calls == [("commands", conn, NOW), ("schedules", conn, NOW), ("cleanup", conn),
+                     ("watchdog", conn)]
+    assert logs == ["scheduler schedules error: RuntimeError: schedules failed"]
+    assert conn.execute("SELECT count(*) AS n FROM notifications").fetchone()["n"] == 0
+    conn.rollback()
+    # unpatched, the step starts a due schedule in the tick's transaction
+    monkeypatch.undo()
+    machine_id, _ = make_machine(conn, "Studio")
+    now = http.utcnow()
+    conn.execute("UPDATE machines SET last_seen_at = %s WHERE id = %s", (now, machine_id))
+    schedule_id = conn.execute(
+        "INSERT INTO schedules (name, machine_id, cwd, prompt, model, effort, permission_mode, "
+        "recurrence, anchor_at, next_run_at, created_by) VALUES ('Nightly', %s, '/r', 'check', "
+        "'opus', 'high', 'auto', '{\"kind\": \"interval\", \"every_minutes\": 60}', %s, %s, "
+        "'test') RETURNING id",
+        (machine_id, now - timedelta(seconds=5), now - timedelta(seconds=5)),
+    ).fetchone()["id"]
+    conn.commit()
+    _tick(conn, now, {}, logs.append)
+    [run] = conn.execute("SELECT status, session_id FROM schedule_runs WHERE schedule_id = %s",
+                         (schedule_id,)).fetchall()
+    conn.rollback()
+    assert run["status"] == "started" and run["session_id"] is not None
+    assert len(logs) == 1

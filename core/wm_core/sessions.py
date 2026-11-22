@@ -203,7 +203,8 @@ def _locked_row(conn, session_id: int) -> dict:
 def _insert(conn, machine_id: int, origin: str, cwd: str, claude_session_id: str, *,
             created_by: str, now: datetime, title: str | None = None, model: str | None = None,
             effort: str | None = None, permission_mode: str | None = None,
-            prompted: bool = False, forked_from: int | None = None) -> int:
+            prompted: bool = False, forked_from: int | None = None,
+            schedule_id: int | None = None) -> int:
     """A `starting` platform or local row in platform tmux as `cs-<id>`."""
     session_id = conn.execute(
         "SELECT nextval(pg_get_serial_sequence('sessions', 'id')) AS id"
@@ -211,10 +212,11 @@ def _insert(conn, machine_id: int, origin: str, cwd: str, claude_session_id: str
     conn.execute(
         "INSERT INTO sessions (id, machine_id, origin, title, cwd, model, effort, "
         "permission_mode, claude_session_id, tmux_name, generation, state, prompted, created_by, "
-        "last_activity_at, forked_from) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 'starting', %s, %s, %s, %s)",
+        "last_activity_at, forked_from, schedule_id) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 'starting', %s, %s, %s, %s, %s)",
         (session_id, machine_id, origin, title, cwd, model, effort, permission_mode,
-         claude_session_id, f"cs-{session_id}", prompted, created_by, now, forked_from),
+         claude_session_id, f"cs-{session_id}", prompted, created_by, now, forked_from,
+         schedule_id),
     )
     return session_id
 
@@ -283,7 +285,7 @@ def apply_effect(conn, session_id: int, effect: states.Effect, event_id: str | N
 # --- create, stop, resume, register -----------------------------------------------------------
 
 
-def _require_features(conn, machine_id: int) -> None:
+def require_features(conn, machine_id: int) -> None:
     """409 for a machine whose agent predates fork, worktree and worktree_remove (spec 2.3)."""
     row = conn.execute(
         "SELECT name, agent_version FROM machines WHERE id = %s", (machine_id,)
@@ -308,11 +310,13 @@ def _fork_source(conn, source_id: int, machine_id: int) -> dict:
     return row
 
 
-def create(conn, body: dict, actor: str, now: datetime) -> dict:
+def create(conn, body: dict, actor: str, now: datetime, *,
+           schedule_id: int | None = None) -> dict:
     """A `starting` platform row and its `start` command, in the caller's transaction.
 
     A fork (`fork_from`, a session id) takes its folder and conversation from the source row;
-    a `cwd` in the body is ignored. A fork and a worktree need an agent of 0.4.0 or later."""
+    a `cwd` in the body is ignored. A fork and a worktree need an agent of 0.4.0 or later.
+    `schedule_id` links a run of a schedule (schedules.tick) to the row."""
     http.refuse_nul(body)
     machine_id = body.get("machine_id")
     if not _is_int(machine_id):
@@ -340,12 +344,12 @@ def create(conn, body: dict, actor: str, now: datetime) -> dict:
         if title is None:
             title = f"{source['title'] or 'cs-' + str(source['id'])} (fork)"
     if source is not None or worktree:
-        _require_features(conn, machine_id)
+        require_features(conn, machine_id)
     claude_session_id = resume_from or str(uuid.uuid4())
     session_id = _insert(
         conn, machine_id, "platform", cwd, claude_session_id, created_by=actor, now=now,
         title=title, model=model, effort=effort, permission_mode=mode, prompted=bool(prompt),
-        forked_from=fork_from,
+        forked_from=fork_from, schedule_id=schedule_id,
     )
     args = {
         "session_id": session_id, "generation": 0, "origin": "platform", "cwd": cwd,
@@ -377,7 +381,7 @@ def stop(conn, session_id: int, actor: str, now: datetime) -> dict:
     return {"command_id": command_id}
 
 
-def _first_prompt(conn, session_id: int) -> str | None:
+def first_prompt(conn, session_id: int) -> str | None:
     row = conn.execute(
         "SELECT args->>'prompt' AS prompt FROM machine_commands "
         "WHERE session_id = %s AND type = 'start' ORDER BY created_at, id LIMIT 1",
@@ -411,7 +415,7 @@ def resume(conn, session_id: int, body: dict, actor: str, now: datetime) -> dict
     if not (model and effort and mode):
         # an external or `wm run` row has none of its own; the agent refuses a resume without
         raise http.HttpError(400, "model, effort and permission_mode are required for this session")
-    prompt = (_first_prompt(conn, session_id)
+    prompt = (first_prompt(conn, session_id)
               if message is None and row["start_result_at"] is None else None)
     row = conn.execute(
         "UPDATE sessions SET generation = generation + 1, state = 'starting', end_reason = NULL, "
@@ -536,7 +540,7 @@ def request_worktree_remove(conn, session_id: int, actor: str, now: datetime) ->
         raise http.HttpError(409, "Its worktree removal is already queued")
     if _worktree_in_use(conn, row, worktree["path"]):
         raise http.HttpError(409, "Another session works in this worktree")
-    _require_features(conn, row["machine_id"])
+    require_features(conn, row["machine_id"])
     command_id = commands.insert(
         conn, row["machine_id"], "worktree_remove",
         _removal_args(session_id, worktree, auto=False), session_id=session_id,
@@ -870,6 +874,11 @@ def _apply_listed(conn, row: dict, entry: dict, now: datetime) -> None:
 # --- reads ------------------------------------------------------------------------------------
 
 
+def display_state(state: str, online: bool) -> str:
+    """The state the fronts show: a live row on an offline machine is unknown."""
+    return state if state == "ended" or online else OFFLINE_STATE
+
+
 def serialize_session(row: dict, machine_row: dict, now: datetime) -> dict:
     """The public view of a row. Offline is read here, never stored: silence moves nothing."""
     out = {k: v for k, v in row.items() if k != "machine_name"}
@@ -877,9 +886,7 @@ def serialize_session(row: dict, machine_row: dict, now: datetime) -> dict:
     out["online"] = online
     out["machine_name"] = machine_row["name"]
     out["account"] = (machine_row["accounts"] or {}).get("active")
-    out["display_state"] = (
-        row["state"] if row["state"] == "ended" or online else OFFLINE_STATE
-    )
+    out["display_state"] = display_state(row["state"], online)
     return out
 
 
@@ -947,7 +954,7 @@ def _get_route(ctx):
     ).fetchall()
     out = serialize_session(row, machine_row, ctx.now)
     # what a Duplicate prefills; null for a row no `start` with a prompt began
-    out["start_prompt"] = _first_prompt(ctx.conn, session_id)
+    out["start_prompt"] = first_prompt(ctx.conn, session_id)
     return 200, {
         "session": out,
         "events": list(reversed(recent)),

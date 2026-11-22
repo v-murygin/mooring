@@ -10,11 +10,11 @@ from psycopg.types.json import Jsonb
 
 from . import http, scheduler
 
-# Every `notifications.kind` a writer sets: notify's builders, the scheduler's machine alerts and
-# the watchdog's ledger notices.
+# Every `notifications.kind` a writer sets: notify's builders, the scheduler's machine alerts,
+# the watchdog's ledger notices and the scheduled runs' notices (schedules.py).
 KINDS = (
     "needs_input", "failed", "report", "paused", "machine_down", "machine_back", "restarted",
-    "command_not_done", "watchdog",
+    "command_not_done", "watchdog", "schedule", "schedule_missed",
 )
 LEVELS = ("normal", "silent", "off")
 # The messages the bot exists for: they may go silent, never unsent.

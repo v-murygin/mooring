@@ -174,3 +174,18 @@ def test_the_real_server_answers_put(conn):
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+
+
+def test_schedule_kinds_present_and_can_be_off(conn):
+    assert {"schedule", "schedule_missed"} <= set(tgsettings.KINDS)
+    assert not {"schedule", "schedule_missed"} & tgsettings.NEVER_OFF
+    status, body = _put(conn, {"kinds": {"schedule": "off", "schedule_missed": "silent"}})
+    assert status == 200
+    assert (body["settings"]["kinds"]["schedule"], body["settings"]["kinds"]["schedule_missed"]) \
+        == ("off", "silent")
+    now = datetime(2026, 11, 20, 15, 0, tzinfo=UTC)
+    settings = body["settings"]
+    assert tgsettings.effective({"kind": "schedule", "silent": True}, settings, now) == "off"
+    assert tgsettings.effective({"kind": "schedule_missed", "silent": False}, settings, now) \
+        == "silent"
+    assert _put(conn, {"kinds": {"schedule_missed": "off"}})[0] == 200

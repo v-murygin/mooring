@@ -8,6 +8,7 @@ from . import (
     machines,
     outbox,
     push,
+    schedules,
     sessions,
     tgsettings,
     watchdog,
@@ -24,4 +25,5 @@ ROUTES = (
     + watchdog.ROUTES
     + tgsettings.ROUTES
     + push.ROUTES
+    + schedules.ROUTES
 )

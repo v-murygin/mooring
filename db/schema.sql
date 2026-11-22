@@ -230,3 +230,56 @@ ALTER TABLE notifications ADD COLUMN IF NOT EXISTS push_claimed_at timestamptz;
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS push_done_at timestamptz;
 CREATE INDEX IF NOT EXISTS idx_notifications_push_due ON notifications (id)
   WHERE push_done_at IS NULL;
+
+-- 0.4.0: schedules
+-- Scheduled tasks (S): a session started on a machine at a set time or on a recurrence. The
+-- prompt is owner text, as a `start` command's prompt is. `recurrence` is a recurrence.py rule
+-- in local wall time of `tz`; `next_run_at` is NULL while paused, deleted or done.
+CREATE TABLE IF NOT EXISTS schedules (
+  id               serial PRIMARY KEY,
+  name             text NOT NULL,
+  machine_id       int NOT NULL REFERENCES machines(id),
+  cwd              text NOT NULL,
+  prompt           text NOT NULL,
+  title            text,
+  model            text NOT NULL,
+  effort           text NOT NULL,
+  permission_mode  text NOT NULL,
+  switch_to        int,
+  worktree         boolean NOT NULL DEFAULT false,
+  recurrence       jsonb NOT NULL,
+  tz               text NOT NULL DEFAULT 'America/New_York',
+  anchor_at        timestamptz NOT NULL DEFAULT now(),
+  overlap          text NOT NULL DEFAULT 'skip' CHECK (overlap IN ('skip','wait','parallel')),
+  catch_up_minutes int NOT NULL DEFAULT 720 CHECK (catch_up_minutes BETWEEN 0 AND 2880),
+  enabled          boolean NOT NULL DEFAULT true,
+  next_run_at      timestamptz,
+  created_by       text NOT NULL,
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  updated_at       timestamptz NOT NULL DEFAULT now(),
+  deleted_at       timestamptz
+);
+CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules (next_run_at)
+  WHERE enabled AND deleted_at IS NULL;
+
+-- One row per due (or manual run): unique on (schedule_id, due_at), so a re-run tick never
+-- starts a due twice; at most one `waiting` run per schedule.
+CREATE TABLE IF NOT EXISTS schedule_runs (
+  id          bigserial PRIMARY KEY,
+  schedule_id int NOT NULL REFERENCES schedules(id),
+  due_at      timestamptz NOT NULL,
+  manual      boolean NOT NULL DEFAULT false,
+  status      text NOT NULL CHECK (status IN
+              ('waiting','started','skipped','missed','failed','cancelled')),
+  reason      text,
+  session_id  int REFERENCES sessions(id),
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (schedule_id, due_at)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_schedule_runs_waiting ON schedule_runs (schedule_id)
+  WHERE status = 'waiting';
+CREATE INDEX IF NOT EXISTS idx_schedule_runs_schedule ON schedule_runs (schedule_id, due_at DESC);
+
+-- The schedule a session was started by.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS schedule_id int REFERENCES schedules(id);
