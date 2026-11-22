@@ -1,0 +1,9 @@
+DEVELOPMENT_TEAM = S5W3985ZD8
+CODE_SIGN_STYLE = Manual
+ENABLE_HARDENED_RUNTIME = YES
+
+CODE_SIGN_IDENTITY[config=Release] = Developer ID Application
+OTHER_CODE_SIGN_FLAGS[config=Release] = --timestamp
+CODE_SIGN_INJECT_BASE_ENTITLEMENTS[config=Release] = NO
+
+CODE_SIGN_IDENTITY[config=Debug] = -

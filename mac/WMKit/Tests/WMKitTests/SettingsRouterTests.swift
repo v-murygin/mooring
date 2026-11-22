@@ -1,0 +1,47 @@
+import Foundation
+import Testing
+import WMKit
+
+@MainActor
+struct SettingsRouterTests {
+    @Test func openSetsTheTabAndThePendingAction() {
+        let router = SettingsRouter()
+        #expect(router.tab == .general)
+
+        router.open(.tools, action: .runTool(id: "cswap", action: "install"))
+
+        #expect(router.tab == .tools)
+        #expect(router.pendingAction == .runTool(id: "cswap", action: "install"))
+        #expect(router.takeAction() == .runTool(id: "cswap", action: "install"))
+        #expect(router.pendingAction == nil)
+    }
+
+    @Test func openWithoutAnActionDropsAnOldOne() {
+        let router = SettingsRouter(tab: .agent)
+        router.open(.agent, action: .updateAgent)
+
+        router.open(.general)
+
+        #expect(router.tab == .general)
+        #expect(router.pendingAction == nil)
+    }
+
+    @Test func aUrlIsKeptUntilTaken() {
+        let router = SettingsRouter()
+        let url = URL(string: "wm-murygin://pair?server=https%3A%2F%2Fagents.murygin.app&code=ABCD1234")!
+
+        router.pendingURL = url
+        router.open(.connection)
+        router.open(.general)
+
+        #expect(router.pendingURL == url)
+        #expect(router.takeURL() == url)
+        #expect(router.takeURL() == nil)
+    }
+
+    @Test func everyTabHasAStableRawValue() {
+        #expect(SettingsTab.allCases.map(\.rawValue) == [
+            "general", "agent", "connection", "accounts", "power", "tools", "diagnostics",
+        ])
+    }
+}
