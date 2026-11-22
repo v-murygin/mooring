@@ -124,8 +124,9 @@ export function useShortcuts(): void {
           navigate('/new')
           break
         case 'search': {
+          // A hidden sidebar keeps its box mounted: then `/` is left alone.
           const box = window.innerWidth >= WIDE_PX ? document.getElementById('sessions-search') : null
-          if (box) {
+          if (box && !box.closest('[hidden]')) {
             e.preventDefault()
             box.focus()
           }

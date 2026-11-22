@@ -143,6 +143,13 @@ describe('Sidebar', () => {
     // A `/` typed into the search itself is text, not the shortcut.
     act(() => { fireEvent.keyDown(search, { key: '/' }) })
     expect(document.activeElement).toBe(search)
+    // With the sidebar hidden, `/` is not taken.
+    act(() => { search.blur() })
+    fireEvent.click(screen.getByRole('button', { name: 'Hide sidebar' }))
+    const hidden = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+    act(() => { document.body.dispatchEvent(hidden) })
+    expect(hidden.defaultPrevented).toBe(false)
+    expect(document.activeElement).not.toBe(search)
   })
 
   it('the New session key and the search name their shortcuts in a tooltip', async () => {

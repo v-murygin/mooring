@@ -54,14 +54,18 @@ afterEach(() => {
 })
 
 describe('CommandPalette', () => {
-  it('mod+K opens it and Esc closes it', async () => {
+  it('mod+K opens it and Esc closes it, with focus back where it was', async () => {
     stub()
     mount()
+    const before = document.body.appendChild(document.createElement('button'))
+    before.focus()
     expect(screen.queryByRole('combobox')).toBeNull()
     await openIt()
     expect(screen.getByRole('combobox', { name: 'Search sessions and actions' })).toBeInTheDocument()
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(before))
+    before.remove()
   })
 
   it('typing filters the sessions and Enter opens the one selected', async () => {
@@ -140,12 +144,17 @@ describe('CommandPalette', () => {
   it('Cancel in the fork dialog starts nothing', async () => {
     const fetchMock = stub(row(2, 'Write docs', 'ended', { claude_session_id: 'abc' }))
     mount('/sessions/2')
+    const before = document.body.appendChild(document.createElement('button'))
+    before.focus()
     await openIt()
     fireEvent.click(await screen.findByText('Fork this session'))
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Fork cs-2' })).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(fetchMock.mock.calls.some(([u, i]) => u === '/_api/sessions' && i?.method === 'POST')).toBe(false)
     expect(screen.getByRole('status').textContent).toBe('/sessions/2')
+    // Focus goes back where it was before the palette, not to the gone palette input.
+    await waitFor(() => expect(document.activeElement).toBe(before))
+    before.remove()
   })
 
   it('Changes opens the tab through useSessionTabs', async () => {

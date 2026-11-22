@@ -309,6 +309,16 @@ describe('NewSession', () => {
       expect(JSON.parse(localStorage.getItem('wm.draft.new')!)).toMatchObject({ prompt: 'stale' })
     })
 
+    it('shows and keeps a model or effort outside the lists', async () => {
+      const fetchMock = stubDuplicate(source({ model: 'sonnet[1m]', effort: 'ultra' }))
+      renderAt('/new?duplicate=400')
+      await waitFor(() => expect(screen.getByLabelText('Model')).toHaveTextContent('sonnet[1m]'))
+      expect(screen.getByLabelText('Effort')).toHaveTextContent('ultra')
+      fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+      await screen.findByText('session page')
+      expect(created(fetchMock)).toMatchObject({ model: 'sonnet[1m]', effort: 'ultra' })
+    })
+
     it('of a worktree session starts a new worktree of the same repo', async () => {
       const fetchMock = stubDuplicate(source({
         title: null, cwd: '/work/release/.claude/worktrees/cs-400', start_prompt: null,

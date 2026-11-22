@@ -29,7 +29,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sh
 import { Textarea } from '@/components/ui/textarea'
 import { WorktreeSwitch } from '@/components/WorktreeSwitch'
 import { clearDraft, loadDraft, saveDraft } from '@/lib/drafts'
-import { DEFAULT_OPTIONS, EFFORTS, MODELS, PERMISSION_MODES } from '@/lib/sessionOptions'
+import { DEFAULT_OPTIONS, EFFORTS, MODELS, PERMISSION_MODES, withCurrent } from '@/lib/sessionOptions'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn, errorText } from '@/lib/utils'
 import { usePoll } from '@/usePoll'
@@ -397,12 +397,12 @@ export function NewSession() {
                     className="min-h-16 resize-none border-0 bg-transparent p-1 focus-visible:ring-0 focus-visible:ring-offset-0"
                     onChange={(e) => setPrompt(e.target.value)} />
                   <div className="flex flex-wrap items-center gap-2">
-                    <Choice label="Permission mode" id="ns-mode" value={options.permission_mode} values={PERMISSION_MODES}
+                    <Choice label="Permission mode" id="ns-mode" value={options.permission_mode} values={withCurrent(PERMISSION_MODES, options.permission_mode)}
                       icon={<Shield aria-hidden="true" strokeWidth={1.75} className="size-3.5" />}
                       onChange={(permission_mode) => setOptions({ ...options, permission_mode })} />
-                    <Choice label="Model" id="ns-model" value={options.model} values={MODELS}
+                    <Choice label="Model" id="ns-model" value={options.model} values={withCurrent(MODELS, options.model)}
                       onChange={(model) => setOptions({ ...options, model })} />
-                    <Choice label="Effort" id="ns-effort" value={options.effort} values={EFFORTS}
+                    <Choice label="Effort" id="ns-effort" value={options.effort} values={withCurrent(EFFORTS, options.effort)}
                       onChange={(effort) => setOptions({ ...options, effort })} />
                     <Button type="submit" variant="pill" size="icon" className="ml-auto"
                       disabled={busy || !machine || !cwd}>

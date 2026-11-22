@@ -76,4 +76,16 @@ describe('OfflineHelp', () => {
     expect(await screen.findByText(/Asleep or lid closed/)).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'copy command' })).toHaveLength(2)
   })
+
+  it('sheet: closing it puts focus back on What to check', async () => {
+    stub()
+    render(<OfflineHelp machine={machine} variant="sheet" />)
+    const trigger = screen.getByRole('button', { name: 'What to check' })
+    trigger.focus()
+    fireEvent.click(trigger)
+    const sheet = await screen.findByRole('dialog')
+    fireEvent.keyDown(sheet, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
 })

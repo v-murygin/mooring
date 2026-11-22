@@ -3,6 +3,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { X } from "lucide-react"
 
 import { DialogOverlay } from "@/components/ui/dialog"
+import { returnFocus } from "@/components/ui/returnFocus"
 import { cn } from "@/lib/utils"
 
 // A Radix Dialog drawn as a sheet (spec 4, Happy's AgentQuestionModal /
@@ -22,11 +23,12 @@ const SheetClose = DialogPrimitive.Close
 const SheetContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+>(({ className, children, onOpenAutoFocus, onCloseAutoFocus, ...props }, ref) => (
   <DialogPrimitive.Portal>
     <DialogOverlay />
     <DialogPrimitive.Content
       ref={ref}
+      {...returnFocus(onOpenAutoFocus, onCloseAutoFocus)}
       className={cn(
         "fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col gap-4 overflow-y-auto overscroll-contain rounded-t-[24px] border-t border-border bg-sidebar p-6 pb-[max(env(safe-area-inset-bottom),1.5rem)] text-popover-foreground shadow-float data-[state=open]:animate-sheet-in data-[state=closed]:animate-sheet-out",
         "md:inset-y-0 md:left-auto md:right-0 md:h-full md:max-h-none md:w-[420px] md:max-w-full md:rounded-none md:border-l md:border-t-0 md:pb-6 md:pr-[max(env(safe-area-inset-right),1.5rem)] md:pt-[max(env(safe-area-inset-top),1.5rem)] md:duration-slow md:data-[state=open]:animate-in md:data-[state=closed]:animate-out md:data-[state=open]:slide-in-from-right md:data-[state=closed]:slide-out-to-right",
