@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 
 import type { AssistantBlock, ConversationItem } from '../model'
 import { Steps } from './AssistantConversationContent'
+import { CopyMessage } from './CopyMessage'
 import { Divider } from './Divider'
 import { Markdown } from './Markdown'
 import { Fold, RawJson } from './RawJson'
@@ -91,14 +92,14 @@ export function ConversationItemView({ item, nested = false }: {
   let space = 'py-0.5'
   switch (item.kind) {
     case 'user':
-      body = <Prompt text={item.text} />
+      body = <CopyMessage text={stripAnsi(item.text)} what="message"><Prompt text={item.text} /></CopyMessage>
       space = 'pb-3 pt-1.5'
       break
     case 'assistant':
       body = (
         <div className="flex min-w-0 flex-col">
           {groupBlocks(visibleBlocks(item.blocks)).map((group, index) => group.type === 'text'
-            ? <div key={index} className="min-w-0 py-2.5"><Markdown text={group.text} /></div>
+            ? <CopyMessage key={index} text={group.text} what="message" className="py-2.5"><Markdown text={group.text} /></CopyMessage>
             : <Trace key={index} blocks={group.blocks} renderItem={renderNested} />)}
         </div>
       )

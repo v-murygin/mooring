@@ -17,6 +17,9 @@ import typescript from 'react-syntax-highlighter/dist/esm/languages/prism/typesc
 import yaml from 'react-syntax-highlighter/dist/esm/languages/prism/yaml'
 
 import { Button } from '@/components/ui/button'
+import { copyText } from '@/lib/clipboard'
+import { toneText } from '@/lib/tone'
+import { cn } from '@/lib/utils'
 
 /* The light build: only these grammars are bundled. A fence in any other
    language renders as plain monospace text. */
@@ -83,29 +86,32 @@ const SYNTAX: Record<string, React.CSSProperties> = {
 const LINE_NUMBER: React.CSSProperties = { ...hue('muted-foreground'), minWidth: '2.5em', paddingRight: '1em' }
 
 /** The block's Copy key: 32px, 44px under a coarse pointer, and a tick for a
- *  moment once the text is on the clipboard. A refused clipboard leaves the
- *  key as it was. */
+ *  moment once the text is on the clipboard. A refused clipboard is said
+ *  beside the key and stays until the next press, as every Copy key does. */
 function CopyCode({ code }: { code: string }) {
-  const [copied, setCopied] = useState(false)
+  const [state, setState] = useState<'ready' | 'copied' | 'refused'>('ready')
   useEffect(() => {
-    if (!copied) return
-    const id = window.setTimeout(() => setCopied(false), 1500)
+    if (state !== 'copied') return
+    const id = window.setTimeout(() => setState('ready'), 1500)
     return () => window.clearTimeout(id)
-  }, [copied])
-  const Icon = copied ? Check : Copy
+  }, [state])
+  const Icon = state === 'copied' ? Check : Copy
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      aria-label={copied ? 'Copied' : 'Copy code'}
-      className="size-8 text-muted-foreground hover:bg-border hover:text-foreground coarse:size-11"
-      onClick={() => {
-        navigator.clipboard?.writeText(code).then(() => setCopied(true), () => {})
-      }}
-    >
-      <Icon aria-hidden="true" strokeWidth={1.75} />
-    </Button>
+    <>
+      {state === 'refused' && (
+        <span role="alert" className={cn('text-meta', toneText.warn)}>Not copied</span>
+      )}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        aria-label={state === 'copied' ? 'Copied' : 'Copy code'}
+        className="size-8 text-muted-foreground hover:bg-border hover:text-foreground coarse:size-11"
+        onClick={() => { void copyText(code).then((ok) => setState(ok ? 'copied' : 'refused')) }}
+      >
+        <Icon aria-hidden="true" strokeWidth={1.75} />
+      </Button>
+    </>
   )
 }
 

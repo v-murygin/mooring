@@ -11,6 +11,7 @@ import { Loading } from '@/components/Loading'
 import { Notice } from '@/components/Notice'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { watchdogConfirmText } from '@/lib/offlineHelp'
 import { usePoll } from '@/usePoll'
 
 /** What core's `watchdog.status` returns (the client types it `unknown`). */
@@ -115,9 +116,7 @@ export function WatchdogSection({ machine }: { machine: Pick<Machine, 'id' | 'na
       {failed && <Notice>{failed}</Notice>}
       {confirming && (
         <Confirm
-          title={`${noun[confirming]} the watchdog on ${machine.name}?`}
-          detail={`The watchdog is what keeps the agent on ${machine.name} running.`}
-          confirmLabel={`${noun[confirming]} watchdog`}
+          {...watchdogConfirmText(confirming, machine.name)}
           onConfirm={() => void send(confirming)}
           onCancel={() => setConfirming(null)}
         />

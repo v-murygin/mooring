@@ -3,6 +3,7 @@ import { TriangleAlert } from "lucide-react";
 import { z } from "zod";
 import { toneText } from "@/lib/tone";
 import { cn } from "@/lib/utils";
+import { CopyMessage } from "../CopyMessage";
 import { Clamp } from "../RawJson";
 import { codeMonoClass, stripAnsi } from "./constants";
 import { ToolResultStatusBanner } from "./ToolResultStatusBanner";
@@ -36,12 +37,14 @@ export const BashVisualizer: ToolVisualizerComponent = ({ input, output, toolUse
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {/* Command line */}
-      <div className={cn(codeMonoClass, "flex items-start gap-2 text-meta")}>
-        <span aria-hidden="true" className="shrink-0 select-none text-muted-foreground">
-          $
-        </span>
-        <span className="min-w-0 whitespace-pre-wrap break-all">{parsedInput.data.command}</span>
-      </div>
+      <CopyMessage text={parsedInput.data.command} what="command">
+        <div className={cn(codeMonoClass, "flex items-start gap-2 text-meta")}>
+          <span aria-hidden="true" className="shrink-0 select-none text-muted-foreground">
+            $
+          </span>
+          <span className="min-w-0 whitespace-pre-wrap break-all">{parsedInput.data.command}</span>
+        </div>
+      </CopyMessage>
 
       {(stdout || stderr) && (
         <Clamp max="max-h-80" fade="from-terminal" className="rounded-md">

@@ -2,6 +2,7 @@ import { Check, Copy } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 import { toneText } from '@/lib/tone'
 
@@ -35,11 +36,10 @@ export function CopyLine({ value, label, block = false }: {
   const safe = !oneLine.includes('\n') && !oneLine.includes('\r')
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(oneLine)
+    if (await copyText(oneLine)) {
       setState('copied')
       revert.current = window.setTimeout(() => setState('ready'), 1500)
-    } catch {
+    } else {
       setState('refused')
     }
   }
