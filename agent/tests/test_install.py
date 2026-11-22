@@ -284,13 +284,15 @@ def test_plist_keepalive_is_a_dict_and_throttle_30(agent_env):
     watchdog = plistlib.loads(install.render_plist(install.WATCHDOG_LABEL, argv, path_env))
     assert agent["KeepAlive"] == {"SuccessfulExit": False}
     assert watchdog["KeepAlive"] is True
-    for name, plist in (("agent", agent), ("watchdog", watchdog)):
+    for plist, out_log, err_log in (
+            (agent, "workflow-murygin-agent.out.log", "workflow-murygin-agent.err.log"),
+            (watchdog, "workflow-murygin-watchdog.out.log", "workflow-murygin-watchdog.err.log")):
         assert plist["ThrottleInterval"] == 30 and plist["RunAtLoad"] is True
         assert plist["EnvironmentVariables"]["PATH"] == path_env
         assert plist["ProgramArguments"] == argv
         logs = agent_env.home / "Library" / "Logs"
-        assert plist["StandardOutPath"] == str(logs / f"workflow-murygin-{name}.out.log")
-        assert plist["StandardErrorPath"] == str(logs / f"workflow-murygin-{name}.err.log")
+        assert plist["StandardOutPath"] == str(logs / out_log)
+        assert plist["StandardErrorPath"] == str(logs / err_log)
     assert agent["Label"] == install.AGENT_LABEL and watchdog["Label"] == install.WATCHDOG_LABEL
     with pytest.raises(ValueError):
         install.render_plist("com.example.other", argv, path_env)

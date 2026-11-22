@@ -100,7 +100,7 @@ def test_down_once_per_outage_and_back_silent(conn):
 
 
 def test_old_notification_rows_keep_their_text(conn):
-    old = "No heartbeat from its workflow-murygin agent for over 15 minutes. "
+    old = "No heartbeat from its agent for over 15 minutes. "
     db.insert_notification(conn, "Studio is not responding", old, dedupe_key="legacy-row")
     conn.commit()
     _tick(conn, NOW, _watched())

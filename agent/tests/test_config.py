@@ -97,8 +97,8 @@ def test_paths_follow_the_environment_at_call_time(agent_env, monkeypatch):
 def test_paths_default_under_home(agent_env, monkeypatch):
     monkeypatch.delenv("WM_STATE_DIR")
     monkeypatch.delenv("WM_CONFIG_DIR")
-    assert state_dir() == agent_env.home / ".local" / "state" / "workflow-murygin"
-    assert config_dir() == agent_env.home / ".config" / "workflow-murygin"
+    assert state_dir() == agent_env.home / ".local/state/workflow-murygin"
+    assert config_dir() == agent_env.home / ".config/workflow-murygin"
 
 
 def test_keep_awake_defaults(agent_env):

@@ -65,7 +65,7 @@ Independently of the panel, the watchdog restarts an agent whose alive file has 
 
 ## Moving from 0.5.0
 
-The agent of 0.5.0 is the `workflow-murygin` uv tool; from 0.6.0 it is the `tether` tool, and `~/.local/bin/wm` stays as a second name for the same program.
+The agent of 0.5.0 is the old-named uv tool; from 0.6.0 it is the `tether` tool, and `~/.local/bin/wm` stays as a second name for the same program.
 
 1. Update from the panel: the machine's Watchdog section > Tag `v0.6.0` > Update. The watchdog installs the `tether` tool and points `~/.local/bin/wm` into it. It installs from the source in the old tool's uv receipt, which still names the old repository URL and works only through GitHub's redirect (core's `WM_AGENT_INSTALL` is what the panel's Add machine dialog shows for a new install; it must name `git+ssh://git@github.com/v-murygin/tether.git@<tag>#subdirectory=agent`).
 2. Remove the old tool folder by hand:
@@ -86,7 +86,7 @@ The agent of 0.5.0 is the `workflow-murygin` uv tool; from 0.6.0 it is the `teth
    ```bash
    uv tool install --force 'git+ssh://git@github.com/v-murygin/tether.git@v0.6.0#subdirectory=agent'
    ```
-4. Quit Workflow Murygin (the agent keeps running). Install Tether.app (Mac app below), then move `/Applications/Workflow Murygin.app` to the Trash. Two copies with one bundle id leave LaunchServices to pick either.
+4. Quit the old app (the agent keeps running). Install Tether.app (Mac app below), then move the old app from `/Applications` to the Trash. Two copies with one bundle id leave LaunchServices to pick either.
 5. In the app, Settings > Agent > Repair install > Repair once, which renders the LaunchAgents on `~/.local/bin/tether`.
 
 ## Going back to 0.5.0
@@ -121,7 +121,7 @@ First open on a Mac that already runs the agent:
 
 On a Mac with no agent yet, Settings > General > Set up this Mac walks the steps of Install on a Mac above in order: the tools, the install line from the panel's Add machine dialog, the pairing, the LaunchAgents.
 
-**Login Items.** System Settings > General > Login Items & Extensions lists the app under Open at Login, and the agent and the watchdog as two "tether" items under Allow in the Background (macOS names a LaunchAgent after its program, `~/.local/bin/tether`; before the first Repair on 0.6.0 they still show as two "wm" items). Keep both on. Every reinstall of `tether` (an update, Repair install) makes macOS post "Background Items Added" again; that is expected. A Stop disables the job in launchd, not in Login Items: `launchctl print-disabled gui/$(id -u) | grep com.murygin.workflow-murygin` shows `=> disabled` until the next Start.
+**Login Items.** System Settings > General > Login Items & Extensions lists the app under Open at Login, and the agent and the watchdog as two "tether" items under Allow in the Background (macOS names a LaunchAgent after its program, `~/.local/bin/tether`; before the first Repair on 0.6.0 they still show as two "wm" items). Keep both on. Every reinstall of `tether` (an update, Repair install) makes macOS post "Background Items Added" again; that is expected. A Stop disables the job in launchd, not in Login Items: `launchctl print-disabled gui/$(id -u) | grep -e com.murygin.workflow-murygin.agent -e com.murygin.workflow-murygin.watchdog` shows `=> disabled` until the next Start.
 
 **The menu.** The icon shows the worst state: a problem, stopped, not connected to the server, a session waits for you, sessions running, or running. The menu has a banner with one button when something needs you (Set Up This Mac; Clear and Start after the crash-loop fuse; Start Agent or Restart Agent when the agent is not running; Pair Again when the server refused this Mac's token; Update Agent or How to Update when the versions differ; "N problems found" from `tether doctor`), then the machine and its state, the server and panel link lines, up to five live sessions (each with Open in Panel and Attach in Terminal, which opens Terminal on `tmux -L wm attach -t cs-<id>`), the cswap accounts with what is left of their 5 h and 7 d windows, the keep-awake line, and Open Panel, Start Agent, Stop Agent, Restart Agent, Settings and Quit. Stop asks first; Restart asks while sessions run. Start, Stop and Restart are `tether ctl`, local launchctl calls, so they work with the Mac offline and without the watchdog.
 
@@ -178,7 +178,7 @@ Machines > Remove > Remove machine. Core drops the machine's token; its sessions
 | `~/.local/state/workflow-murygin/status.json` | the agent's own state, rewritten every few seconds; read by `tether status` and the Mac app |
 | `~/.local/state/workflow-murygin/watchdog.json` | the watchdog's last pass and action; read the same way |
 | `~/.local/state/workflow-murygin/bin/wm-hook-fast` | the fast-path hook script |
-| `~/Library/LaunchAgents/com.murygin.workflow-murygin.*.plist` | the two LaunchAgents |
+| `~/Library/LaunchAgents/com.murygin.workflow-murygin.agent.plist` and `...watchdog.plist` | the two LaunchAgents |
 
 The tmux server of the platform sessions runs on its own socket `wm`. When claude exits the pane stays until core has the end: a session you stopped is closed then, one that exited or crashed 10 minutes later, so its last screen can still be read with `tmux -L wm attach -t cs-<id>`.
 

@@ -12,14 +12,14 @@ MAC_BUILD = ("mac", "build")
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def offending_lines(root: Path) -> list[str]:
-    """Every `relpath:line` under root matching a forbidden pattern; walks the
-    filesystem (tracked and untracked files), skips SKIP_DIRS, `mac/build` and files
-    that are not UTF-8 text."""
+def scan(root: Path, patterns, skip) -> list[str]:
+    """Every `relpath:line` under root matching one of patterns; walks the filesystem,
+    skips directories named in SKIP_DIRS, any `skip(rel)` path and files that are not
+    UTF-8 text."""
     hits: list[str] = []
     for path in sorted(root.rglob("*")):
         rel = path.relative_to(root)
-        if (any(part in SKIP_DIRS for part in rel.parts) or rel.parts[:2] == MAC_BUILD
+        if (any(part in SKIP_DIRS for part in rel.parts) or skip(rel)
                 or not path.is_file()):
             continue
         try:
@@ -27,9 +27,15 @@ def offending_lines(root: Path) -> list[str]:
         except (UnicodeDecodeError, OSError):
             continue
         for number, line in enumerate(text.splitlines(), start=1):
-            if any(pattern.search(line) for pattern in FORBIDDEN):
+            if any(pattern.search(line) for pattern in patterns):
                 hits.append(f"{rel}:{number}")
     return hits
+
+
+def offending_lines(root: Path) -> list[str]:
+    """Every `relpath:line` under root matching a forbidden pattern, tracked or not;
+    skips `mac/build` too."""
+    return scan(root, FORBIDDEN, lambda rel: rel.parts[:2] == MAC_BUILD)
 
 
 def test_no_forbidden_name_anywhere():
@@ -60,23 +66,10 @@ NETWORK = (
 
 def mac_lines(root: Path, patterns) -> list[str]:
     """Every `relpath:line` under root matching one of patterns; skips `build/` at the top
-    (the builds' scratch), DerivedData, SwiftPM's `.build` and files that are not UTF-8 text."""
-    hits: list[str] = []
+    (the builds' scratch)."""
     if not root.is_dir():
-        return hits
-    for path in sorted(root.rglob("*")):
-        rel = path.relative_to(root)
-        if (rel.parts[0] == "build" or any(part in SKIP_DIRS for part in rel.parts)
-                or not path.is_file()):
-            continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            continue
-        for number, line in enumerate(text.splitlines(), start=1):
-            if any(pattern.search(line) for pattern in patterns):
-                hits.append(f"{rel}:{number}")
-    return hits
+        return []
+    return scan(root, patterns, lambda rel: rel.parts[0] == "build")
 
 
 def test_mac_never_names_the_credentials_file(tmp_path):

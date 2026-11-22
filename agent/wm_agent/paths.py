@@ -7,12 +7,12 @@ from pathlib import Path
 
 def config_dir() -> Path:
     override = os.environ.get("WM_CONFIG_DIR")
-    return Path(override) if override else Path.home() / ".config" / "workflow-murygin"
+    return Path(override) if override else Path.home() / ".config/workflow-murygin"
 
 
 def state_dir() -> Path:
     override = os.environ.get("WM_STATE_DIR")
-    return Path(override) if override else Path.home() / ".local" / "state" / "workflow-murygin"
+    return Path(override) if override else Path.home() / ".local/state/workflow-murygin"
 
 
 def spool_dir() -> Path:
