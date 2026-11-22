@@ -89,6 +89,14 @@ describe('CommandPalette', () => {
     document.documentElement.classList.remove('dark')
   })
 
+  it('Schedules opens the schedules list', async () => {
+    stub()
+    mount()
+    await openIt()
+    fireEvent.click(await screen.findByText('Schedules'))
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('/schedules'))
+  })
+
   it('session actions only appear on a session route', async () => {
     stub()
     mount('/')

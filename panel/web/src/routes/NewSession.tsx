@@ -92,7 +92,7 @@ function Choice({ label, id, value, values, onChange, icon }: {
 
 /** One row of the config card. Every row has a 28px tile, so the hairline above
  *  it starts at the text column, as `Item`'s does. */
-function Row({ tile, className, children }: { tile: ReactNode; className?: string; children: ReactNode }) {
+export function Row({ tile, className, children }: { tile: ReactNode; className?: string; children: ReactNode }) {
   return (
     <li className="group/item relative flex items-center">
       <span aria-hidden="true" data-divider=""
@@ -126,7 +126,7 @@ function splitPath(folder: string): { parent: string; leaf: string } {
   return { parent: folder.slice(0, cut + 1), leaf: folder.slice(cut + 1) }
 }
 
-function FolderRow({ folder, pressed, onPick }: { folder: string; pressed: boolean; onPick: () => void }) {
+export function FolderRow({ folder, pressed, onPick }: { folder: string; pressed: boolean; onPick: () => void }) {
   const { parent, leaf } = splitPath(folder)
   return (
     <li className="group/item relative flex items-center">

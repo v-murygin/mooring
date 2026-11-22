@@ -1,6 +1,6 @@
 // Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/SettingsView.tsx (MIT)
 
-import { HeartPulse, Monitor } from 'lucide-react'
+import { CalendarClock, HeartPulse, Monitor } from 'lucide-react'
 
 import { Brand } from '@/components/Brand'
 import { Item, ItemGroup } from '@/components/ItemGroup'
@@ -20,6 +20,7 @@ export function Settings() {
         </div>
         <ItemGroup title="System">
           <Item to="/machines" chevron title="Machines" icon={<Monitor aria-hidden="true" strokeWidth={1.75} />} />
+          <Item to="/schedules" chevron title="Schedules" icon={<CalendarClock aria-hidden="true" strokeWidth={1.75} />} />
           <Item to="/health" chevron title="Health" icon={<HeartPulse aria-hidden="true" strokeWidth={1.75} />} />
         </ItemGroup>
         <section aria-labelledby="settings-push" className="flex flex-col gap-1.5">

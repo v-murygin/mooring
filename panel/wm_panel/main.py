@@ -72,9 +72,12 @@ def create_app(web_dir: Path = WEB_DIR) -> FastAPI:
     @app.get("/sessions/{session_id}")
     @app.get("/new")
     @app.get("/machines")
+    @app.get("/schedules")
+    @app.get("/schedules/new")
+    @app.get("/schedules/{schedule_id}")
     @app.get("/health")
     @app.get("/settings")
-    def spa(session_id: str | None = None):
+    def spa(session_id: str | None = None, schedule_id: str | None = None):
         return FileResponse(index)
 
     # The manifest is fetched with credentials (crossorigin="use-credentials" in

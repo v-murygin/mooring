@@ -97,6 +97,7 @@ function Palette() {
   const actions: Action[] = [
     { id: 'new', label: 'New session', run: () => go('/new') },
     { id: 'machines', label: 'Machines', run: () => go('/machines') },
+    { id: 'schedules', label: 'Schedules', run: () => go('/schedules') },
     { id: 'health', label: 'Health', run: () => go('/health') },
     { id: 'settings', label: 'Settings', run: () => go('/settings') },
     theme('light', 'Light'),

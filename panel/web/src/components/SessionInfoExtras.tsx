@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  Archive, ArchiveRestore, CopyPlus, FileDiff, FolderX, GitBranch, GitFork, Trash2,
+  Archive, ArchiveRestore, CalendarClock, CopyPlus, FileDiff, FolderX, GitBranch, GitFork, Trash2,
 } from 'lucide-react'
 
 import type { Machine } from '@/api/machines'
 import {
-  commandOutcomeText, getChanges, removeWorktree, waitForCommand, type Changes, type SessionRow,
+  commandOutcomeText, getChanges, removeWorktree, waitForCommand, type Changes, type SessionDetail,
 } from '@/api/sessions'
 import { ChangesSummary } from '@/components/ChangesView'
 import { Confirm } from '@/components/Confirm'
@@ -25,9 +25,11 @@ function removedText(detail: string | null): string {
   return detail?.startsWith(prefix) ? `Removed - ${detail.slice(prefix.length)}` : 'Removed'
 }
 
-/** More of Session info's Actions (spec P6, P9, P10, P14), as `Item`s inside
- *  its Actions group: Changes (opens the tab, with the summary), Duplicate,
- *  Fork, Archive / Unarchive, "Forked from", and the worktree rows.
+/** More of Session info's Actions (spec P6, P9, P10, P14, S.5), as `Item`s
+ *  inside its Actions group: Changes (opens the tab, with the summary),
+ *  Duplicate, Fork, "Repeat on a schedule" (a platform or local session with a
+ *  first prompt, which the schedule form prefills from), Archive / Unarchive,
+ *  "Forked from", and the worktree rows.
  *
  *  The Changes summary is read when Session info opens and again when the
  *  session goes idle or ends, as the Changes tab is. Opening the tab calls
@@ -39,7 +41,7 @@ function removedText(detail: string | null): string {
  *  worktree follows its command here, as Stop does: "Removing...", then the
  *  outcome. */
 export function SessionInfoExtras({ session, machine: _machine, onChanged, onTab }: {
-  session: SessionRow
+  session: SessionDetail['session']
   machine: Machine | null
   onChanged: () => unknown
   onTab?: () => void
@@ -108,6 +110,9 @@ export function SessionInfoExtras({ session, machine: _machine, onChanged, onTab
       )}
       <Item icon={<CopyPlus />} title="Duplicate" to={`/new?duplicate=${s.id}`} chevron />
       {s.claude_session_id && <Item icon={<GitFork />} title="Fork" onClick={() => setForking(true)} />}
+      {s.origin !== 'external' && s.start_prompt && (
+        <Item icon={<CalendarClock />} title="Repeat on a schedule" to={`/schedules/new?from=${s.id}`} chevron />
+      )}
       {ended && (
         <Item
           icon={archived ? <ArchiveRestore /> : <Archive />}

@@ -18,7 +18,8 @@ def _normalise(path):
 def test_spa_routes_serve_index(monkeypatch, web_dir):
     monkeypatch.setattr(access, "install", lambda app: None)
     client = TestClient(main.create_app(web_dir))
-    for path in ("/", "/sessions/7", "/new", "/machines", "/health", "/settings"):
+    for path in ("/", "/sessions/7", "/new", "/machines", "/schedules", "/schedules/new",
+                 "/schedules/3", "/health", "/settings"):
         r = client.get(path)
         assert r.status_code == 200 and "<html" in r.text
     assert client.get("/.env").status_code == 404
@@ -100,7 +101,8 @@ def _routes_from_app_tsx():
 
 def test_spa_routes_match_app_tsx():
     served, rendered = _spa_paths_from_main(), _routes_from_app_tsx()
-    assert len(rendered) >= 6 and len(served) >= 6  # the parse found the routes
+    assert len(rendered) >= 9 and len(served) >= 9  # the parse found the routes
+    assert {"/schedules", "/schedules/new", "/schedules/<p>"} <= served
     assert served == rendered, (
         f"served only: {sorted(served - rendered)}; rendered only: {sorted(rendered - served)}"
     )

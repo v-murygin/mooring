@@ -222,6 +222,21 @@ describe('SessionInfo', () => {
     expect(screen.getByRole('dialog', { name: 'Fork cs-42' })).toBeInTheDocument()
   })
 
+  it('Repeat on a schedule opens the schedule form from this session, when it has a first prompt', () => {
+    renderInfo(detail({ start_prompt: 'fix the build' }))
+    expect(screen.getByRole('link', { name: 'Repeat on a schedule' })).toHaveAttribute('href', '/schedules/new?from=42')
+    cleanup()
+    renderInfo(detail({ origin: 'local', start_prompt: 'fix the build' }))
+    expect(screen.getByRole('link', { name: 'Repeat on a schedule' })).toBeInTheDocument()
+    cleanup()
+    // No first prompt to repeat, or a session the platform did not start.
+    renderInfo(detail({ start_prompt: null }))
+    expect(screen.queryByRole('link', { name: 'Repeat on a schedule' })).toBeNull()
+    cleanup()
+    renderInfo(detail({ origin: 'external', start_prompt: 'fix the build' }))
+    expect(screen.queryByRole('link', { name: 'Repeat on a schedule' })).toBeNull()
+  })
+
   it('names the session it was forked from, as a link', () => {
     renderInfo(detail({ forked_from: 12 }))
     expect(screen.getByRole('link', { name: 'Forked from cs-12' })).toHaveAttribute('href', '/sessions/12')

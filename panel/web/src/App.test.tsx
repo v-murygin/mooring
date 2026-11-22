@@ -11,13 +11,14 @@ function open(path: string) {
 }
 
 describe('the navigation', () => {
-  it('has its five links', () => {
+  it('six links in order Sessions, Machines, Schedules, Health, Settings, New session', () => {
     open('/')
-    // Inside the nav: the skip link is a sixth link, outside it.
+    // Inside the nav: the skip link is a seventh link, outside it.
     const nav = screen.getByRole('navigation', { name: 'Primary' })
     expect(within(nav).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['Sessions', '/'],
       ['Machines', '/machines'],
+      ['Schedules', '/schedules'],
       ['Health', '/health'],
       ['Settings', '/settings'],
       ['New session', '/new'],
@@ -64,6 +65,16 @@ describe('the navigation', () => {
     // A machine's detail is the same path with a query, and is a detail too.
     open('/machines?machine=1')
     expect(screen.getByRole('navigation', { name: 'Primary' })).toHaveAttribute('data-detail', 'true')
+    cleanup()
+    // The schedule form and a schedule own the bottom edge (Save); the list does not.
+    open('/schedules/new')
+    expect(screen.getByRole('navigation', { name: 'Primary' })).toHaveAttribute('data-detail', 'true')
+    cleanup()
+    open('/schedules/1')
+    expect(screen.getByRole('navigation', { name: 'Primary' })).toHaveAttribute('data-detail', 'true')
+    cleanup()
+    open('/schedules')
+    expect(screen.getByRole('navigation', { name: 'Primary' })).toHaveAttribute('data-detail', 'false')
   })
 })
 
@@ -71,6 +82,11 @@ describe('the routes', () => {
   it('/ renders the Sessions screen', async () => {
     open('/')
     expect(await screen.findByRole('heading', { level: 1, name: 'Sessions' })).toBeInTheDocument()
+  })
+
+  it('/schedules renders the Schedules screen', async () => {
+    open('/schedules')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Schedules' })).toBeInTheDocument()
   })
 
 })

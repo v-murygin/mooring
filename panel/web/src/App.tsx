@@ -12,6 +12,7 @@ import { Button } from './components/ui/button'
 import { Health } from './routes/Health'
 import { Machines } from './routes/Machines'
 import { NewSession } from './routes/NewSession'
+import { NewSchedule, SchedulePage, Schedules } from './routes/Schedules'
 import { Session } from './routes/Session'
 import { Sessions, WIDE } from './routes/Sessions'
 import { Settings } from './routes/Settings'
@@ -50,6 +51,9 @@ function RoutedMain({ className }: { className?: string }) {
         <Route path="/sessions/:id" element={<Session />} />
         <Route path="/new" element={<NewSession />} />
         <Route path="/machines" element={<Machines />} />
+        <Route path="/schedules" element={<Schedules />} />
+        <Route path="/schedules/new" element={<NewSchedule />} />
+        <Route path="/schedules/:id" element={<SchedulePage />} />
         <Route path="/health" element={<Health />} />
         <Route path="/settings" element={<Settings />} />
       </Routes>
@@ -61,8 +65,9 @@ function RoutedMain({ className }: { className?: string }) {
  *  nav, and the column layout.
  *
  *  Under 768, one stack: the screen, and Happy's floating bottom bar (the
- *  Primary nav) over it. A session, the new-session flow and a machine's
- *  detail (`/machines?machine=<id>`) are DETAIL routes: they hide the bar and
+ *  Primary nav) over it. A session, the new-session flow, a machine's detail
+ *  (`/machines?machine=<id>`) and a schedule or its form (`/schedules/<id>`,
+ *  `/schedules/new`) are DETAIL routes: they hide the bar and
  *  own the bottom edge themselves, so they get no bottom padding for it. Root
  *  screens are padded by the bar's height plus its gap and inset, so the last
  *  row of a list clears it.
@@ -87,9 +92,11 @@ function Shell() {
   const session = useMatch('/sessions/:id')
   const create = useMatch('/new')
   const machines = useMatch('/machines')
+  // `/schedules/new` matches this too: both are details.
+  const schedule = useMatch('/schedules/:id')
   const { search } = useLocation()
   const machine = machines !== null && new URLSearchParams(search).has('machine')
-  const detail = session !== null || create !== null || machine
+  const detail = session !== null || create !== null || machine || schedule !== null
   const wide = useMediaQuery(WIDE)
   const { sidebarOpen, setSidebarOpen } = useShell()
   useShortcuts()

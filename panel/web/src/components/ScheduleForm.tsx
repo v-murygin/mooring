@@ -1,0 +1,652 @@
+import { Command } from 'cmdk'
+import { Check, ChevronsUpDown, Folder, FolderSearch, GitBranch, LoaderCircle, Monitor, UserRound } from 'lucide-react'
+import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+
+import { ApiError } from '@/api/client'
+import { listMachines, type Machine } from '@/api/machines'
+import {
+  createSchedule, previewSchedule, updateSchedule,
+  type Overlap, type Recurrence, type Schedule, type ScheduleBody,
+} from '@/api/schedules'
+import { getSession, type SessionDetail } from '@/api/sessions'
+import { AccountSelect } from '@/components/AccountSwitch'
+import { Banner } from '@/components/Banner'
+import { Field } from '@/components/Field'
+import { FolderPicker } from '@/components/FolderPicker'
+import { ItemGroup } from '@/components/ItemGroup'
+import { Lamp } from '@/components/Lamp'
+import { Loading } from '@/components/Loading'
+import { Notice } from '@/components/Notice'
+import { Toggle } from '@/components/Toggle'
+import { WorktreeSwitch } from '@/components/WorktreeSwitch'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from '@/components/ui/select'
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { Textarea } from '@/components/ui/textarea'
+import { FolderRow, Row } from '@/routes/NewSession'
+import { canonicalRule, DEFAULT_TZ, nextLine } from '@/lib/schedules'
+import { DEFAULT_OPTIONS, EFFORTS, MODELS, PERMISSION_MODES, withCurrent } from '@/lib/sessionOptions'
+import { toneText } from '@/lib/tone'
+import { useMediaQuery } from '@/lib/useMediaQuery'
+import { cn, errorText } from '@/lib/utils'
+import { usePoll } from '@/usePoll'
+
+type Repeat = 'once' | 'daily' | 'weekdays' | 'days' | 'interval' | 'monthly'
+
+const REPEATS: { value: Repeat; label: string }[] = [
+  { value: 'once', label: 'Once' },
+  { value: 'daily', label: 'Every day' },
+  { value: 'weekdays', label: 'Weekdays' },
+  { value: 'days', label: 'Selected days' },
+  { value: 'interval', label: 'Every N minutes or hours' },
+  { value: 'monthly', label: 'Monthly' },
+]
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const WORKDAYS = [1, 2, 3, 4, 5]
+const MONTH_DAYS = [
+  ...Array.from({ length: 28 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) })),
+  { value: '-1', label: 'Last day' },
+]
+const OVERLAPS: { value: Overlap; label: string }[] = [
+  { value: 'skip', label: 'Skip if the last run is still going' },
+  { value: 'wait', label: 'Wait for it' },
+  { value: 'parallel', label: 'Run alongside' },
+]
+const CATCH_UP_HOURS = [0, 1, 3, 6, 12, 24, 48]
+const DEFAULT_CATCH_UP = 12 * 60
+const BYPASS = 'bypassPermissions'
+/** The preview is asked for this long after the last change. */
+const PREVIEW_MS = 300
+
+interface When {
+  repeat: Repeat
+  time: string
+  date: string
+  days: number[]
+  every: string
+  unit: 'minutes' | 'hours'
+  monthDay: number
+}
+
+interface Draft {
+  name: string
+  prompt: string
+  title: string
+  machineId: number | null
+  cwd: string
+  account: number | null
+  worktree: boolean
+  model: string
+  effort: string
+  permission_mode: string
+  when: When
+  tz: string
+  overlap: Overlap
+  catchUp: number
+}
+
+function tomorrow(): string {
+  const d = new Date(Date.now() + 24 * 60 * 60 * 1000)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** The form's fields for a rule; the fields the rule does not use keep their
+ *  defaults, so switching Repeat back and forth starts from something sane. */
+function whenOf(r?: Recurrence): When {
+  const base: When = {
+    repeat: 'daily', time: '09:00', date: tomorrow(), days: [1], every: '2', unit: 'hours', monthDay: 1,
+  }
+  if (!r) return base
+  switch (r.kind) {
+    case 'once': return { ...base, repeat: 'once', date: r.date, time: r.time }
+    case 'daily': {
+      const days = [...(r.days ?? [])].sort((a, b) => a - b)
+      if (days.length === 0 || days.length === 7) return { ...base, time: r.time }
+      if (days.join() === WORKDAYS.join()) return { ...base, repeat: 'weekdays', time: r.time }
+      return { ...base, repeat: 'days', days, time: r.time }
+    }
+    case 'interval': return r.every_minutes % 60 === 0
+      ? { ...base, repeat: 'interval', every: String(r.every_minutes / 60), unit: 'hours' }
+      : { ...base, repeat: 'interval', every: String(r.every_minutes), unit: 'minutes' }
+    case 'monthly': return { ...base, repeat: 'monthly', monthDay: r.day, time: r.time }
+  }
+}
+
+/** The rule core is sent. Nothing is checked here: core's preview answers
+ *  the field's error as the owner types. */
+function recurrenceOf(w: When): Recurrence {
+  switch (w.repeat) {
+    case 'once': return { kind: 'once', date: w.date, time: w.time }
+    case 'daily': return { kind: 'daily', time: w.time, days: [] }
+    case 'weekdays': return { kind: 'daily', time: w.time, days: WORKDAYS }
+    case 'days': return { kind: 'daily', time: w.time, days: [...w.days].sort((a, b) => a - b) }
+    case 'interval': return { kind: 'interval', every_minutes: Number(w.every) * (w.unit === 'hours' ? 60 : 1) }
+    case 'monthly': return { kind: 'monthly', day: w.monthDay, time: w.time }
+  }
+}
+
+function draftOf(s?: Schedule): Draft {
+  return {
+    name: s?.name ?? '',
+    prompt: s?.prompt ?? '',
+    title: s?.title ?? '',
+    machineId: s?.machine_id ?? null,
+    cwd: s?.cwd ?? '',
+    account: s?.switch_to ?? null,
+    worktree: s?.worktree ?? false,
+    model: s?.model ?? DEFAULT_OPTIONS.model,
+    effort: s?.effort ?? DEFAULT_OPTIONS.effort,
+    permission_mode: s?.permission_mode ?? DEFAULT_OPTIONS.permission_mode,
+    when: whenOf(s?.recurrence),
+    tz: s?.tz ?? DEFAULT_TZ,
+    overlap: s?.overlap ?? 'skip',
+    catchUp: s?.catch_up_minutes ?? DEFAULT_CATCH_UP,
+  }
+}
+
+/** A session's settings as a schedule's, mirroring core's
+ *  `schedules._from_session`: a worktree session repeats in a new worktree of
+ *  its repo, in the same subfolder when its cwd is the worktree path or under
+ *  it (`cwd === path || cwd.startsWith(path + '/')`), else in the repo
+ *  itself; the name is its title, else its prompt's first 40 characters. */
+function draftFromSession(src: SessionDetail['session']): Partial<Draft> {
+  const tree = src.worktree
+  const inside = tree && (src.cwd === tree.path || src.cwd.startsWith(`${tree.path}/`))
+  const cwd = tree ? tree.repo + (inside ? src.cwd.slice(tree.path.length) : '') : src.cwd
+  const prompt = src.start_prompt ?? ''
+  return {
+    name: src.title?.trim() || prompt.replace(/\s+/g, ' ').trim().slice(0, 40),
+    prompt,
+    machineId: src.machine_id,
+    cwd,
+    worktree: Boolean(tree),
+    model: src.model ?? DEFAULT_OPTIONS.model,
+    effort: src.effort ?? DEFAULT_OPTIONS.effort,
+    permission_mode: src.permission_mode ?? DEFAULT_OPTIONS.permission_mode,
+  }
+}
+
+/** The whole body, or null until the form names a machine and a folder.
+ *  `switch_to` is null for "keep the active account"; a machine whose
+ *  accounts are not known yet keeps whatever was chosen. An edit sends it only
+ *  when the owner changed the account (see `changesOf`). */
+function bodyOf(d: Draft, machineId: number | null, machine: Machine | undefined): ScheduleBody | null {
+  if (machineId === null || !d.cwd) return null
+  const active = machine?.accounts?.active
+  const switchTo = d.account === null || (active != null && d.account === active) ? null : d.account
+  return {
+    name: d.name.trim(),
+    machine_id: machineId,
+    cwd: d.cwd,
+    prompt: d.prompt,
+    title: d.title.trim() || null,
+    model: d.model,
+    effort: d.effort,
+    permission_mode: d.permission_mode,
+    switch_to: switchTo,
+    worktree: d.worktree,
+    recurrence: recurrenceOf(d.when),
+    tz: d.tz,
+    overlap: d.overlap,
+    catch_up_minutes: d.catchUp,
+  }
+}
+
+const SIMPLE = [
+  'name', 'machine_id', 'cwd', 'prompt', 'model', 'effort', 'permission_mode', 'worktree', 'tz', 'overlap',
+  'catch_up_minutes',
+] as const
+
+/** Only what differs from the stored schedule. Never `enabled`: a `once`
+ *  that has run is stored disabled, and a whole-form save would read as a
+ *  pause and cancel its waiting run. Clearing the title or the account switch
+ *  is an explicit null.
+ *
+ *  The account is compared with the stored `switch_to`, never with the Mac's
+ *  current account: a schedule's own run leaves the Mac on its account, and
+ *  "keep the active one" must not then read as a change. It is sent only
+ *  when the owner picked another account (or another machine). */
+function changesOf(s: Schedule, body: ScheduleBody, account: number | null): Partial<ScheduleBody> {
+  const out: Record<string, unknown> = {}
+  for (const key of SIMPLE) {
+    if (body[key] !== s[key]) out[key] = body[key]
+  }
+  if ((body.title ?? null) !== s.title) out.title = body.title ?? null
+  if (account !== s.switch_to && (body.switch_to ?? null) !== s.switch_to) out.switch_to = body.switch_to ?? null
+  if (canonicalRule(body.recurrence) !== canonicalRule(s.recurrence)) out.recurrence = body.recurrence
+  return out as Partial<ScheduleBody>
+}
+
+/** A new schedule leaves out what it does not set: core's defaults stand. */
+function createBody(body: ScheduleBody): ScheduleBody {
+  const out = { ...body }
+  if (out.title === null) delete out.title
+  if (out.switch_to === null) delete out.switch_to
+  return out
+}
+
+/** One labelled control in a card: the label over the control, the
+ *  hairline above every row but the first. */
+function FormRow({ children }: { children: ReactNode }) {
+  return (
+    <li className="group/item relative">
+      <span aria-hidden="true" data-divider=""
+        className="pointer-events-none absolute left-4 right-0 top-0 h-px bg-border group-first/item:hidden" />
+      <div className="flex flex-col gap-3 px-4 py-3">{children}</div>
+    </li>
+  )
+}
+
+function Choice({ label, value, options, onChange }: {
+  label: string
+  value: string
+  options: { value: string; label: string }[]
+  onChange: (value: string) => void
+}) {
+  const id = useId()
+  return (
+    <Field label={label} htmlFor={id}>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger id={id} className="w-full md:w-80"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          {options.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </Field>
+  )
+}
+
+function TextField({ label, value, onChange, hint, type = 'text', className }: {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  hint?: string
+  type?: 'text' | 'time' | 'date' | 'number'
+  className?: string
+}) {
+  const id = useId()
+  return (
+    <Field label={label} htmlFor={id} hint={hint}>
+      <Input id={id} type={type} value={value} autoComplete="off" onChange={(e) => onChange(e.target.value)}
+        inputMode={type === 'number' ? 'numeric' : undefined} min={type === 'number' ? 1 : undefined}
+        className={cn(type !== 'text' && 'num w-full md:w-48', className)} />
+    </Field>
+  )
+}
+
+/** America/New_York first, then this browser's zone, then every IANA name,
+ *  in a searchable list. A stored zone the browser does not list stays
+ *  offered. */
+function zoneList(current: string): string[] {
+  const first = [DEFAULT_TZ]
+  const browser = Intl.DateTimeFormat().resolvedOptions().timeZone
+  if (browser && browser !== DEFAULT_TZ) first.push(browser)
+  const rest = Intl.supportedValuesOf('timeZone').filter((z) => !first.includes(z))
+  if (current && !first.includes(current) && !rest.includes(current)) first.push(current)
+  return [...first, ...rest]
+}
+
+function TimeZonePicker({ value, onChange }: { value: string; onChange: (tz: string) => void }) {
+  const id = useId()
+  const [open, setOpen] = useState(false)
+  const zones = useMemo(() => zoneList(value), [value])
+  return (
+    <Field label="Time zone" htmlFor={id}>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button id={id} type="button" variant="outline" role="combobox" aria-expanded={open}
+            className="w-full justify-between bg-surface px-3 text-base font-normal hover:bg-surface md:w-80">
+            <span className="truncate" translate="no">{value}</span>
+            <ChevronsUpDown aria-hidden="true" strokeWidth={1.75} className="text-muted-foreground" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] min-w-64 p-0">
+          <Command label="Time zones">
+            <Command.Input placeholder="Search time zones"
+              className="h-11 w-full border-b border-border bg-transparent px-3 text-body outline-none placeholder:text-muted-foreground" />
+            <Command.List className="max-h-64 overflow-y-auto overscroll-contain p-1">
+              <Command.Empty className="px-3 py-4 text-center text-meta text-muted-foreground">No zone matches.</Command.Empty>
+              {zones.map((zone) => (
+                <Command.Item key={zone} value={zone} onSelect={() => { onChange(zone); setOpen(false) }}
+                  className="flex min-h-9 cursor-pointer items-center justify-between gap-2 rounded-md px-3 py-1.5 text-body data-[selected=true]:bg-well coarse:min-h-11">
+                  <span className="machine truncate" translate="no">{zone}</span>
+                  {zone === value && <Check aria-hidden="true" strokeWidth={2} className="size-4 shrink-0" />}
+                </Command.Item>
+              ))}
+            </Command.List>
+          </Command>
+        </PopoverContent>
+      </Popover>
+    </Field>
+  )
+}
+
+type Preview = { describe: string; upcoming: string[] } | { error: string } | null
+
+/** The schedule form (spec S.5): a new schedule (`/schedules/new`, prefilled
+ *  from a session by `?from=<id>`), or the edit form on a schedule's page
+ *  (`schedule`). Groups What, Where, How, When and "If it cannot run", and a
+ *  live preview line from core's `/preview` (asked 300 ms after the last
+ *  change, so the rule is checked as it is typed).
+ *
+ *  Times are on the schedule's own clock (its `tz`), the zone named. On a
+ *  schedule's page, while the rule and zone are the stored ones, the line
+ *  shows the stored `upcoming` (core anchors a preview at now, which moves an
+ *  interval's times); the live preview takes over once the rule changes.
+ *
+ *  A new schedule is posted whole and its page opens. An edit sends only the
+ *  fields that changed, and Save waits for a change. */
+export function ScheduleForm({ schedule, upcoming, onSaved }: {
+  schedule?: Schedule
+  upcoming?: string[]
+  onSaved?: (saved: Schedule) => void
+}) {
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const from = schedule ? null : Number(params.get('from')) || null
+  const { data: machines, error: loadError } = usePoll(listMachines)
+  const [draft, setDraft] = useState<Draft>(() => draftOf(schedule))
+  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }))
+  const setWhen = (patch: Partial<When>) => setDraft((d) => ({ ...d, when: { ...d.when, ...patch } }))
+  const [browsing, setBrowsing] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const [preview, setPreview] = useState<Preview>(null)
+  const wide = useMediaQuery('(min-width: 768px)')
+
+  const [source, setSource] = useState<'loading' | 'done' | { error: string }>(from === null ? 'done' : 'loading')
+  useEffect(() => {
+    if (from === null) return
+    let live = true
+    getSession(from).then(({ session }) => {
+      if (!live) return
+      setDraft((d) => ({ ...d, ...draftFromSession(session) }))
+      setSource('done')
+    }, (err: unknown) => {
+      if (live) setSource({ error: errorText(err, 'core did not answer') })
+    })
+    return () => { live = false }
+  }, [from])
+
+  // The rule as a key: a new object every render must not ask again.
+  const ruleKey = JSON.stringify([recurrenceOf(draft.when), draft.tz])
+  useEffect(() => {
+    let live = true
+    const timer = window.setTimeout(() => {
+      const [rule, tz] = JSON.parse(ruleKey) as [Recurrence, string]
+      previewSchedule(rule, tz).then(
+        (answer) => { if (live) setPreview(answer) },
+        (err: unknown) => { if (live) setPreview({ error: errorText(err, 'core did not answer') }) },
+      )
+    }, PREVIEW_MS)
+    return () => {
+      live = false
+      window.clearTimeout(timer)
+    }
+  }, [ruleKey])
+
+  const ordered: Machine[] = machines ? [...machines].sort((a, b) => Number(b.online) - Number(a.online)) : []
+  const machineId = draft.machineId ?? ordered.find((m) => m.online)?.id ?? null
+  const machine = ordered.find((m) => m.id === machineId)
+  const body = bodyOf(draft, machineId, machine)
+  const changes = schedule && body ? changesOf(schedule, body, draft.account) : null
+  const dirty = changes !== null && Object.keys(changes).length > 0
+  // An empty day list is core's "every day": not what Selected days means.
+  const noDays = draft.when.repeat === 'days' && draft.when.days.length === 0
+  const ready = body !== null && body.name !== '' && body.prompt.trim() !== '' && !noDays && (!schedule || dirty)
+  const storedRule = schedule !== undefined && draft.tz === schedule.tz
+    && canonicalRule(recurrenceOf(draft.when)) === canonicalRule(schedule.recurrence)
+  const shown: Preview = storedRule ? { describe: schedule.describe, upcoming: upcoming ?? [] } : preview
+
+  function pickMachine(id: number) {
+    setDraft((d) => ({ ...d, machineId: id, cwd: '', account: null }))
+    setBrowsing(false)
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (!ready || !body) return
+    setBusy(true)
+    setRefusal(null)
+    try {
+      if (schedule) {
+        onSaved?.(await updateSchedule(schedule.id, changes ?? {}))
+        setBusy(false)
+      } else {
+        const created = await createSchedule(createBody(body))
+        navigate(`/schedules/${created.id}`)
+      }
+    } catch (err) {
+      setRefusal(errorText(err, 'The schedule was not saved'))
+      setBusy(false)
+    }
+  }
+
+  const kind = loadError instanceof ApiError && loadError.status === 503 ? 'misconfigured' : 'unreachable'
+  if (loadError && !machines) return <Banner kind={kind} />
+  if (!machines) return <Loading what="Loading machines" level="rows" count={3} />
+  if (typeof source === 'object') return <Notice>{source.error}</Notice>
+  if (source === 'loading') return <Loading what="Reading the session" level="block" />
+
+  const folders = machine?.recent_folders ?? []
+  const w = draft.when
+  const timed = w.repeat !== 'interval'
+  const catchUps = CATCH_UP_HOURS.map((h) => ({ value: String(h * 60), label: h === 0 ? 'Skip missed runs' : `${h} h` }))
+  if (!catchUps.some((c) => Number(c.value) === draft.catchUp)) {
+    catchUps.unshift({ value: String(draft.catchUp), label: `${draft.catchUp} min` })
+  }
+
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-6">
+      <ItemGroup title="What">
+        <FormRow>
+          <TextField label="Name" value={draft.name} onChange={(v) => set('name', v)} />
+        </FormRow>
+        <FormRow>
+          <PromptField value={draft.prompt} onChange={(v) => set('prompt', v)} />
+        </FormRow>
+        <FormRow>
+          <TextField label="Title" value={draft.title} onChange={(v) => set('title', v)}
+            hint="Optional. Without one, each run is named after the schedule and its time." />
+        </FormRow>
+      </ItemGroup>
+
+      <ItemGroup title="Where">
+        <Row tile={<Monitor aria-hidden="true" strokeWidth={1.75} />}>
+          <Select value={machine ? String(machine.id) : ''} onValueChange={(v) => pickMachine(Number(v))}>
+            <SelectTrigger aria-label="Machine"
+              className="h-auto min-h-11 flex-1 rounded-none border-0 bg-transparent p-0 text-body focus-visible:ring-0 focus-visible:ring-offset-0">
+              <SelectValue placeholder="Choose a machine" />
+            </SelectTrigger>
+            <SelectContent>
+              {ordered.map((m) => (
+                <SelectItem key={m.id} value={String(m.id)}>
+                  <span className="inline-flex items-center gap-2">
+                    <Lamp tone={m.online ? 'good' : 'warn'} hollow={!m.online} />
+                    {m.online ? m.name : `${m.name} - offline`}
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Row>
+        {machine && (
+          <>
+            {folders.map((folder) => (
+              <FolderRow key={folder} folder={folder} pressed={draft.cwd === folder}
+                onPick={() => { set('cwd', folder); setBrowsing(false) }} />
+            ))}
+            {draft.cwd && !folders.includes(draft.cwd) && (
+              <Row tile={<Folder aria-hidden="true" strokeWidth={1.75} />}>
+                <p className="machine min-w-0 flex-1 break-all py-1.5 text-body" translate="no">{draft.cwd}</p>
+                <Check aria-hidden="true" strokeWidth={2} className="size-4 shrink-0" />
+              </Row>
+            )}
+            <li className="group/item relative flex items-center">
+              <span aria-hidden="true" data-divider=""
+                className="pointer-events-none absolute left-14 right-0 top-0 h-px bg-border group-first/item:hidden" />
+              <button type="button" onClick={() => setBrowsing((open) => !open)}
+                className="flex min-h-11 w-full items-center gap-3 px-4 text-left text-body font-medium transition-colors duration-[80ms] hover:bg-well/50 active:bg-well focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring coarse:min-h-12">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-well text-foreground [&_svg]:size-4">
+                  <FolderSearch aria-hidden="true" strokeWidth={1.75} />
+                </span>
+                Browse
+              </button>
+            </li>
+            {browsing && wide && (
+              <li className="border-t border-border p-3">
+                <FolderPicker machineId={machine.id} start="~/Development"
+                  onPick={(path) => { set('cwd', path); setBrowsing(false) }} />
+              </li>
+            )}
+            {machine.accounts && machine.accounts.active !== null && (
+              <Row tile={<UserRound aria-hidden="true" strokeWidth={1.75} />} className="py-2.5">
+                <div className="min-w-0 flex-1">
+                  <AccountSelect machine={machine} value={draft.account} onChange={(n) => set('account', n)} />
+                </div>
+              </Row>
+            )}
+            <Row tile={<GitBranch aria-hidden="true" strokeWidth={1.75} />} className="py-0">
+              <WorktreeSwitch checked={draft.worktree} onChange={(v) => set('worktree', v)} />
+            </Row>
+          </>
+        )}
+      </ItemGroup>
+      {browsing && !wide && machine && (
+        <Sheet open onOpenChange={setBrowsing}>
+          <SheetContent aria-describedby={undefined}>
+            <SheetHeader><SheetTitle>Choose a folder</SheetTitle></SheetHeader>
+            <FolderPicker machineId={machine.id} start="~/Development"
+              onPick={(path) => { set('cwd', path); setBrowsing(false) }} />
+          </SheetContent>
+        </Sheet>
+      )}
+
+      <ItemGroup title="How">
+        <FormRow>
+          <Choice label="Model" value={draft.model} onChange={(v) => set('model', v)}
+            options={withCurrent(MODELS, draft.model).map((v) => ({ value: v, label: v }))} />
+        </FormRow>
+        <FormRow>
+          <Choice label="Effort" value={draft.effort} onChange={(v) => set('effort', v)}
+            options={withCurrent(EFFORTS, draft.effort).map((v) => ({ value: v, label: v }))} />
+        </FormRow>
+        <FormRow>
+          <Choice label="Permission mode" value={draft.permission_mode} onChange={(v) => set('permission_mode', v)}
+            options={withCurrent(PERMISSION_MODES, draft.permission_mode).map((v) => ({ value: v, label: v }))} />
+          {draft.permission_mode === BYPASS && (
+            <Notice tone="warn">Runs unattended with every permission granted</Notice>
+          )}
+        </FormRow>
+      </ItemGroup>
+
+      <ItemGroup title="When" footer={<PreviewLine preview={shown} tz={draft.tz} />}>
+        <FormRow>
+          <Choice label="Repeat" value={w.repeat} options={REPEATS} onChange={(v) => setWhen({ repeat: v as Repeat })} />
+        </FormRow>
+        {w.repeat === 'days' && (
+          <FormRow>
+            <div role="group" aria-label="Days" className="flex flex-wrap gap-2">
+              {WEEKDAYS.map((label, i) => {
+                const day = i + 1
+                const on = w.days.includes(day)
+                return (
+                  <Toggle key={label} size="sm" pressed={on}
+                    onToggle={() => setWhen({ days: on ? w.days.filter((d) => d !== day) : [...w.days, day] })}>
+                    {label}
+                  </Toggle>
+                )
+              })}
+            </div>
+            {noDays && <p className={cn('text-meta', toneText.bad)}>Pick at least one day</p>}
+          </FormRow>
+        )}
+        {w.repeat === 'interval' && (
+          <FormRow>
+            <div className="flex flex-wrap gap-3">
+              <TextField label="Every" type="number" value={w.every} onChange={(v) => setWhen({ every: v })}
+                className="md:w-32" />
+              <Choice label="Unit" value={w.unit} onChange={(v) => setWhen({ unit: v as When['unit'] })}
+                options={[{ value: 'minutes', label: 'minutes' }, { value: 'hours', label: 'hours' }]} />
+            </div>
+          </FormRow>
+        )}
+        {w.repeat === 'monthly' && (
+          <FormRow>
+            <Choice label="Day of month" value={String(w.monthDay)} options={MONTH_DAYS}
+              onChange={(v) => setWhen({ monthDay: Number(v) })} />
+          </FormRow>
+        )}
+        {w.repeat === 'once' && (
+          <FormRow>
+            <TextField label="Date" type="date" value={w.date} onChange={(v) => setWhen({ date: v })} />
+          </FormRow>
+        )}
+        {timed && (
+          <FormRow>
+            <TextField label="Time" type="time" value={w.time} onChange={(v) => setWhen({ time: v })} />
+          </FormRow>
+        )}
+        <FormRow>
+          <TimeZonePicker value={draft.tz} onChange={(v) => set('tz', v)} />
+        </FormRow>
+      </ItemGroup>
+
+      <ItemGroup title="If it cannot run">
+        <FormRow>
+          <Choice label="Overlap" value={draft.overlap} options={OVERLAPS} onChange={(v) => set('overlap', v as Overlap)} />
+        </FormRow>
+        <FormRow>
+          <Choice label="Run when the Mac is back within" value={String(draft.catchUp)} options={catchUps}
+            onChange={(v) => set('catchUp', Number(v))} />
+        </FormRow>
+      </ItemGroup>
+
+      {/* Sticky on a phone while there is something to save, as New
+          session's dock is. */}
+      <div data-sticky-dock className={cn(
+        'z-10 -mx-4 flex flex-col gap-3 px-4 md:static md:mx-0 md:px-0',
+        (!schedule || dirty) && 'max-md:sticky max-md:bottom-0 max-md:border-t-hairline max-md:border-border max-md:bg-background/90 max-md:pb-[max(env(safe-area-inset-bottom),0.75rem)] max-md:pt-3 max-md:backdrop-blur-xl',
+      )}>
+        {refusal && <Notice>{refusal}</Notice>}
+        <div className="flex justify-end">
+          <Button type="submit" variant="pill" disabled={busy || !ready} className="min-w-24">
+            {busy && <LoaderCircle aria-hidden="true" strokeWidth={1.75} className="animate-spin" />}
+            Save
+          </Button>
+        </div>
+      </div>
+    </form>
+  )
+}
+
+function PromptField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const id = useId()
+  return (
+    <Field label="Prompt" htmlFor={id}>
+      <Textarea id={id} rows={4} value={value} placeholder="What should Claude do each time?"
+        onChange={(e) => onChange(e.target.value)} />
+    </Field>
+  )
+}
+
+/** "Next (New York time): Mon Nov 23 09:00, ..." on the schedule's clock,
+ *  under the rule's words; or core's refusal of the rule as it stands. */
+function PreviewLine({ preview, tz }: { preview: Preview; tz: string }) {
+  return (
+    <div aria-live="polite" className="flex min-h-10 flex-col gap-0.5">
+      {preview && 'error' in preview && <span className={toneText.bad}>{preview.error}</span>}
+      {preview && 'describe' in preview && (
+        <>
+          <span className="text-foreground">{preview.describe}</span>
+          {preview.upcoming.length > 0 && <span className="num">{nextLine(preview.upcoming, tz)}</span>}
+        </>
+      )}
+    </div>
+  )
+}

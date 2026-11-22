@@ -23,7 +23,7 @@ describe('AppNav', () => {
   })
 
   it('names each link by its label', () => {
-    const labels = ['Sessions', 'Machines', 'Health', 'Settings', 'New session']
+    const labels = ['Sessions', 'Machines', 'Schedules', 'Health', 'Settings', 'New session']
     const primary = nav()
     // The accessible name, not just the text: on a phone New session's word
     // is sr-only beside its pen, and it still names the link.
@@ -36,6 +36,15 @@ describe('AppNav', () => {
   it('puts New session last in the DOM, whatever CSS order draws it in', () => {
     const links = within(nav()).getAllByRole('link')
     expect(links.at(-1)).toHaveAttribute('href', '/new')
+  })
+
+  it('Schedules sits between Machines and Health, and a schedule marks it', () => {
+    nav('/schedules/3')
+    const link = screen.getByRole('link', { name: 'Schedules' })
+    expect(link).toHaveAttribute('href', '/schedules')
+    expect(link).toHaveAttribute('aria-current', 'page')
+    // On a phone it is reached from Settings, as Health is.
+    expect(link.closest('li')).toHaveClass('max-md:hidden')
   })
 
   it('marks the tile for the current screen', () => {
