@@ -67,8 +67,10 @@ async def _proxy(method: str, path: str, body: dict | None = None, *,
     return JSONResponse(payload, status_code=status)
 
 
-async def _body(request: Request, fields: dict[str, type]) -> dict:
-    """The named body of a request. An empty body is `{}`; anything but an object is 400."""
+async def _body(request: Request, fields: dict[str, type], clearable: tuple[str, ...] = ()) -> dict:
+    """The named body of a request. An empty body is `{}`; anything but an object is 400.
+
+    A key in `clearable` present as an explicit null is kept as null."""
     raw = await request.body()
     if not raw:
         return {}
@@ -78,7 +80,9 @@ async def _body(request: Request, fields: dict[str, type]) -> dict:
         raise BadField("body must be a JSON object") from None
     if not isinstance(data, dict):
         raise BadField("body must be a JSON object")
-    return named_body(fields, data)
+    body = named_body(fields, data)
+    body.update({name: None for name in clearable if name in data and data[name] is None})
+    return body
 
 
 async def _forward(request: Request, method: str, path: str,
@@ -410,6 +414,58 @@ async def upload_attachment(session_id: int, request: Request):
     except relay.QueryRefused as exc:
         return JSONResponse({"detail": exc.reason}, status_code=409)
     return JSONResponse({"path": path, "name": name, "size": len(data)}, status_code=201)
+
+
+# --- schedules (spec S.4) ---------------------------------------------------------------
+
+_SCHEDULE = {
+    "name": str, "machine_id": int, "cwd": str, "prompt": str, "title": str, "model": str,
+    "effort": str, "permission_mode": str, "switch_to": int, "worktree": bool,
+    "recurrence": dict, "tz": str, "overlap": str, "catch_up_minutes": int, "enabled": bool,
+}
+_NEW_SCHEDULE = {**_SCHEDULE, "from_session": int}
+_PREVIEW = {"recurrence": dict, "tz": str}
+
+
+@router.get("/schedules")
+async def list_schedules():
+    return await _proxy("GET", "/api/schedules")
+
+
+@router.post("/schedules")
+async def create_schedule(request: Request):
+    return await _forward(request, "POST", "/api/schedules", _NEW_SCHEDULE)
+
+
+# Declared before `/schedules/{schedule_id}` routes so "preview" is never read as an id.
+@router.post("/schedules/preview")
+async def preview_schedule(request: Request):
+    return await _forward(request, "POST", "/api/schedules/preview", _PREVIEW)
+
+
+@router.get("/schedules/{schedule_id}")
+async def get_schedule(schedule_id: int):
+    return await _proxy("GET", f"/api/schedules/{schedule_id}")
+
+
+@router.patch("/schedules/{schedule_id}")
+async def patch_schedule(schedule_id: int, request: Request):
+    # null is the only way to clear these two, so an explicit null is forwarded.
+    try:
+        body = await _body(request, _SCHEDULE, clearable=("title", "switch_to"))
+    except BadField as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+    return await _proxy("PATCH", f"/api/schedules/{schedule_id}", body)
+
+
+@router.delete("/schedules/{schedule_id}")
+async def delete_schedule(schedule_id: int):
+    return await _proxy("DELETE", f"/api/schedules/{schedule_id}")
+
+
+@router.post("/schedules/{schedule_id}/run")
+async def run_schedule(schedule_id: int):
+    return await _proxy("POST", f"/api/schedules/{schedule_id}/run", {})
 
 
 # --- web push (spec P13) ----------------------------------------------------------------

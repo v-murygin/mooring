@@ -574,3 +574,82 @@ def test_attachment_409_for_external_or_ended(client, core, uploads):
         outcome["answer"] = raised
         r = _attach(client, PNG)
         assert (r.status_code, r.json()) == (status, {"detail": detail})
+
+
+# --- schedules (S.4) ----------------------------------------------------------------
+
+def test_schedules_list_and_get_reach_core(client, core):
+    client.get("/_api/schedules")
+    _reaches(core, "GET", "/api/schedules")
+    core.calls.clear()
+    client.get("/_api/schedules/5")
+    _reaches(core, "GET", "/api/schedules/5")
+
+
+def test_schedule_create_forwards_named_fields_and_passes_201_through(client, core):
+    core.responses[("POST", "/api/schedules")] = (201, {"schedule": {"id": 5}})
+    body = {"name": "n", "machine_id": 2, "cwd": "/r", "prompt": "p", "recurrence": {"kind": "daily"},
+            "worktree": True, "catch_up_minutes": 60, "enabled": False, "from_session": 9}
+    r = client.post("/_api/schedules", json={**body, "evil": 1})
+    assert r.status_code == 201 and r.json() == {"schedule": {"id": 5}}
+    _reaches(core, "POST", "/api/schedules", body)
+
+
+def test_schedule_patch_forwards_named_fields(client, core):
+    client.patch("/_api/schedules/5", json={"enabled": False, "tz": "UTC", "from_session": 1, "evil": 1})
+    _reaches(core, "PATCH", "/api/schedules/5", {"enabled": False, "tz": "UTC"})
+
+
+def test_schedule_delete_passes_204_through(client, core):
+    core.responses[("DELETE", "/api/schedules/5")] = (204, None)
+    r = client.delete("/_api/schedules/5")
+    assert r.status_code == 204 and r.content == b""
+    _reaches(core, "DELETE", "/api/schedules/5")
+
+
+def test_schedule_run_reaches_core_with_no_body_fields(client, core):
+    core.responses[("POST", "/api/schedules/5/run")] = (201, {"run_id": 1, "session_id": 2})
+    r = client.post("/_api/schedules/5/run", json={"evil": 1})
+    assert r.status_code == 201 and r.json() == {"run_id": 1, "session_id": 2}
+    _reaches(core, "POST", "/api/schedules/5/run", {})
+
+
+def test_schedule_preview_is_not_read_as_an_id(client, core):
+    core.responses[("POST", "/api/schedules/preview")] = (200, {"describe": "d", "upcoming": []})
+    r = client.post("/_api/schedules/preview", json={"recurrence": {"kind": "daily"}, "tz": "UTC", "x": 1})
+    assert r.json() == {"describe": "d", "upcoming": []}
+    _reaches(core, "POST", "/api/schedules/preview", {"recurrence": {"kind": "daily"}, "tz": "UTC"})
+
+
+def test_schedule_core_errors_pass_through(client, core):
+    core.responses[("POST", "/api/schedules/preview")] = (400, {"detail": "bad time"})
+    r = client.post("/_api/schedules/preview", json={"recurrence": {}, "tz": "UTC"})
+    assert r.status_code == 400 and r.json() == {"detail": "bad time"}
+
+
+def test_schedule_wrong_types_are_400_and_reach_nothing(client, core):
+    for method, path, bad in (
+        ("post", "/_api/schedules", {"name": 3}),
+        ("post", "/_api/schedules", {"enabled": 1}),
+        ("post", "/_api/schedules", {"recurrence": "daily"}),
+        ("patch", "/_api/schedules/5", {"catch_up_minutes": True}),
+        ("post", "/_api/schedules/preview", {"tz": 1}),
+    ):
+        r = getattr(client, method)(path, json=bad)
+        assert r.status_code == 400, (path, bad)
+    assert client.post("/_api/schedules", content=b"[1]").status_code == 400
+    assert core.calls == []
+
+
+def test_schedule_patch_forwards_explicit_null_for_title_and_switch_to_only(client, core):
+    client.patch("/_api/schedules/5", json={"switch_to": None})
+    _reaches(core, "PATCH", "/api/schedules/5", {"switch_to": None})
+    core.calls.clear()
+    client.patch("/_api/schedules/5", json={"title": None, "tz": None, "enabled": True})
+    _reaches(core, "PATCH", "/api/schedules/5", {"title": None, "enabled": True})
+    core.calls.clear()
+    client.patch("/_api/schedules/5", json={"enabled": True})
+    _reaches(core, "PATCH", "/api/schedules/5", {"enabled": True})
+    core.calls.clear()
+    assert client.patch("/_api/schedules/5", content=b"[1]").status_code == 400
+    assert core.calls == []
