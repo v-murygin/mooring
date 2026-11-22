@@ -20,16 +20,9 @@ import { useShortcuts } from '@/lib/shortcuts'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn } from '@/lib/utils'
 
-/** The routed screen. A client-side route swap is not a page load, so on a
- *  route CHANGE `<main>` takes focus: a keyboard reader lands at the top of the
- *  new content and a screen reader hears its heading. The first render is
- *  skipped, because a page load already starts at the top of the document -
- *  and Tab from there must reach the skip link first, not land past the nav.
- *  `useLocation` only answers below the router, hence a separate component.
- *
- *  It compares paths rather than counting runs: StrictMode runs an effect
- *  twice on mount in development, and a "first run done" flag would let that
- *  second run focus `<main>` on a plain page load. */
+/** The routed screen. On a route CHANGE `<main>` takes focus, so a keyboard or screen reader
+ *  lands on the new content; the first render is skipped, so Tab still reaches the skip link.
+ *  Paths are compared, not runs, because StrictMode runs an effect twice on mount. */
 function RoutedMain({ className }: { className?: string }) {
   const { pathname } = useLocation()
   const main = useRef<HTMLElement>(null)
@@ -61,32 +54,12 @@ function RoutedMain({ className }: { className?: string }) {
   )
 }
 
-/** The frame around every screen (spec 4): the skip link, the one Primary
- *  nav, and the column layout.
- *
- *  Under 768, one stack: the screen, and Happy's floating bottom bar (the
- *  Primary nav) over it. A session, the new-session flow, a machine's detail
- *  (`/machines?machine=<id>`) and a schedule or its form (`/schedules/<id>`,
- *  `/schedules/new`) are DETAIL routes: they hide the bar and
- *  own the bottom edge themselves, so they get no bottom padding for it. Root
- *  screens are padded by the bar's height plus its gap and inset, so the last
- *  row of a list clears it.
- *
- *  From 768, a grid: the sidebar (`clamp(250px, 30vw, 360px)`, the list and
- *  the Primary nav as its footer) and the main panel, each scrolling on its
- *  own. The sidebar is mounted only from 768, so below that the list exists
- *  once, on `/` - and its poll runs on every route from 768 (spec 7 delta 1).
- *  "Hide sidebar" takes the column away and the main panel takes the width;
- *  "Show sidebar" floats at the main panel's top-left until it is pressed.
- *  Focus moves from one toggle to the other, so it is never dropped on the
- *  body.
- *
- *  The skip link is the first thing in the body, ahead of the nav, so Tab from
- *  a page load reaches it first. `#main` is focusable (`tabIndex={-1}`), so
- *  following it moves focus as well as scroll.
- *
- *  The command palette (Cmd+K) and the keyboard shortcuts belong to the
- *  shell: one of each for every screen, below the router they navigate. */
+/** The frame around every screen: the skip link, the one Primary nav, and the columns.
+ *  Under 768 one stack under Happy's floating bar; DETAIL routes (a session, new session,
+ *  a machine's detail, a schedule or its form) hide the bar and get no padding for it.
+ *  From 768 a grid of the sidebar (mounted only there) and the main panel, each scrolling
+ *  on its own; the sidebar toggles move focus between them. `#main` is focusable, so the
+ *  skip link moves focus. The palette and shortcuts live once, below the router. */
 function Shell() {
   // Every hook runs on every render; `||` between the calls would skip one.
   const session = useMatch('/sessions/:id')

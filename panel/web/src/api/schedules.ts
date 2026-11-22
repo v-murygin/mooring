@@ -1,6 +1,6 @@
 import { fetchJson } from '@/api/client'
 
-/** A schedule's rule (spec S.2). Times are wall time in the schedule's `tz`,
+/** A schedule's rule. Times are wall time in the schedule's `tz`,
  *  `HH:MM` 24 h; ISO weekdays, 1 = Monday. core stores it normalized: a daily
  *  rule always carries `days` (`[]` = every day). */
 export type Recurrence =
@@ -13,7 +13,7 @@ export type Overlap = 'skip' | 'wait' | 'parallel'
 
 export type RunStatus = 'waiting' | 'started' | 'skipped' | 'missed' | 'failed' | 'cancelled'
 
-/** The POST body (core S.4). Optional fields are left out to take core's
+/** The POST body. Optional fields are left out to take core's
  *  default; only `title` and `switch_to` take null, which clears them on a
  *  PATCH. */
 export interface ScheduleBody {

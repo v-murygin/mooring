@@ -12,7 +12,7 @@ describe('durationLabel', () => {
 
 describe('secondsLabel', () => {
   it('rounds a fractional beat age to whole seconds', () => {
-    // `/api/health` publishes the age as a float - 5.282686 used to print raw.
+    // `/api/health` publishes the age as a float.
     expect(secondsLabel(5.282686)).toBe('5s')
     expect(secondsLabel(0.4)).toBe('0s')
   })

@@ -39,20 +39,20 @@ const VIEW_PARAMS: View[] = ['active', 'ended', 'all', 'archived']
 const STATES = ['starting', 'running', 'needs_input', 'idle', 'ended']
 const ORIGINS: SessionOrigin[] = ['platform', 'local', 'external']
 
-/** From here the shell has its sidebar, and the list lives there (spec 4). */
+/** From here the shell has its sidebar, and the list lives there. */
 export const WIDE = '(min-width: 768px)'
 
 type Group = { key: string; title: string; offline: boolean; needs: boolean; rows: Row[] }
 
 /** Waiting on you. A silent machine's row keeps the state core last had for
- *  it (spec 5: "stays in its group"), so a question on a Mac that just went
+ *  it ("stays in its group"), so a question on a Mac that just went
  *  quiet is still counted. */
 function waiting(row: Row): boolean {
   const state = row.display_state === 'unknown - machine offline' ? row.state : row.display_state
   return state === 'needs_input'
 }
 
-/** Presentation only (spec 6.1): the rows exactly as core returned them for
+/** Presentation only: the rows exactly as core returned them for
  *  the current filters, split into "Needs you" first and then one group per
  *  machine in the order its first row appears, core's order kept inside each.
  *  A group with no rows is not drawn. */
@@ -74,7 +74,7 @@ function grouped(rows: Row[]): Group[] {
   return [needs, ...machines.values()].filter((g) => g.rows.length > 0)
 }
 
-/** The search box's filter over the rows already loaded (spec 7 delta 3):
+/** The search box's filter over the rows already loaded:
  *  title, project, machine and folder, case-insensitive. No request. */
 function matches(row: Row, query: string): boolean {
   const q = query.trim().toLowerCase()
@@ -83,24 +83,11 @@ function matches(row: Row, query: string): boolean {
     .some((value) => value.toLowerCase().includes(q))
 }
 
-/** Every session on every machine, newest activity first (spec 11.1), with
- *  its switcher, search, view and filters. The filters are core's own query
- *  (`GET /api/sessions`), so the list is what core says matches, never a
- *  filter applied to a partial page here; only the search box filters what is
- *  already loaded.
- *
- *  Two placements of one list:
- *  - `page`: the whole of `/` under 768. A 52px header row with the machine
- *    switcher and the Filters button, the visible large title, then search,
- *    the view and the list.
- *  - `sidebar`: the shell's sidebar from 768, on every route. The heading is
- *    `sr-only` there (the brand row names the column); it is the screen's h1
- *    on `/`, where the main panel is only a placeholder, and an h2 elsewhere,
- *    under the screen's own h1 (`heading`). `currentId` marks the open
- *    session's row `aria-current="page"`.
- *
- *  While mounted it puts the count of sessions waiting on you in the tab title
- *  and the favicon (spec 7 delta 4), and takes it back when it unmounts. */
+/** Every session on every machine, newest activity first, with its switcher, search, view
+ *  and filters. The filters are core's own query; only the search box filters what is
+ *  loaded. `page` is the whole of `/` under 768; `sidebar` is the shell's sidebar from 768
+ *  (an `sr-only` heading, the screen's h1 only on `/`). While mounted it puts the waiting
+ *  count in the tab title and the favicon. */
 export function SessionsPane({ variant = 'page', heading = 'h1', currentId, className }: {
   variant?: 'page' | 'sidebar'
   heading?: 'h1' | 'h2'
@@ -167,7 +154,7 @@ export function SessionsPane({ variant = 'page', heading = 'h1', currentId, clas
     />
   )
   const search = <SearchBox value={query} onChange={setQuery} hint={sidebar} />
-  // Ended rows that "Archive all ended" would take (spec P9): the view as
+  // Ended rows that "Archive all ended" would take: the view as
   // core filtered it, so only offered while no status or origin narrows it.
   const endedCount = view === 'ended' && !state && !origin ? rows?.length ?? 0 : 0
   const archiveAll = endedCount > 0 && (
@@ -298,11 +285,11 @@ function MachineSwitcher({ value, onChange, machines, sidebar }: {
   )
 }
 
-/** `id="sessions-search"` is the hook the `/` shortcut (F14) focuses. */
+/** `id="sessions-search"` is the hook the `/` shortcut focuses. */
 const SEARCH_ID = 'sessions-search'
 
 /** `hint`: the sidebar's box, which `/` focuses (from 768), names the key in a
- *  tooltip to its right, off the list (spec P7). */
+ *  tooltip to its right, off the list. */
 function SearchBox({ value, onChange, hint = false }: {
   value: string
   onChange: (value: string) => void

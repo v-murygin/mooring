@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
-/** The keyboard shortcuts (spec P7), registered once by the shell. */
+/** The keyboard shortcuts, registered once by the shell. */
 
 export type Shortcut = 'palette' | 'new' | 'search' | 'prev' | 'next' | 'help'
 
@@ -21,7 +21,7 @@ export function modKeyName(): string {
   return /Mac|iPhone|iPad/.test(platform) ? 'Cmd' : 'Ctrl'
 }
 
-/** A tooltip that names the shortcut (spec P7): "New session (N)". */
+/** A tooltip that names the shortcut: "New session (N)". */
 export function shortcutHint(id: Shortcut): string {
   const s = SHORTCUTS.find((x) => x.id === id)!
   return `${s.label} (${s.keys.map((k) => (k === 'mod' ? modKeyName() : k)).join('+')})`
@@ -96,7 +96,7 @@ const touchOnly = () =>
   (window.matchMedia?.('(pointer: coarse)').matches ?? false)
   && !(window.matchMedia?.('(any-pointer: fine)').matches ?? false)
 
-/** The sessions search box is in the sidebar from 768 (spec P7). */
+/** The sessions search box is in the sidebar from 768. */
 const WIDE_PX = 768
 const dialogOpen = () => document.querySelector('[role="dialog"], [role="alertdialog"]') !== null
 

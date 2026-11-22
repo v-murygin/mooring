@@ -321,19 +321,10 @@ function TimeZonePicker({ value, onChange }: { value: string; onChange: (tz: str
 
 type Preview = { describe: string; upcoming: string[] } | { error: string } | null
 
-/** The schedule form (spec S.5): a new schedule (`/schedules/new`, prefilled
- *  from a session by `?from=<id>`), or the edit form on a schedule's page
- *  (`schedule`). Groups What, Where, How, When and "If it cannot run", and a
- *  live preview line from core's `/preview` (asked 300 ms after the last
- *  change, so the rule is checked as it is typed).
- *
- *  Times are on the schedule's own clock (its `tz`), the zone named. On a
- *  schedule's page, while the rule and zone are the stored ones, the line
- *  shows the stored `upcoming` (core anchors a preview at now, which moves an
- *  interval's times); the live preview takes over once the rule changes.
- *
- *  A new schedule is posted whole and its page opens. An edit sends only the
- *  fields that changed, and Save waits for a change. */
+/** The schedule form: a new schedule (`/schedules/new`, prefilled by `?from=<id>`) or the
+ *  edit form on a schedule's page, with a live preview from core's `/preview` 300 ms after
+ *  the last change. Times are on the schedule's own clock. While the rule is the stored one
+ *  the stored `upcoming` shows (a preview anchors at now). An edit sends only what changed. */
 export function ScheduleForm({ schedule, upcoming, onSaved }: {
   schedule?: Schedule
   upcoming?: string[]

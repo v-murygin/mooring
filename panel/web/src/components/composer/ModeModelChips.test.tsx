@@ -121,7 +121,7 @@ describe('ModeModelChips - mode', () => {
     await waitFor(() => expect(modeChip()).toHaveAttribute('aria-busy', 'true'))
     ws.push({ t: 'ack', ack: modeFrames(ws)[0].ack, ok: true, mode: 'plan' })
     await waitFor(() => expect(modeChip()).toHaveAccessibleName('Permission mode: Plan'))
-    // Shift+Tab writes no transcript line (S7): the transcript still says manual.
+    // Shift+Tab writes no transcript line: the transcript still says manual.
     rerender({ permissionMode: 'manual', contextTokens: 10 })
     expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
     // A newer mode in the transcript takes over.
@@ -245,7 +245,7 @@ describe('ModeModelChips - model', () => {
   it('is enabled only while the session is idle or waiting', () => {
     const { rerender } = setup({ d: detail({ state: 'running' }) })
     expect(modelChip()).toBeDisabled()
-    // The mode switch works during a turn (S1).
+    // The mode switch works during a turn.
     expect(modeChip()).toBeEnabled()
     rerender({}, detail({ state: 'idle' }))
     expect(modelChip()).toBeEnabled()

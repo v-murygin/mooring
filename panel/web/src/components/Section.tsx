@@ -20,19 +20,9 @@ export function SectionLabel({ children, as: As = 'h2' }: {
   )
 }
 
-/** A heading over a surface, the rule on every screen.
- *
- *  It owns NO outer margin, and neither does PanelCard. Section-to-section
- *  spacing is the parent's gap, always. A component carrying its own
- *  `mb-6` doubles up wherever a parent already spaces its children, and thirteen
- *  agents each choosing between the two is thirteen vertical rhythms - which is
- *  the first thing a reader flipping Sessions -> Session -> Machines would
- *  notice.
- *
- *  `boxed={false}` is a heading over loose content: a list of cards, where the
- *  cards below are themselves the objects and a container around them would nest
- *  two identical drawings at the same rung of the ladder. A tone only draws when
- *  boxed, because the rail is an edge of the surface. */
+/** A heading over a surface. It owns NO outer margin, and neither does PanelCard: spacing is
+ *  the parent's gap. `boxed={false}` is a heading over loose content such as a list of
+ *  cards; a tone draws only when boxed. */
 export function Section({ title, as = 'h2', tone, boxed = true, action, children }: {
   title: string
   as?: 'h2' | 'h3'

@@ -72,7 +72,7 @@ function Body({ machine, sheet }: { machine: Machine; sheet: boolean }) {
   )
 }
 
-/** What to check when a Mac is offline, with the exact commands (spec P12):
+/** What to check when a Mac is offline, with the exact commands:
  *  `inline` in a page (New session, the machine's detail), `sheet` from the
  *  dock's "Mac offline" line, where it draws its own "What to check" trigger
  *  and reads the watchdog only once opened. */

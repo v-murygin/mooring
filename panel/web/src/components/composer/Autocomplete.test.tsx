@@ -116,7 +116,7 @@ describe('ComposerAutocomplete', () => {
     expect(within(list).getByText('skill from the code-review plugin')).toBeInTheDocument()
     // A command that opens a menu says where to answer it.
     expect(within(list).getByText('/mcp').nextSibling).toHaveTextContent('opens a menu - answer it in the Terminal tab')
-    // Never offered: typed, they save the owner's default model (spike F0).
+    // Never offered: typed, they save the owner's default model.
     expect(within(list).queryByText('/model')).toBeNull()
     expect(within(list).queryByText('/effort')).toBeNull()
 
@@ -308,7 +308,7 @@ describe('ComposerAutocomplete', () => {
     type(box, '/revi')
     await screen.findByRole('listbox')
     // The list leaves the key alone: the composer's send asks the list, which
-    // puts its highlighted command in the box instead (F25 FAIL-2).
+    // puts its highlighted command in the box instead.
     key(box, 'Enter', { metaKey: true })
     expect(keysSent(ws)).toEqual([])
     expect(box).toHaveValue('/review ')
@@ -409,7 +409,7 @@ describe('ComposerAutocomplete', () => {
   })
 
   it('/model and /effort are never typed, with or without words', async () => {
-    // Typed, they save the Mac's default model (spike S2): the chip restarts instead.
+    // Typed, they save the Mac's default model: the chip restarts instead.
     const { ws, box } = setup()
     for (const typed of ['/model haiku', '/model', '/effort high', ' /MODEL x']) {
       type(box, typed)

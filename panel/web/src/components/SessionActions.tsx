@@ -105,8 +105,8 @@ export function ResumeDialog({ session, machine, title, onCancel, onSubmit }: {
   )
 }
 
-/** More of the ended dock's actions, beside Resume: the quiet Archive button
- *  (spec P9), Unarchive once archived. It shares `useArchiveToggle` with
+/** More of the ended dock's actions, beside Resume: the quiet Archive button,
+ *  Unarchive once archived. It shares `useArchiveToggle` with
  *  Session info, so `onChanged` refreshes the screen after one and both say
  *  the same. A refusal is core's text, said beside the button. */
 export function EndedDockExtras({ session, onChanged }: { session: SessionRow; onChanged: () => unknown }) {

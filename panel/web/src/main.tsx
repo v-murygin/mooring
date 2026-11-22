@@ -19,10 +19,10 @@ import { applyTheme, readTheme } from './lib/theme'
 // would keep the theme it was loaded with until the next reload.
 applyTheme(readTheme())
 
-// Drafts older than 30 days go once per app start (spec P8).
+// Drafts older than 30 days go once per app start.
 pruneDrafts()
 
-// The push worker (spec P13), only where the browser has push at all. It has
+// The push worker, only where the browser has push at all. It has
 // no fetch handler: loading the panel is not changed by it.
 registerServiceWorker()
 

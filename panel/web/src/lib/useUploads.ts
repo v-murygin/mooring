@@ -4,7 +4,7 @@ import { ApiError } from '@/api/client'
 import { uploadAttachment } from '@/api/sessions'
 import { downscale, isHeic, MAX_IMAGE_BYTES, NOT_THIS_KIND, UPLOAD_IMAGE_TYPES } from '@/lib/images'
 
-/** A file on its way to the session's Mac (spec P5), as its chip shows it.
+/** A file on its way to the session's Mac, as its chip shows it.
  *  `progress` is 0..1; `error` is the chip's words and `retry` whether its
  *  Retry button is offered; `path` is the absolute path the agent wrote it to,
  *  once `done`; `inserted` says the path went into the box. */
@@ -21,9 +21,9 @@ export type UploadItem = {
   inserted: boolean
 }
 
-/** A file other than an image is at most this large (spec P5). */
+/** A file other than an image is at most this large. */
 export const MAX_FILE_BYTES = 10 * 1024 * 1024
-/** At most this many files go with one message (spec P5). */
+/** At most this many files go with one message. */
 export const MAX_FILES = 10
 
 export const TOO_LARGE = 'Too large'
@@ -31,7 +31,7 @@ export const MAC_OFFLINE = 'Mac offline'
 export const TRY_AGAIN = 'Upload failed - try again'
 /** Status 0: the request never reached the panel - the network, or an
  *  expired Access sign-in answering the XHR with a redirect it cannot follow.
- *  Never an agent's refusal (F9 review M4). */
+ *  Never an agent's refusal. */
 export const CHECK_CONNECTION = 'Upload failed - check the connection'
 /** The shim's or agent's refusal for a session that takes no files (an
  *  external or ended one, or one this agent does not run). */
@@ -41,7 +41,7 @@ export const NOT_THIS_SESSION = 'This session cannot take attachments'
  *  included (`attachments.MAX_NAME_CHARS`). */
 const MAX_NAME_CHARS = 80
 
-/** The extensions the agent keeps (F7); a name without one is refused
+/** The extensions the agent keeps; a name without one is refused
  *  (`bad_name`), so every upload is named with one. */
 const EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'pdf', 'txt', 'md', 'log', 'json', 'csv', 'yaml', 'yml', 'diff', 'patch']
 const EXTENSION_BY_TYPE: Record<string, string> = {
@@ -293,7 +293,7 @@ function subscribe(sessionId: number, listener: () => void): () => void {
   return () => { set.delete(listener) }
 }
 
-/** The session's uploads (spec P5). Every caller for one session sees the
+/** The session's uploads. Every caller for one session sees the
  *  same list: the Attach button adds to it and the chips read it. `add`
  *  starts each file at once (downscaled first when it is an image), `remove`
  *  drops a chip, `retry` sends a failed one again when its error allows. */

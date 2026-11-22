@@ -14,7 +14,7 @@ import { cn, errorText } from '@/lib/utils'
 
 const STATE_WORDS = { paused: 'Paused', finished: 'Finished', waiting: 'Waiting to start' } as const
 
-/** A schedule's page below its header (spec S.5): what it does next, Run now,
+/** A schedule's page below its header: what it does next, Run now,
  *  Pause / Resume and Delete, then its runs, newest first.
  *
  *  Pause and Resume send `enabled` and nothing else. A `once` whose run is

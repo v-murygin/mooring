@@ -5,7 +5,7 @@ import { ContextGauge } from './ContextGauge'
 
 afterEach(cleanup)
 
-const OLD = 'claude-sonnet-4-5' // not in the S8 table: a 200k window
+const OLD = 'claude-sonnet-4-5' // not in the window table: a 200k window
 
 describe('ContextGauge', () => {
   it('62% is muted, with the sentence for a reader and as the title', () => {

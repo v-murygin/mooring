@@ -62,7 +62,7 @@ function sendModifier(): 'Cmd' | 'Ctrl' {
 /** The relay drops a keys frame longer than this (`relay.MAX_KEYS_CHARS`). */
 const MAX_TEXT = 8192
 
-/** A draft is saved this long after the last keystroke (spec P8). */
+/** A draft is saved this long after the last keystroke. */
 const DRAFT_SAVE_MS = 400
 
 /** The message box grows with what is typed, up to this many lines, then
@@ -75,7 +75,7 @@ const MAX_ROWS = 6
 const CLAMP_LINES = 6
 const CLAMP_CHARS = 360
 
-/** The answer card's icon, by what core is waiting on (spec 3.5). A kind with
+/** The answer card's icon, by what core is waiting on. A kind with
  *  no icon of its own (notify, startup, quota, one core adds later) gets the
  *  orange lamp, which pings once as the card lands. */
 const KIND_ICON: Record<string, LucideIcon> = {
@@ -85,8 +85,8 @@ const KIND_ICON: Record<string, LucideIcon> = {
   elicitation: ListChecks,
 }
 
-/** The status row's word for a live session's state (spec 6.4, Happy's
- *  status row). A state this map has never heard of prints as the chips
+/** The status row's word for a live session's state (Happy's status
+ *  row). A state this map has never heard of prints as the chips
  *  print it. */
 const STATE_WORD: Record<string, string> = {
   running: 'working',
@@ -95,17 +95,9 @@ const STATE_WORD: Record<string, string> = {
   starting: 'starting',
 }
 
-/** Who holds the keyboard, and the one control that changes it. The dock and
- *  (where a screen asks for it) the terminal both show it, from the same frame
- *  of the same socket, so they say it in the same words: this component is
- *  where those words live.
- *
- *  `status` is what sits on the row's left: the dock puts the session's state
- *  there (Happy's status row), so the state and the claim read as one line.
- *
- *  The words are lower case in the source because tests read them; the row
- *  draws them in sentence case with `first-letter:uppercase`, which changes
- *  the look and not the text. */
+/** Who holds the keyboard, and the one control that changes it, in the same words wherever
+ *  it shows. `status` sits on the row's left (the dock puts the session's state there). The
+ *  words are lower case because tests read them; `first-letter:uppercase` draws them. */
 export function KeyboardClaim({ writer, taken, canClaim, onClaim, onRelease, status }: {
   writer: boolean
   taken: boolean
@@ -201,27 +193,12 @@ function Question({ text }: { text: string }) {
   )
 }
 
-/** The controls under every tab of a platform or local session (spec 11.5):
- *  the answer buttons, the quick keys and a message box. All of it goes as
- *  keys frames on the screen's one socket, under the same writer claim as
- *  the terminal - so claiming here and claiming in the terminal are one act.
- *
- *  The message is ONE acked frame, the text and then Enter, guarded: the agent
- *  refuses it while a dialog is open, whose highlighted default Enter would
- *  confirm, and the box is off while core says one is. A newline typed in the
- *  box stays a newline in Claude Code's input (spike row 20).
- *
- *  Drawn as the dock (spec 6.4, Happy's AgentInput): the answer card when core
- *  is waiting, the status row with the claim, then for the writer the keys
- *  row and the composer, whose one round button sends, or interrupts a
- *  working session while the box is empty. One `section` and no positioning
- *  of its own - the Session frame places it.
- *
- *  The box keeps a draft per session in this browser (spec P8): restored on
- *  mount, saved 400 ms after the last keystroke (and on unmount), deleted only
- *  once a message is acked as sent. Every message goes out through
- *  `finalizeMessage`. The composer's slots (`composer/*`) read it all through
- *  `ComposerContext`; `features` says the machine's agent is 0.4.0+. */
+/** The controls under every tab of a platform or local session: the answer buttons, the
+ *  quick keys and the message box, all as keys frames under the terminal's writer claim.
+ *  A message is ONE guarded acked frame (text, then Enter), refused while a dialog is open;
+ *  a typed newline stays a newline. Drawn as the dock (Happy's AgentInput). The box keeps a
+ *  draft per session, saved 400 ms after the last keystroke and deleted once a message is
+ *  acked; the composer's slots read it all through `ComposerContext`. */
 export function ControlStrip({ socket, detail, onAnswered, features = false, machine = null }: {
   socket: SessionSocket
   detail: SessionDetail
@@ -353,7 +330,7 @@ export function ControlStrip({ socket, detail, onAnswered, features = false, mac
       setNote(TOO_LONG)
       return
     }
-    // Typed, `/model` and `/effort` save the Mac's default (spike S2).
+    // Typed, `/model` and `/effort` save the Mac's default.
     if (savesDefaultModel(message)) {
       setNote(USE_MODEL_CHIP)
       return

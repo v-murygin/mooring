@@ -8,7 +8,7 @@ import { BUILTIN_COMMANDS, INTERACTIVE_LINE } from '@/lib/builtinCommands'
 import { activeToken, applyChoice, loneCommand, type Token } from '@/lib/mentions'
 import { cn } from '@/lib/utils'
 
-/** The agent's `/` answer is asked for once per session per minute (spec P4). */
+/** The agent's `/` answer is asked for once per session per minute. */
 const COMMANDS_TTL_MS = 60_000
 /** A typed `@` query waits this long for the next key before it is asked. */
 const FILES_DEBOUNCE_MS = 150
@@ -87,25 +87,11 @@ function fileOptions(items: FileItem[]): Option[] {
   })
 }
 
-/** The `/` and `@` suggestions, anchored to the message box (spec P4).
- *
- *  `/` at the very start lists Claude Code's built-ins (always) and the
- *  session's commands and skills from its Mac (agent 0.4.0+, asked once a
- *  minute); `@` at the start or after a space lists files in the session's
- *  folder (agent 0.4.0+, asked 150 ms after the last key, the previous ask
- *  aborted). Up / Down move, Enter or Tab accepts, Esc closes, a tap accepts.
- *  A folder ends in `/` and keeps the list open on its children.
- *
- *  The keys are taken by a native listener on the box, which stops them
- *  before React sees them, so the composer's own keys (a plain Enter is a
- *  newline) never act on a key the list took. The box gets the combobox
- *  attributes the same way; `aria-describedby` stays the composer's.
- *
- *  A send (the button or Cmd+Enter) asks this list first (`commandGate`): a
- *  message that is one `/word` goes only when the word is a command's exact
- *  name; else the list's highlighted command replaces it in the box, or with
- *  no list the send is refused. The list's options and highlight outlive the
- *  blur a tap on Send causes, so that tap still completes. */
+/** The `/` and `@` suggestions, anchored to the message box: built-ins plus the Mac's
+ *  commands and skills for `/` at the start, the folder's files for `@`. Keys are taken by
+ *  a native listener before React sees them. A send asks `commandGate` first: a lone
+ *  `/word` goes only when it is a command's exact name, else the highlighted command
+ *  replaces it. The options outlive the blur a tap on Send causes. */
 export function ComposerAutocomplete() {
   const { session, text, setText, textareaRef, features, offline, commandGate } = useComposer()
   const [caret, setCaret] = useState(0)

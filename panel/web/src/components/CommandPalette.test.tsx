@@ -125,7 +125,7 @@ describe('CommandPalette', () => {
     mount('/sessions/2')
     await openIt()
     fireEvent.click(await screen.findByText('Fork this session'))
-    // The palette shuts; the one fork dialog (spec P10) opens, preset from the source.
+    // The palette shuts; the one fork dialog opens, preset from the source.
     const dialog = await screen.findByRole('dialog', { name: 'Fork cs-2' })
     expect(screen.queryByRole('combobox', { name: 'Search sessions and actions' })).toBeNull()
     expect(screen.getByLabelText('Model')).toHaveValue('sonnet')

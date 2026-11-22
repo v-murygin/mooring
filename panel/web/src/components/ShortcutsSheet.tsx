@@ -1,7 +1,7 @@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { modKeyName, SHORTCUTS, setHelpOpen, useHelpOpen } from '@/lib/shortcuts'
 
-/** Every keyboard shortcut, opened by `?` (spec P7). The single keys work
+/** Every keyboard shortcut, opened by `?`. The single keys work
  *  outside a field and a terminal; Cmd/Ctrl+K works everywhere. */
 export function ShortcutsSheet() {
   const open = useHelpOpen()

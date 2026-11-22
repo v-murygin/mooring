@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { SessionRow } from '@/api/sessions'
 import { readJson, writeJson } from '@/lib/storage'
 
-/** What this browser has read (spec P1), in `wm.seen`: `ids` maps a session
+/** What this browser has read, in `wm.seen`: `ids` maps a session
  *  id to the newest `last_activity_at` seen while it was open, `since` covers
  *  every session not in `ids`. Both are core's times, never this browser's
  *  clock, so a skewed clock cannot mark everything unread. */
@@ -93,7 +93,7 @@ export function markAllRead(rows: SessionRow[]): void {
   save({ v: 1, since: since ?? new Date().toISOString(), ids: {} })
 }
 
-/** Spec P1's rule. A working session is not unread (it shimmers), a waiting
+/** The unread rule. A working session is not unread (it shimmers), a waiting
  *  one is orange, the open one and an archived one never are. */
 export function isUnread(row: SessionRow, seen: Seen, currentId: number | null): boolean {
   return row.id !== currentId

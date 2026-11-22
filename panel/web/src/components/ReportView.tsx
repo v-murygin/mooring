@@ -13,16 +13,10 @@ function named(value: unknown): value is Attachment {
   return !!value && typeof value === 'object' && typeof (value as Attachment).name === 'string'
 }
 
-/** The session's final report (`wm report`): its status, the summary as
- *  markdown, and the attached checks - by name and status where the agent gave
- *  them, otherwise as collapsed JSON, so an attachment of any shape still
- *  reads. Nothing when the session never reported.
- *
- *  Two placements: in Session info in full, as a group (its title over a card),
- *  and in an ended session's dock as a `compact` preview - three lines of the
- *  summary and "Show all", which opens the rest in place (the dock scrolls
- *  it). Its heading is an `h3` in both: under "Session info" and under the
- *  dock's "Ended" line. */
+/** The session's final report (`wm report`): its status, the summary as markdown, and the
+ *  attached checks (collapsed JSON for any other shape); nothing when it never reported. In
+ *  full in Session info, `compact` (three lines and "Show all") in an ended dock; an `h3`
+ *  in both. */
 export function ReportView({ session, compact = false }: {
   session: SessionDetail['session']
   compact?: boolean

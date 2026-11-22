@@ -4,21 +4,11 @@ import {
   commandOutcomeText, getSession, resumeSession, stopSession, waitForCommand, type ResumeBody,
 } from '@/api/sessions'
 
-/** A model or effort change (spec P2, spike S2): stop the session, wait for
- *  its row to end, resume the same conversation with the new values.
- *
- *  Its state lives here, per session, and not in the chip that started it:
- *  the row ends partway through, and the Session frame then swaps the
- *  composer (and the chip) for the ended dock. The frame reads this store to
- *  say the restart under its header, to keep the ended dock's Resume from
- *  starting a second one, and to say how it ended - a refused resume
- *  included, in core's words.
- *
- *  - `busy`: "Restarting on <model>..." while it runs, else null.
- *  - `model`: the model it restarts on, while it runs.
- *  - `step`: `stopping`, then `resuming` once the row has ended; the frame
- *    refreshes its detail on every step, so the dock follows at once.
- *  - `outcome`: what went wrong, until the next restart or `clearRestart`. */
+/** A model or effort change: stop the session, wait for its row to end, resume the same
+ *  conversation with the new values. The state lives here per session, not in the chip
+ *  (which unmounts when the row ends): the Session frame reads it to show progress, to
+ *  keep Resume from starting a second restart, and to say the outcome. `step` goes
+ *  `stopping`, then `resuming`. */
 export type ModelRestart = {
   busy: string | null
   model: string | null

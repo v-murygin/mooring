@@ -7,8 +7,8 @@ function failure(err: unknown): string {
 }
 
 /** A session command (Stop, Resume) and its follow-up: it waits for the
- *  machine to answer, so an expired or failed one is said, not hidden (spec 7:
- *  an expired stop says the machine is unreachable). `busy` is "Stopping..." /
+ *  machine to answer, so an expired or failed one is said, not hidden (an
+ *  expired stop says the machine is unreachable). `busy` is "Stopping..." /
  *  "Resuming..." while it waits; `outcome` is what went wrong, or null. The
  *  screen is refreshed once the wait ends, whatever it ended with. */
 export function useCommandFollow(machineName: string, onChanged: () => void) {

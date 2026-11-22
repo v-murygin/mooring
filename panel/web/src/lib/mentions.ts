@@ -1,4 +1,4 @@
-/** `/` and `@` in the composer (spec P4): the token under the caret, what
+/** `/` and `@` in the composer: the token under the caret, what
  *  accepting a suggestion makes of the text, and what every message goes
  *  through before it is typed. */
 
@@ -66,7 +66,7 @@ export function loneCommand(text: string): string | null {
 }
 
 /** `/model` or `/effort`, any case, with words after it or not, once trimmed. Typed,
- *  either saves the Mac's default model or effort (spike S2), so neither is ever sent:
+ *  either saves the Mac's default model or effort, so neither is ever sent:
  *  the model chip restarts the session instead. */
 export function savesDefaultModel(text: string): boolean {
   return /^\/(model|effort)(\s|$)/i.test(text.trim())

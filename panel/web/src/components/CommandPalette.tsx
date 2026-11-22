@@ -26,11 +26,11 @@ const itemClass = cn(
 )
 const groupClass = '[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-meta [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground'
 
-/** The Cmd+K palette (spec P7): sessions and actions in one cmdk list inside
+/** The Cmd+K palette: sessions and actions in one cmdk list inside
  *  a Radix Dialog. Opened by `lib/shortcuts` (mod+K) from anywhere, even a
  *  text box. Enter runs; Esc closes and focus goes back where it was.
  *
- *  Fork opens the same `ForkDialog` as Session info (spec P10), on the
+ *  Fork opens the same `ForkDialog` as Session info, on the
  *  session detail the palette read when it opened. The dialog outlives the
  *  palette, and goes when the route changes (a started fork opens its new
  *  session), so it never comes back over the new one. */

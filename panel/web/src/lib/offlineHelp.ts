@@ -25,7 +25,7 @@ export const ACTION_STEP = 2
 export const CHECK_AGENT = 'launchctl print gui/$(id -u)/com.murygin.workflow-murygin.agent'
 export const READ_LOG = 'tail -n 50 ~/.local/state/workflow-murygin/agent.log'
 
-/** What to check when a Mac is offline (spec P12), the one source for every
+/** What to check when a Mac is offline, the one source for every
  *  placement. Words match docs/operations.md Troubleshooting. `action` is the
  *  watchdog command that can help, only while the watchdog itself is alive. */
 export function offlineHelp(

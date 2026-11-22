@@ -12,7 +12,7 @@ export type Hunk = { header: string; lines: DiffLine[] }
 
 const HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 
-/** The hunks of a unified diff (`git diff` of one file, spec P6). The file's
+/** The hunks of a unified diff (`git diff` of one file). The file's
  *  header (`diff --git`, `index`, `---`, `+++`, mode lines) is dropped; a
  *  hunk ends when its header's line counts are used up, so whatever follows
  *  it outside a hunk is dropped too. A diff cut short keeps the lines it has. */

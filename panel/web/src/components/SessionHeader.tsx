@@ -42,25 +42,10 @@ export function NativeSelect({ className, ...props }: React.ComponentProps<'sele
   )
 }
 
-/** The top of the Session screen (spec 6.2, Happy's chat header): the back
- *  chevron below 768 (the sidebar is home from there), the title as a control
- *  that opens Session info, the status line (state, machine, cs-id, and
- *  "Archived" for an archived session, spec P9 - it may be opened by URL), the
- *  Chat / Terminal tabs and the info button.
- *
- *  The header is its own small grid, so the tabs are ONE element moved by area:
- *  a row under the title below 768, between the title and the info button from
- *  768. The title button's hit area covers the status line too (a stretched
- *  `::after`), while its name stays the title alone - the `h1` holds the
- *  button, not the other way round, so the heading is still a heading.
- *
- *  When the shell's sidebar is hidden, its "Show sidebar" button floats at the
- *  main panel's top-left, so the header keeps that corner clear from 768.
- *
- *  `oneTab`: an ended or external session has Chat alone, and a one-tab pill
- *  is a switch with nothing to switch to, so it is not drawn (spec 6.2). It
- *  stays in the page for a reader - the panel is still a tab panel - and shows
- *  itself only while it holds keyboard focus, as the skip link does. */
+/** The top of the Session screen (Happy's chat header): the back chevron below 768, the
+ *  title as the button that opens Session info (the `h1` holds the button), the status
+ *  line, the tabs and the info button. A small grid moves the ONE tabs element by area.
+ *  `oneTab`: a one-tab pill is not drawn, but stays for a reader and shows while focused. */
 export function SessionHeader({ detail, infoOpen, onOpenInfo, onToggleInfo, infoRef, tabs, oneTab = false }: {
   detail: SessionDetail
   infoOpen: boolean

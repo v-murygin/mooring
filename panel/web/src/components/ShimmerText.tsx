@@ -2,16 +2,9 @@
 
 import { cn } from '@/lib/utils'
 
-/** A working session's title: a light sweep across the text, Happy's "it is
- *  thinking" instead of a chip or a badge.
- *
- *  A gradient clipped to the glyphs (muted -> foreground -> muted, 300% wide,
- *  moved by `animate-shimmer`). The text itself is untouched, so anything that
- *  reads the title reads it here too. The shimmer is never the only sign: the
- *  caller writes the state word beside it (`sr-only` "running" on a row).
- *
- *  Under reduced motion it is plain muted text - no gradient, no movement - so
- *  a still frame of the sweep never sits half-highlighted. */
+/** A working session's title with a light sweep across it (Happy's "it is thinking"): a
+ *  gradient clipped to the glyphs, the text untouched, never the only sign. Plain muted text
+ *  under reduced motion. */
 export function ShimmerText({ children, className }: { children: string; className?: string }) {
   return (
     <span

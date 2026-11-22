@@ -39,7 +39,7 @@ interface Options { model: string; effort: string; permission_mode: string }
 const storageKey = (machineId: number, cwd: string) => `wm-new-session:${machineId}:${cwd}`
 
 /** The prompt and title are kept as a draft this long after the last
- *  keystroke (spec P8). */
+ *  keystroke. */
 const DRAFT_SAVE_MS = 400
 
 function readOptions(key: string): Options {
@@ -145,16 +145,10 @@ export function FolderRow({ folder, pressed, onPick }: { folder: string; pressed
   )
 }
 
-/** The New session form. Its prompt and title are a draft in this browser
- *  (`wm.draft.new`, spec P8): restored when the URL brings no prompt of its
- *  own, saved 400 ms after typing, cleared once a session is created - except
- *  for a resume (`resume_from`) and a duplicate.
- *
- *  `?duplicate=<id>` (spec P10) reads that session and fills the form like
- *  it: machine, folder, model, effort, permission mode, "<title> (copy)" and
- *  its first prompt. A worktree session duplicates into a new worktree of the
- *  same repo. "New worktree" (spec P14) starts the session in a fresh git
- *  worktree of the folder's repo. */
+/** The New session form. Its prompt and title are a draft (`wm.draft.new`), saved 400 ms
+ *  after typing and cleared once a session is created, except for a resume or a duplicate.
+ *  `?duplicate=<id>` fills the form from that session (a worktree session into a new
+ *  worktree of the same repo); "New worktree" starts in a fresh worktree. */
 export function NewSession() {
   const [params] = useSearchParams()
   const navigate = useNavigate()

@@ -25,21 +25,10 @@ function removedText(detail: string | null): string {
   return detail?.startsWith(prefix) ? `Removed - ${detail.slice(prefix.length)}` : 'Removed'
 }
 
-/** More of Session info's Actions (spec P6, P9, P10, P14, S.5), as `Item`s
- *  inside its Actions group: Changes (opens the tab, with the summary),
- *  Duplicate, Fork, "Repeat on a schedule" (a platform or local session with a
- *  first prompt, which the schedule form prefills from), Archive / Unarchive,
- *  "Forked from", and the worktree rows.
- *
- *  The Changes summary is read when Session info opens and again when the
- *  session goes idle or ends, as the Changes tab is. Opening the tab calls
- *  `onTab` too: Session info's sheet closes on it, so the tab is seen.
- *
- *  Session info polls nothing itself; the Session frame re-reads the detail
- *  every 3 s. Archive / Unarchive is the ended dock's `useArchiveToggle`, on
- *  the same `onChanged` refresh, so the two always say the same; Remove
- *  worktree follows its command here, as Stop does: "Removing...", then the
- *  outcome. */
+/** More of Session info's Actions, as `Item`s: Changes, Duplicate, Fork, "Repeat on a
+ *  schedule", Archive / Unarchive, "Forked from" and the worktree rows. The Changes summary
+ *  is read when Session info opens and when the session goes idle or ends. Archive shares
+ *  `useArchiveToggle` with the ended dock; Remove worktree follows its command as Stop does. */
 export function SessionInfoExtras({ session, machine: _machine, onChanged, onTab }: {
   session: SessionDetail['session']
   machine: Machine | null

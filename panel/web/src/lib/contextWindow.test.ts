@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { contextWindow, modelAlias } from './contextWindow'
 
 describe('contextWindow', () => {
-  it('is 1M for every allowlisted model id (spike S8)', () => {
+  it('is 1M for every allowlisted model id', () => {
     for (const id of ['claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5', 'claude-haiku-5-5']) {
       expect(contextWindow(id, null)).toBe(1_000_000)
     }

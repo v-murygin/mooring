@@ -2,7 +2,7 @@ import { useId } from 'react'
 
 import { cn } from '@/lib/utils'
 
-/** The "New worktree" switch (spec P14), for New session and the fork
+/** The "New worktree" switch, for New session and the fork
  *  dialog: the whole row is the switch, so the target is the row. The agent
  *  makes the worktree under the repo's top level, which the browser does not
  *  know (the folder may be a subfolder), and names the branch after the new

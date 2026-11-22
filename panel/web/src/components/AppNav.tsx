@@ -25,34 +25,11 @@ const DESTINATIONS: { to: string; label: string; icon: LucideIcon; end?: boolean
 
 const RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
 
-/** The ONE primary nav (spec 5.2), drawn by breakpoint.
- *
- *  Under 768 it is Happy's floating bottom bar: a glass capsule holding
- *  Sessions / Machines / Settings (icon over a caption label, the current one
- *  on a well pill), and to its right a separate round ink button for New
- *  session, whose name is `sr-only`. App renders it there.
- *
- *  From 768 it is the sidebar's footer, and the Sidebar renders it: Machines,
- *  Schedules, Health and Settings as icon buttons (label `sr-only`, a tooltip
- *  for the pointer) - 28px with no gap for a mouse, which needs no more, and
- *  44px under a coarse pointer - and New session as the ink "New session" pill
- *  on the right. The pill says its words only where the footer has room for
- *  them on one line, a container query per pointer, each measured: 15.5rem for
- *  a mouse (the words show from a 907px window, as they did with three icons),
- *  20rem for a finger (four 44px icons and the worded pill). The icons sit
- *  with no gap and a finger's footer pads 10px, so the four 44px targets and
- *  the round key still fit one row in the 250px sidebar of an 820px iPad. In
- *  a narrower sidebar the pill is a round ink key with the pen, named by the
- *  same `sr-only` words. The row may still wrap at the largest text sizes rather
- *  than overflow.
- *
- *  `detail` (a session, the new-session flow, a machine's detail) hides the
- *  bar under 768 - those screens own the bottom edge and carry a back chevron
- *  instead. App decides it from the route; `data-detail` is what the CSS keys
- *  on, and what a test can read where CSS does not run.
- *
- *  The New session key's tooltip names its shortcut, "New session (N)" (spec P7).
- *
+/** The ONE primary nav, drawn by breakpoint. Under 768: Happy's floating bottom bar
+ *  (Sessions / Machines / Settings) and a round New session key, rendered by App. From
+ *  768: the sidebar's footer (icon buttons, 44px under a coarse pointer) and the New
+ *  session pill, whose words show only where a container query finds room for them on one
+ *  line. `detail` hides the bar under 768 (`data-detail` is what CSS and tests key on).
  *  `NavLink` writes `aria-current="page"` itself. */
 export function AppNav({ detail }: { detail: boolean }) {
   return (

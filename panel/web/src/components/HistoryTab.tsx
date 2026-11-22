@@ -28,16 +28,9 @@ function failure(err: unknown): string {
   return err instanceof Error && err.message ? err.message : 'The panel did not answer'
 }
 
-/** A machine's past Claude Code conversations, newest first, each one a way to
- *  carry on: Continue opens New session pinned to that machine and folder,
- *  resuming that conversation.
- *
- *  Asked for once when it mounts, never polled: each ask makes the Mac read the
- *  tail of its newest transcripts - so the machine screen mounts it only when
- *  the owner asks to see past conversations.
- *
- *  It renders ROWS (`li`), for the `ItemGroup` the caller puts it in; the
- *  loading, failure and empty states are a row each. */
+/** A machine's past Claude Code conversations, newest first; Continue opens New session on
+ *  that machine and folder, resuming it. Asked once on mount, never polled (each ask makes
+ *  the Mac read its transcripts). Renders ROWS for the caller's `ItemGroup`. */
 export function HistoryTab({ machineId }: { machineId: number }) {
   const navigate = useNavigate()
   const [state, setState] = useState<State>({ phase: 'loading' })

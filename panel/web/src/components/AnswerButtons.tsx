@@ -22,31 +22,13 @@ const OTHER_TAB = 'Another tab is typing'
 
 type Note = { tone: 'bad' | 'warn' | 'idle'; text: string }
 
-/** The same buttons as Telegram for the session's one open dialog (spec 12).
+/** The same buttons as Telegram for the session's one open dialog.
  *
- *  A press takes the writer claim first, when it is free: a press that could
- *  not type its keys would still consume the question. While another tab holds
- *  the claim a note says so, and the buttons stay on: the `taken` flag can be
- *  stale (the relay never says when the other tab let go), and a refused claim
- *  consumes nothing. Then it consumes the question in core - the
- *  compare-and-set that makes a double tap or a press losing to Telegram "no
- *  longer open" - and only then types core's keys, as ONE acked frame carrying
- *  `expect`: the agent types them only while that label is on screen, because a
- *  Claude Code update or a dialog variant could otherwise make the digit answer
- *  a different option than the label pressed. When the keys cannot be delivered
- *  the question is reopened in core, so it is still answerable: the dialog is
- *  still open on the Mac.
- *
- *  "Other..." asks for the text first; its keys only select the free-text
- *  option, and the text and Enter follow as two plain frames only after the
- *  agent acked the selection.
- *
- *  Drawn as Happy's permission footer: a column of quiet buttons, full width
- *  on a phone and right-aligned at their own width from md. The pressed one
- *  is marked (`data-picked`, a check) and the others dim, while the press is
- *  in flight and, once it was sent, until the next question replaces this
- *  one; a press that did not go through takes the mark back, because nothing
- *  was answered. */
+ *  A press takes the writer claim when it is free, consumes the question in core (the
+ *  compare-and-set), then types core's keys as ONE acked frame with `expect`, so the agent
+ *  types only while that label is on screen; undelivered keys reopen the question.
+ *  "Other..." types its text and Enter only after the selection was acked. The pressed
+ *  button is marked until the next question; a press that did not go through unmarks. */
 export function AnswerButtons({ socket, detail, onAnswered }: {
   socket: SessionSocket
   detail: SessionDetail

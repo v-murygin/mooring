@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
-/** The Session screen's tabs, reachable from outside its frame (spec P6, P7):
- *  Session info's "Changes" item (F13) and the palette's Changes action (F14),
+/** The Session screen's tabs, reachable from outside its frame:
+ *  Session info's "Changes" item and the palette's Changes action,
  *  which is mounted beside the routes and not inside the frame. The open
  *  Session frame registers here; with no session on screen the hook answers
  *  null. `openTab` switches and remembers the tab as a click on it does; a

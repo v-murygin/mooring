@@ -60,7 +60,7 @@ function stamp(iso: string, tz: string): string {
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`
 }
 
-/** A run's status in the one scale (spec S.5): started is good, failed and
+/** A run's status in the one scale: started is good, failed and
  *  missed are bad, the rest are idle. The word is always printed beside it. */
 export function runTone(status: RunStatus | null | undefined): Tone {
   switch (status) {

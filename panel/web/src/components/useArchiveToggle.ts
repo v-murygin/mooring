@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { archiveSession, unarchiveSession, type SessionRow } from '@/api/sessions'
 import { errorText } from '@/lib/utils'
 
-/** The one archive state of a session screen (spec P9): Session info's
+/** The one archive state of a session screen: Session info's
  *  Archive / Unarchive and the ended dock's both read the row's `archived_at`
  *  and, after a press, refresh the screen through the same `onChanged`, so the
  *  two never disagree. The press stays busy until that refresh has answered:

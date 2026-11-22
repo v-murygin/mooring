@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 const GLYPH = { completed: CircleCheck, in_progress: CircleDot, pending: Circle } as const
 const WORD = { completed: 'done', in_progress: 'doing', pending: 'to do' } as const
 
-/** What the agent is doing now (spec P3, Happy's AgentGoalBar): one row with
+/** What the agent is doing now (Happy's AgentGoalBar): one row with
  *  "3 of 7" (done of all) and the item in progress - its active form, else
  *  its text; with none in progress, the next to do. Tapping it opens the
  *  whole list, which scrolls inside 40vh. Shown while anything is left to

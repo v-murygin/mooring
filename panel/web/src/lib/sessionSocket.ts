@@ -9,14 +9,14 @@ export type Connection = 'connecting' | 'open' | 'closed'
  *  so guarded text was not typed; `not_sent`: refused, unanswered in 10 s, or the
  *  socket was not open - the keys may or may not have arrived. */
 export type KeysResult = 'sent' | 'dialog_changed' | 'dialog_open' | 'not_sent'
-/** The agent's answer to a mode switch (spec P2): `mode` is the mode on
- *  screen after it, in every outcome - the chip shows that, never the target
- *  (spike S7). `reason` is the agent's (`mode_unreachable`, `dialog_open`,
+/** The agent's answer to a mode switch: `mode` is the mode on
+ *  screen after it, in every outcome - the chip shows that, never the target.
+ *  `reason` is the agent's (`mode_unreachable`, `dialog_open`,
  *  `mode_unknown`, `forbidden`, `not_mapped`, `bad_target`) or
  *  `not_confirmed`: no answer in 10 s, the socket dropped, or it was not sent
  *  (not the writer, socket not open). */
 export type ModeResult = { ok: boolean; mode: string | null; reason?: string }
-/** A `chat` frame as the relay sends it; H4 builds the view on it. */
+/** A `chat` frame as the relay sends it; the chat view is built on it. */
 export type ChatFrame = { t: 'chat'; file: unknown; entries: unknown[] }
 
 export interface SessionSocket {
@@ -73,22 +73,12 @@ function emit<T>(set: Listeners<T>, value: T) {
 
 /** One browser connection to `/ws/session/<id>` for a whole screen.
  *
- *  It reconnects, and the screen says so: `onConnection` reports `closed` the
- *  moment a socket drops, so a dead channel never reads as a quiet session -
- *  the Terminal draws it. Each new socket asks for its streams again as its
- *  first frame, and the writer claim starts over as not held: the relay ties
- *  a claim to one connection, so a reconnect has none until it claims again.
- *  With `chat`, the next frame is `chat-resume` from `setChatSince`'s offsets,
- *  so the chat goes on where it stood rather than from the start; the relay's
- *  `chat-reattach` (the agent lost its attachments) gets the same answer.
- *
- *  Two drops in a row with no open between them ask `/_api/config` once: an
- *  expired Cloudflare Access session refuses the socket with nothing a
- *  browser can read, and `fetchJson` reloads the page when Access answers.
- *
- *  The on* calls hand a new listener the current claim, agent and connection
- *  state at once, so a component mounted after the frames arrived starts
- *  from the truth rather than from a default. */
+ *  It reconnects, and `onConnection` reports `closed` the moment a socket drops. Each new
+ *  socket asks for its streams first; the writer claim starts over as not held; with
+ *  `chat`, `chat-resume` carries `setChatSince`'s offsets, as does the answer to the relay's
+ *  `chat-reattach`. Two drops with no open between them ask `/_api/config` once, which
+ *  reloads the page on an expired Access session. The on* calls hand a new listener the
+ *  current state at once. */
 export function openSessionSocket(
   sessionId: string,
   streams: { terminal: boolean; chat: boolean },

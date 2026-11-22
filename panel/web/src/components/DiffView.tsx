@@ -32,7 +32,7 @@ function firstLines(hunks: Hunk[], max: number): Hunk[] {
   return out
 }
 
-/** One file's diff from the agent (spec P6): unified hunks with the line
+/** One file's diff from the agent: unified hunks with the line
  *  numbers of both sides, mono, scrolled sideways inside the block and never
  *  the page. A binary file has no text to show; a diff the agent cut at
  *  512 KiB shows what it holds and says so. A long diff draws its first 2000

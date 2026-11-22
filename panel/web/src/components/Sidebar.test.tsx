@@ -84,7 +84,7 @@ describe('Sidebar', () => {
       expect(within(sidebar).getByRole('link', { name: 'Sessions home' })).toHaveAttribute('href', '/')
       cleanup()
     }
-    // The same poll on every route (spec 7 delta 1): GET /api/sessions with
+    // The same poll on every route: GET /api/sessions with
     // the default filter, nothing new.
     expect(listSessions).toHaveBeenCalledWith({ view: 'active' })
   })
@@ -132,7 +132,7 @@ describe('Sidebar', () => {
     expect(screen.getAllByRole('link', { name: /work|Fix/ }).map((a) => a.textContent)).toEqual(['Other work'])
   })
 
-  it('/ focuses the sidebar search from 768 (spec P7), and not while typing in a field', async () => {
+  it('/ focuses the sidebar search from 768, and not while typing in a field', async () => {
     open('/settings')
     await screen.findByRole('link', { name: 'Fix it' })
     const search = screen.getByRole('searchbox', { name: 'Search sessions' })

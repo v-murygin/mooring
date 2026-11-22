@@ -1,16 +1,7 @@
-// The service worker, built to `dist/sw.js` (vite.config.ts, its own entry, no
-// hash) and served by the panel at `/sw.js` with `Cache-Control: no-cache`.
-//
-// Push and notification taps ONLY (spec P13). THERE IS NO `fetch` HANDLER AND
-// NO CACHE: every page load and every Access redirect goes to the network
-// exactly as it did before this worker existed. A `fetch` listener here would
-// put a stale shell between the owner and a fresh Access sign-in.
-//
-// This file imports nothing. A module it shared with the page would become a
-// shared chunk the worker has to `import`, and a classic worker cannot.
-//
-// The types are local and minimal: the app's tsconfig compiles with the DOM
-// library, which has no ServiceWorkerGlobalScope, and the two cannot be mixed.
+// The service worker, built to `dist/sw.js` and served at `/sw.js` with no-cache. Push and
+// notification taps ONLY: no `fetch` handler and no cache, so a stale shell never stands
+// between the owner and a fresh Access sign-in. It imports nothing (a classic worker cannot
+// import a shared chunk), and its types are local: the app compiles with the DOM library.
 
 /** What the panel's sender puts in a push (`wm_panel/push.py` `payload`). */
 type Payload = {

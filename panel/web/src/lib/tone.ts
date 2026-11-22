@@ -30,22 +30,9 @@ export const toneRail: Record<Tone, string> = {
   warn: 'border-l-[3px] border-l-st-warn',
 }
 
-/** A tint, for a block whose whole subject is the state. Never on its own - a
- *  tint always has a rail, a chip or a word with it.
- *
- *  `/15`, not `/12`: Tailwind's opacity scale is 0-100 in steps of five and
- *  `bg-st-bad/12` emits no rule at all, so `blocked`, `bad` and `warn` - the
- *  three roles that mean "waiting on you", "it failed" and "degraded" - would
- *  have rendered with no tint while `running` and `good` at `/10` rendered with
- *  one. Exactly backwards, and silent.
- *
- *  A tint is composited over what is BEHIND it, so the caller must not put one
- *  on top of `bg-well`: tone text on its `/15` tint over the well fill
- *  measures 3.90-4.26:1 in light. `Well` handles this by dropping `bg-well`
- *  when it is toned - see Surface.tsx. Over `--surface` the same pair is
- *  4.59-5.00:1 light but 3.90 (running) / 4.23 (bad) dark, so the words on a
- *  tint are `--foreground` and the tone stays on the rail and the icon
- *  (DESIGN.md 2.3). */
+/** A tint, for a block whose whole subject is the state, always with a rail, a chip or a
+ *  word. `/15`, not `/12`: Tailwind emits no rule for `/12`. Never over `bg-well` (`Well`
+ *  drops it when toned), and the words on a tint stay `--foreground`. */
 export const toneTint: Record<Tone, string> = {
   idle: '',
   running: 'bg-st-running/15',

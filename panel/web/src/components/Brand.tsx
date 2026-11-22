@@ -6,9 +6,9 @@ import { cn } from '@/lib/utils'
  *  the ground colour, so the caller sets the whole mark with one text class:
  *  `text-foreground` in the sidebar's brand row, `text-subtle` for the large
  *  quiet mark on the empty main panel. Grayscale, like everything that is not
- *  a state: the lamp used to be the status magenta, and orange (its successor)
- *  is spent only on "waiting on you", so the mark carries no status colour at
- *  all. Decoration, `aria-hidden`: whatever holds it is named in words. */
+ *  a state: orange is spent only on "waiting on you", so the mark carries no
+ *  status colour at all. Decoration, `aria-hidden`: whatever holds it is named
+ *  in words. */
 export function BrandMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 512 512" aria-hidden="true" className={cn('shrink-0', className)}>

@@ -9,18 +9,10 @@ import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 import { toneText } from '@/lib/tone'
 
-/** A grouped list: Happy's settings card. An optional title over one rounded
- *  `card`, rows separated by hairlines, an optional footer under it.
- *
- *  A string title is the group's `h2`, and names the `section`; a node title is
- *  rendered as given (pass your own heading when the level must differ). The
- *  title is `meta` 500 in the muted colour, sentence case - Happy writes it in
- *  capitals; the panel keeps its no-all-caps rule.
- *
- *  Children are `Item`s, or anything that renders `Item`s (a fragment, a
- *  mapped array, a component returning several): the dividers are drawn by
- *  each row from its own position in the list, so nothing here inspects its
- *  children. */
+/** A grouped list (Happy's settings card): an optional title over one rounded `card`, rows
+ *  separated by hairlines, an optional footer. A string title is the group's `h2` and names
+ *  the `section`. Children are `Item`s, or anything rendering them: each row draws its own
+ *  divider from its position. */
 export function ItemGroup({ title, footer, className, children }: {
   title?: ReactNode
   footer?: ReactNode
@@ -62,25 +54,11 @@ type ItemProps = {
   'aria-pressed'?: boolean
 }
 
-/** One row of an `ItemGroup`: Happy's settings row.
- *
- *  An optional 28px icon tile, the title (`body`; 500 when the row is a link),
- *  up to two lines of muted subtitle, then on the right a muted `detail`, any
- *  `right` node, a `Check` when `selected` and a chevron when asked for.
- *
- *  It is a `Link` with `to`, a `button` with `onClick`, and a plain row
- *  otherwise. A link or a button is named by `aria-label` when given, else by
- *  its title alone (`aria-labelledby`) - the subtitle and detail describe it
- *  and do not rename it, so a test or a reader finds "Machines" and not
- *  "Machines 2 online". `disabled` greys the row and, for a link, renders it as
- *  a plain row - a disabled link is not a thing.
- *
- *  `copy` adds a copy button for that value at the row's end, beside the row
- *  and never inside it (a button in a button is not a button). `selected` is
- *  drawn only: a toggle row says it to a reader with `aria-pressed`.
- *
- *  The hairline above every row but the first starts at the text column (past
- *  the icon tile when there is one) and runs to the card's edge. */
+/** One row of an `ItemGroup` (Happy's settings row): an optional icon tile, the title, up
+ *  to two muted subtitle lines, then `detail`, `right`, a `Check` when `selected` and a
+ *  chevron. A `Link` with `to`, a `button` with `onClick`, else a plain row; it is named by
+ *  `aria-label` or its title alone, never the subtitle. A disabled link renders as a plain
+ *  row. `copy` adds a copy button beside the row, never inside it. */
 export function Item({
   title, subtitle, detail, icon, right, to, onClick, chevron = false, destructive = false,
   selected = false, copy, disabled = false, 'aria-label': ariaLabel, 'aria-pressed': ariaPressed,

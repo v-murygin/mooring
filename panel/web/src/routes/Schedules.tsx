@@ -99,7 +99,7 @@ function ScheduleRow({ schedule: s, busy, onToggle }: {
   )
 }
 
-/** `/schedules` (spec S.5): every schedule, by name. On a phone it has no tab:
+/** `/schedules`: every schedule, by name. On a phone it has no tab:
  *  Settings leads here, and back goes there. */
 export function Schedules() {
   const { data, error, stale, refresh } = usePoll(listSchedules)

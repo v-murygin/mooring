@@ -172,7 +172,7 @@ describe('Session', () => {
   })
 
   it('says No such session for a path that names none, and asks core nothing', async () => {
-    // F25 M1: `/sessions/new` printed "[object Object]".
+    // `/sessions/new` must not print "[object Object]".
     render(
       <MemoryRouter initialEntries={['/sessions/new']}>
         <Routes><Route path="/sessions/:id" element={<Session />} /></Routes>

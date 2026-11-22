@@ -1,4 +1,4 @@
-/** Web push on this browser (spec P13): what the browser can do, its one
+/** Web push on this browser: what the browser can do, its one
  *  subscription, and the label core stores for it. Nothing here talks to the
  *  panel; `api/push.ts` does that. */
 
@@ -90,7 +90,7 @@ export async function unsubscribe(): Promise<void> {
   await subscription?.unsubscribe()
 }
 
-/** Which stored subscription is this browser's (spec 2.5 key `wm.push`): the
+/** Which stored subscription is this browser's (key `wm.push`): the
  *  `{id}` core answered for it and the endpoint it was for. Core's list names
  *  only an endpoint's host, so this is the one way to find "this device" in
  *  it. Valid only while the browser still holds that endpoint. */

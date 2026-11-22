@@ -7,24 +7,10 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 
-/** The one confirmation shape in this panel.
- *
- *  `typed` turns it into the stronger kind: the confirm button stays disabled
- *  until the owner types that exact string. It is not a second pattern - it is
- *  this one with a gate - because two confirmation dialogs in one panel is how
- *  a reader stops reading either of them.
- *
- *  WHAT A TYPED CONFIRMATION IS FOR, and it is worth being honest about: it
- *  catches a misclick. It is not a security control - whoever is past Cloudflare
- *  Access can type a session id as easily as they can click. This only makes
- *  sure that the click was meant.
- *
- *  `destructive` is the OTHER question, and it is separate on purpose. A typed
- *  challenge asks "did you mean this click"; `destructive` says "this cannot be
- *  taken back". The two do not line up: an irreversible press (stopping a
- *  session, say) need not ask for anything to be typed, and inferring severity
- *  from `typed` would make it the quietest button in its own dialog. Each call
- *  site states it. */
+/** The one confirmation shape in this panel. `typed` keeps the confirm button disabled
+ *  until the exact string is typed: it catches a misclick, it is no security control.
+ *  `destructive` says "this cannot be taken back" and is set separately: an irreversible
+ *  press need not ask for typing. */
 export function Confirm({
   title, detail, confirmLabel = 'Accept', typed, destructive, onConfirm, onCancel,
 }: {

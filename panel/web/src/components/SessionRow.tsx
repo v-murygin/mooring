@@ -70,37 +70,17 @@ function presentation(state: string) {
   }
 }
 
-/** One session in a list (spec 6.1): an `<li>` whose ONE link covers the whole
- *  row (a stretched `after:` box), so the row is one target and the link is
- *  named by the title alone.
- *
- *    [avatar] Title                                   9:41 | (o)
- *             project . machine . model / effort . #2   [offline]
- *             Which layout should the iPad use?   (waiting on you only)
- *
- *  Every value the row has is in its DOM - project, origin word, machine,
- *  account, model / effort, started, last activity, the state word - so
- *  nothing that reads a row loses a fact: the origin, started and the state
- *  word are `sr-only` where the drawing already says them. `data-state` keeps
- *  the raw display state.
- *
- *  Faded (ended, Mac offline) draws the avatar grey at half strength and the
- *  title in the muted colour - Happy's disconnected title. Not a whole-row
- *  opacity: the second line is already muted, and muted at 60% falls under
- *  4.5:1.
- *
- *  `compact` is the sidebar: a 28px avatar and a `body` title, because the
- *  column is 250-360px wide. A right-click (or the context-menu key on the
- *  focused link) opens the row's menu: Open, Open in new tab, Copy session id,
- *  Copy folder path - local actions, no request. The menu has closed by the
- *  time a copy lands, so the row itself says what happened for a moment
- *  ("Copied session id", or "Not copied" when the clipboard refused): a
- *  refused write must not look like a copied one. */
+/** One session in a list: an `<li>` whose ONE link covers the whole row and is named by
+ *  the title alone. Every value the row has is in its DOM (`sr-only` where the drawing
+ *  already says it); `data-state` keeps the raw display state. Faded rows grey the avatar
+ *  and mute the title, never a whole-row opacity (muted at 60% falls under 4.5:1).
+ *  `compact` is the sidebar. A right-click opens Open / Open in new tab / Copy id / Copy
+ *  folder, and the row says whether a copy landed. */
 export function SessionRow({ row, current = false, compact = false, unread = false, onChanged }: {
   row: Row
   current?: boolean
   compact?: boolean
-  /** Spec P1: finished something since this browser last looked. The list
+  /** Finished something since this browser last looked. The list
    *  decides it (`isUnread`); an orange row never also shows it. */
   unread?: boolean
   /** An archive or unarchive went through: the list reads again. */

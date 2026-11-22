@@ -3,7 +3,7 @@ import { ContextGauge } from '@/components/composer/ContextGauge'
 import { TodoBar } from '@/components/composer/TodoBar'
 import { cn } from '@/lib/utils'
 
-/** Above the dock's status row: the todo bar (spec P3), and the context
+/** Above the dock's status row: the todo bar, and the context
  *  gauge when `gauge` - there is no composer action row to carry it, because
  *  this tab is not the writer or the session is external (the writer's gauge
  *  sits in ComposerChips). It renders outside a composer too (the external

@@ -62,25 +62,13 @@ function Chip({ icon: Icon, busy, label, disabled, title, children }: {
 
 type Restart = { model: string; effort: string }
 
-/** The composer's mode and model chips (spec P2), for the writer of a
- *  platform or local session on agent 0.4.0+; nothing otherwise.
+/** The composer's mode and model chips, for the writer of a platform or local session on
+ *  agent 0.4.0+.
  *
- *  Mode: the live mode (the transcript's newest) over the row's launch mode.
- *  A pick goes as Shift+Tab presses on the Mac (`setMode`), and the chip then
- *  shows the mode the agent read on screen after them - Shift+Tab writes no
- *  transcript line (spike S7), so that acked mode stands until the
- *  transcript's mode moves from what it was at the ack. A refusal says why in
- *  the composer's note line.
- *
- *  Model and effort: Claude Code saves a typed `/model` or `/effort` as the
- *  Mac's default (spike S2), so they are never typed. A pick asks first and
- *  then restarts the session - stop, then resume the same conversation with
- *  the new model or effort and the mode on the chip. Only while the session is
- *  idle or waiting, so no turn is cut; an open dialog closes if a turn starts.
- *  The restart runs in `lib/modelRestart`, so it outlives this chip, which
- *  unmounts when the row ends; the Session frame says its progress and
- *  outcome. After it, the row's model shows as "next reply" until a reply on
- *  it arrives. */
+ *  Mode: a pick is Shift+Tab presses on the Mac, and the chip shows the acked mode until
+ *  the transcript's mode moves (Shift+Tab writes no transcript line). Model and effort are
+ *  never typed (Claude Code saves them as the Mac's default): a pick restarts the session
+ *  through `lib/modelRestart`, only while it is idle or waiting. */
 export function ModeModelChips() {
   const { session, features } = useComposer()
   if (!features || session.origin === 'external') return null
@@ -106,7 +94,7 @@ function Chips() {
   const mode = (held && held.at === live.permissionMode ? held.mode : null)
     ?? live.permissionMode ?? session.permission_mode ?? 'manual'
   // After a restart the row holds the new model while the transcript's last
-  // reply is still the old one's (the platform never types /model, S2): the
+  // reply is still the old one's (the platform never types /model): the
   // chip says the row's, as the next reply's, until a reply on it arrives.
   const rowAlias = modelAlias(session.model)
   const liveAlias = modelAlias(live.model)
@@ -176,7 +164,7 @@ function Chips() {
           title={settled ? undefined : 'Changing the model restarts the session - only while it is idle or waiting'}
         >
           {model}
-          {/* A phone keeps the icon and the word (spec P2); the effort is in the menu. */}
+          {/* A phone keeps the icon and the word; the effort is in the menu. */}
           {nextReply && !restarting
             ? <span className="text-muted-foreground"> · next reply</span>
             : <span className="hidden sm:inline"> · {restarting ? 'restarting' : effort}</span>}

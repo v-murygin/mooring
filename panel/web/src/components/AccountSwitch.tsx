@@ -83,16 +83,9 @@ export function AccountSelect({
   )
 }
 
-/** One button per non-active account; confirming sends one switch and waits for
- *  the machine to answer, so an expired or failed switch is said, not hidden.
- *
- *  By default it is just the buttons. With `rows` it is the machine screen's
- *  "Accounts" group (an `ItemGroup`, `footer` under it): every account a row
- *  (number, name, the `active` word, the two usage meters under them) with a
- *  small "Switch" on each non-active one and a check on the active one - same
- *  Confirm flow, and the button's accessible name stays "Switch to #n - name".
- *  `title` is the group's title, "Accounts" unless the screen names it at its
- *  own heading level (Session info's "Account"). */
+/** One button per non-active account; a confirmed switch waits for the machine, so an
+ *  expired or failed one is said. With `rows` it is the "Accounts" `ItemGroup` (a row per
+ *  account with its meters); the button's name stays "Switch to #n - name". */
 export function AccountSwitch({
   machine, onSwitched, rows = false, footer, title = 'Accounts',
 }: {

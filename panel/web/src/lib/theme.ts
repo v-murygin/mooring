@@ -59,17 +59,8 @@ function paint(choice: ThemeChoice): void {
     ?.setAttribute('content', dark ? THEME_COLOR.dark : THEME_COLOR.light)
 }
 
-/** `system` has to keep meaning system after the page has loaded - the OS flips
- *  it at sunset and nobody reloads a panel they left open.
- *
- *  Armed once, from module scope, and never torn down: the subscription belongs
- *  to the document, not to whichever component happens to be mounted. Putting
- *  it in ThemeToggle's effect instead would mean the panel only follows the OS
- *  while the Settings screen is open, which is the one screen you are not
- *  looking at when it matters.
- *
- *  The handler re-reads storage rather than closing over the choice, so a later
- *  applyTheme('light') cannot leave a stale `system` captured in here. */
+/** `system` keeps following the OS after load. Armed once from module scope (it belongs to
+ *  the document, not to ThemeToggle), and the handler re-reads storage on each change. */
 let watching = false
 function follow(): void {
   if (watching) return

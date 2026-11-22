@@ -1,6 +1,6 @@
 import { listSessions, type SessionRow } from '@/api/sessions'
 
-/** The palette's session list: fetched when it opens, kept for 15 s (spec P7).
+/** The palette's session list: fetched when it opens, kept for 15 s.
  *  Archived rows are left out. */
 const CACHE_MS = 15_000
 let cache: { at: number; rows: SessionRow[] } | null = null

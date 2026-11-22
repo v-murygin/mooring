@@ -72,7 +72,7 @@ function Chip({ item, onRemove, onRetry }: {
   )
 }
 
-/** The upload chips above the message box (spec P5). When an upload lands,
+/** The upload chips above the message box. When an upload lands,
  *  the absolute path the agent wrote it to goes in at the caret, apart from
  *  the words around it by a space; Claude reads it with its Read tool.
  *  Removing a landed chip takes that path out of the text again if it is

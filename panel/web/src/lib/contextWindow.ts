@@ -1,12 +1,12 @@
 /** What the composer knows about Claude model ids: the alias a chip prints
- *  and the context window the gauge divides by (spike S8). */
+ *  and the context window the gauge divides by. */
 
 import { MODELS } from '@/lib/sessionOptions'
 
 const DEFAULT_WINDOW = 200_000
 const MILLION = 1_000_000
 
-/** Every allowlisted model reports a 1M window (spike S8, `/context`). */
+/** Every allowlisted model reports a 1M window (`/context`). */
 const WINDOWS: Record<string, number> = {
   'claude-opus-5-5': MILLION,
   'claude-fable-5-2': MILLION,
@@ -27,7 +27,7 @@ export function modelAlias(id: string | null): string | null {
 }
 
 /** The window the context gauge measures against: 1M when the row's model
- *  (the launch value) or the live id carries `[1m]`, else the S8 table for
+ *  (the launch value) or the live id carries `[1m]`, else the table for
  *  the live id, else 200k. */
 export function contextWindow(liveModel: string | null, rowModel: string | null): number {
   if ((rowModel !== null && ONE_M.test(rowModel)) || (liveModel !== null && ONE_M.test(liveModel))) {

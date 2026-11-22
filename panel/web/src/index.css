@@ -5,9 +5,7 @@
 @tailwind utilities;
 
 /* The theme is applied to <html> before first paint by the inline script in
-   index.html, so there is no flash. `color-scheme` moved off :root and onto the
-   two states: it used to be pinned to dark, which is what made the light
-   palette below unreachable. */
+   index.html, so there is no flash. `color-scheme` follows the two states. */
 :root { color-scheme: light; }
 :root.dark { color-scheme: dark; }
 

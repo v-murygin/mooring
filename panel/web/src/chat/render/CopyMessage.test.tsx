@@ -21,7 +21,7 @@ const assistant = {
   blocks: [{ type: 'text', text: 'All green.\n\n```sh\nnpm test\n```' }],
 } as unknown as ConversationItem
 
-describe('copy affordances (P11)', () => {
+describe('copy affordances', () => {
   it('copies the owner message', async () => {
     render(<ConversationItemView item={user} />)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy message' })) })

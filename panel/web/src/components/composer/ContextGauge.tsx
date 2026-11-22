@@ -32,7 +32,7 @@ function tokens(n: number): string {
   return String(n)
 }
 
-/** How full the context window is (spec P3, Happy's ContextGaugeIcon): a 16px
+/** How full the context window is (Happy's ContextGaugeIcon): a 16px
  *  ring, the percentage beside it from md, and the whole sentence for a
  *  reader and as the title. An estimate: the last reply's input, read from
  *  the transcript. Nothing at all while the tokens are unknown (no reply yet,

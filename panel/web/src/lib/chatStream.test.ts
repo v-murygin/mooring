@@ -80,7 +80,7 @@ describe('ChatStream', () => {
   })
 
   it('entries keep their identity and only grow', () => {
-    // The chat view keys its rebuild on the count and H3's parse cache on the objects.
+    // The chat view keys its rebuild on the count and its parse cache on the objects.
     const s = new ChatStream({ resume: vi.fn() })
     s.push({ file: MAIN, entries: [e(0, 10)] })
     const first = s.entries()[0]

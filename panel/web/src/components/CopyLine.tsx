@@ -12,9 +12,8 @@ import { toneText } from '@/lib/tone'
  *  of these in a column (a machine's paths and ids, say) and says "copy, button"
  *  twelve times over names none of them.
  *
- *  The clipboard promise is awaited. It used to be dropped on the floor, so a
- *  browser that refused the write looked exactly like a browser that made it -
- *  and the owner pasted the previous thing into a shell. A refusal now says so. */
+ *  The clipboard promise is awaited, so a refused write says so instead of
+ *  looking like one that worked. */
 export function CopyLine({ value, label, block = false }: {
   value: string | null
   label?: string

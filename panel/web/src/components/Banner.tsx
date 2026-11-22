@@ -7,17 +7,9 @@ import { toneText, type Tone } from '@/lib/tone'
 
 type BannerKind = 'unreachable' | 'misconfigured' | 'stale'
 
-// Fail visibly rather than serve stale data quietly. Each of these must be
-// unmistakable for an empty list: "nothing waiting on you" is the panel's
-// most dangerous screen if an error can produce it.
-//
-// Three kinds, three roles from the one scale. The drawing is Happy's
-// connection line: a slim `card` strip, the icon and the title in the tone,
-// the body in `text-foreground` beside it. The title is status text on
-// `--card` (>= 4.66:1 for every tone, DESIGN.md 2.2), and the icon is the
-// shape that tells bad from warn without the colour. `stale` - a warning that
-// the reading may be wrong - carries the same weight as the other two: an
-// error must never be mistakable for an empty list.
+// Fail visibly rather than serve stale data quietly: an error must never be mistakable for
+// an empty list. Three kinds from the one scale, drawn as Happy's connection line; the icon
+// tells bad from warn without the colour.
 const BANNER: Record<BannerKind, {
   tone: Tone; icon: LucideIcon; title: string; detail: React.ReactNode
 }> = {

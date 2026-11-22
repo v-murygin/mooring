@@ -15,7 +15,7 @@ import { WorktreeSwitch } from '@/components/WorktreeSwitch'
 import { DEFAULT_OPTIONS, EFFORTS, MODELS, PERMISSION_MODES, withCurrent } from '@/lib/sessionOptions'
 import { errorText } from '@/lib/utils'
 
-/** Fork a session (spec P10): a new session on the same machine continues a
+/** Fork a session: a new session on the same machine continues a
  *  copy of its conversation; the source is not touched. Model, effort and
  *  mode are preset from the source, the panel's defaults where it has none.
  *  core takes the folder and the conversation from the source row (the `cwd`

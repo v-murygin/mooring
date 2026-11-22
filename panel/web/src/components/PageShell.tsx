@@ -5,39 +5,12 @@ import { Link } from 'react-router-dom'
 import { useShell } from '@/components/useShell'
 import { cn } from '@/lib/utils'
 
-/** TWO widths, and the reason there are two rather than one.
- *
- *  One width for every route keeps the frame still between screens, and that
- *  is right about the annoyance and wrong about the cure: a grid whose whole
- *  job is being scanned across is unusable at a reading measure.
- *
- *  So the rule is by SHAPE, not by route: content that is read runs narrow,
- *  content that is scanned across runs wide. Two values, no third, and the
- *  choice is made once here rather than as a `max-w` typed at each call site,
- *  which is the drift this component was written to stop.
- *
- *    narrow  800px      grouped lists, forms, reading - Happy's one content
- *                       width (`layout.maxWidth`), the same column the chat
- *                       and its dock use. The default.
- *    wide    max-w-6xl  a grid compared across, such as one column per
- *                       machine, which needs the room to be a comparison.
- *
- *  The column is CENTRED in the main panel (Happy): from 768 the sidebar is
- *  the nav, so there is no rail for the content to stay beside. The gutter
- *  grows with the width (16 / 24 / 32px). The top clears the status bar in a
- *  standalone PWA (`black-translucent` draws the page under it); the header's
- *  own 52 / 56px row is the rest of the gap.
- *
- *  It owns no vertical rhythm either - it is a block container and its children
- *  are spaced by the screen with `space-y-6` (`space-y-8` on a screen that
- *  composes other screens). `gap-*` on it silently produces 0px.
- *
- *  Emitted exactly ONCE per route, and never by a screen composed inside
- *  another one: a shell in both places nests the padding inside itself for a
- *  visibly narrower, double-padded body.
- *
- *  `underBar`: the screen starts with an `AppBar`, which already clears the
- *  status bar, so the body's top is a plain gap rather than the inset again. */
+/** TWO widths, by SHAPE rather than route: `narrow` (800px, Happy's content width and the
+ *  chat's column, the default) for what is read, `wide` (max-w-6xl) for a grid compared
+ *  across. The column is centred; the gutter grows with the width, and the top clears a
+ *  standalone PWA's status bar. No vertical rhythm of its own (`gap-*` here is 0px), and
+ *  ONCE per route, never inside a composed screen. `underBar`: an `AppBar` already clears
+ *  the status bar. */
 export function PageShell({ width = 'narrow', underBar = false, children }: {
   width?: 'narrow' | 'wide'
   underBar?: boolean
@@ -56,22 +29,10 @@ export function PageShell({ width = 'narrow', underBar = false, children }: {
 
 const BACK_LINK = 'inline-flex min-h-10 shrink-0 items-center gap-0.5 rounded-md pr-2 text-body text-muted-foreground hover:text-foreground active:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring coarse:min-h-11'
 
-/** The one `h1` for the screen, and nothing else on a screen may be one.
- *
- *  Happy's header. On a phone a 52px bar: the back link on the left, the
- *  title centred at `lead`, `actions` on the right - the two sides are equal
- *  columns, so the title sits in the true centre whatever is beside it. From
- *  768 a 56px row: the title at the left at `title`, the actions after it on
- *  the right. `children` stay beside the title itself; `meta` and `nav` are
- *  rows under it.
- *
- *  `backPhoneOnly` hides the back link from 768, where the sidebar is the way
- *  back. When the sidebar is hidden, the row leaves room on its left for the
- *  shell's floating "Show sidebar" button.
- *
- *  `titleHidden` renders it `sr-only`, for a screen whose name is already
- *  printed beside it with `aria-current="page"`: a visible one would say it
- *  twice - but that screen still cannot start its outline at h2. */
+/** The one `h1` for the screen (Happy's header): a 52px bar on a phone with the title in
+ *  the true centre, a 56px row from 768. `backPhoneOnly` hides the back link from 768;
+ *  with the sidebar hidden the row leaves room for "Show sidebar". `titleHidden` renders it
+ *  `sr-only` for a screen whose name is already printed beside it. */
 export function PageHeader({ title, titleHidden, meta, back, backPhoneOnly, nav, actions, children }: {
   title: string
   titleHidden?: boolean
@@ -128,22 +89,10 @@ export function PageHeader({ title, titleHidden, meta, back, backPhoneOnly, nav,
   )
 }
 
-/** The bar on top of a DETAIL screen (the new-session flow, a machine), in
- *  place of `PageHeader`: under 768 those routes have no bottom bar, so the way
- *  out is this back chevron.
- *
- *  Happy's glass header: sticky, the ground at 80% under a blur, a hairline
- *  under it. 52px at least, plus the status-bar inset above it. iOS 26.1
- *  standalone can read that inset as 0, which then degrades to "bar under the
- *  status bar", never to text under it, because the 52px is the bar's own.
- *  Sticky at the top of a scrolling page, inert as the first row of a
- *  fixed-height frame.
- *
- *  The back link is the chevron alone on screen; its name is `back.label`, in
- *  an `sr-only` span. `backPhoneOnly` hides it from 768, where the sidebar is
- *  the way back. The title is the screen's one h1; `subtitle` is the line
- *  under it (a chip, a machine, an id) and `actions` the buttons at the right.
- *  With the sidebar hidden, the bar leaves room for the "Show sidebar" button. */
+/** The bar on top of a DETAIL screen in place of `PageHeader` (Happy's glass header): the
+ *  way out under 768, where those routes have no bottom bar. At least 52px plus the
+ *  status-bar inset; iOS 26.1 standalone may read the inset as 0, which leaves the bar under
+ *  the status bar, never its text. The back chevron is named by an `sr-only` `back.label`. */
 export function AppBar({ back, backPhoneOnly, title, subtitle, actions }: {
   back?: { to: string; label: string }
   backPhoneOnly?: boolean

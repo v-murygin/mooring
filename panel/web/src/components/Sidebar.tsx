@@ -12,17 +12,9 @@ import { Button } from '@/components/ui/button'
 import { SessionsPane } from '@/routes/Sessions'
 import { cn } from '@/lib/utils'
 
-/** The sidebar, from 768 (spec 5.1): the brand row, the sessions list and the
- *  Primary nav as its footer. It never navigates by itself - every row and
- *  every footer button opens in the main panel.
- *
- *  It stays mounted while hidden (`hidden`, so neither eye nor reader meets
- *  it), so the list keeps its switcher, search and filters across a hide and a
- *  show. The App mounts it only from 768, so below that the list exists once,
- *  on `/`.
- *
- *  `toggleRef` is the "Hide sidebar" button, so the shell can put focus back
- *  on it when "Show sidebar" brings the column back. */
+/** The sidebar, from 768: the brand row, the sessions list and the Primary nav as its
+ *  footer; everything opens in the main panel. It stays mounted while hidden, so the list
+ *  keeps its filters. `toggleRef` is "Hide sidebar", where focus returns. */
 export function Sidebar({ toggleRef }: { toggleRef?: React.Ref<HTMLButtonElement> }) {
   const { sidebarOpen, setSidebarOpen } = useShell()
   const session = useMatch('/sessions/:id')

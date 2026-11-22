@@ -74,16 +74,9 @@ function Prompt({ text }: { text: string }) {
   )
 }
 
-/** One chat row, in Happy's rhythm (MessageView). The owner's prompt is a
- *  bubble, 6px below what came before; the agent's prose stands on the page
- *  with no mark and no bubble, 10px above and below; its tool calls are
- *  compact rows 2px apart; dividers and events are centred muted text, 8px
- *  above and below. Everything that is not conversation - thinking,
- *  attachments, raw entries - is a folded row.
- *
- *  The spacing is padding, never margin: the chat measures each row as drawn,
- *  and a margin would escape the measurement. `nested` is a row inside a
- *  subagent or a tool's card, which keeps its own spacing and no wrapper. */
+/** One chat row, in Happy's rhythm (MessageView): the owner's prompt a bubble, the agent's
+ *  prose bare, tool calls compact rows, dividers centred muted text, everything else a
+ *  folded row. Spacing is padding, never margin, because each row is measured as drawn. */
 export function ConversationItemView({ item, nested = false }: {
   item: ConversationItem
   nested?: boolean

@@ -10,7 +10,7 @@ import type { Connection, SessionSocket } from '@/lib/sessionSocket'
 
 const FONT = '"JetBrains Mono Variable", ui-monospace, Menlo, monospace'
 
-/** The terminal's colours (spec 6.6), the same in both themes: a terminal is
+/** The terminal's colours, the same in both themes: a terminal is
  *  dark, and a light one would re-colour every ANSI sequence. The background
  *  is `--terminal` (#0B0B0C), so the frame's padding and xterm's own canvas
  *  are one colour; the cursor is the dark theme's focus blue. The ANSI colours
@@ -41,25 +41,11 @@ const THEME: ITheme = {
   brightWhite: '#FFFFFF',
 }
 
-/** One tmux pane, live, over the screen's `SessionSocket`.
- *  A screen mounts this only for a session that has a live tmux pane; a
- *  terminal box with no pane behind it is a black rectangle that means
- *  nothing, and this component has no way to tell that apart from a quiet
- *  session on its own, so it does not try.
- *
- *  The socket is the screen's, not this component's: one connection per screen
- *  carries the pane, the writer claim and the control strip's keys, so the
- *  terminal and the strip can never disagree about who holds the keyboard. The
- *  socket reconnects on its own, and this component is where that is SAID: a
- *  dropped connection shows the disconnected notice until a new one opens. A
- *  reconnect that looked like nothing would turn a dead channel back into
- *  something that LOOKS like a quiet session, which is the one reading the
- *  notice below must never allow.
- *
- *  `claimStrip={false}` leaves the claim line out where the screen already
- *  shows the same control: the Session's dock carries it under both tabs, and
- *  two "Claim keyboard" buttons for one act read as two different claims.
- */
+/** One tmux pane, live, over the screen's `SessionSocket` (one connection carries the pane,
+ *  the writer claim and the control strip's keys). Mounted only for a session with a live
+ *  pane. A dropped connection shows the disconnected notice until a new one opens, so a dead
+ *  channel never looks like a quiet session. `claimStrip={false}` where the dock already
+ *  carries the claim. */
 export function Terminal({ socket, claimStrip = true }: { socket: SessionSocket; claimStrip?: boolean }) {
   const headingId = useId()
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -140,18 +126,9 @@ export function Terminal({ socket, claimStrip = true }: { socket: SessionSocket;
     // non-writer never leaves the tab, and the gate is written once.
     const dataSub = term.onData((text) => { socket.sendKeys(text) })
     const resizeSub = term.onResize(({ cols, rows }) => {
-      // Claim-gated, exactly like a keystroke, and for a reason that is easy to
-      // get backwards: the pane is SHARED. One tmux window backs the session, every
-      // viewer of it, and whatever is building inside it - so a resize is not a
-      // statement about this tab's window, it reflows the writer's screen and
-      // the running command's output. The relay drops a non-writer's resize for
-      // the same reason; sending it anyway would only let this tab watch its
-      // geometry vanish into a socket.
-      //
-      // The cost, named rather than hidden: a read-only viewer whose browser
-      // window is a different shape sees the pane's wrapping, not its own.
-      // Fitting the DISPLAY to the pane instead of the pane to the display is
-      // the real answer and is not this slice.
+      // Claim-gated like a keystroke: the pane is SHARED, so a resize reflows the writer's
+      // screen, and the relay drops a non-writer's resize anyway. A read-only viewer of
+      // another shape sees the pane's wrapping, not its own.
       socket.sendResize(cols, rows)
     })
 
@@ -180,16 +157,8 @@ export function Terminal({ socket, claimStrip = true }: { socket: SessionSocket;
   }, [claimed])
 
   return (
-    // The pane fills its tab (spec 6.6): a column whose last child, the
-    // frame, takes the height that is left. The heading is for a screen
-    // reader - the tab above already says "Terminal" on screen.
-    //
-    // The key bar is not here: it lives in the screen's `ControlStrip`, under
-    // every tab, so the page has exactly one.
-    //
-    // No outer margin: the screen that composes this owns the rhythm between
-    // its blocks, and a component carrying its own would double up wherever
-    // the parent already spaces its children.
+    // The pane fills its tab: a column whose last child, the frame, takes the height left.
+    // The heading is for a screen reader; the key bar lives in `ControlStrip`.
     <section aria-labelledby={headingId} className="flex h-full min-h-0 flex-col gap-2">
       <h2 id={headingId} className="sr-only">Terminal</h2>
       {/* The claim status line, in the dock's words (KeyboardClaim). It names
@@ -215,7 +184,7 @@ export function Terminal({ socket, claimStrip = true }: { socket: SessionSocket;
         <Notice tone="bad">disconnected - the session keeps going; this window is reconnecting</Notice>
       )}
       {/* Dark in both themes, edge to edge: no border, the near-black
-          is the frame (spec 6.6). The frame takes the height that is left, with a
+          is the frame. The frame takes the height that is left, with a
           floor so the pane never fits itself to nothing where its parent has
           no height to give; xterm's container is laid over the frame's
           padding box, because a percentage height inside a box sized only by

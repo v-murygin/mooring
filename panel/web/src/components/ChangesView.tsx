@@ -36,7 +36,7 @@ export function ChangesSummary({ files }: { files: ChangedFile[] }) {
 
 type Failure = { kind: 'empty' | 'notice'; text: string }
 
-/** What a refused agent query says (spec 2.1, P6): the relay's 503 and 504,
+/** What a refused agent query says: the relay's 503 and 504,
  *  the agent's reasons as the shim's 409 detail, anything else verbatim. */
 function failure(err: unknown): Failure {
   if (!(err instanceof ApiError)) return { kind: 'notice', text: 'core did not answer' }
@@ -58,7 +58,7 @@ function failure(err: unknown): Failure {
   }
 }
 
-/** The Changes tab (spec P6): the git changes of the session's folder, read
+/** The Changes tab: the git changes of the session's folder, read
  *  from its Mac when the tab opens, again when the session goes `idle` or
  *  `ended`, every 30 s while it is `running`, and on Refresh. Mounted only
  *  while its tab is open, so nothing here outlives a tab switch.

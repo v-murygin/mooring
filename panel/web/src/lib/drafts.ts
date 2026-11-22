@@ -1,6 +1,6 @@
 import { keysWithPrefix, readJson, removeKey, writeJson } from '@/lib/storage'
 
-/** Unsent text, per session and for the New session form (spec P8), in this
+/** Unsent text, per session and for the New session form, in this
  *  browser only: `wm.draft.<session id>` holds `{text, at}`, `wm.draft.new`
  *  holds `{prompt, title, at}`. `at` is this browser's clock in ms - drafts
  *  are pruned by it and never compared with core's times. */

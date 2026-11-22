@@ -5,18 +5,10 @@ import { Braces, ChevronRight, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-/** A collapsed row: a closed `<details>` whose body is mounted only once it is
- *  opened, so a long transcript does not lay out every hidden payload. Every
- *  fold in the chat is one of these - raw entries, attachments, thinking, the
- *  compaction summary and the tool rows.
- *
- *  With an `icon` it is a compact activity row (Happy's ToolView): a 20px icon,
- *  a one-line label and the `trailing` status, with no chevron and no tile.
- *  Opened, its body is a card under the row: a header strip on the well with
- *  the icon, the full `title` (the summary when there is none) and an
- *  `action`, then the body. A card inside a card takes a hairline, since both
- *  sit on the card plane. Without an icon it is a small fold inside a tool's
- *  detail (a long error, a subagent's result). */
+/** A collapsed row: a closed `<details>` whose body mounts only once opened, so a long
+ *  transcript does not lay out every hidden payload. With an `icon` it is a compact activity
+ *  row (Happy's ToolView) that opens into a card; without one, a small fold inside a tool's
+ *  detail. */
 export function Fold({ icon: Icon, summary, trailing, title, action, className, children }: {
   icon?: LucideIcon
   summary: React.ReactNode

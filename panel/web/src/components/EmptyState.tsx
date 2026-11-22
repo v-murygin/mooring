@@ -1,16 +1,9 @@
 import type * as React from 'react'
 import type { LucideIcon } from 'lucide-react'
 
-/** Nothing is here, and that is not a failure.
- *
- *  It never takes a tone: an empty result must not be able to look like an
- *  error - "nothing waiting on you" is the panel's most dangerous screen if a refusal
- *  can produce the same drawing. It is also visibly not a row and not a form:
- *  centred, quiet, one sentence, an optional way out (`action`, a `pill`).
- *
- *  Happy's empty screen: no box at all - a 48px muted icon, the sentence at
- *  `lead`, the action under it. With no fill and no border there is nothing
- *  that could be read as a card or a row. */
+/** Nothing is here, and that is not a failure: never a tone, so an empty result can never
+ *  look like an error. Happy's empty screen: a muted icon, one sentence, an optional
+ *  `action`, and no box. */
 export function EmptyState({ icon: Icon, action, children }: {
   icon?: LucideIcon
   action?: React.ReactNode

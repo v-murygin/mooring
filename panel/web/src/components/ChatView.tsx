@@ -27,8 +27,8 @@ const UNPAINTED_DRAW_MS = 250
 
 /** The next paint, or a timer where none comes: a hidden browser tab runs no
  *  animation frame until it is shown, and jsdom without a visual mode has
- *  none, but the conversation must be drawn all the same (F25 M3: a hidden tab
- *  read "No conversation yet"). Whichever comes first runs `cb`, once. */
+ *  none, but the conversation must be drawn all the same. Whichever comes
+ *  first runs `cb`, once. */
 function nextFrame(cb: () => void): () => void {
   let frame: number | null = null
   let timer: number | null = null
@@ -146,28 +146,11 @@ function shown(items: ConversationItem[], debug: boolean): ConversationItem[] {
   return out
 }
 
-/** A session's conversation, from its transcript (spec 11.2).
- *
- *  The stream arrives on the Session screen's one socket, and the view says
- *  where it stands: the socket reads `since` for the `chat-resume` it sends
- *  after every open and every `chat-reattach`, and `ChatStream` takes each
- *  line once and asks to re-attach when one went missing. The view also
- *  resumes once on mount, for a socket that opened before it was there.
- *
- *  Frames are taken as they arrive but drawn at most once per animation frame:
- *  a replay is hundreds of frames, and each draw rebuilds the whole
- *  conversation. The live facts (mode, model, context, todos - spec 2.4) are
- *  derived on the same beat and published to the Session frame's
- *  `LiveFactsProvider`, where the composer reads them.
- *
- *  The list is virtualized - a long session is thousands of rows - with each
- *  row measured as drawn, and it scrolls inside its own box. It follows the
- *  end while the reader is at the end, and stays put once they scroll up;
- *  "Jump to latest" then takes them back to the end and follows again.
- *
- *  It fills the box it is given (the Session frame sizes it): the toolbar is
- *  its own first row, and it and any notice sit at the top of an 800px column
- *  (Happy's layout.maxWidth); the conversation scrolls in the rest. */
+/** A session's conversation, from its transcript, over the Session screen's one socket.
+ *  `ChatStream` takes each line once and asks to re-attach when one went missing; the view
+ *  resumes once on mount. Frames are drawn at most once per animation frame, and the live
+ *  facts are derived on the same beat for the composer (`LiveFactsProvider`). The list is
+ *  virtualized and follows the end until the reader scrolls up ("Jump to latest"). */
 export function ChatView({ socket, origin, onTitle }: {
   socket: SessionSocket
   origin: 'platform' | 'local' | 'external'

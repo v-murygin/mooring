@@ -1,5 +1,5 @@
-/** The one way to this browser's `localStorage` for the panel's own keys
- *  (spec 2.5). A blocked, full or throwing storage (private mode, a quota, a
+/** The one way to this browser's `localStorage` for the panel's own keys.
+ *  A blocked, full or throwing storage (private mode, a quota, a
  *  browser setting) is swallowed here: a read answers the fallback and a write
  *  is dropped, so no screen ever fails over a convenience. */
 

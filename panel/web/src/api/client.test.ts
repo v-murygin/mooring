@@ -6,7 +6,7 @@ afterEach(() => { vi.unstubAllGlobals() })
 
 describe('fetchJson', () => {
   it("keeps the server's detail only when it is words", async () => {
-    // FastAPI's 422 says a list of objects, which once printed "[object Object]" (F25 M1).
+    // FastAPI's 422 says a list of objects, which must not print "[object Object]".
     const answers = [
       { status: 422, body: { detail: [{ loc: ['path', 'session_id'], msg: 'not an int' }] } },
       { status: 404, body: { detail: 'session not found' } },

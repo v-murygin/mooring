@@ -12,7 +12,7 @@ const HOLD_MS = 500
 const DRIFT_PX = 10
 const ARMED_MS = 5000
 
-/** A message, or a command, with a Copy action (spec P11). With a mouse the
+/** A message, or a command, with a Copy action. With a mouse the
  *  key shows on hover or keyboard focus. On a touch screen it is not there
  *  until the text is held for half a second, which opens it (and it goes
  *  again after a few seconds or once used). A refused clipboard is said, and

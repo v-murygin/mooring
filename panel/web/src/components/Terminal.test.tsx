@@ -142,7 +142,7 @@ describe('Terminal', () => {
     // terminal, not a call into Terminal.tsx's internals. The claimed half at
     // the end is what makes the first assertion mean something: if paste were
     // silently inert in this environment, both halves would pass for the same
-    // wrong reason, exactly the vacuous shape this test used to have.
+    // wrong reason.
     const { container } = renderTerminal()
     await screen.findByText(/read only/i)
     const socket = MockSocket.instances[0]
@@ -212,17 +212,9 @@ describe('Terminal', () => {
   })
 })
 
-/** Feeds text into an xterm.js DOM tree the way a real paste does: a `paste`
- *  event carrying `clipboardData`, which is exactly what xterm's own handler
- *  reads via `clipboardData.getData` - registered on both the helper textarea
- *  and the `.xterm` container. A plain `Event`, not `new ClipboardEvent`:
- *  jsdom in this project's test environment does not implement the
- *  ClipboardEvent constructor, and xterm's handler only ever reads the one
- *  property this stubs in. Chosen over simulating keydown/keypress because
- *  xterm derives a typed character's data from browser-specific
- *  keyCode/charCode fields a synthetic KeyboardEvent cannot reproduce
- *  reliably in jsdom - paste is the one input path xterm resolves from
- *  `data` alone. */
+/** Feeds text into an xterm.js DOM tree the way a real paste does: a plain `paste` Event
+ *  with `clipboardData` (jsdom has no ClipboardEvent constructor). Paste is the one input
+ *  path xterm resolves from `data` alone; a synthetic keypress cannot reproduce its fields. */
 function pasteInto(el: Element, text: string) {
   const event = new Event('paste', { bubbles: true, cancelable: true })
   Object.defineProperty(event, 'clipboardData', { value: { getData: () => text } })

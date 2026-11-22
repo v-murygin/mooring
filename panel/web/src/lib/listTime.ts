@@ -2,18 +2,9 @@
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
-/** The corner stamp on a session row, the way a chat list writes it: the clock
- *  for the last 24 hours, the weekday for the week behind that, then a date -
- *  `MM/DD` this year, `MM/DD/YY` before it.
- *
- *  The first boundary is elapsed time, not the calendar day, so a session last
- *  active at 23:50 does not turn into a weekday ten minutes later. A clock a
- *  little ahead of this one (a future stamp) still reads as a time.
- *
- *  It is a glance, not the fact: the caller keeps the full `Age` in `title=`
- *  and `sr-only`. English like every other string in the panel (`lang="en"`),
- *  so the stamp never switches language with the browser's locale. A missing or
- *  unreadable stamp is the `-` placeholder, as `Age` draws it. */
+/** The corner stamp on a session row: the clock for the last 24 hours (elapsed, not the
+ *  calendar day), the weekday for the week behind, then `MM/DD`, or `MM/DD/YY` before this
+ *  year. Always English; a missing stamp is `-`. */
 export function listTime(iso: string | null, now: number = Date.now()): string {
   if (!iso) return '-'
   const at = Date.parse(iso)

@@ -3,16 +3,9 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 import { ThemeToggle } from './ThemeToggle'
 
-// jsdom implements neither of the two browser APIs the theme is built on, so
-// both are stubbed here the way test-setup.ts stubs matchMedia for xterm: the
-// real shape, cast to the real type, installed at module scope.
-//
-// localStorage is genuinely absent under this jsdom - not merely quota-limited
-// - so without this the whole file would pass against a theme that silently
-// forgets every choice, which is the one thing persistence tests exist to catch.
-//
-// `defineProperty` and not assignment: `Window.localStorage` is declared
-// readonly, so `window.localStorage = ...` is a type error even where it works.
+// jsdom implements neither browser API the theme is built on (localStorage is absent, not
+// just limited), so both are stubbed at module scope; `defineProperty` because
+// `Window.localStorage` is readonly.
 const store = new Map<string, string>()
 Object.defineProperty(window, 'localStorage', {
   configurable: true,

@@ -5,20 +5,20 @@ import { useComposer } from '@/components/composer/ComposerContext'
 import { Button } from '@/components/ui/button'
 import { MAX_FILES, useUploads } from '@/lib/useUploads'
 
-/** The file picker's filter (spec P5). */
+/** The file picker's filter. */
 export const ACCEPT = 'image/*,.pdf,.txt,.md,.log,.json,.csv,.yaml,.yml,.diff,.patch'
 
 const TOO_MANY = `At most ${MAX_FILES} files go with one message`
 
 /** A pasted image has no name of its own (or a generic one): it is named
  *  for the moment it was pasted, with its type's extension, so the agent
- *  keeps it (F7 refuses a name without an allowlisted extension). */
+ *  keeps it (it refuses a name without an allowlisted extension). */
 function pastedName(file: File, at: number, i: number): File {
   const ext = file.type === 'image/jpeg' ? 'jpg' : file.type.split('/')[1]?.split('+')[0] || 'png'
   return new File([file], `paste-${at}${i ? `-${i}` : ''}.${ext}`, { type: file.type })
 }
 
-/** Left of the composer's primary button: Attach (spec P5). It opens the
+/** Left of the composer's primary button: Attach. It opens the
  *  file picker; on a desktop an image pasted into the box or a file dropped
  *  on the composer goes the same way. Each file becomes a chip
  *  (ComposerAttachments) and starts uploading at once.

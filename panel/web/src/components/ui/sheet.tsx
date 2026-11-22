@@ -6,7 +6,7 @@ import { DialogOverlay } from "@/components/ui/dialog"
 import { returnFocus } from "@/components/ui/returnFocus"
 import { cn } from "@/lib/utils"
 
-// A Radix Dialog drawn as a sheet (spec 4, Happy's AgentQuestionModal /
+// A Radix Dialog drawn as a sheet (Happy's AgentQuestionModal /
 // PickerSheet): under 768 a bottom sheet with a grabber and 24px top corners,
 // at most 85% of the dynamic viewport, padded above the home indicator; from
 // 768 a 420px drawer on the right edge, padded below the status bar in a

@@ -189,9 +189,9 @@ describe('buildConversation', () => {
     expect(call.result).toMatchObject({ output: { length: 51200 } })
   })
 
-  it('spike fixtures build without throwing', () => {
+  it('recorded fixtures build without throwing', () => {
     const dir = here('./__fixtures__/')
-    const names = readdirSync(dir).filter((n: string) => n.startsWith('spike-') && n.endsWith('.jsonl'))
+    const names = readdirSync(dir).filter((n: string) => n.startsWith('recorded-') && n.endsWith('.jsonl'))
     expect(names.length).toBeGreaterThan(0)
     for (const name of names) {
       const entries = fixture(name)

@@ -28,7 +28,7 @@ const DialogOverlay = React.forwardRef<
 ))
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
 
-// Under 768 a dialog docks to the bottom edge like a sheet (spec 4): full
+// Under 768 a dialog docks to the bottom edge like a sheet: full
 // width, 24px top corners, rising with `sheet-in`, padded above the home
 // indicator. From 768 it is the centred card, Happy's 24px floating radius.
 // Both are a floating layer: `bg-raised` with `shadow-float`. The grabber is

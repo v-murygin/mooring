@@ -1,17 +1,8 @@
-/** Claude Code's own slash commands offered in the composer's `/` list (spec
- *  P4), before the agent's answer arrives and for an agent below 0.4.0.
- *
- *  A vetted list, not every built-in: left out are the ones that change
- *  settings without asking or break the platform's hold on this session -
- *  `/model` and `/effort` (typed, they save the owner's default model:
- *  spike F0, so the platform never types them; the model chip restarts the
- *  session instead), `/login` and `/logout` (the accounts are cswap's),
- *  `/resume` (it swaps the conversation the platform tracks), `/exit` (Stop
- *  does that), `/vim` (it changes how typed keys land), `/theme`,
- *  `/statusline`, `/terminal-setup`, `/ide` and `/install-github-app`.
- *
- *  `interactive` marks a command that opens a menu in the terminal, which
- *  this box cannot answer. */
+/** Claude Code's own slash commands offered in the composer's `/` list, before the agent's
+ *  answer arrives and for an agent below 0.4.0. Left out: what changes settings unasked or
+ *  breaks the platform's hold on the session (`/model` and `/effort` save the Mac's default,
+ *  `/login`, `/logout`, `/resume`, `/exit`, `/vim`, `/theme`, `/statusline`,
+ *  `/terminal-setup`, `/ide`, `/install-github-app`). `interactive` opens a terminal menu. */
 export type BuiltinCommand = { name: string; description: string; interactive: boolean }
 
 export const BUILTIN_COMMANDS: BuiltinCommand[] = [
@@ -40,5 +31,5 @@ export const BUILTIN_COMMANDS: BuiltinCommand[] = [
   { name: 'usage', description: 'Show the plan usage limits', interactive: true },
 ]
 
-/** The muted line of a command that opens a menu (spec P4). */
+/** The muted line of a command that opens a menu. */
 export const INTERACTIVE_LINE = 'opens a menu - answer it in the Terminal tab'

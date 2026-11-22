@@ -63,7 +63,7 @@ function firstTab(): Tab {
   return readTab() ?? (window.matchMedia(PHONE).matches ? 'chat' : 'terminal')
 }
 
-/** One session (spec 6.2). The list is the shell's sidebar now, so this is
+/** One session. The list is the shell's sidebar now, so this is
  *  the frame alone, keyed by the id: a new id is a new frame - its poll,
  *  socket, tab, chat and Session info start clean. */
 export function Session() {
@@ -83,42 +83,15 @@ function Refusal({ text }: { text: string }) {
   )
 }
 
-/** The frame (Happy's SessionView): an `h-dvh` grid, so the conversation fills
- *  what is left and the dock is the last row - it rides above the iOS keyboard
- *  and nothing scrolls the page. The areas:
+/** The frame (Happy's SessionView): an `h-dvh` grid (head, stale, main, dock; plus an info
+ *  column from 1280 while info is open), so the dock rides above the iOS keyboard and the
+ *  page never scrolls. The grid is the Tabs root, so the header's TabsList and the panels
+ *  share one context. Both main tabs stay mounted (xterm attaches on mount, the chat keeps
+ *  its lines); Changes, for an agent of 0.4.0 or later, mounts only while open.
  *
- *    below 1280, or info shut     from 1280 with info open
- *    head                         head  info
- *    stale                        stale info
- *    main  (1fr)                  main  info
- *    dock                         dock  info
- *
- *  The Chat / Terminal tabs sit in the header (a row of their own below 768;
- *  SessionHeader places them). `main` holds both tab panels in one cell, both
- *  mounted; the dock is a column of at most 800px, centred, as the chat is.
- *
- *  The grid is the Tabs root itself, because the header's TabsList and the
- *  panels in `main` must share one Tabs context.
- *
- *  ONE socket per screen, opened once the origin is known: it always carries
- *  the chat, and `terminal` is asked for only where a pane exists (platform
- *  and local), and the relay accepts keys only from a viewer that asked for it
- *  - so the dock, below both tabs, works on either. An external session has no
- *  pane to type into: Chat only and no controls, and the chat says why. Both
- *  tabs stay mounted: xterm attaches to its container on mount, and the chat
- *  keeps every line it was sent. An ended session's dock is the ended line,
- *  Resume and the report's preview.
- *
- *  Changes (spec P6) is a third tab wherever the machine's agent is 0.4.0 or
- *  later - beside Chat alone for an ended or external session. Its panel is
- *  mounted only while open: it reads the Mac when it is looked at.
- *
- *  Opening the session marks it read in this browser (spec P1), and every
- *  detail poll moves that mark to the newest activity.
- *
- *  Session info: a column from 1280, open by default and toggled by the
- *  header's info button; a sheet below 1280, shut by default. In memory only:
- *  crossing 1280 puts it back to that width's default. */
+ *  ONE socket per screen: chat always, `terminal` only where a pane exists, so the dock
+ *  works under either tab. Opening the session marks it read, and each detail poll moves
+ *  the mark. Session info is a column from 1280 (open by default) and a sheet below. */
 function SessionFrame({ id }: { id: string }) {
   const sessionId = Number(id)
   const detail = usePoll(() => getSession(sessionId), [sessionId])
@@ -195,7 +168,7 @@ function SessionFrame({ id }: { id: string }) {
   // header whenever Session info is shut - a sheet closed while the machine
   // answers must not swallow "unreachable - not done".
   const stop = useCommandFollow(detail.data?.session.machine_name ?? '', changed)
-  // A model or effort restart from the composer's chip (spec P2): its row
+  // A model or effort restart from the composer's chip: its row
   // ends partway through, which takes the composer away, so it is said here
   // - and every step re-reads the detail, so the dock follows it at once.
   const restart = useModelRestart(sessionId)
@@ -326,7 +299,7 @@ function SessionFrame({ id }: { id: string }) {
           </div>
         )}
         {/* An external session has no dock, but its todo bar and context
-            gauge are read-only facts the chat brings (spec P3). */}
+            gauge are read-only facts the chat brings. */}
         {socket && session.origin === 'external' && !ended && (
           <div className="min-w-0 pb-safe [grid-area:dock]">
             <div className="mx-auto w-full max-w-[800px] px-3 pb-2">

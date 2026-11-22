@@ -20,9 +20,9 @@ export interface Marker {
   text?: string | null
 }
 
-/** A session's own git worktree (spec P14): set from the start result;
+/** A session's own git worktree: set from the start result;
  *  `removed_at` once removed, `kept_at` (+ `has_changes`) once the automatic
- *  cleanup (D3) left it alone, `base` the HEAD it was made from. */
+ *  cleanup left it alone, `base` the HEAD it was made from. */
 export interface Worktree {
   path: string
   branch: string
@@ -103,7 +103,7 @@ export interface NewSessionBody {
   title?: string
   switch_to?: number
   resume_from?: string
-  /** The source session's id: core takes its folder and conversation (P10). */
+  /** The source session's id: core takes its folder and conversation. */
   fork_from?: number
   worktree?: boolean
 }
@@ -230,11 +230,11 @@ export function commandOutcomeText(machineName: string, status: CommandStatus): 
 
 export const sessionSocketUrl = (id: number) => socketUrl(`/ws/session/${id}`)
 
-// --- agent queries (spec 2.1): answered live by the session's Mac, never core.
+// --- agent queries: answered live by the session's Mac, never core.
 // A 503 is "machine offline", a 504 "machine did not answer", a 409 the
 // agent's reason (`outside_roots`, `no_folder`, a git refusal...).
 
-/** One `/` suggestion from the agent's `commands` answer (spec P4). */
+/** One `/` suggestion from the agent's `commands` answer. */
 export interface CommandItem {
   name: string
   kind: 'command' | 'skill'
@@ -249,7 +249,7 @@ export interface FileItem {
   dir: boolean
 }
 
-/** One changed file (spec P6). `added` / `removed` are null for a binary file. */
+/** One changed file. `added` / `removed` are null for a binary file. */
 export interface ChangedFile {
   path: string
   status: string
@@ -303,7 +303,7 @@ export async function getDiff(id: number, path: string): Promise<FileDiff> {
   }
 }
 
-/** Uploads one file to the session's Mac (spec P5) and answers the absolute
+/** Uploads one file to the session's Mac and answers the absolute
  *  path the agent wrote it to. XHR rather than fetch, for upload progress.
  *  `name` is given apart from the file: a pasted or re-encoded image has no
  *  name of its own, and the agent refuses one without an allowlisted

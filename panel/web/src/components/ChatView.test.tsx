@@ -314,8 +314,8 @@ describe('ChatView', () => {
   })
 
   it('draws the conversation in a hidden tab, where no frame is painted', () => {
-    // F25 M3: the replay arrived, the draw waited for a paint, and the tab read
-    // "No conversation yet" until it was shown. Only the timeouts are faked: the
+    // A draw that waits for a paint would leave a hidden tab on "No conversation yet".
+    // Only the timeouts are faked: the
     // animation frames stay the stub's, which runs none until `paint()`.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {

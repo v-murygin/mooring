@@ -6,7 +6,7 @@ import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
 
-// Sizes grow to 44px on a coarse pointer (spec 8). The press is Happy's: the
+// Sizes grow to 44px on a coarse pointer. The press is Happy's: the
 // button dims to 70% for 80ms (`opacity` is in the transition list beside the
 // colours the global rule in index.css already animates, or the press would
 // snap).

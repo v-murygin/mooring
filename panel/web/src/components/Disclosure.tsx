@@ -7,42 +7,12 @@ import { SectionLabel } from '@/components/Section'
 import { cn } from '@/lib/utils'
 import type { Tone } from '@/lib/tone'
 
-/** A `Section` that can be folded shut.
- *
- *  IT IS THE SAME DRAWING AS `Section`, ONE STEP FOLDED - same `<section>`, same
- *  gap, same heading from `SectionLabel`, same `PanelCard` under it. A page that
- *  mixes the two must not read as two design languages, so the only things this
- *  adds are a chevron, a summary and the fold itself. That is also why the
- *  heading is not re-spelled here: `SectionLabel` owns the 31 sites that used to
- *  spell it four ways, and a second spelling in this file would be the 32nd.
- *
- *  THE HEADING WRAPS A REAL `<button>`, which is the whole accessibility story.
- *  Enter, Space, the focus ring and the "button" announcement all come free from
- *  the element; `aria-expanded` says which way it is folded and `aria-controls`
- *  says what it folds. Nothing here re-implements a keypress. The button fills
- *  the heading row and is 44px tall under a coarse pointer - a chevron alone is a
- *  16px target on a screen the owner reads on a phone.
- *
- *  THE PANEL STAYS MOUNTED WHEN CLOSED. `ui/collapsible` unmounts, and that is
- *  precisely why it is not used here: collapsing is a LAYOUT decision, and a
- *  section whose children poll (`usePoll` is inside several of them) would stop
- *  fetching the moment it folded, which is a behaviour change dressed as a
- *  hierarchy change. Unmounting also drops closed content out of every existing
- *  `getByText`, and two screens' worth of tests read content this ranking now
- *  folds shut. So the panel is hidden by the `hidden` attribute: out of the
- *  accessibility tree, out of the tab order, still in the DOM. The known cost is
- *  that the browser's own Cmd+F does not reach a closed panel - `hidden` is
- *  `display: none`. That is the same cost the primitive has, paid for the two
- *  things the primitive cannot give back.
- *
- *  MOTION: the chevron and nothing else. `transition-transform` is spelled out
- *  because index.css names `transition-property` globally and transform is
- *  deliberately not on that list, so without this class the rotation is instant.
- *  The `prefers-reduced-motion` block in index.css already flattens every
- *  transition-duration to 0.01ms, so this needs no guard of its own. There is no
- *  height animation - the panel appears; "motion: almost none" is the rule and a
- *  sliding section on a screen that repolls every few seconds is the exception
- *  nobody asked for. */
+/** A `Section` that can be folded shut: the same drawing, plus a chevron, a summary and the
+ *  fold. The heading wraps a real `<button>` (`aria-expanded`, `aria-controls`, 44px under a
+ *  coarse pointer). The panel stays MOUNTED when closed (`hidden`, not `ui/collapsible`):
+ *  children that poll must not stop when folded. Only the chevron moves;
+ *  `transition-transform` is spelled out because index.css leaves transform out of its
+ *  global `transition-property`. */
 export function Disclosure({
   title, as = 'h2', summary, tone, boxed = true, defaultOpen = false, action, children,
 }: {
@@ -55,22 +25,8 @@ export function Disclosure({
   summary?: React.ReactNode
   tone?: Tone
   boxed?: boolean
-  /** Open the fold. A caller opens a fold whose content needs the reader now
-   *  (a session's question while it needs input, say) and leaves it shut
-   *  otherwise.
-   *
-   *  IT LATCHES ON THE WAY OPEN AND NOT ON THE WAY SHUT - which is what keeps
-   *  `default` honest in the name. Every screen using this returns `<Loading />`
-   *  until its first payload lands, so the value is already known by the time
-   *  this component exists; a first payload is not the last one, though. The
-   *  screen repolls and the condition can turn true on a later payload. Read
-   *  once and only once, a fold that mounted shut would stay shut for the life
-   *  of the page, and "what needs you is never folded away" would hold only
-   *  until the second payload. So a false -> true change forces it open.
-   *
-   *  The other direction is deliberately inert: a reader who opened this is not
-   *  overruled by the next poll, and one who shut it is not made to shut it
-   *  again. Only the prop's own rising edge moves anything. */
+  /** Open the fold. It latches open on a false -> true change of this prop, since a later
+   *  poll can make the content urgent; a reader's own open or shut is never overruled. */
   defaultOpen?: boolean
   /** A control on the heading line, OUTSIDE the trigger. It has to be outside:
    *  a button inside a button is not a thing the DOM has. */

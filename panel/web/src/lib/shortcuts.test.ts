@@ -40,7 +40,7 @@ describe('isTypingTarget', () => {
 })
 
 describe('shortcutOf', () => {
-  it('reads the keys of spec P7', () => {
+  it('reads the shortcut keys', () => {
     const k = (init: KeyboardEventInit) => shortcutOf(new KeyboardEvent('keydown', init))
     expect(k({ key: 'k', metaKey: true })).toBe('palette')
     expect(k({ key: 'K', ctrlKey: true })).toBe('palette')

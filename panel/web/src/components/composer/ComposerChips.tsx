@@ -4,7 +4,7 @@ import { useComposer } from '@/components/composer/ComposerContext'
 import { ModeModelChips } from '@/components/composer/ModeModelChips'
 
 /** The composer action row's left (the writer's): the live mode and model
- *  chips (spec P2), then the context gauge (spec P3). */
+ *  chips, then the context gauge. */
 export function ComposerChips() {
   const { session } = useComposer()
   const live = useLiveFacts()

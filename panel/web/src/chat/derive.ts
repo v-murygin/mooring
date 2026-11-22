@@ -2,7 +2,7 @@ import { createContext, createElement, useCallback, useContext, useState, type R
 
 import { entryValue, type ChatFrameEntry } from '@/chat/model'
 
-/** Live facts read from the chat stream (spec 2.4): what the session is doing
+/** Live facts read from the chat stream: what the session is doing
  *  now, where the row in core still says how it was launched. Nothing here
  *  is stored. */
 
@@ -58,9 +58,9 @@ function resultText(content: unknown): string {
   return content.map((b) => (isRecord(b) && typeof b.text === 'string' ? b.text : '')).join('')
 }
 
-/** The newest todo list in the main file (spec P3), from whichever came last:
+/** The newest todo list in the main file, from whichever came last:
  *  a `TodoWrite` call's `input.todos`, or the list the Task tools build
- *  (spike S6) - `TaskCreate` `{subject, activeForm}` gets its id from its
+ *  - `TaskCreate` `{subject, activeForm}` gets its id from its
  *  result's `toolUseResult.task.id`, `TaskUpdate` `{taskId, status}` changes
  *  one once its result says it worked; status `deleted` drops it. A call is
  *  applied when its result arrives, so a refused one changes nothing. A shape
@@ -134,12 +134,12 @@ function todosOf(entries: ChatFrameEntry[]): Todo[] | null {
 
 const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 
-/** The facts from the MAIN file's entries (spec 2.4); a sidechain line in it
+/** The facts from the MAIN file's entries; a sidechain line in it
  *  is a subagent's and counts for nothing.
  *
  *  - The mode is the newest of a `permission-mode` entry and a `user`
  *    entry's `permissionMode`: Shift+Tab writes no line, so a change shows up
- *    with the next prompt or the next flush, whichever comes first (spike S7).
+ *    with the next prompt or the next flush, whichever comes first.
  *  - The model and context come from the last real assistant entry; the CLI's
  *    own `<synthetic>` ones (an API error, a refused turn) carry no usage. A
  *    `compact_boundary` after it puts the context back to unknown. */

@@ -1,5 +1,5 @@
-/** Claude Code's permission modes as the composer's mode chip says them
- *  (spec P2), and the ones Shift+Tab can reach (spike S1). */
+/** Claude Code's permission modes as the composer's mode chip says them,
+ *  and the ones Shift+Tab can reach. */
 
 export const MODE_WORDS: Record<string, string> = {
   manual: 'Ask first',

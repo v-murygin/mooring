@@ -27,22 +27,11 @@ function GroupTitle({ children }: { children: React.ReactNode }) {
   return <h3 className="text-meta font-medium text-muted-foreground text-balance">{children}</h3>
 }
 
-/** Session info (spec 6.3, Happy's session info screen): ONE body in two
- *  placements - a Sheet titled "Session info" below 1280, the
- *  `aside "Session details"` column from 1280. The column is drawn only while
- *  `open`; the sheet opens and shuts on `open`, and on closing hands focus to
- *  `returnFocus` (the header's info button), whichever control opened it.
- *
- *  Stop session lives here and nowhere else: it ends the session, where the
- *  composer's Interrupt only stops the turn. Resume is the ended dock's. The
- *  Stop follow-up (`stop`) is the Session frame's: it says the outcome under
- *  the header while Session info is shut, and here, under the Actions it
- *  belongs to, while it is open - so closing the sheet while the machine is
- *  answering hides nothing.
- *
- *  A machine whose agent is below 0.4.0 gets one muted line under the Actions
- *  (spec 2.3): the live mode switch, attachments, autocomplete and Changes
- *  are hidden there, and this says why. */
+/** Session info (Happy's session info screen): ONE body as a Sheet below 1280 and an
+ *  `aside "Session details"` column from 1280; closing the sheet hands focus to
+ *  `returnFocus`. Stop session lives only here (Interrupt only stops the turn); its
+ *  follow-up shows here while open and under the header while shut. Below agent 0.4.0 a
+ *  muted line says why the newer actions are hidden. */
 export function SessionInfo({ detail, machine, onChanged, stop, placement, open, onOpenChange, returnFocus }: {
   detail: SessionDetail
   machine: Machine | null

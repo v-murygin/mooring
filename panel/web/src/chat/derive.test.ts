@@ -34,7 +34,7 @@ const result = (id: string, toolUseResult: unknown, content = 'ok', isError = fa
 
 describe('deriveLive todos', () => {
   it('a session with the todo tools on parses: the Task-tools fixture gives its list', () => {
-    const entries = fixture('spike-todos.jsonl')
+    const entries = fixture('recorded-todos.jsonl')
     // The chat draws no unknown rows for it (data-flow-records are metadata).
     const raws = buildConversation(entries, { debug: false }).filter((i) => i.kind === 'raw')
     expect(raws).toEqual([])
@@ -46,7 +46,7 @@ describe('deriveLive todos', () => {
   })
 
   it('reads the main file only', () => {
-    const entries = fixture('spike-todos.jsonl', { subagent: 'agent-1', tool_use_id: null, agent_type: 'Explore' })
+    const entries = fixture('recorded-todos.jsonl', { subagent: 'agent-1', tool_use_id: null, agent_type: 'Explore' })
     expect(deriveLive(entries).todos).toBeNull()
   })
 
@@ -97,7 +97,7 @@ const usage = (input: number, creation: number, read: number) => ({
 
 describe('deriveLive mode, model and context', () => {
   it('takes the tokens and model from the last main-file assistant usage', () => {
-    const facts = deriveLive(fixture('spike-full-session.jsonl'))
+    const facts = deriveLive(fixture('recorded-full-session.jsonl'))
     // The last assistant entry: input 2, cache creation 52759, cache read 29286.
     expect(facts.contextTokens).toBe(2 + 52759 + 29286)
     expect(facts.model).toBe('claude-sonnet-5-5')
@@ -115,7 +115,7 @@ describe('deriveLive mode, model and context', () => {
   })
 
   it('a compact_boundary after the usage resets it to null, until the next reply', () => {
-    const before = fixture('spike-full-session.jsonl').slice(0, 123)
+    const before = fixture('recorded-full-session.jsonl').slice(0, 123)
     expect(deriveLive(before).contextTokens).toBeNull()
     const entries = lines([
       assistant('1', 'claude-opus-5-5', usage(1, 2, 3)),
@@ -136,7 +136,7 @@ describe('deriveLive mode, model and context', () => {
   })
 
   it("permission-mode `default` reads as manual, and the newest line wins", () => {
-    expect(deriveLive(fixture('spike-todos.jsonl')).permissionMode).toBe('manual')
+    expect(deriveLive(fixture('recorded-todos.jsonl')).permissionMode).toBe('manual')
     const entries = lines([
       { type: 'permission-mode', permissionMode: 'default' },
       { type: 'user', permissionMode: 'plan', message: { role: 'user', content: 'go' } },

@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button'
 import * as push from '@/lib/push'
 import { cn } from '@/lib/utils'
 
-/** Why the switch cannot be turned on here, in the owner's words (spec P13). */
+/** Why the switch cannot be turned on here, in the owner's words. */
 const BLOCKED: Record<Exclude<push.PushSupport, 'ok'>, string> = {
   unsupported: 'This browser has no web push',
   'install-first': 'Add the panel to the Home Screen, open it from there, then turn this on',
@@ -51,22 +51,12 @@ function Knob({ on }: { on: boolean }) {
 
 const deviceName = (row: PushSubscriptionRow) => row.label ?? row.endpoint_host ?? 'Unknown device'
 
-/** Settings > Notifications on this device (spec P13): the switch for this
- *  browser, a test push, and every device core pushes to.
- *
- *  "This device" is the browser's own subscription matched to the `{id}` core
- *  answered when it was stored (`lib/push` keeps that pair): core's list names
- *  only an endpoint's host, never the endpoint. The switch is on only when the
- *  browser holds that subscription AND core still lists its id - a device
- *  removed from another screen, or dropped after twenty failures, reads off
- *  here and turning it on stores it again.
- *
- *  The link heals itself: a browser subscription with no stored pair, or a
- *  pair for another endpoint (the worker renewed the subscription, or site
- *  data was cleared), is stored again with this device's label on load. A
- *  device removed elsewhere is not re-added by this - its stored endpoint
- *  still matches. While core's list cannot be read, a linked device counts
- *  as on, so it can always be turned off. */
+/** Settings > Notifications on this device: the switch for this browser, a test push, and
+ *  every device core pushes to. "This device" is the browser's subscription matched to the
+ *  `{id}` core answered for it (core lists only an endpoint's host); the switch is on only
+ *  while core still lists that id. A subscription with no stored pair, or one for another
+ *  endpoint, is stored again on load. While core's list cannot be read, a linked device
+ *  counts as on, so it can always be turned off. */
 export function PushSettings() {
   const [publicKey, setPublicKey] = useState<string | null | undefined>(undefined)
   const [rows, setRows] = useState<PushSubscriptionRow[] | null>(null)

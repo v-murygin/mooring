@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 
-/** Over this many characters a diagram is not drawn (spec P15) - and mermaid
+/** Over this many characters a diagram is not drawn - and mermaid
  *  is not even loaded. Mermaid's own `maxTextSize` is set to the same. */
 export const MAX_DIAGRAM_CHARS = 20000
 
@@ -96,7 +96,7 @@ function usePanelTheme(): Theme {
   return theme
 }
 
-/** A ```mermaid fence drawn as a diagram card (spec P15), with "Show source"
+/** A ```mermaid fence drawn as a diagram card, with "Show source"
  *  for the code. `source` is that code as the chat draws any fence; it is also
  *  what shows, with a muted note, when the diagram cannot or may not be drawn.
  *

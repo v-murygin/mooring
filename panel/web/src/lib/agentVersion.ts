@@ -1,4 +1,4 @@
-/** The agent version the 0.4.0 features need (spec 2.3). An agent below it
+/** The agent version the 0.4.0 features need. An agent below it
  *  drops the new frames and ignores the new start args, so the panel hides
  *  the live mode switch, attachments, autocomplete and Changes for a session
  *  on its machine rather than sending what nobody answers. */

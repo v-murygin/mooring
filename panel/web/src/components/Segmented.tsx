@@ -1,18 +1,9 @@
 import type * as React from 'react'
 
-/** One choice out of a few, drawn as a track with a thumb: the list filter
- *  (Active / Ended / All) and the theme picker.
- *
- *  Toggle's semantics, not a radio group: each option is a button with
- *  `aria-pressed`, named by its own label, so a caller that used to render a row
- *  of Toggles keeps every button name its tests read.
- *
- *  Happy's pill switcher: a round `well` track with a round `surface` thumb.
- *  The thumb keeps a `border-strong` hairline in both themes, which makes it
- *  the white key on the light track and a darker, ringed key on the dark one:
- *  separable either way without a `dark:` colour override. The pressed label
- *  also turns from muted to foreground, so the choice never rests on the fill
- *  alone. */
+/** One choice out of a few, drawn as a track with a thumb (Happy's pill switcher): the list
+ *  filter and the theme picker. Toggle's semantics, not a radio group: each option is a
+ *  button with `aria-pressed`. The thumb keeps a `border-strong` hairline in both themes and
+ *  the pressed label turns to foreground, so the choice never rests on the fill alone. */
 export function Segmented({ label, value, options, onChange }: {
   label: string
   value: string

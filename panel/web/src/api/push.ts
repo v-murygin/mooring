@@ -1,6 +1,6 @@
 import { fetchJson } from '@/api/client'
 
-/** Web push on this panel (spec P13). `public_key` is null when the panel has
+/** Web push on this panel. `public_key` is null when the panel has
  *  no VAPID keys: push is not configured, and the switch says so. */
 export interface PushConfig {
   public_key: string | null

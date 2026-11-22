@@ -1,8 +1,8 @@
-/** Images are made small in the browser before they go to the Mac (spec P5):
+/** Images are made small in the browser before they go to the Mac:
  *  a long edge past 2000 px comes down to 2000, re-encoded JPEG 0.85 - or PNG
  *  when the picture has transparency and the PNG stays under 5 MB. */
 
-/** An image is at most this large after downscaling (spec P5). */
+/** An image is at most this large after downscaling. */
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 /** The image types the shim takes (its magic-byte allowlist); anything else
