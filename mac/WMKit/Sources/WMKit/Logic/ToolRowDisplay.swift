@@ -111,9 +111,9 @@ public enum ToolRowDisplay {
     }
 
     public static func derived(
-        doctor: DoctorReport?, wm: WmStatus?, verdict: VersionVerdict = .same
+        doctor: DoctorReport?, wm: WmStatus?, verdict: VersionVerdict = .same, cli: String
     ) -> [DerivedToolRow] {
-        [hooks(doctor), agent(wm, verdict)]
+        [hooks(doctor), agent(wm, verdict, cli: cli)]
     }
 
     private static func hooks(_ doctor: DoctorReport?) -> DerivedToolRow {
@@ -132,8 +132,8 @@ public enum ToolRowDisplay {
         )
     }
 
-    private static func agent(_ wm: WmStatus?, _ verdict: VersionVerdict) -> DerivedToolRow {
-        let name = "wm (the agent)"
+    private static func agent(_ wm: WmStatus?, _ verdict: VersionVerdict, cli: String) -> DerivedToolRow {
+        let name = "\(cli) (the agent)"
         if case .agentOlder(_, preContract: true) = verdict {
             // No `wm status` to read the version from: older than the JSON commands, and the update.
             return DerivedToolRow(

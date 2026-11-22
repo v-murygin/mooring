@@ -17,7 +17,7 @@ public enum MenuAgentItems: Equatable, Sendable {
 
     public static let tryAgain = "Try Again"
     public static let unknownLine = "Agent state unknown - launchctl did not answer in time"
-    public static let notReadLine = "Agent state unknown - wm has not answered yet"
+    public static let notReadLine = "Agent state unknown - tether has not answered yet"
 
     /// The job's state as the menu state reads it: `wm status`, else the watchdog's last pass
     /// while that is fresh.

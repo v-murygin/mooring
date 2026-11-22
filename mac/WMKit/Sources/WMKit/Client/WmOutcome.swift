@@ -22,12 +22,12 @@ public enum WmOutcome: Equatable, Sendable {
         switch self {
         case .answer: nil
         case .preContract: "This agent is older than the app and has no JSON commands - update the agent"
-        case .usage(let text): "wm did not accept the command: \(text.split(separator: "\n").first ?? "")"
-        case .timedOut(let seconds): "wm did not answer in \(seconds) s"
-        case .notFound: "wm was not found"
-        case .launchFailed(let reason): "wm could not start: \(reason)"
+        case .usage(let text): "tether did not accept the command: \(text.split(separator: "\n").first ?? "")"
+        case .timedOut(let seconds): "tether did not answer in \(seconds) s"
+        case .notFound: "tether was not found"
+        case .launchFailed(let reason): "tether could not start: \(reason)"
         case .cancelled: "Stopped by you"
-        case .malformed(let reason): "wm gave an answer the app cannot read: \(reason)"
+        case .malformed(let reason): "tether gave an answer the app cannot read: \(reason)"
         }
     }
 

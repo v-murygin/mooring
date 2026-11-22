@@ -49,6 +49,29 @@ struct StatusStoreTests {
         #expect(rename(temp.path, state.file("status.json").path) == 0)
     }
 
+    @Test func cliNameFollowsTheClientsFile() throws {
+        let fake = try statusWm()
+        let tether = WmClient(
+            wm: URL(fileURLWithPath: "/Users/owner/.local/bin/tether"), home: home, user: "owner", sshAuthSock: nil
+        )
+
+        #expect(store(fake).cliName == "wm")
+        #expect(StatusStore(stateDir: state.url, client: tether, isAlive: { _ in true }).cliName == "tether")
+        #expect(store(nil).cliName == "tether")
+    }
+
+    @Test func cliNameIsTetherOnceTheWmFileIsGone() async throws {
+        let fake = try statusWm()
+        let store = store(fake)
+        #expect(store.cliName == "wm")
+        try FileManager.default.removeItem(at: fake.url)
+
+        await store.refresh()
+
+        #expect(store.availability == .missing)
+        #expect(store.cliName == "tether")
+    }
+
     @Test func anAtomicRenameInIsPickedUpThroughTheDirectoryWatch() async throws {
         let fake = try statusWm()
         let store = store(fake)

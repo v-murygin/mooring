@@ -42,12 +42,14 @@ public struct CommandConfirm: Equatable, Hashable, Identifiable, Sendable {
 
     public var siteLine: String? { site.map { "Vendor site: " + $0 } }
 
-    /// `wm install --watchdog`: the LaunchAgents of the agent and the watchdog, and the hooks.
-    public static let installLaunchAgents = CommandConfirm(
-        title: "Install the LaunchAgents?",
-        intro: "This writes the Claude Code hooks and the LaunchAgents of the agent and the "
-            + "watchdog, then loads them:",
-        command: (["wm"] + WmCommand.install(watchdog: true).argv).joined(separator: " "),
-        confirm: "Install"
-    )
+    /// `<cli> install --watchdog`: the LaunchAgents of the agent and the watchdog, and the hooks.
+    public static func installLaunchAgents(cli: String) -> CommandConfirm {
+        CommandConfirm(
+            title: "Install the LaunchAgents?",
+            intro: "This writes the Claude Code hooks and the LaunchAgents of the agent and the "
+                + "watchdog, then loads them:",
+            command: ([cli] + WmCommand.install(watchdog: true).argv).joined(separator: " "),
+            confirm: "Install"
+        )
+    }
 }

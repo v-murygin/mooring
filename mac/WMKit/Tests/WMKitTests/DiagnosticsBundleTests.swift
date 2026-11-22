@@ -87,16 +87,16 @@ struct DiagnosticsBundleTests {
 
     @Test func eachPartHasItsHeadingAndAMissingAnswerSaysWhy() throws {
         let text = try Self.bundle(
-            doctor: .problem("wm did not answer in 30 s"),
+            doctor: .problem("tether did not answer in 30 s"),
             agentLog: ["agent line"],
             watchdogLog: ["watchdog line"]
         )
         let headings = text.split(separator: "\n").filter { $0.hasPrefix("== ") }.map(String.init)
         #expect(headings == [
-            "== wm status --json", "== wm doctor --json", "== wm tools --json",
+            "== tether status --json", "== tether doctor --json", "== tether tools --json",
             "== agent.log (last 200 lines)", "== workflow-murygin-watchdog.err.log (last 200 lines)",
         ])
-        #expect(text.contains("wm did not answer in 30 s"))
+        #expect(text.contains("tether did not answer in 30 s"))
         #expect(text.contains("agent line"))
         #expect(text.contains("watchdog line"))
     }

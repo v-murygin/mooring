@@ -70,7 +70,7 @@ struct ToolRowDisplayTests {
     }
 
     @Test func derivedHooksRowReads13Of13() throws {
-        let rows = ToolRowDisplay.derived(doctor: try ToolFixtures.doctor(), wm: try ToolFixtures.wm())
+        let rows = ToolRowDisplay.derived(doctor: try ToolFixtures.doctor(), wm: try ToolFixtures.wm(), cli: "tether")
 
         let hooks = try #require(rows.first { $0.id == "hooks" })
         #expect(hooks.name == "Claude Code hooks")
@@ -78,8 +78,15 @@ struct ToolRowDisplayTests {
         #expect(hooks.status == .found)
         #expect(hooks.action == nil)
         let wm = try #require(rows.first { $0.id == "wm" })
-        #expect(wm.name == "wm (the agent)")
+        #expect(wm.name == "tether (the agent)")
         #expect(wm.value == "0.5.0")
+    }
+
+    @Test func theAgentRowIsNamedAfterTheCliFound() throws {
+        let wm = try ToolFixtures.wm()
+
+        #expect(ToolRowDisplay.derived(doctor: nil, wm: wm, cli: "wm")[1].name == "wm (the agent)")
+        #expect(ToolRowDisplay.derived(doctor: nil, wm: wm, cli: "tether")[1].name == "tether (the agent)")
     }
 
     @Test func brokenHooksOfferRepairAndAnUnknownCheckStaysNeutral() throws {
@@ -89,8 +96,8 @@ struct ToolRowDisplayTests {
         }
         let unknown = try ToolFixtures.doctor { $0["detail"] = "Unknown: settings.json unreadable" }
 
-        let brokenRow = ToolRowDisplay.derived(doctor: broken, wm: nil)[0]
-        let unknownRow = ToolRowDisplay.derived(doctor: unknown, wm: nil)[0]
+        let brokenRow = ToolRowDisplay.derived(doctor: broken, wm: nil, cli: "tether")[0]
+        let unknownRow = ToolRowDisplay.derived(doctor: unknown, wm: nil, cli: "tether")[0]
 
         #expect(brokenRow.status == .missingRequired)
         #expect(brokenRow.action == .repair)
@@ -99,7 +106,7 @@ struct ToolRowDisplayTests {
     }
 
     @Test func withoutDoctorOrWmTheDerivedRowsAreNotKnown() {
-        let rows = ToolRowDisplay.derived(doctor: nil, wm: nil)
+        let rows = ToolRowDisplay.derived(doctor: nil, wm: nil, cli: "tether")
 
         #expect(rows.map(\.status) == [nil, nil])
         #expect(rows.map(\.value) == [nil, nil])
@@ -109,7 +116,7 @@ struct ToolRowDisplayTests {
 
     @Test func anAgentWithoutTheJsonCommandsOffersItsUpdateOnTheWmRow() {
         let rows = ToolRowDisplay.derived(
-            doctor: nil, wm: nil, verdict: .agentOlder(target: SemVer(0, 5, 0), preContract: true)
+            doctor: nil, wm: nil, verdict: .agentOlder(target: SemVer(0, 5, 0), preContract: true), cli: "wm"
         )
 
         #expect(rows[1].value == "older than 0.5.0")
@@ -120,7 +127,7 @@ struct ToolRowDisplayTests {
     @Test func anOlderAgentOffersTheUpdate() throws {
         let verdict = VersionVerdict.agentOlder(target: SemVer("0.5.0")!, preContract: false)
 
-        let rows = ToolRowDisplay.derived(doctor: nil, wm: try ToolFixtures.wm(), verdict: verdict)
+        let rows = ToolRowDisplay.derived(doctor: nil, wm: try ToolFixtures.wm(), verdict: verdict, cli: "tether")
 
         #expect(rows[1].action == .updateAgent)
         #expect(rows[1].status == .missingOptional)
@@ -133,7 +140,7 @@ struct ToolRowDisplayTests {
             $0["detail"] = "12 of 13"
         }
 
-        let row = ToolRowDisplay.derived(doctor: warn, wm: nil)[0]
+        let row = ToolRowDisplay.derived(doctor: warn, wm: nil, cli: "tether")[0]
 
         #expect(row.status == .missingOptional)
     }

@@ -7,7 +7,7 @@ import Observation
 @MainActor
 @Observable
 public final class PairFlow {
-    public static let lookingForWmMessage = "Looking for wm"
+    public static let lookingForWmMessage = "Looking for tether"
     public static let wmMissingMessage =
         "Install the agent first: copy the install line from the same panel dialog"
 
@@ -61,7 +61,7 @@ public final class PairFlow {
     }
 
     /// Said before the sheet while wm has not told whether this Mac is paired.
-    public static let mayBePairedWarning = "This Mac may already be paired: wm has not answered yet."
+    public static let mayBePairedWarning = "This Mac may already be paired: tether has not answered yet."
         + newCodeNote
 
     /// The warning the last `start()` chose to show; nil when it chose the sheet.

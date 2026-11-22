@@ -368,7 +368,7 @@ struct AgentTab: View {
         let verdict = verdict
         return Section("Version") {
             LabeledContent("Running agent", value: runningVersion)
-            LabeledContent("wm on disk", value: onDiskVersion)
+            LabeledContent("\(status.cliName) on disk", value: onDiskVersion)
             LabeledContent("This app", value: AppIdentity.version.description)
             if case .appOlder = verdict, let message = versionMessage(verdict) {
                 Label(message, systemImage: "exclamationmark.circle")
@@ -477,7 +477,9 @@ struct AgentTab: View {
 
     private func installWatchdog() {
         guard let command = AgentActions.installWatchdog(status.wm) else { return }
-        pendingRun = ConfirmedRun(confirm: .installLaunchAgents, command: command, title: "Install the watchdog")
+        pendingRun = ConfirmedRun(
+            confirm: .installLaunchAgents(cli: status.cliName), command: command, title: "Install the watchdog"
+        )
     }
 
     /// The agent writes a contract this app cannot read: say so and how to update the app.

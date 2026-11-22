@@ -3,9 +3,9 @@ import WMKit
 
 struct CommandConfirmTests {
     @Test func titleAndExactCommandText() {
-        let install = CommandConfirm.installLaunchAgents
+        let install = CommandConfirm.installLaunchAgents(cli: "tether")
         #expect(install.title == "Install the LaunchAgents?")
-        #expect(install.command == "wm install --watchdog")
+        #expect(install.command == "tether install --watchdog")
         #expect(install.confirm == "Install")
         #expect(install.footer == "Runs as you, without administrator rights. The output stays on this Mac.")
         #expect(install.downloadsLine == nil)
@@ -35,6 +35,11 @@ struct CommandConfirmTests {
         #expect(update.confirm == "Update")
         #expect(!update.cancelIsDefault)
         #expect(update.downloadsLine == "Downloads from: https://github.com/owner/repo")
-        #expect(CommandConfirm.installLaunchAgents.cancelIsDefault)
+        #expect(CommandConfirm.installLaunchAgents(cli: "tether").cancelIsDefault)
+    }
+
+    @Test func theInstallCommandNamesTheCliFound() {
+        #expect(CommandConfirm.installLaunchAgents(cli: "wm").command == "wm install --watchdog")
+        #expect(CommandConfirm.installLaunchAgents(cli: "tether").command == "tether install --watchdog")
     }
 }

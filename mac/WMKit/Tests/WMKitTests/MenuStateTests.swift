@@ -489,13 +489,13 @@ struct MenuStateTests {
 
     @Test func labelsAndGlyphs() {
         let table: [(MenuState, String, String, Bool)] = [
-            (.problem(.stuck), "Workflow Murygin: agent problem", "MenuBar/problem", true),
-            (.stopped, "Workflow Murygin: agent stopped", "MenuBar/stopped", true),
-            (.disconnected, "Workflow Murygin: not connected to the server", "MenuBar/disconnected", false),
-            (.waiting(2), "Workflow Murygin: a session waits for you", "MenuBar/waiting", false),
-            (.active(3), "Workflow Murygin: 3 sessions running", "MenuBar/active", false),
-            (.active(1), "Workflow Murygin: 1 session running", "MenuBar/active", false),
-            (.idle, "Workflow Murygin: agent running", "MenuBar/idle", false),
+            (.problem(.stuck), "Tether: agent problem", "MenuBar/problem", true),
+            (.stopped, "Tether: agent stopped", "MenuBar/stopped", true),
+            (.disconnected, "Tether: not connected to the server", "MenuBar/disconnected", false),
+            (.waiting(2), "Tether: a session waits for you", "MenuBar/waiting", false),
+            (.active(3), "Tether: 3 sessions running", "MenuBar/active", false),
+            (.active(1), "Tether: 1 session running", "MenuBar/active", false),
+            (.idle, "Tether: agent running", "MenuBar/idle", false),
         ]
         for (state, label, image, disabled) in table {
             #expect(state.accessibilityLabel == label)

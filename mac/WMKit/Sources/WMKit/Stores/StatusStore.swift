@@ -59,6 +59,9 @@ public final class StatusStore {
     public private(set) var agentFile: AgentFileState = .unknown
     /// Why the last `wm status` gave no answer; nil after one that did.
     public private(set) var wmProblem: String?
+    /// The name of the CLI file the app runs, for its commands and versions: `wm` for an agent
+    /// older than the `tether` name, else `tether`, also while there is none.
+    public private(set) var cliName: String
     /// A `wm status` is on its way.
     public private(set) var refreshing = false
     /// The `wm ctl` on its way.
@@ -81,7 +84,9 @@ public final class StatusStore {
 
     public var visible: Bool { menuOpen || settingsOpen }
 
-    @ObservationIgnored private var client: WmClient?
+    @ObservationIgnored private var client: WmClient? {
+        didSet { update(\.cliName, WmLocator.cliName(for: client?.wm)) }
+    }
     @ObservationIgnored private let relocate: (() -> WmClient?)?
     @ObservationIgnored private let stateDir: URL
     /// The clock the readings are aged by; frozen in fixture mode.
@@ -110,6 +115,7 @@ public final class StatusStore {
     ) {
         self.stateDir = stateDir
         self.client = client
+        self.cliName = WmLocator.cliName(for: client?.wm)
         self.now = now
         self.isAlive = isAlive
         self.relocate = relocate

@@ -137,7 +137,7 @@ struct WmClientTests {
         #expect(ContinuousClock.now - started < .seconds(3))
         #expect(!isRunning(fake.text("pid")))
         #expect(WmCommand.status.timeout == .seconds(10))
-        #expect(WmOutcome.timedOut(10).problem == "wm did not answer in 10 s")
+        #expect(WmOutcome.timedOut(10).problem == "tether did not answer in 10 s")
     }
 
     @Test func hugeOutputIsMalformedNotACrash() async throws {

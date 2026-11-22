@@ -163,7 +163,7 @@ struct ConnectionTab: View {
         switch shown.paired {
         case true?: shown.machineId.map { "Paired as machine \($0)" } ?? "Paired"
         case false?: "Not paired: use a code from the panel's Machines > Add machine"
-        case nil: "Not known until wm answers"
+        case nil: "Not known until tether answers"
         }
     }
 

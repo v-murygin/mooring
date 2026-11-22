@@ -38,9 +38,9 @@ public enum DiagnosticsBundle {
             Model: \(model)
 
             """
-        text += section("wm status --json", json(status, scrub: true))
-        text += section("wm doctor --json", json(doctor, scrub: false))
-        text += section("wm tools --json", json(tools, scrub: false))
+        text += section("tether status --json", json(status, scrub: true))
+        text += section("tether doctor --json", json(doctor, scrub: false))
+        text += section("tether tools --json", json(tools, scrub: false))
         text += section("agent.log (last \(logLines) lines)", lines(agentLog))
         text += section("workflow-murygin-watchdog.err.log (last \(logLines) lines)", lines(watchdogLog))
         return redactEmails(text)

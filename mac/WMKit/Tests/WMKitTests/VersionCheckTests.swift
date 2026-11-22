@@ -93,28 +93,44 @@ struct VersionCheckTests {
 
     @Test func theAboutLineNamesAllThree() {
         #expect(
-            VersionCheck.aboutLine(app: app, running: "0.5.0", onDisk: "0.5.0", availability: .ready)
-                == "App 0.5.0, agent 0.5.0 (running), wm 0.5.0 (on disk)"
+            VersionCheck.aboutLine(app: app, running: "0.5.0", onDisk: "0.5.0", availability: .ready, cli: "tether")
+                == "App 0.5.0, agent 0.5.0 (running), tether 0.5.0 (on disk)"
         )
         #expect(
-            VersionCheck.aboutLine(app: app, running: nil, onDisk: nil, availability: .missing)
-                == "App 0.5.0, agent not running, wm not found"
+            VersionCheck.aboutLine(app: app, running: nil, onDisk: nil, availability: .missing, cli: "tether")
+                == "App 0.5.0, agent not running, tether not found"
         )
         #expect(
-            VersionCheck.aboutLine(app: app, running: nil, onDisk: nil, availability: .preContract)
+            VersionCheck.aboutLine(app: app, running: nil, onDisk: nil, availability: .preContract, cli: "wm")
                 == "App 0.5.0, agent version unknown, wm older than 0.5.0"
         )
     }
 
+    @Test func theAboutLineNamesTheCliFound() {
+        let app = SemVer(0, 6, 0)
+        #expect(
+            VersionCheck.aboutLine(app: app, running: "0.6.0", onDisk: "0.6.0", availability: .ready, cli: "tether")
+                == "App 0.6.0, agent 0.6.0 (running), tether 0.6.0 (on disk)"
+        )
+        #expect(
+            VersionCheck.aboutLine(app: app, running: "0.6.0", onDisk: "0.6.0", availability: .ready, cli: "wm")
+                == "App 0.6.0, agent 0.6.0 (running), wm 0.6.0 (on disk)"
+        )
+        #expect(
+            VersionCheck.aboutLine(app: app, running: nil, onDisk: nil, availability: .missing, cli: "tether")
+                == "App 0.6.0, agent not running, tether not found"
+        )
+    }
+
     @Test func theAppInstallLinesNameTheReleaseAndUseAFreshFolder() {
-        let download = #"d=$(mktemp -d) && gh release download v0.6.0 -R v-murygin/workflow-murygin"#
-            + #" -p 'WorkflowMurygin-*.dmg*' -D "$d" \"#
-        let check = #"  && cd "$d" && shasum -a 256 -c WorkflowMurygin-0.6.0.dmg.sha256"#
-            + " && open WorkflowMurygin-0.6.0.dmg"
+        let download = #"d=$(mktemp -d) && gh release download v0.6.0 -R v-murygin/tether"#
+            + #" -p 'Tether-*.dmg*' -D "$d" \"#
+        let check = #"  && cd "$d" && shasum -a 256 -c Tether-0.6.0.dmg.sha256 && open Tether-0.6.0.dmg"#
         #expect(VersionCheck.appInstallLines(version: SemVer(0, 6, 0)) == download + "\n" + check)
 
         let latest = VersionCheck.appInstallLines(version: nil)
-        #expect(latest.hasPrefix("d=$(mktemp -d) && gh release download -R v-murygin/"))
+        #expect(latest.hasPrefix("d=$(mktemp -d) && gh release download -R v-murygin/tether -p 'Tether-*.dmg*'"))
+        #expect(latest.contains("shasum -a 256 -c Tether-*.dmg.sha256 && open Tether-*.dmg"))
         #expect(!latest.contains("~/Downloads"))
     }
 

@@ -5,28 +5,68 @@ import WMKit
 struct WmLocatorTests {
     private let home = URL(fileURLWithPath: "/Users/someone", isDirectory: true)
 
-    @Test func localBinWmWins() {
+    @Test func localBinTetherWins() {
         let found = WmLocator.locate(home: home) { _ in true }
 
-        #expect(found?.path == "/Users/someone/.local/bin/wm")
+        #expect(found?.path == "/Users/someone/.local/bin/tether")
     }
 
     @Test func thenEachLaunchdPathDirectoryInOrder() {
         var probed: [String] = []
         let found = WmLocator.locate(home: home) { url in
             probed.append(url.path)
-            return url.path == "/usr/bin/wm"
+            return url.path == "/usr/bin/tether"
         }
 
-        #expect(found?.path == "/usr/bin/wm")
+        #expect(found?.path == "/usr/bin/tether")
         #expect(probed == [
-            "/Users/someone/.local/bin/wm", "/opt/homebrew/bin/wm", "/usr/local/bin/wm", "/usr/bin/wm",
+            "/Users/someone/.local/bin/tether", "/opt/homebrew/bin/tether", "/usr/local/bin/tether",
+            "/usr/bin/tether",
         ])
-        #expect(WmLocator.locate(home: home) { $0.path == "/sbin/wm" }?.path == "/sbin/wm")
+        #expect(WmLocator.locate(home: home) { $0.path == "/sbin/tether" }?.path == "/sbin/tether")
+    }
+
+    @Test func tetherWinsOverWmInTheSameDirectory() {
+        let found = WmLocator.locate(home: home) {
+            $0.path == "/Users/someone/.local/bin/wm" || $0.path == "/Users/someone/.local/bin/tether"
+        }
+
+        #expect(found?.path == "/Users/someone/.local/bin/tether")
+    }
+
+    @Test func tetherInALaterDirectoryStillWinsOverWm() {
+        let found = WmLocator.locate(home: home) {
+            $0.path == "/Users/someone/.local/bin/wm" || $0.path == "/sbin/tether"
+        }
+
+        #expect(found?.path == "/sbin/tether")
+    }
+
+    @Test func wmIsFoundWhenTetherIsMissing() {
+        var probed: [String] = []
+        let found = WmLocator.locate(home: home) { url in
+            probed.append(url.path)
+            return url.path == "/opt/homebrew/bin/wm"
+        }
+
+        #expect(found?.path == "/opt/homebrew/bin/wm")
+        #expect(probed.prefix(8) == [
+            "/Users/someone/.local/bin/tether", "/opt/homebrew/bin/tether", "/usr/local/bin/tether",
+            "/usr/bin/tether", "/bin/tether", "/usr/sbin/tether", "/sbin/tether",
+            "/Users/someone/.local/bin/wm",
+        ])
     }
 
     @Test func nothingFoundIsNil() {
         #expect(WmLocator.locate(home: home) { _ in false } == nil)
+    }
+
+    @Test func cliNameIsWmForAWmFileAndTetherOtherwise() {
+        #expect(WmLocator.cliName(for: URL(fileURLWithPath: "/Users/someone/.local/bin/wm")) == "wm")
+        #expect(WmLocator.cliName(for: URL(fileURLWithPath: "/Users/someone/.local/bin/tether")) == "tether")
+        #expect(WmLocator.cliName(for: URL(fileURLWithPath: "/tmp/fixture/fake-wm")) == "tether")
+        #expect(WmLocator.cliName(for: nil) == "tether")
+        #expect(WmLocator.names == ["tether", "wm"])
     }
 
     @Test func theLaunchdPathListMatchesTheAgents() throws {

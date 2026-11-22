@@ -183,7 +183,7 @@ struct ToolsTab: View {
     }
 
     private var derivedRows: [DerivedToolRow] {
-        ToolRowDisplay.derived(doctor: doctor.report, wm: status.wm, verdict: verdict)
+        ToolRowDisplay.derived(doctor: doctor.report, wm: status.wm, verdict: verdict, cli: status.cliName)
     }
 
     private func open(_ action: DerivedToolAction) {

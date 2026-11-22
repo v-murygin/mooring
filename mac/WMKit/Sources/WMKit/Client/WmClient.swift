@@ -11,7 +11,7 @@ public actor WmClient {
     public static let killGrace: Duration = .seconds(5)
     public static let defaultMaxOutputBytes = 8 << 20
 
-    private let wm: URL
+    nonisolated let wm: URL
     private let shell: URL
     private let environment: [String: String]
     private let maxOutputBytes: Int

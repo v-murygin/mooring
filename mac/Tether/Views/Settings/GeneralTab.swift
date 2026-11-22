@@ -116,8 +116,8 @@ struct GeneralTab: View {
         case (.tools, .done): return "Claude Code, tmux, uv and git found"
         case (.tools, .unknown): return notChecked
         case (.tools, _): return "Not found: " + missingTools.joined(separator: ", ")
-        case (.agentInstalled, .done): return "wm found"
-        case (.agentInstalled, .unknown): return "Looking for wm"
+        case (.agentInstalled, .done): return "tether found"
+        case (.agentInstalled, .unknown): return "Looking for tether"
         case (.agentInstalled, _):
             return "Copy the install line from the panel's Add machine dialog"
         case (.paired, .done): return status.wm?.machineId.map { "Paired as machine \($0)" } ?? "Paired"
@@ -149,7 +149,7 @@ struct GeneralTab: View {
         case .launchAgents:
             Button("Install…") {
                 pendingRun = ConfirmedRun(
-                    confirm: .installLaunchAgents,
+                    confirm: .installLaunchAgents(cli: status.cliName),
                     command: .install(watchdog: true),
                     title: "Install the LaunchAgents"
                 )
@@ -287,7 +287,7 @@ struct GeneralTab: View {
         return Section("About") {
             Text(VersionCheck.aboutLine(
                 app: app, running: status.agent?.agentVersion, onDisk: status.wm?.wmVersion,
-                availability: status.availability
+                availability: status.availability, cli: status.cliName
             ))
             .textSelection(.enabled)
             if let message = verdict.message(app: app, running: running, onDisk: onDisk) {

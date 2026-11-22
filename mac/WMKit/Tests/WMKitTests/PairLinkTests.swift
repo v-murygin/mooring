@@ -3,9 +3,13 @@ import Testing
 import WMKit
 
 struct PairLinkTests {
-    private func link(server: String = "https://agents.murygin.app", code: String = "ABCD2345") -> URL {
+    private static let schemes = ["tether", "wm-murygin"]
+
+    private func link(
+        scheme: String = "tether", server: String = "https://agents.murygin.app", code: String = "ABCD2345"
+    ) -> URL {
         var parts = URLComponents()
-        parts.scheme = "wm-murygin"
+        parts.scheme = scheme
         parts.host = "pair"
         parts.queryItems = [
             URLQueryItem(name: "server", value: server), URLQueryItem(name: "code", value: code),
@@ -17,6 +21,30 @@ struct PairLinkTests {
         let result = PairLink.parse(link())
 
         #expect(result == .success(PairDraft(server: AppIdentity.builtInServer, code: "ABCD2345")))
+    }
+
+    @Test(arguments: schemes)
+    func bothSchemesFillTheSheet(scheme: String) {
+        #expect(PairLink.parse(link(scheme: scheme))
+            == .success(PairDraft(server: AppIdentity.builtInServer, code: "ABCD2345")))
+        #expect(PairLink.parse(link(scheme: scheme.uppercased()))
+            == .success(PairDraft(server: AppIdentity.builtInServer, code: "ABCD2345")))
+    }
+
+    @Test(arguments: ["wm-murygin-x", "tether2", "https"])
+    func anotherSchemeIsNotAPairingLink(scheme: String) {
+        #expect(PairLink.parse(link(scheme: scheme)) == .failure(.notAPairingLink))
+    }
+
+    @Test func theAppRegistersBothSchemes() throws {
+        let data = try Data(contentsOf: ContractFiles.repoFolder.appending(path: "mac/Tether/Info.plist"))
+        let plist = try #require(
+            try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        )
+        let types = try #require(plist["CFBundleURLTypes"] as? [[String: Any]])
+
+        #expect(types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] } == PairLink.schemes)
+        #expect(PairLink.schemes == Self.schemes)
     }
 
     @Test func theLinkThePanelBuildsIsAccepted() {
@@ -46,10 +74,10 @@ struct PairLinkTests {
         "https://agents.murygin.app#top",
         "https://agents.murygin.app.example.com",
         "agents.murygin.app",
-    ])
-    func aPortAPathHttpAUserPartOrAQueryOnTheServerIsRefused(server: String) {
-        guard case .failure(.anotherServer) = PairLink.parse(link(server: server)) else {
-            Issue.record("accepted \(server)")
+    ], schemes)
+    func aPortAPathHttpAUserPartOrAQueryOnTheServerIsRefused(server: String, scheme: String) {
+        guard case .failure(.anotherServer) = PairLink.parse(link(scheme: scheme, server: server)) else {
+            Issue.record("accepted \(server) with \(scheme)")
             return
         }
     }
@@ -74,9 +102,9 @@ struct PairLinkTests {
 
     @Test(arguments: [
         "ABCD234", "ABCD23456", "", "ABCD234O", "ABCD2341", "ABCD 345", "ÀBCD2345", "ABCD-345",
-    ])
-    func aShortCodeOrOneOutsideTheAlphabetIsRefused(code: String) {
-        #expect(PairLink.parse(link(code: code)) == .failure(.badCode))
+    ], schemes)
+    func aShortCodeOrOneOutsideTheAlphabetIsRefused(code: String, scheme: String) {
+        #expect(PairLink.parse(link(scheme: scheme, code: code)) == .failure(.badCode))
         #expect(PairLinkRefusal.badCode.message
             == "This link cannot pair this Mac: the code is not a pairing code. "
             + "Pair by hand in Settings > Connection.")
@@ -90,6 +118,9 @@ struct PairLinkTests {
         "wm-murygin://pair?code=ABCD2345",
         "wm-murygin://pair?server=https%3A%2F%2Fagents.murygin.app"
             + "&server=https%3A%2F%2Fother.app&code=ABCD2345",
+        "tether://unpair?server=https%3A%2F%2Fagents.murygin.app&code=ABCD2345",
+        "tether://pair",
+        "tether://pair?code=ABCD2345",
     ])
     func anotherUrlPathIsNotAPairingLink(text: String) {
         #expect(PairLink.parse(URL(string: text)!) == .failure(.notAPairingLink))

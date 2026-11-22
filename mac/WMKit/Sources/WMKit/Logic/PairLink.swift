@@ -30,10 +30,11 @@ public enum PairLinkRefusal: Error, Equatable, Sendable {
     }
 }
 
-/// `wm-murygin://pair?server=<url>&code=<code>`, which the panel's Add machine dialog opens.
+/// `tether://pair?server=<url>&code=<code>`, or the same with `wm-murygin://`, which the panel's
+/// Add machine dialog opens.
 /// A web page can open such a link too, so it pairs only with the built-in server.
 public enum PairLink {
-    public static let scheme = "wm-murygin"
+    public static let schemes = ["tether", "wm-murygin"]
     /// The panel's pairing codes: 8 characters without 0, O, 1 or I.
     public static let alphabet = Set("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
     public static let codeLength = 8
@@ -41,7 +42,7 @@ public enum PairLink {
     public static func parse(_ url: URL) -> Result<PairDraft, PairLinkRefusal> {
         guard
             let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-            parts.scheme?.lowercased() == scheme,
+            let scheme = parts.scheme?.lowercased(), schemes.contains(scheme),
             parts.host?.lowercased() == "pair",
             parts.path.isEmpty || parts.path == "/",
             let items = parts.queryItems,

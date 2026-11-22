@@ -10,7 +10,7 @@ public enum BothOffChoice: Sendable {
 
 /// When the app may end up with no icon, and how it comes back.
 public enum VisibilityRule {
-    public static let bothOffTitle = "Workflow Murygin will have no icon."
+    public static let bothOffTitle = "Tether will have no icon."
     public static let bothOffMessage =
         "To open it again, open it from Applications or Spotlight - it then opens Settings."
     public static let bothOffConfirm = "Hide Both"

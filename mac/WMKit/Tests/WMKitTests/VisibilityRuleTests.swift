@@ -37,7 +37,7 @@ struct VisibilityRuleTests {
     }
 
     @Test func theBothOffAlertSaysHowToComeBack() {
-        #expect(VisibilityRule.bothOffTitle == "Workflow Murygin will have no icon.")
+        #expect(VisibilityRule.bothOffTitle == "Tether will have no icon.")
         #expect(
             VisibilityRule.bothOffMessage
                 == "To open it again, open it from Applications or Spotlight - it then opens Settings."

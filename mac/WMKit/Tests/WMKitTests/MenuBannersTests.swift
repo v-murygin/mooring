@@ -170,7 +170,7 @@ struct MenuBannersTests {
         let banners = try scene.banners()
 
         #expect(banners.map(\.action) == [.refresh])
-        #expect(banners.map(\.message) == ["Agent state unknown - wm has not answered yet"])
+        #expect(banners.map(\.message) == ["Agent state unknown - tether has not answered yet"])
     }
 
     private static func probe(loaded: Bool?, enabled: Bool?) -> (inout [String: Any]) -> Void {

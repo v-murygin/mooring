@@ -27,6 +27,7 @@
 			<string>com.murygin.workflow-murygin.app</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>tether</string>
 				<string>wm-murygin</string>
 			</array>
 		</dict>

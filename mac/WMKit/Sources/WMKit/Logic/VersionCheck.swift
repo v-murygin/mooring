@@ -37,7 +37,7 @@ extension VersionVerdict {
 /// Local version comparison only; the app never asks the network.
 public enum VersionCheck {
     public static let newerAgentMessage = "This agent is newer than the app - update the app"
-    public static let releaseRepo = "v-murygin/workflow-murygin"
+    public static let releaseRepo = "v-murygin/tether"
 
     /// `running` is the agent that writes `status.json`, `onDisk` the wm that answers `wm status`.
     public static func verdict(
@@ -97,18 +97,18 @@ public enum VersionCheck {
         }
     }
 
-    /// "App 0.5.0, agent 0.5.0 (running), wm 0.5.0 (on disk)".
+    /// "App 0.6.0, agent 0.6.0 (running), tether 0.6.0 (on disk)", with `cli` the name found.
     public static func aboutLine(
-        app: SemVer, running: String?, onDisk: String?, availability: WmAvailability
+        app: SemVer, running: String?, onDisk: String?, availability: WmAvailability, cli: String
     ) -> String {
         // An agent before the JSON commands writes no status file: whether it runs is unknown.
         let agent = running.map { "agent \($0) (running)" }
             ?? (availability == .preContract ? "agent version unknown" : "agent not running")
         let wm: String = switch (onDisk, availability) {
-        case (let version?, _): "wm \(version) (on disk)"
-        case (nil, .missing): "wm not found"
-        case (nil, .preContract): "wm older than \(ContractVersion.minAgent)"
-        case (nil, _): "wm not read yet"
+        case (let version?, _): "\(cli) \(version) (on disk)"
+        case (nil, .missing): "\(cli) not found"
+        case (nil, .preContract): "\(cli) older than \(ContractVersion.minAgent)"
+        case (nil, _): "\(cli) not read yet"
         }
         return "App \(app), \(agent), \(wm)"
     }
@@ -118,8 +118,8 @@ public enum VersionCheck {
     /// never checked or opened in its place.
     public static func appInstallLines(version: SemVer?) -> String {
         let tag = version.map { " " + $0.tag } ?? ""
-        let name = version.map { "WorkflowMurygin-\($0)" } ?? "WorkflowMurygin-*"
-        let download = "gh release download\(tag) -R \(releaseRepo) -p 'WorkflowMurygin-*.dmg*'"
+        let name = version.map { "Tether-\($0)" } ?? "Tether-*"
+        let download = "gh release download\(tag) -R \(releaseRepo) -p 'Tether-*.dmg*'"
         return """
             d=$(mktemp -d) && \(download) -D "$d" \\
               && cd "$d" && shasum -a 256 -c \(name).dmg.sha256 && open \(name).dmg
