@@ -1,0 +1,163 @@
+"""`watchdog.json`, the `watchdog.owner` marker and the control lock around the command claim,
+against the fake launchctl and fake core of the watchdog tests."""
+import json
+import os
+import stat
+
+import pytest
+
+from tests import test_watchdog
+from tests.contract import assert_shape, load
+from tests.test_watchdog import SERVICE, _hung, _result, alive, make, settled
+from wm_agent import control_lock, ctl, fuse, paths, statefile, watchdog
+
+fake_tools, launchd, core, clock, wd = (test_watchdog.fake_tools, test_watchdog.launchd,
+                                        test_watchdog.core, test_watchdog.clock, test_watchdog.wd)
+
+# The wall clock sits this far ahead of the monotonic one, so a test can tell them apart.
+EPOCH = 1_795_300_000.0
+
+
+def written():
+    return json.loads(paths.watchdog_status_path().read_text())
+
+
+def test_watchdog_json_each_pass_matches_the_contract(wd, core, clock):
+    fixture = load("watchdog-v1.json")
+    alive(3, clock)
+    wd.run_pass()
+    first = written()
+    assert next(iter(first)) == "v" and first["v"] == 1
+    assert first["last_action"] is None
+    assert_shape(first, fixture)
+    assert stat.S_IMODE(paths.watchdog_status_path().stat().st_mode) == 0o600
+
+    core.commands.append({"id": 1, "command": "restart"})
+    clock.advance(10)
+    wd.run_pass()
+    second = written()
+    assert_shape(second, fixture)
+    assert second["written_at"] == statefile.utc(clock.mono)
+    assert second["written_at"] != first["written_at"]
+    assert second["pid"] == os.getpid()
+    assert second["version"] == watchdog.agent_version()
+    agent = second["agent"]
+    assert agent["loaded"] and agent["running"] and agent["enabled"]
+    assert agent["crashloop"] is False and agent["alive_age_seconds"] == 13
+    assert second["restarts_last_hour"] == 0 and second["gave_up"] is False
+    assert second["last_action"]["action"] == "restart"
+    assert second["last_action"]["actor"] == "owner"
+    assert second["last_action"]["at"] == statefile.utc(clock.mono)
+
+
+def test_core_answering_since_is_wall_time_or_null(launchd, core, clock):
+    dog = watchdog.Watchdog(core, watchdog.install.AGENT_LABEL, paths.state_dir(),
+                            monotonic=lambda: clock.mono, wall=lambda: clock.mono + EPOCH,
+                            run=launchd)
+    core.health = 503
+    dog.run_pass()
+    assert written()["core_answering_since"] is None
+    core.health = {"ok": True}
+    clock.advance(10)
+    dog.run_pass()
+    since = statefile.utc(clock.mono + EPOCH)
+    assert written()["core_answering_since"] == since
+    clock.advance(10)
+    dog.run_pass()
+    assert written()["core_answering_since"] == since
+    core.health = 502
+    clock.advance(10)
+    dog.run_pass()
+    assert written()["core_answering_since"] is None
+
+    local = make(clock, launchd, core, client=False)
+    local.run_pass()
+    assert written()["core_answering_since"] is None
+
+
+def test_owner_marker_resets_budget_and_give_up_then_is_deleted(launchd, core, clock):
+    dog = settled(core, clock, launchd)
+    _hung(dog, core, clock)
+    for _ in range(5):
+        dog.run_pass()
+        clock.advance(watchdog.RESTART_GRACE_SECONDS + 1)
+    assert len(launchd.kicks()) == 3
+    assert written()["gave_up"] is True and written()["restarts_last_hour"] == 3
+
+    paths.owner_marker_path().write_text(str(clock.mono))
+    dog.run_pass()
+    assert not paths.owner_marker_path().exists()
+    assert written()["gave_up"] is False and written()["restarts_last_hour"] == 0
+    assert len(launchd.kicks()) == 3, "a marker gives the new start its grace time first"
+    clock.advance(watchdog.RESTART_GRACE_SECONDS + 1)
+    dog.run_pass()
+    assert len(launchd.kicks()) == 4
+
+
+def test_claim_skipped_while_control_lock_held(wd, core, clock):
+    core.commands.append({"id": 2, "command": "restart"})
+    claim = "/api/machine/watchdog/commands/claim"
+    with control_lock.hold("ctl stop"):
+        wd.run_pass()
+        assert core.posted(claim) == []
+        assert core.commands, "the command stays queued in core"
+        assert written()["last_action"] is None
+    clock.advance(10)
+    wd.run_pass()
+    assert len(core.posted(claim)) == 1
+    assert _result(core, 2)[0]["status"] == "done"
+
+
+def test_command_runs_under_the_lock(wd, launchd, core):
+    seen = []
+
+    def check(argv):
+        if argv[:2] == ["launchctl", "kickstart"]:
+            seen.append(control_lock.holder())
+
+    launchd.on_call = check
+    core.commands.append({"id": 3, "command": "restart"})
+    wd.run_pass()
+    assert launchd.kicks() == [["launchctl", "kickstart", "-k", SERVICE]]
+    assert [holder["action"] for holder in seen] == ["watchdog"]
+    assert seen[0]["pid"] == os.getpid()
+    assert control_lock.holder() is None
+
+
+def test_last_action_cut_to_500(wd, launchd, core):
+    long = "x" * 3000 + "the end"
+
+    def noisy(argv, timeout=None, env=None):
+        if argv[:2] == ["launchctl", "kickstart"]:
+            launchd.calls.append(list(argv))
+            return 0, long
+        return launchd(argv, timeout, env)
+
+    wd.run = noisy
+    core.commands.append({"id": 4, "command": "restart"})
+    wd.run_pass()
+    detail = written()["last_action"]["detail"]
+    assert len(detail) == 503
+    assert detail.startswith("...") and detail.endswith("the end")
+
+
+@pytest.mark.parametrize("fuse_tripped", [False, True])
+def test_a_local_restart_mid_pass_gets_no_second_kick_that_pass(
+        launchd, core, clock, monkeypatch, capsys, fuse_tripped):
+    dog = settled(core, clock, launchd)
+    _hung(dog, core, clock)
+    if fuse_tripped:
+        fuse.crashloop_path().write_text("5 starts")
+    monkeypatch.setattr(watchdog, "run", launchd)
+    real_request = core.request
+
+    def owner_restarts_during_health(method, path, body=None, **kwargs):
+        if path == "/api/health":
+            assert ctl.main(["restart", "--json"]) == 0
+        return real_request(method, path, body, **kwargs)
+
+    core.request = owner_restarts_during_health
+    dog.run_pass()
+    assert launchd.kicks() == [["launchctl", "kickstart", "-k", SERVICE]]
+    assert not paths.owner_marker_path().exists()
+    assert written()["restarts_last_hour"] == 0

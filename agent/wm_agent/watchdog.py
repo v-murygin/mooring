@@ -16,11 +16,10 @@ import sys
 import time
 import tomllib
 import urllib.parse
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
 
-from wm_agent import fuse, install, paths
+from wm_agent import control_lock, fuse, install, paths, statefile
 from wm_agent.cli import agent_version
 from wm_agent.config import load_credentials
 from wm_agent.http import CoreClient, CoreUnreachable
@@ -53,6 +52,7 @@ REQUEST_TIMEOUT_SECONDS = 10
 COMMAND_TIMEOUT_SECONDS = 30
 INSTALL_TIMEOUT_SECONDS = 900
 DETAIL_CHARS = 2000
+NO_SOURCE = "cannot find the install source: "
 
 _ROUTE = "/api/machine/watchdog"
 _TOOL = "workflow-murygin"
@@ -112,6 +112,7 @@ class Watchdog:
         self._stale_checks = 0
         self._gone_since: float | None = None
         self._core_since: float | None = None   # monotonic time core began answering
+        self._core_since_wall: float | None = None
         self._restarts: list[float] = []        # monotonic times of automatic restarts
         self._last_restart: float | None = None  # monotonic time of any restart
         self._gave_up = False
@@ -224,16 +225,16 @@ class Watchdog:
         if self.client is None:
             return True
         if health is None:
-            self._core_since = None
+            self._core_since = self._core_since_wall = None
             return False
         if self._core_since is None:
-            self._core_since = now
+            self._core_since, self._core_since_wall = now, self.wall()
         return now - self._core_since >= CORE_SETTLE_SECONDS
 
     # -- acting ----------------------------------------------------------------------
 
     def _record(self, action: str, ok: bool, detail: str, actor: str) -> None:
-        self._last_action = {"at": datetime.fromtimestamp(self.wall(), UTC).isoformat(),
+        self._last_action = {"at": statefile.utc(self.wall()),
                              "action": action, "ok": ok, "actor": actor,
                              "detail": _tail(detail, 500)}
 
@@ -316,10 +317,12 @@ class Watchdog:
     def restart(self) -> tuple[bool, str]:
         if self.run(["launchctl", "print", self._service()])[0] != 0:
             return False, "the agent is not loaded - use Start"
-        self._commanded_start()
+        note = self._commanded_start()
+        lines = [] if note is None else ["removed agent.crashloop: " + _tail(note, 300)]
         rc, out = self.run(["launchctl", "kickstart", "-k", self._service()])
+        lines.append(f"kickstart -k: rc={rc} {out.strip()}")
         self._owner_restarted()
-        return rc == 0, f"kickstart -k: rc={rc} {out.strip()}"
+        return rc == 0, "\n".join(lines)
 
     def install_source(self) -> str:
         """The uv requirement the tool was installed from, with `{tag}` where the tag goes.
@@ -340,25 +343,22 @@ class Watchdog:
         source = f"git+{url}@{{tag}}"
         return f"{source}#subdirectory={subdirectory}" if subdirectory else source
 
-    def update(self, command_id: int, tag: str) -> None:
-        """Install the named release tag, restart the agent, report - then become the new code.
+    def install_release(self, tag: str) -> tuple[bool, str, str | None]:
+        """Install the named release tag and put the agent onto it.
 
-        The result is posted BEFORE the exec, because nothing after it runs. Only a
-        release tag is installed: the tag becomes part of a git URL."""
+        (ok, step log, error code): `bad_tag`, `no_install_source`, `install_failed` or None.
+        Only a release tag is installed: the tag becomes part of a git URL."""
         if not isinstance(tag, str) or not _TAG.fullmatch(tag):
-            self._finish(command_id, "update", False, f"not a release tag: {_tail(str(tag), 80)}")
-            return
+            return False, f"not a release tag: {_tail(str(tag), 80)}", "bad_tag"
         try:
             source = self.install_source().replace("{tag}", tag)
         except RuntimeError as error:
-            self._finish(command_id, "update", False, f"cannot find the install source: {error}")
-            return
+            return False, f"{NO_SOURCE}{error}", "no_install_source"
         rc, out = self.run(["uv", "tool", "install", "--force", source],
                            timeout=INSTALL_TIMEOUT_SECONDS)
-        if rc != 0:
-            self._finish(command_id, "update", False, f"uv tool install rc={rc}:\n{out}")
-            return
         detail = f"uv tool install rc={rc}:\n{out}"
+        if rc != 0:
+            return False, detail, "install_failed"
         # The install can leave an ENABLED job unloaded, which `restart_reason` reads as
         # an owner's stop and never touches again. Loaded back here, the way Start loads
         # it; a job the owner disabled is left down. A loaded one is kicked onto the new code.
@@ -372,8 +372,16 @@ class Watchdog:
             krc, kout = self.run(["launchctl", "kickstart", "-k", self._service()])
             detail += f"\nkickstart -k: rc={krc} {kout.strip()}"
         self._owner_restarted()
-        self._finish(command_id, "update", True, detail)
-        self.reexec()
+        return True, detail, None
+
+    def update(self, command_id: int, tag: str) -> None:
+        """Install the named release tag, restart the agent, report - then become the new code.
+
+        The result is posted BEFORE the exec, because nothing after it runs."""
+        ok, detail, _ = self.install_release(tag)
+        self._finish(command_id, "update", ok, detail)
+        if ok:
+            self.reexec()
 
     def reexec(self) -> NoReturn:
         log.info("re-executing wm watchdog on the updated install")
@@ -453,15 +461,17 @@ class Watchdog:
 
     # -- the pass --------------------------------------------------------------------
 
-    def beat(self, agent: dict) -> None:
+    def _restarts_last_hour(self) -> int:
         now = self.monotonic()
-        recent = [t for t in self._restarts if now - t < RESTART_WINDOW_SECONDS]
+        return len([t for t in self._restarts if now - t < RESTART_WINDOW_SECONDS])
+
+    def beat(self, agent: dict) -> None:
         answer = self._call("POST", f"{_ROUTE}/heartbeat", {
             "version": agent_version(),
             "pid": os.getpid(),
             "state": {
                 "agent": agent,
-                "restarts_last_hour": len(recent),
+                "restarts_last_hour": self._restarts_last_hour(),
                 "gave_up": self._gave_up,
                 "last_action": self._last_action,
             },
@@ -470,16 +480,62 @@ class Watchdog:
         self._agent_age = age if isinstance(age, (int, float)) and not isinstance(age, bool) \
             else None
 
+    def status_snapshot(self, agent: dict) -> dict:
+        """What `watchdog.json` holds: this pass's reading, for the Mac app."""
+        since = self._core_since_wall
+        return {
+            "v": 1,
+            "written_at": statefile.utc(self.wall()),
+            "version": agent_version(),
+            "pid": os.getpid(),
+            "core_answering_since": None if since is None else statefile.utc(since),
+            "agent": agent,
+            "restarts_last_hour": self._restarts_last_hour(),
+            "gave_up": self._gave_up,
+            "last_action": self._last_action,
+        }
+
+    def _take_owner_marker(self) -> None:
+        """`wm ctl` started the agent from this Mac: the same fresh start a panel command is."""
+        try:
+            paths.owner_marker_path().unlink()
+        except FileNotFoundError:
+            return
+        self._owner_restarted()
+
+    def _claim_unless_busy(self) -> None:
+        """A command is claimed only while no local `wm` action holds the control lock; one
+        that finds it held stays queued in core for a later pass."""
+        try:
+            with control_lock.hold("watchdog"):
+                self._note("control.lock", None)
+                self.take_command()
+        except control_lock.Busy as busy:
+            self._note("control.lock", f"the control lock is held by {busy.holder}; "
+                                       "owner commands wait")
+
+    def _write_status(self, agent: dict) -> None:
+        try:
+            statefile.write_json(paths.watchdog_status_path(), self.status_snapshot(agent))
+        except OSError as error:
+            self._note("watchdog.json", f"cannot write watchdog.json: {error}")
+        else:
+            self._note("watchdog.json", None)
+
     def run_pass(self) -> None:
         # A result an earlier pass could not deliver goes before the next claim.
         self.post_results()
         # Commands first, so the liveness reading below sees what they did: a Stop is
         # not followed by an automatic restart of the agent it stopped.
-        self.take_command()
+        self._claim_unless_busy()
         health = self._call("GET", "/api/health")
         agent = self.probe()
+        # Read last before judging: a `wm ctl` start during this pass's core calls is not
+        # followed by an automatic restart of the agent it just started.
+        self._take_owner_marker()
         self.watch(agent, health)
         self.beat(agent)
+        self._write_status(agent)
 
     def run_forever(self) -> None:
         while True:
