@@ -186,6 +186,18 @@ def _state_line(row: dict) -> str:
             "idle": "Idle - at the prompt"}.get(state, esc(state))
 
 
+def _worktree_line(row: dict) -> str | None:
+    """D3: a worktree the automatic cleanup kept says so, and whether it has changes."""
+    tree = row.get("worktree")
+    if not isinstance(tree, dict):
+        return None
+    if tree.get("removed_at"):
+        return "Worktree removed"
+    if tree.get("kept_at"):
+        return "Worktree kept - has changes" if tree.get("has_changes") else "Worktree kept"
+    return f"Worktree - {esc(ui.short(tree.get('branch'), 60))}"
+
+
 def _card_text(row: dict, answer: dict) -> str:
     where = [ui.short(row.get("machine_name"), 60)]
     if row.get("account") is not None:
@@ -200,6 +212,8 @@ def _card_text(row: dict, answer: dict) -> str:
         (f"Active {ui.age(row.get('last_activity_at'))} ago · started "
          f"{ui.age(row.get('created_at'))} ago · generation {esc(row.get('generation'))}"),
     ]
+    if line := _worktree_line(row):
+        lines.append(line)
     if row.get("last_error"):
         lines.append(f"Last error: {esc(str(row['last_error']).replace('_', ' '))}")
     if row.get("origin") == "external":

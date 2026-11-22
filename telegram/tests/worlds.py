@@ -76,9 +76,16 @@ def session(id, machine_id, state="running", kind=None, title=None, **extra) -> 
         "last_error": None, "report_status": None, "meta": {}, "created_by": "owner",
         "created_at": iso_ago(7200), "start_result_at": iso_ago(7190),
         "last_activity_at": iso_ago(270), "ended_at": iso_ago(600) if ended else None,
-        "prompted": True,
+        "prompted": True, "worktree": None,
     }
     return {**row, **extra}
+
+
+def worktree(**extra) -> dict:
+    """A session's `worktree` as core stores it: path, branch, repo, base; `removed_at`,
+    `kept_at` and `has_changes` are added by core and passed as `extra`."""
+    return {"path": "/Users/me/dev/proj42/.worktrees/cs-42", "branch": "wm/cs-42",
+            "repo": "/Users/me/dev/proj42", "base": "1c2d0cc", **extra}
 
 
 def detail(row, buttons=(), reason=None) -> dict:

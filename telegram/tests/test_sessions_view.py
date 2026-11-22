@@ -724,3 +724,30 @@ def test_card_back_returns_to_archived_list(ctx, tg, fake_core):
     back = [c for r in edits(tg)[1]["reply_markup"]["inline_keyboard"] for c in r
             if c["text"] == "Back"]
     assert back == [{"text": "Back", "callback_data": "sl:x:0:0"}]
+
+
+# --- the worktree line -------------------------------------------------------------------------
+
+WORKTREE_LINES = {
+    "none": (None, None),
+    "live": (worlds.worktree(), "Worktree - wm/cs-42"),
+    "kept": (worlds.worktree(kept_at=worlds.iso_ago(60)), "Worktree kept"),
+    "kept with changes": (worlds.worktree(kept_at=worlds.iso_ago(60), has_changes=True),
+                          "Worktree kept - has changes"),
+    "removed": (worlds.worktree(removed_at=worlds.iso_ago(60)), "Worktree removed"),
+}
+
+
+@pytest.mark.parametrize("case", list(WORKTREE_LINES))
+def test_card_worktree_line(ctx, tg, fake_core, case):
+    tree, line = WORKTREE_LINES[case]
+    row = worlds.session(42, 1, state="ended", title="fix flaky tests", worktree=tree)
+    worlds.serve(fake_core, [STUDIO], [row], details={42: worlds.detail(row)})
+    bot.handle_update(ctx, press("s:42:h"))
+    sent = edits(tg)[0]
+    assert sent["text"] == "\n".join([
+        "<b>cs-42 fix flaky tests</b>", "Ended - exited 10m ago",
+        "Mac Studio · account #2 · opus · high · auto",
+        "<code>/Users/me/dev/proj42</code>",
+        "Active 4m ago · started 2h ago · generation 1", *([line] if line else [])])
+    assert data_rows(sent["reply_markup"])[0] == ["rn:42:h", "rp:42", "sa:42:h"]
