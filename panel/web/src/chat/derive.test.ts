@@ -86,3 +86,70 @@ describe('deriveLive todos', () => {
     })
   })
 })
+
+const assistant = (id: string, model: string, usage: unknown, extra: Record<string, unknown> = {}) => ({
+  type: 'assistant', uuid: `a-${id}`, ...extra,
+  message: { id: `m-${id}`, role: 'assistant', model, usage, content: [{ type: 'text', text: 'ok' }] },
+})
+const usage = (input: number, creation: number, read: number) => ({
+  input_tokens: input, cache_creation_input_tokens: creation, cache_read_input_tokens: read, output_tokens: 9,
+})
+
+describe('deriveLive mode, model and context', () => {
+  it('takes the tokens and model from the last main-file assistant usage', () => {
+    const facts = deriveLive(fixture('spike-full-session.jsonl'))
+    // The last assistant entry: input 2, cache creation 52759, cache read 29286.
+    expect(facts.contextTokens).toBe(2 + 52759 + 29286)
+    expect(facts.model).toBe('claude-sonnet-5-5')
+    expect(facts.permissionMode).toBe('acceptEdits')
+  })
+
+  it("ignores a subagent's usage, in its own file or as a sidechain line", () => {
+    const main = lines([assistant('1', 'claude-opus-5-5', usage(1, 2, 3))])
+    const sub = lines([assistant('2', 'claude-haiku-5-5', usage(500, 500, 500))],
+      { subagent: 'agent-1', tool_use_id: null, agent_type: 'Explore' })
+    const side = lines([assistant('3', 'claude-haiku-5-5', usage(900, 0, 0), { isSidechain: true })])
+    const facts = deriveLive([...main, ...sub, ...side])
+    expect(facts.contextTokens).toBe(6)
+    expect(facts.model).toBe('claude-opus-5-5')
+  })
+
+  it('a compact_boundary after the usage resets it to null, until the next reply', () => {
+    const before = fixture('spike-full-session.jsonl').slice(0, 123)
+    expect(deriveLive(before).contextTokens).toBeNull()
+    const entries = lines([
+      assistant('1', 'claude-opus-5-5', usage(1, 2, 3)),
+      { type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted' },
+    ])
+    expect(deriveLive(entries).contextTokens).toBeNull()
+    expect(deriveLive(entries).model).toBe('claude-opus-5-5')
+    const after = lines([...entries.map((e) => JSON.parse(e.line)), assistant('2', 'claude-opus-5-5', usage(4, 0, 0))])
+    expect(deriveLive(after).contextTokens).toBe(4)
+  })
+
+  it('a synthetic assistant entry moves neither model nor context', () => {
+    const entries = lines([
+      assistant('1', 'claude-opus-5-5', usage(10, 0, 0)),
+      assistant('2', '<synthetic>', usage(0, 0, 0)),
+    ])
+    expect(deriveLive(entries)).toMatchObject({ model: 'claude-opus-5-5', contextTokens: 10 })
+  })
+
+  it("permission-mode `default` reads as manual, and the newest line wins", () => {
+    expect(deriveLive(fixture('spike-todos.jsonl')).permissionMode).toBe('manual')
+    const entries = lines([
+      { type: 'permission-mode', permissionMode: 'default' },
+      { type: 'user', permissionMode: 'plan', message: { role: 'user', content: 'go' } },
+    ])
+    expect(deriveLive(entries).permissionMode).toBe('plan')
+    expect(deriveLive(lines([
+      ...entries.map((e) => JSON.parse(e.line)), { type: 'permission-mode', permissionMode: 'acceptEdits' },
+    ])).permissionMode).toBe('acceptEdits')
+  })
+
+  it('a main file with none of them gives nulls', () => {
+    expect(deriveLive(lines([{ type: 'brand-new' }, { type: 'assistant', message: 'odd' }]))).toEqual({
+      permissionMode: null, model: null, contextTokens: null, todos: null,
+    })
+  })
+})

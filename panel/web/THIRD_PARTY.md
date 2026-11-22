@@ -100,6 +100,9 @@ Upstream prefix `HA` = `packages/happy-app/sources`.
 | `src/components/SessionInfo.tsx` | `HA/app/(app)/session/[id]/info.tsx` |
 | `src/components/SessionHeader.tsx` | `HA/components/ChatHeaderView.tsx` |
 | `src/components/ControlStrip.tsx` | `HA/components/AgentInput.tsx`, `HA/components/AgentQuestionBanner.tsx` |
+| `src/components/composer/ContextGauge.tsx` | `HA/components/AgentInput.tsx` |
+| `src/components/composer/ModeModelChips.tsx` | `HA/components/AgentInput.tsx` |
+| `src/components/composer/TodoBar.tsx` | `HA/components/AgentGoalBar.tsx` |
 | `src/components/AnswerButtons.tsx` | `HA/components/tools/PermissionFooter.tsx`, `HA/components/tools/views/InlineQuestionForm.tsx` |
 | `src/routes/NewSession.tsx` | `HA/app/(app)/new/index.tsx`, `HA/components/AgentInput.tsx` |
 | `src/routes/Machines.tsx` | `HA/app/(app)/machine/[id].tsx` |

@@ -626,4 +626,93 @@ describe('Session', () => {
     expect(await screen.findByText('1 file, +2 -1')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /src\/a\.ts/ })).toBeInTheDocument()
   })
+
+  it('a model restart outlives the dock swap: its progress and a refused resume show under the header', async () => {
+    current = detail({ state: 'idle', display_state: 'idle' })
+    agentAt('0.4.0')
+    const base = fetchMock.getMockImplementation()!
+    let refuse: (r: Response) => void = () => {}
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.endsWith('/stop')) {
+        // The stop ends the row, as the agent's exit report would.
+        current = detail({ state: 'ended', display_state: 'ended', end_reason: 'stopped', ended_at: '2026-11-20T12:00:00Z' })
+      }
+      if (init?.method === 'POST' && url.endsWith('/resume')) return new Promise<Response>((resolve) => { refuse = resolve })
+      return base(url, init)
+    })
+    renderSession()
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
+    const ws = FakeWebSocket.instances[0]
+    await waitFor(() => expect(ws.readyState).toBe(1))
+    act(() => ws.onmessage?.({ data: JSON.stringify({ t: 'claim', writer: true }) }))
+    const chip = await screen.findByRole('button', { name: /^Model:/ })
+    fireEvent.keyDown(chip, { key: 'Enter' })
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: 'sonnet' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restart' }))
+    // The row ended: the composer is gone, the ended dock is up, and the
+    // restart is still said - with no second Resume on offer meanwhile.
+    await waitFor(() => expect(posts('/resume')).toHaveLength(1))
+    await waitFor(() => expect(screen.queryByLabelText('Message')).toBeNull())
+    expect(screen.getByText('Restarting on sonnet...')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled()
+    expect(JSON.parse(posts('/resume')[0][1].body)).toEqual({ model: 'sonnet', effort: 'high', permission_mode: 'auto' })
+    await act(async () => {
+      refuse(new Response(JSON.stringify({ detail: 'Its worktree was removed - Duplicate it instead' }), { status: 409 }))
+    })
+    expect(await screen.findByText('Its worktree was removed - Duplicate it instead')).toBeInTheDocument()
+    expect(screen.queryByText('Restarting on sonnet...')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled()
+  })
+
+  it("a refused restart's note goes once the owner resumes: it is about nothing then", async () => {
+    current = detail({ state: 'idle', display_state: 'idle' })
+    agentAt('0.4.0')
+    const base = fetchMock.getMockImplementation()!
+    let resumes = 0
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.endsWith('/stop')) {
+        current = detail({ state: 'ended', display_state: 'ended', end_reason: 'stopped', ended_at: '2026-11-20T12:00:00Z' })
+      }
+      if (init?.method === 'POST' && url.endsWith('/resume')) {
+        resumes += 1
+        if (resumes === 1) {
+          return new Response(JSON.stringify({ detail: 'Its worktree is being removed - try again in a minute' }), { status: 409 })
+        }
+        current = detail({ state: 'starting', display_state: 'starting', generation: 4 })
+        return new Response(JSON.stringify({ command_id: 'c' }), { status: 201 })
+      }
+      return base(url, init)
+    })
+    renderSession()
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
+    const ws = FakeWebSocket.instances[0]
+    await waitFor(() => expect(ws.readyState).toBe(1))
+    act(() => ws.onmessage?.({ data: JSON.stringify({ t: 'claim', writer: true }) }))
+    fireEvent.keyDown(await screen.findByRole('button', { name: /^Model:/ }), { key: 'Enter' })
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: 'sonnet' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restart' }))
+    const note = 'Its worktree is being removed - try again in a minute'
+    expect(await screen.findByText(note)).toBeInTheDocument()
+    // A minute later the owner resumes from the ended dock.
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume session' }))
+    await waitFor(() => expect(resumes).toBe(2))
+    await waitFor(() => expect(screen.queryByText(note)).toBeNull())
+  })
+
+  it("an external session's dock clears the home indicator", async () => {
+    current = detail({ origin: 'external', tmux_name: null })
+    const Screen = await sessionWith({
+      '@/components/composer/ComposerAbove': async () => ({
+        ComposerAbove: () => <p>above</p>,
+      }),
+    })
+    render(
+      <MemoryRouter initialEntries={['/sessions/42']}>
+        <Routes><Route path="/sessions/:id" element={<Screen />} /></Routes>
+      </MemoryRouter>,
+    )
+    const above = await screen.findByText('above')
+    expect(above.closest('.pb-safe')).not.toBeNull()
+  })
 })

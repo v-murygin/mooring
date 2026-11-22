@@ -25,6 +25,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useCommandFollow } from '@/components/useCommandFollow'
 import { supportsFeatures } from '@/lib/agentVersion'
+import { clearRestart, useModelRestart } from '@/lib/modelRestart'
 import { markSeen } from '@/lib/seen'
 import { openSessionSocket, type SessionSocket } from '@/lib/sessionSocket'
 import { useMediaQuery } from '@/lib/useMediaQuery'
@@ -184,6 +185,32 @@ function SessionFrame({ id }: { id: string }) {
   // header whenever Session info is shut - a sheet closed while the machine
   // answers must not swallow "unreachable - not done".
   const stop = useCommandFollow(detail.data?.session.machine_name ?? '', changed)
+  // A model or effort restart from the composer's chip (spec P2): its row
+  // ends partway through, which takes the composer away, so it is said here
+  // - and every step re-reads the detail, so the dock follows it at once.
+  const restart = useModelRestart(sessionId)
+  const restartStep = useRef(restart.step)
+  useEffect(() => {
+    if (restartStep.current === restart.step) return
+    restartStep.current = restart.step
+    void refresh()
+  }, [restart.step, refresh])
+  useEffect(() => () => clearRestart(sessionId), [sessionId])
+  // A finished restart's note is about the generation it failed on: once the
+  // row is a newer generation (a Resume or a start went through), it is about
+  // nothing and goes. A dock Resume clears it as it is pressed, too. Not keyed
+  // on the state: the refresh that follows the failure can still move it
+  // (idle to ended), and that must not take the note away unread.
+  const generation = detail.data?.session.generation ?? null
+  const saidAt = useRef<number | null>(null)
+  useEffect(() => {
+    if (restart.busy !== null || restart.outcome === null) {
+      saidAt.current = null
+      return
+    }
+    if (saidAt.current === null) saidAt.current = generation
+    else if (generation !== saidAt.current) clearRestart(sessionId)
+  }, [restart.busy, restart.outcome, generation, sessionId])
 
   if (detail.data === null) {
     if (detail.error) {
@@ -245,10 +272,11 @@ function SessionFrame({ id }: { id: string }) {
             </TabsList>
           )}
         />
-        {(detail.stale || (!infoOpen && (stop.busy || stop.outcome))) && (
+        {(detail.stale || (!infoOpen && (stop.busy || stop.outcome)) || restart.busy || restart.outcome) && (
           <div className="flex flex-col gap-2 px-4 pt-3 [grid-area:stale] md:px-6">
             {detail.stale && <Banner kind="stale" />}
             {!infoOpen && <CommandNote busy={stop.busy} outcome={stop.outcome} />}
+            <CommandNote busy={restart.busy} outcome={restart.outcome} />
           </div>
         )}
         {socket && (
@@ -296,13 +324,13 @@ function SessionFrame({ id }: { id: string }) {
         {/* An external session has no dock, but its todo bar and context
             gauge are read-only facts the chat brings (spec P3). */}
         {socket && session.origin === 'external' && !ended && (
-          <div className="min-w-0 [grid-area:dock]">
-            <div className="mx-auto w-full max-w-[800px] px-3">
+          <div className="min-w-0 pb-safe [grid-area:dock]">
+            <div className="mx-auto w-full max-w-[800px] px-3 pb-2">
               <ComposerAbove gauge />
             </div>
           </div>
         )}
-        {ended && <EndedDock session={session} machine={machine} onChanged={changed} />}
+        {ended && <EndedDock session={session} machine={machine} onChanged={changed} restarting={restart.busy !== null} />}
         <SessionInfo
           detail={shown}
           machine={machine}
@@ -322,10 +350,13 @@ function SessionFrame({ id }: { id: string }) {
  *  ONE Resume - "Resume in platform" for a session started outside it - which
  *  opens the resume dialog, the command's follow-up, then the report's
  *  three-line preview. Resume lives only here; Session info has no Resume. */
-function EndedDock({ session, machine, onChanged }: {
+function EndedDock({ session, machine, onChanged, restarting }: {
   session: SessionDetail['session']
   machine: Machine | null
   onChanged: () => void
+  /** A model restart has ended the row and is about to resume it: a second
+   *  Resume now would race it. */
+  restarting: boolean
 }) {
   const [resuming, setResuming] = useState(false)
   const { busy, outcome, follow } = useCommandFollow(session.machine_name, onChanged)
@@ -351,7 +382,7 @@ function EndedDock({ session, machine, onChanged }: {
           )}
         </h2>
         <div className="flex min-w-0 items-center gap-2">
-          <Button variant="pill" className="w-full min-w-0 flex-1" disabled={busy !== null} onClick={() => setResuming(true)}>
+          <Button variant="pill" className="w-full min-w-0 flex-1" disabled={busy !== null || restarting} onClick={() => setResuming(true)}>
             {label}
           </Button>
           <EndedDockExtras session={session} onChanged={onChanged} />
@@ -367,6 +398,7 @@ function EndedDock({ session, machine, onChanged }: {
           onCancel={() => setResuming(false)}
           onSubmit={(body) => {
             setResuming(false)
+            clearRestart(session.id)
             void follow('Resuming', () => resumeSession(session.id, body))
           }}
         />

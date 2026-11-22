@@ -13,7 +13,8 @@ export type Todo = {
 }
 
 export type LiveFacts = {
-  /** The last `permission-mode` entry's mode; `default` reads as `manual`. */
+  /** The newest `permission-mode` entry's or user entry's mode; `default`
+   *  reads as `manual`. */
   permissionMode: string | null
   /** The last assistant entry's `message.model`. */
   model: string | null
@@ -23,6 +24,10 @@ export type LiveFacts = {
   /** The newest todo list, or null when none (or an unknown shape) was seen. */
   todos: Todo[] | null
 }
+
+/** A list with something left to do: what the todo bar is shown for. */
+export const hasOpenTodos = (todos: Todo[] | null): boolean =>
+  todos !== null && todos.some((t) => t.status !== 'completed')
 
 export const NO_FACTS: LiveFacts = { permissionMode: null, model: null, contextTokens: null, todos: null }
 
@@ -127,11 +132,42 @@ function todosOf(entries: ChatFrameEntry[]): Todo[] | null {
   }))
 }
 
-/** The facts from the MAIN file's entries. The todo list is read here; the
- *  mode, model and context come with F11. */
+const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+
+/** The facts from the MAIN file's entries (spec 2.4); a sidechain line in it
+ *  is a subagent's and counts for nothing.
+ *
+ *  - The mode is the newest of a `permission-mode` entry and a `user`
+ *    entry's `permissionMode`: Shift+Tab writes no line, so a change shows up
+ *    with the next prompt or the next flush, whichever comes first (spike S7).
+ *  - The model and context come from the last real assistant entry; the CLI's
+ *    own `<synthetic>` ones (an API error, a refused turn) carry no usage. A
+ *    `compact_boundary` after it puts the context back to unknown. */
 export function deriveLive(entries: ChatFrameEntry[]): LiveFacts {
-  const todos = todosOf(entries)
-  return todos === null ? NO_FACTS : { ...NO_FACTS, todos }
+  let permissionMode: string | null = null
+  let model: string | null = null
+  let contextTokens: number | null = null
+  for (const entry of entries) {
+    if (!('main' in entry.file)) continue
+    const value = entryValue(entry)
+    if (!isRecord(value) || value.isSidechain === true) continue
+    if (value.type === 'permission-mode' || value.type === 'user') {
+      if (typeof value.permissionMode === 'string' && value.permissionMode !== '') {
+        permissionMode = value.permissionMode === 'default' ? 'manual' : value.permissionMode
+      }
+    } else if (value.type === 'assistant' && isRecord(value.message)) {
+      const { model: id, usage } = value.message
+      if (typeof id !== 'string' || id === '' || id === '<synthetic>') continue
+      model = id
+      if (isRecord(usage)) {
+        contextTokens = count(usage.input_tokens) + count(usage.cache_creation_input_tokens)
+          + count(usage.cache_read_input_tokens)
+      }
+    } else if (value.type === 'system' && value.subtype === 'compact_boundary') {
+      contextTokens = null
+    }
+  }
+  return { permissionMode, model, contextTokens, todos: todosOf(entries) }
 }
 
 export const LiveFactsContext = createContext<LiveFacts>(NO_FACTS)
