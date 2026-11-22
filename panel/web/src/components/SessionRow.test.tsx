@@ -15,7 +15,6 @@ vi.mock('@/api/sessions', async (importOriginal) => ({
   unarchiveSession,
 }))
 
-
 let store: Map<string, string>
 // Node's own `localStorage` global shadows jsdom's and is unusable here.
 function stubStorage() {

@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Check, ChevronRight, Copy } from 'lucide-react'
 
+import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 import { toneText } from '@/lib/tone'
 
@@ -180,11 +181,10 @@ function CopyValue({ value, name }: { value: string; name: string }) {
 
   async function copy() {
     window.clearTimeout(revert.current)
-    try {
-      await navigator.clipboard.writeText(value)
+    if (await copyText(value)) {
       setState('copied')
       revert.current = window.setTimeout(() => setState('ready'), 1500)
-    } catch {
+    } else {
       setState('refused')
     }
   }

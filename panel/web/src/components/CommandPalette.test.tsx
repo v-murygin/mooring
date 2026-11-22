@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 
 import { CommandPalette } from './CommandPalette'
@@ -25,6 +25,7 @@ function stub(detail: object | null = null) {
     const ok = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s })
     if (url.startsWith('/_api/sessions?')) return ok({ sessions: list })
     if (/^\/_api\/sessions\/\d+$/.test(url) && detail) return ok({ session: detail, events: [], answer: { buttons: [] } })
+    if (url === '/_api/sessions' && init?.method === 'POST') return ok({ session_id: 77, command_id: 'c-1' }, 201)
     if (init?.method === 'POST') return ok({ session: {} })
     return ok({}, 404)
   })
@@ -99,10 +100,52 @@ describe('CommandPalette', () => {
     publishSessionTabs({ tab: 'chat', available: ['chat', 'changes'], openTab: vi.fn() })
     await openIt()
     expect(await screen.findByText('Duplicate this session')).toBeInTheDocument()
-    expect(screen.queryByText('Fork this session')).toBeNull()
+    expect(screen.getByText('Fork this session')).toBeInTheDocument()
     expect(screen.getByText('Changes')).toBeInTheDocument()
     fireEvent.click(screen.getByText('Archive this session'))
     await waitFor(() => expect(fetchMock.mock.calls.some(([u, i]) => u === '/_api/sessions/2/archive' && i?.method === 'POST')).toBe(true))
+  })
+
+  it("Fork opens Session info's fork dialog on the session read, and it goes once the fork opens", async () => {
+    const fetchMock = stub(row(2, 'Write docs', 'ended', {
+      claude_session_id: 'abc', model: 'sonnet', effort: 'low', permission_mode: 'plan',
+    }))
+    mount('/sessions/2')
+    await openIt()
+    fireEvent.click(await screen.findByText('Fork this session'))
+    // The palette shuts; the one fork dialog (spec P10) opens, preset from the source.
+    const dialog = await screen.findByRole('dialog', { name: 'Fork cs-2' })
+    expect(screen.queryByRole('combobox', { name: 'Search sessions and actions' })).toBeNull()
+    expect(screen.getByLabelText('Model')).toHaveValue('sonnet')
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'try the other way' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('/sessions/77'))
+    const create = fetchMock.mock.calls.find(([u, i]) => u === '/_api/sessions' && i?.method === 'POST')
+    expect(JSON.parse(String(create?.[1]?.body))).toMatchObject({
+      fork_from: 2, model: 'sonnet', effort: 'low', permission_mode: 'plan', prompt: 'try the other way',
+    })
+    // On the new session, the dialog does not come back.
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('Fork is not offered for a session with no conversation yet', async () => {
+    stub(row(1, 'Fix login'))
+    mount('/sessions/1')
+    await openIt()
+    await screen.findByText('Duplicate this session')
+    expect(screen.queryByText('Fork this session')).toBeNull()
+  })
+
+  it('Cancel in the fork dialog starts nothing', async () => {
+    const fetchMock = stub(row(2, 'Write docs', 'ended', { claude_session_id: 'abc' }))
+    mount('/sessions/2')
+    await openIt()
+    fireEvent.click(await screen.findByText('Fork this session'))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Fork cs-2' })).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(fetchMock.mock.calls.some(([u, i]) => u === '/_api/sessions' && i?.method === 'POST')).toBe(false)
+    expect(screen.getByRole('status').textContent).toBe('/sessions/2')
   })
 
   it('Changes opens the tab through useSessionTabs', async () => {

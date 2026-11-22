@@ -5,14 +5,14 @@ import {
 
 import type { Machine } from '@/api/machines'
 import {
-  archiveSession, commandOutcomeText, getChanges, removeWorktree, unarchiveSession, waitForCommand,
-  type Changes, type SessionRow,
+  commandOutcomeText, getChanges, removeWorktree, waitForCommand, type Changes, type SessionRow,
 } from '@/api/sessions'
 import { ChangesSummary } from '@/components/ChangesView'
 import { Confirm } from '@/components/Confirm'
 import { ForkDialog } from '@/components/ForkDialog'
 import { Item } from '@/components/ItemGroup'
 import { useSessionTabs } from '@/components/SessionTabs'
+import { useArchiveToggle } from '@/components/useArchiveToggle'
 import { toneText } from '@/lib/tone'
 import { cn, errorText } from '@/lib/utils'
 
@@ -30,22 +30,26 @@ function removedText(detail: string | null): string {
  *  Fork, Archive / Unarchive, "Forked from", and the worktree rows.
  *
  *  The Changes summary is read when Session info opens and again when the
- *  session goes idle or ends, as the Changes tab is.
+ *  session goes idle or ends, as the Changes tab is. Opening the tab calls
+ *  `onTab` too: Session info's sheet closes on it, so the tab is seen.
  *
  *  Session info polls nothing itself; the Session frame re-reads the detail
- *  every 3 s. So an archive is said at once from its own answer until the
- *  next detail brings the row, and Remove worktree follows its command here,
- *  as Stop does: "Removing...", then the outcome. */
-export function SessionInfoExtras({ session, machine: _machine }: { session: SessionRow; machine: Machine | null }) {
+ *  every 3 s. Archive / Unarchive is the ended dock's `useArchiveToggle`, on
+ *  the same `onChanged` refresh, so the two always say the same; Remove
+ *  worktree follows its command here, as Stop does: "Removing...", then the
+ *  outcome. */
+export function SessionInfoExtras({ session, machine: _machine, onChanged, onTab }: {
+  session: SessionRow
+  machine: Machine | null
+  onChanged: () => unknown
+  onTab?: () => void
+}) {
   const s = session
   const tabs = useSessionTabs()
   const changesTab = tabs?.available.includes('changes') ?? false
   const [changes, setChanges] = useState<Changes | null>(null)
   const [forking, setForking] = useState(false)
-  const [archiving, setArchiving] = useState(false)
-  const [archiveRefusal, setArchiveRefusal] = useState<string | null>(null)
-  // The archive press's answer, while the detail still holds the value it replaced.
-  const [archivedNow, setArchivedNow] = useState<{ was: string | null; now: string | null } | null>(null)
+  const { archived, busy: archiving, refusal: archiveRefusal, toggle: toggleArchive } = useArchiveToggle(s, onChanged)
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [removal, setRemoval] = useState<{ text: string; ok: boolean } | null>(null)
@@ -67,21 +71,6 @@ export function SessionInfoExtras({ session, machine: _machine }: { session: Ses
   }, [changesTab, s.id, settled])
 
   const ended = s.state === 'ended'
-  const stored = s.archived_at ?? null
-  const archived = archivedNow && archivedNow.was === stored ? archivedNow.now !== null : stored !== null
-
-  async function toggleArchive() {
-    setArchiving(true)
-    setArchiveRefusal(null)
-    try {
-      const { session: row } = await (archived ? unarchiveSession(s.id) : archiveSession(s.id))
-      setArchivedNow({ was: stored, now: row?.archived_at ?? (archived ? null : new Date().toISOString()) })
-    } catch (err) {
-      setArchiveRefusal(errorText(err, 'core did not answer'))
-    } finally {
-      setArchiving(false)
-    }
-  }
 
   async function remove() {
     setRemoval(null)
@@ -110,7 +99,10 @@ export function SessionInfoExtras({ session, machine: _machine }: { session: Ses
           icon={<FileDiff />}
           title="Changes"
           subtitle={changes ? <ChangesSummary files={changes.files} /> : undefined}
-          onClick={() => tabs?.openTab('changes')}
+          onClick={() => {
+            tabs?.openTab('changes')
+            onTab?.()
+          }}
           chevron
         />
       )}

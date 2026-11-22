@@ -5,6 +5,7 @@ import { HeartPulse, MessagesSquare, Monitor, Settings, SquarePen, type LucideIc
 import { NavLink } from 'react-router-dom'
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { shortcutHint } from '@/lib/shortcuts'
 import { cn } from '@/lib/utils'
 
 /** The four destinations, in DOM order. `place` says where each one is drawn:
@@ -42,6 +43,8 @@ const RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring
  *  bar under 768 - those screens own the bottom edge and carry a back chevron
  *  instead. App decides it from the route; `data-detail` is what the CSS keys
  *  on, and what a test can read where CSS does not run.
+ *
+ *  The New session key's tooltip names its shortcut, "New session (N)" (spec P7).
  *
  *  `NavLink` writes `aria-current="page"` itself. */
 export function AppNav({ detail }: { detail: boolean }) {
@@ -89,18 +92,23 @@ export function AppNav({ detail }: { detail: boolean }) {
             </li>
           ))}
         </ul>
-        <NavLink
-          to="/new"
-          className={cn(
-            'flex size-14 shrink-0 items-center justify-center gap-1.5 rounded-full bg-primary text-primary-foreground shadow-float hover:bg-primary/90 active:opacity-70',
-            'md:h-9 md:w-auto md:px-2.5 md:shadow-none coarse:md:h-11 coarse:md:px-3.5 md:[@container(min-width:17rem)]:px-3',
-            'aria-[current=page]:outline aria-[current=page]:outline-2 aria-[current=page]:outline-offset-2 aria-[current=page]:outline-border-strong',
-            RING,
-          )}
-        >
-          <SquarePen aria-hidden="true" strokeWidth={1.75} className="size-5 md:size-4" />
-          <span className="sr-only text-meta font-semibold md:[@container(min-width:17rem)]:not-sr-only">New session</span>
-        </NavLink>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <NavLink
+              to="/new"
+              className={cn(
+                'flex size-14 shrink-0 items-center justify-center gap-1.5 rounded-full bg-primary text-primary-foreground shadow-float hover:bg-primary/90 active:opacity-70',
+                'md:h-9 md:w-auto md:px-2.5 md:shadow-none coarse:md:h-11 coarse:md:px-3.5 md:[@container(min-width:17rem)]:px-3',
+                'aria-[current=page]:outline aria-[current=page]:outline-2 aria-[current=page]:outline-offset-2 aria-[current=page]:outline-border-strong',
+                RING,
+              )}
+            >
+              <SquarePen aria-hidden="true" strokeWidth={1.75} className="size-5 md:size-4" />
+              <span className="sr-only text-meta font-semibold md:[@container(min-width:17rem)]:not-sr-only">New session</span>
+            </NavLink>
+          </TooltipTrigger>
+          <TooltipContent side="top" className="max-md:hidden">{shortcutHint('new')}</TooltipContent>
+        </Tooltip>
       </nav>
     </TooltipProvider>
   )

@@ -114,6 +114,15 @@ def test_a_machine_notice_opens_the_machines_page_and_has_no_topic():
     assert sent["url"] == "/machines" and sent["session_id"] is None
 
 
+def test_the_test_push_opens_settings_and_only_a_short_own_path_is_taken():
+    from wm_panel import shim
+
+    assert json.loads(push.payload(shim.TEST_PUSH))["url"] == "/settings"
+    for bad in ("https://evil.example/x", "//evil.example/x", "/" + "a" * 64, 7, None):
+        assert json.loads(push.payload(_row(url=bad)))["url"] == "/sessions/7", bad
+    assert json.loads(push.payload(_row(session_id=None, url="//x")))["url"] == "/machines"
+
+
 def test_payload_under_3kb_and_body_cut_200():
     # Four-octet characters everywhere: the worst case for the byte bound.
     row = _row(title="\U0001f600" * 5000, text="\U0001f600" * 5000, kind="k" * 500)

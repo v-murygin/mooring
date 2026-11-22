@@ -585,6 +585,47 @@ describe('Session', () => {
     expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
   })
 
+  it("Session info's Archive and the dock's say the same: one row, one refresh", async () => {
+    current = detail({ state: 'ended', display_state: 'ended', ended_at: '2026-11-20T12:00:00Z' })
+    const base = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const flip = /\/(un)?archive$/.exec(String(url))
+      if (init?.method === 'POST' && flip) {
+        current = { ...current, session: { ...current.session, archived_at: flip[1] ? null : '2026-11-21T09:00:00Z' } }
+        return new Response(JSON.stringify({ session: current.session }))
+      }
+      return base(url, init)
+    })
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(min-width: 1280px)',
+      media: query, onchange: null,
+      addListener: () => {}, removeListener: () => {},
+      addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
+    }))
+    renderSession()
+    const column = await screen.findByRole('complementary', { name: 'Session details' })
+    const dock = await screen.findByRole('region', { name: /^Ended/ })
+    // Archived from Session info: the dock follows at once, not at the next poll.
+    fireEvent.click(within(column).getByRole('button', { name: 'Archive' }))
+    expect(await within(dock).findByRole('button', { name: 'Unarchive' })).toBeInTheDocument()
+    expect(within(column).getByRole('button', { name: 'Unarchive' })).toBeInTheDocument()
+    // Unarchived from the dock: Session info follows.
+    fireEvent.click(within(dock).getByRole('button', { name: 'Unarchive' }))
+    expect(await within(column).findByRole('button', { name: 'Archive' })).toBeInTheDocument()
+    expect(within(dock).getByRole('button', { name: 'Archive' })).toBeInTheDocument()
+  })
+
+  it('below 1280 the Changes item in Session info opens the tab and closes the sheet', async () => {
+    current = detail()
+    agentAt('0.4.0')
+    renderSession()
+    fireEvent.click(await screen.findByRole('button', { name: 'Session info' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Session info' })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Changes' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session info' })).toBeNull())
+    expect(screen.getByRole('tab', { name: 'Changes' })).toHaveAttribute('aria-selected', 'true')
+  })
+
   it("a removed worktree says so and Resume is refused with core's text", async () => {
     current = detail({
       state: 'ended', display_state: 'ended', ended_at: '2026-11-20T12:00:00Z',

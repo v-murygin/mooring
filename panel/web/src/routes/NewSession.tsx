@@ -34,7 +34,6 @@ import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn, errorText } from '@/lib/utils'
 import { usePoll } from '@/usePoll'
 
-
 interface Options { model: string; effort: string; permission_mode: string }
 
 const storageKey = (machineId: number, cwd: string) => `wm-new-session:${machineId}:${cwd}`

@@ -177,10 +177,8 @@ function SessionFrame({ id }: { id: string }) {
     if (lastActivity) markSeen(sessionId, lastActivity)
   }, [sessionId, lastActivity])
 
-  const changed = useCallback(() => {
-    void refresh()
-    void refreshMachines()
-  }, [refresh, refreshMachines])
+  // Answers once both reads have: the archive press waits on it (useArchiveToggle).
+  const changed = useCallback(() => Promise.all([refresh(), refreshMachines()]), [refresh, refreshMachines])
   // Stop's follow-up lives here, above Session info, so it is said under the
   // header whenever Session info is shut - a sheet closed while the machine
   // answers must not swallow "unreachable - not done".
@@ -353,7 +351,7 @@ function SessionFrame({ id }: { id: string }) {
 function EndedDock({ session, machine, onChanged, restarting }: {
   session: SessionDetail['session']
   machine: Machine | null
-  onChanged: () => void
+  onChanged: () => unknown
   /** A model restart has ended the row and is about to resume it: a second
    *  Resume now would race it. */
   restarting: boolean

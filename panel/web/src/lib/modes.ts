@@ -10,9 +10,6 @@ export const MODE_WORDS: Record<string, string> = {
   dontAsk: "Don't ask",
 }
 
-/** The effort levels a session can be restarted with (New session's list). */
-export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
-
 /** The cycle is the same from every start mode; only a bypass start adds
  *  `--allow-dangerously-skip-permissions`, which puts Bypass in it. `dontAsk`
  *  is a start mode only - the first press leaves it for good. */

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 import type { SessionRow } from '@/api/sessions'
@@ -130,5 +130,30 @@ describe('Sidebar', () => {
     // The list kept its search across the hide.
     expect(screen.getByRole('searchbox', { name: 'Search sessions' })).toHaveValue('other')
     expect(screen.getAllByRole('link', { name: /work|Fix/ }).map((a) => a.textContent)).toEqual(['Other work'])
+  })
+
+  it('/ focuses the sidebar search from 768 (spec P7), and not while typing in a field', async () => {
+    open('/settings')
+    await screen.findByRole('link', { name: 'Fix it' })
+    const search = screen.getByRole('searchbox', { name: 'Search sessions' })
+    expect(search).toHaveAttribute('id', 'sessions-search')
+    expect(document.activeElement).not.toBe(search)
+    act(() => { fireEvent.keyDown(document.body, { key: '/' }) })
+    expect(document.activeElement).toBe(search)
+    // A `/` typed into the search itself is text, not the shortcut.
+    act(() => { fireEvent.keyDown(search, { key: '/' }) })
+    expect(document.activeElement).toBe(search)
+  })
+
+  it('the New session key and the search name their shortcuts in a tooltip', async () => {
+    open('/settings')
+    await screen.findByRole('link', { name: 'Fix it' })
+    const sidebar = screen.getByRole('complementary', { name: 'Sidebar' })
+    act(() => { fireEvent.focus(within(sidebar).getByRole('link', { name: 'New session' })) })
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('New session (N)')
+    act(() => { fireEvent.blur(within(sidebar).getByRole('link', { name: 'New session' })) })
+    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
+    act(() => { fireEvent.focus(screen.getByRole('searchbox', { name: 'Search sessions' })) })
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Search the sessions list (/)')
   })
 })

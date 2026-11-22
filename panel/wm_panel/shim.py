@@ -498,7 +498,7 @@ async def delete_push_subscription(subscription_id: int):
 
 
 TEST_PUSH = {"title": "workflow-murygin", "text": "Push notifications work on this device.",
-             "kind": "test", "session_id": None}
+             "kind": "test", "session_id": None, "url": "/settings"}
 
 
 @router.post("/push/test")

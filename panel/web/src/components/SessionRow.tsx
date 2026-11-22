@@ -23,6 +23,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { durationLabel } from '@/lib/age'
+import { copyText } from '@/lib/clipboard'
 import { hasDraft } from '@/lib/drafts'
 import { listTime } from '@/lib/listTime'
 import { statusLabel } from '@/lib/tone'
@@ -130,9 +131,7 @@ export function SessionRow({ row, current = false, compact = false, unread = fal
   }, [copyNote])
 
   function copy(text: string, what: string) {
-    const refused = () => setCopyNote({ ok: false, text: 'Not copied' })
-    if (!navigator.clipboard) return refused()
-    navigator.clipboard.writeText(text).then(() => setCopyNote({ ok: true, text: `Copied ${what}` }), refused)
+    void copyText(text).then((ok) => setCopyNote(ok ? { ok: true, text: `Copied ${what}` } : { ok: false, text: 'Not copied' }))
   }
 
   function toggleArchive() {

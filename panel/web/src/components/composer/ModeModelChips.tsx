@@ -10,9 +10,10 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem,
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { MODELS, modelAlias } from '@/lib/contextWindow'
+import { modelAlias } from '@/lib/contextWindow'
 import { restartSession, useModelRestart } from '@/lib/modelRestart'
-import { EFFORTS, modeWord, reachableModes } from '@/lib/modes'
+import { modeWord, reachableModes } from '@/lib/modes'
+import { EFFORTS, MODELS, withCurrent } from '@/lib/sessionOptions'
 import { cn } from '@/lib/utils'
 
 /** The agent's refusals that say something of their own; every other reason
@@ -183,12 +184,12 @@ function Chips() {
         <DropdownMenuContent align="start" className="w-52">
           <DropdownMenuLabel>Model</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={model} onValueChange={(v) => choose({ model: v, effort })}>
-            {MODELS.map((m) => <DropdownMenuRadioItem key={m} value={m}>{m}</DropdownMenuRadioItem>)}
+            {withCurrent(MODELS, model).map((m) => <DropdownMenuRadioItem key={m} value={m}>{m}</DropdownMenuRadioItem>)}
           </DropdownMenuRadioGroup>
           <DropdownMenuSeparator />
           <DropdownMenuLabel>Effort</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={effort} onValueChange={(v) => choose({ model, effort: v })}>
-            {EFFORTS.map((e) => <DropdownMenuRadioItem key={e} value={e}>{e}</DropdownMenuRadioItem>)}
+            {withCurrent(EFFORTS, effort).map((e) => <DropdownMenuRadioItem key={e} value={e}>{e}</DropdownMenuRadioItem>)}
           </DropdownMenuRadioGroup>
           <DropdownMenuSeparator />
           <p className="px-2 py-1.5 text-caption text-muted-foreground">A change restarts the session</p>

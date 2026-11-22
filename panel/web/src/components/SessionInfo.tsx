@@ -46,7 +46,7 @@ function GroupTitle({ children }: { children: React.ReactNode }) {
 export function SessionInfo({ detail, machine, onChanged, stop, placement, open, onOpenChange, returnFocus }: {
   detail: SessionDetail
   machine: Machine | null
-  onChanged: () => void
+  onChanged: () => unknown
   stop: CommandFollow
   placement: 'sheet' | 'column'
   open: boolean
@@ -84,7 +84,13 @@ export function SessionInfo({ detail, machine, onChanged, stop, placement, open,
             />
           )}
           <Item icon={<Monitor />} title={`Open ${s.machine_name}`} to={`/machines?machine=${s.machine_id}`} chevron />
-          <SessionInfoExtras session={s} machine={machine} />
+          <SessionInfoExtras
+            session={s}
+            machine={machine}
+            onChanged={onChanged}
+            // A sheet covers the tab it opens: it closes. The column stays.
+            onTab={placement === 'sheet' ? () => onOpenChange(false) : undefined}
+          />
         </ItemGroup>
         <CommandNote busy={busy} outcome={outcome} className="px-4" />
         {machine && !supportsFeatures(machine.agent_version) && (

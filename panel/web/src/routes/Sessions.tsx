@@ -20,8 +20,10 @@ import { SessionRow } from '@/components/SessionRow'
 import { useShell } from '@/components/useShell'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { clearAttention, setAttention } from '@/lib/attention'
 import { isUnread, markAllRead, useSeen, type Seen } from '@/lib/seen'
+import { shortcutHint } from '@/lib/shortcuts'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn } from '@/lib/utils'
 import { usePoll } from '@/usePoll'
@@ -164,7 +166,7 @@ export function SessionsPane({ variant = 'page', heading = 'h1', currentId, clas
       }}
     />
   )
-  const search = <SearchBox value={query} onChange={setQuery} />
+  const search = <SearchBox value={query} onChange={setQuery} hint={sidebar} />
   // Ended rows that "Archive all ended" would take (spec P9): the view as
   // core filtered it, so only offered while no status or origin narrows it.
   const endedCount = view === 'ended' && !state && !origin ? rows?.length ?? 0 : 0
@@ -299,8 +301,29 @@ function MachineSwitcher({ value, onChange, machines, sidebar }: {
 /** `id="sessions-search"` is the hook the `/` shortcut (F14) focuses. */
 const SEARCH_ID = 'sessions-search'
 
-function SearchBox({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+/** `hint`: the sidebar's box, which `/` focuses (from 768), names the key in a
+ *  tooltip to its right, off the list (spec P7). */
+function SearchBox({ value, onChange, hint = false }: {
+  value: string
+  onChange: (value: string) => void
+  hint?: boolean
+}) {
   const id = SEARCH_ID
+  const input = (
+    <input
+      id={id}
+      type="search"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder="Search"
+      autoComplete="off"
+      spellCheck={false}
+      className={cn(
+        'h-9 w-full rounded-full bg-well pl-9 pr-3 text-body text-foreground placeholder:text-muted-foreground coarse:h-11 coarse:text-base',
+        'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+      )}
+    />
+  )
   return (
     <div className="relative">
       <label htmlFor={id} className="sr-only">Search sessions</label>
@@ -309,19 +332,14 @@ function SearchBox({ value, onChange }: { value: string; onChange: (value: strin
         strokeWidth={1.75}
         className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
       />
-      <input
-        id={id}
-        type="search"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder="Search"
-        autoComplete="off"
-        spellCheck={false}
-        className={cn(
-          'h-9 w-full rounded-full bg-well pl-9 pr-3 text-body text-foreground placeholder:text-muted-foreground coarse:h-11 coarse:text-base',
-          'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-        )}
-      />
+      {hint ? (
+        <TooltipProvider delayDuration={400}>
+          <Tooltip>
+            <TooltipTrigger asChild>{input}</TooltipTrigger>
+            <TooltipContent side="right">{shortcutHint('search')}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      ) : input}
     </div>
   )
 }
@@ -500,12 +518,19 @@ export function Sessions() {
       {!sidebarOpen && <h1 className="sr-only">Sessions</h1>}
       <BrandMark className="size-[72px] text-subtle" />
       <p className="text-lead text-muted-foreground">Pick a session</p>
-      <Button asChild variant="pill">
-        <Link to="/new">
-          <SquarePen aria-hidden="true" strokeWidth={1.75} />
-          Start a session
-        </Link>
-      </Button>
+      <TooltipProvider delayDuration={400}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button asChild variant="pill">
+              <Link to="/new">
+                <SquarePen aria-hidden="true" strokeWidth={1.75} />
+                Start a session
+              </Link>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{shortcutHint('new')}</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
     </div>
   )
 }

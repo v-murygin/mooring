@@ -1,9 +1,7 @@
 import { useId, useState } from 'react'
 import type * as React from 'react'
 
-import {
-  archiveSession, unarchiveSession, type ResumeBody, type SessionDetail, type SessionRow,
-} from '@/api/sessions'
+import type { ResumeBody, SessionDetail, SessionRow } from '@/api/sessions'
 import type { Machine } from '@/api/machines'
 import { AccountSelect } from '@/components/AccountSwitch'
 import { Field } from '@/components/Field'
@@ -14,10 +12,10 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
+import { useArchiveToggle } from '@/components/useArchiveToggle'
 import { DEFAULT_OPTIONS, EFFORTS, MODELS, PERMISSION_MODES, withCurrent } from '@/lib/sessionOptions'
 import { toneText } from '@/lib/tone'
-import { cn, errorText } from '@/lib/utils'
-
+import { cn } from '@/lib/utils'
 
 type Session = SessionDetail['session']
 
@@ -108,29 +106,15 @@ export function ResumeDialog({ session, machine, title, onCancel, onSubmit }: {
 }
 
 /** More of the ended dock's actions, beside Resume: the quiet Archive button
- *  (spec P9), Unarchive once archived. `onChanged` refreshes the screen
- *  after one. A refusal is core's text, said beside the button. */
-export function EndedDockExtras({ session, onChanged }: { session: SessionRow; onChanged: () => void }) {
-  const [busy, setBusy] = useState(false)
-  const [refusal, setRefusal] = useState<string | null>(null)
-  const archived = Boolean(session.archived_at)
-
-  async function press() {
-    setBusy(true)
-    setRefusal(null)
-    try {
-      await (archived ? unarchiveSession(session.id) : archiveSession(session.id))
-    } catch (err) {
-      setRefusal(errorText(err, 'core did not answer'))
-    } finally {
-      setBusy(false)
-      onChanged()
-    }
-  }
+ *  (spec P9), Unarchive once archived. It shares `useArchiveToggle` with
+ *  Session info, so `onChanged` refreshes the screen after one and both say
+ *  the same. A refusal is core's text, said beside the button. */
+export function EndedDockExtras({ session, onChanged }: { session: SessionRow; onChanged: () => unknown }) {
+  const { archived, busy, refusal, toggle } = useArchiveToggle(session, onChanged)
 
   return (
     <>
-      <Button variant="quiet" className="min-h-10 shrink-0 rounded-full px-4" disabled={busy} onClick={() => void press()}>
+      <Button variant="quiet" className="min-h-10 shrink-0 rounded-full px-4" disabled={busy} onClick={() => void toggle()}>
         {archived ? 'Unarchive' : 'Archive'}
       </Button>
       {refusal && <p role="alert" className={cn('min-w-0 text-meta', toneText.bad)}>{refusal}</p>}

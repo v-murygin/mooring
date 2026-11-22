@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { useState } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 
 import type { Machine } from '@/api/machines'
@@ -42,32 +43,37 @@ function reply(body: unknown, status = 200) {
 
 const noop = () => {}
 
-/** The Session frame holds Stop's follow-up; this stands in for it. */
-function Framed({ d, placement, machine }: {
+/** The Session frame holds Stop's follow-up, the detail and its refresh;
+ *  this stands in for it. `refreshed` is the detail the refresh brings. */
+function Framed({ d, placement, machine, refreshed, onOpenChange }: {
   d: SessionDetail
   placement: 'column' | 'sheet'
   machine: Machine | null
+  refreshed?: SessionDetail
+  onOpenChange?: (open: boolean) => void
 }) {
+  const [after, setAfter] = useState<SessionDetail | null>(null)
   const stop = useCommandFollow(d.session.machine_name, noop)
   return (
     <SessionInfo
-      detail={d}
+      detail={after ?? d}
       machine={machine}
-      onChanged={noop}
+      onChanged={async () => { if (refreshed) setAfter(refreshed) }}
       stop={stop}
       placement={placement}
       open
-      onOpenChange={noop}
+      onOpenChange={onOpenChange ?? noop}
     />
   )
 }
 
 function renderInfo(d: SessionDetail, {
   placement = 'column' as 'column' | 'sheet', machine = null as Machine | null,
+  refreshed = undefined as SessionDetail | undefined, onOpenChange = noop as (open: boolean) => void,
 } = {}) {
   render(
     <MemoryRouter>
-      <Framed d={d} placement={placement} machine={machine} />
+      <Framed d={d} placement={placement} machine={machine} refreshed={refreshed} onOpenChange={onOpenChange} />
     </MemoryRouter>,
   )
 }
@@ -187,14 +193,16 @@ describe('SessionInfo', () => {
     expect(screen.queryByRole('button', { name: 'Unarchive' })).toBeNull()
     cleanup()
 
-    renderInfo(detail(ENDED))
+    const archivedRow = detail({ ...ENDED, archived_at: '2026-11-20T13:00:00Z' })
+    renderInfo(detail(ENDED), { refreshed: archivedRow })
     fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
+    // Busy until the frame's refresh has answered; then the row says it.
+    expect(screen.getByRole('button', { name: 'Archive' })).toBeDisabled()
     await vi.waitFor(() => expect(postsTo(fetchMock, '/sessions/42/archive')).toHaveLength(1))
-    // Said at once, before the next poll brings the row.
-    expect(await screen.findByRole('button', { name: 'Unarchive' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Unarchive' })).toBeEnabled()
     cleanup()
 
-    renderInfo(detail({ ...ENDED, archived_at: '2026-11-20T13:00:00Z' }))
+    renderInfo(archivedRow, { refreshed: detail(ENDED) })
     fireEvent.click(screen.getByRole('button', { name: 'Unarchive' }))
     await vi.waitFor(() => expect(postsTo(fetchMock, '/sessions/42/unarchive')).toHaveLength(1))
     expect(await screen.findByRole('button', { name: 'Archive' })).toBeInTheDocument()
@@ -234,6 +242,20 @@ describe('SessionInfo', () => {
     expect(await screen.findByText('2 files, +13 -1')).toBeInTheDocument()
     fireEvent.click(item)
     expect(openTab).toHaveBeenCalledWith('changes')
+    cleanup()
+
+    // Below 1280 Session info is a sheet over the tab: opening it closes the sheet.
+    const onOpenChange = vi.fn()
+    renderInfo(detail(), { machine: AT_040, placement: 'sheet', onOpenChange })
+    fireEvent.click(screen.getByRole('button', { name: 'Changes' }))
+    expect(openTab).toHaveBeenCalledTimes(2)
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    cleanup()
+    // The column beside the session stays open.
+    const columnOpen = vi.fn()
+    renderInfo(detail(), { machine: AT_040, onOpenChange: columnOpen })
+    fireEvent.click(screen.getByRole('button', { name: 'Changes' }))
+    expect(columnOpen).not.toHaveBeenCalled()
     cleanup()
 
     // No Changes tab on screen (an agent below 0.4.0): no item.
@@ -298,7 +320,6 @@ describe('SessionInfo', () => {
     // Until the poll brings `removed_at`, a second removal is not offered.
     expect(screen.getByRole('button', { name: 'Remove worktree' })).toBeDisabled()
     cleanup()
-
 
     status = 'failed'
     detailText = "fatal: '/Users/me/app/.claude/worktrees/cs-42' contains modified or untracked files"

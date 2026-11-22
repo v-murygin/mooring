@@ -25,6 +25,7 @@ log = logging.getLogger("wm-panel.push")
 BODY_CHARS = 200                 # owner decision D7: the text, cut to 200 characters
 MAX_PAYLOAD_BYTES = 3 * 1024     # before encryption
 KIND_CHARS = 32
+URL_CHARS = 64                   # a panel path the notification names itself (the test push)
 TTL_SECONDS = 3600
 HIGH_URGENCY = frozenset({"needs_input", "failed", "machine_down"})
 POST_TIMEOUT_SECONDS = 10.0
@@ -62,20 +63,33 @@ def keys_from_config() -> VapidKeys | None:
     return VapidKeys(public.rstrip("="), private, config.VAPID_SUBJECT)
 
 
+def _own_path(url: object) -> str | None:
+    """A same-origin panel path of at most URL_CHARS characters, else None."""
+    if isinstance(url, str) and url.startswith("/") and not url.startswith("//") \
+            and len(url) <= URL_CHARS:
+        return url
+    return None
+
+
 def payload(notification: dict) -> bytes:
     """`{title, body, url, kind, session_id}` as UTF-8 JSON, at most MAX_PAYLOAD_BYTES.
 
     Title and text are cut to BODY_CHARS characters and the kind to KIND_CHARS, so the JSON
     is at most a few hundred octets over 2 * 4 * BODY_CHARS. `ensure_ascii=False`: an
-    escaped emoji costs twelve octets, its UTF-8 four."""
+    escaped emoji costs twelve octets, its UTF-8 four. The url is the notification's own
+    `url` when it is a short panel path (the test push opens Settings), else the session,
+    else the Machines page."""
     session_id = notification.get("session_id")
     if not isinstance(session_id, int) or isinstance(session_id, bool):
         session_id = None
     kind = notification.get("kind")
+    url = _own_path(notification.get("url"))
+    if url is None:
+        url = f"/sessions/{session_id}" if session_id is not None else "/machines"
     out = {
         "title": str(notification.get("title") or "")[:BODY_CHARS],
         "body": str(notification.get("text") or "")[:BODY_CHARS],
-        "url": f"/sessions/{session_id}" if session_id is not None else "/machines",
+        "url": url,
         "kind": kind[:KIND_CHARS] if isinstance(kind, str) else None,
         "session_id": session_id,
     }

@@ -1,8 +1,7 @@
 /** What the composer knows about Claude model ids: the alias a chip prints
  *  and the context window the gauge divides by (spike S8). */
 
-/** The aliases a session can be started or restarted with (New session's list). */
-export const MODELS = ['opus', 'fable', 'sonnet', 'haiku']
+import { MODELS } from '@/lib/sessionOptions'
 
 const DEFAULT_WINDOW = 200_000
 const MILLION = 1_000_000

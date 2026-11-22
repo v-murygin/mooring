@@ -198,6 +198,19 @@ describe('ModeModelChips - model', () => {
     expect(screen.getByLabelText('Message')).toHaveValue('half typed')
   })
 
+  it('a model or effort outside the lists shows checked, and picking a base alias from it asks', async () => {
+    setup({ d: detail({ model: 'sonnet[1m]', effort: 'ultra' }) })
+    const menu = openMenu(modelChip())
+    const models = within(menu).getAllByRole('menuitemradio')
+    expect(models.map((i) => i.textContent)).toContain('sonnet[1m]')
+    expect(within(menu).getByRole('menuitemradio', { name: 'sonnet[1m]' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(menu).getByRole('menuitemradio', { name: 'ultra' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(menu).getByRole('menuitemradio', { name: 'sonnet' })).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'sonnet' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Restart cs-42 on sonnet?')
+    expect(api.stopSession).not.toHaveBeenCalled()
+  })
+
   it('an effort pick restarts with the new effort and the current model', async () => {
     setup()
     fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'max' }))

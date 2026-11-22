@@ -21,6 +21,12 @@ export function modKeyName(): string {
   return /Mac|iPhone|iPad/.test(platform) ? 'Cmd' : 'Ctrl'
 }
 
+/** A tooltip that names the shortcut (spec P7): "New session (N)". */
+export function shortcutHint(id: Shortcut): string {
+  const s = SHORTCUTS.find((x) => x.id === id)!
+  return `${s.label} (${s.keys.map((k) => (k === 'mod' ? modKeyName() : k)).join('+')})`
+}
+
 /** Focus where typing is meant for the page: a field, an editable element or
  *  the terminal (xterm keeps a hidden textarea, and its box is `.xterm`). */
 export function isTypingTarget(el: Element | null): boolean {
