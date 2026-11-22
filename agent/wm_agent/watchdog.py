@@ -85,6 +85,16 @@ def is_disabled(text: str, label: str = install.AGENT_LABEL) -> bool:
     return re.search(pattern, text) is not None
 
 
+def job_state(label: str, *, run=run) -> dict:
+    """launchd's view of one job in this user's GUI domain."""
+    domain = f"gui/{os.getuid()}"
+    rc, out = run(["launchctl", "print", f"{domain}/{label}"])
+    pid = parse_pid(out) if rc == 0 else None
+    _, disabled = run(["launchctl", "print-disabled", domain])
+    return {"loaded": rc == 0, "running": pid is not None, "pid": pid,
+            "enabled": not is_disabled(disabled, label)}
+
+
 def _tail(text: str | None, limit: int = DETAIL_CHARS) -> str:
     text = (text or "").strip()
     return text if len(text) <= limit else "..." + text[-limit:]
@@ -164,19 +174,13 @@ class Watchdog:
     # -- what launchd and the files say ----------------------------------------------
 
     def probe(self) -> dict:
-        rc, out = self.run(["launchctl", "print", self._service()])
-        loaded = rc == 0
-        pid = parse_pid(out) if loaded else None
-        _, disabled = self.run(["launchctl", "print-disabled", self._domain()])
+        job = job_state(self.agent_label, run=self.run)
         try:
             alive_age = max(0, int(self.wall() - paths.alive_path().stat().st_mtime))
         except OSError:
             alive_age = None
         return {
-            "loaded": loaded,
-            "running": pid is not None,
-            "pid": pid,
-            "enabled": not is_disabled(disabled, self.agent_label),
+            **job,
             "crashloop": fuse.crashloop_path().exists(),
             "alive_age_seconds": alive_age,
         }

@@ -853,6 +853,25 @@ def test_print_disabled_is_read_in_both_spellings():
     assert not watchdog.is_disabled("")
 
 
+def test_job_state_reads_loaded_pid_and_disabled(launchd):
+    assert watchdog.job_state(LABEL, run=launchd) == {
+        "loaded": True, "running": True, "pid": 4242, "enabled": True}
+    launchd.pid, launchd.disabled = None, True
+    assert watchdog.job_state(LABEL, run=launchd) == {
+        "loaded": True, "running": False, "pid": None, "enabled": False}
+    assert launchd.calls == [["launchctl", "print", SERVICE],
+                             ["launchctl", "print-disabled", DOMAIN]] * 2
+
+
+def test_job_state_not_loaded(launchd):
+    launchd.loaded, launchd.pid = False, None
+    assert watchdog.job_state(LABEL, run=launchd) == {
+        "loaded": False, "running": False, "pid": None, "enabled": True}
+    other = "com.example.other"
+    assert watchdog.job_state(other, run=launchd)["enabled"] is True
+    assert launchd.calls[-2] == ["launchctl", "print", f"{DOMAIN}/{other}"]
+
+
 def test_the_pid_is_read_from_the_service_block():
     assert watchdog.parse_pid("\tstate = running\n\tpid = 812\n") == 812
     assert watchdog.parse_pid("\tstate = not running\n") is None

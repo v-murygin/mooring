@@ -1,0 +1,66 @@
+"""The `--json` answers of `wm`: one envelope, one list of error codes and their texts.
+
+Success is `{"v": 1, "ok": true, ...}`; failure is `{"v": 1, "ok": false, "error": {"code",
+"message"}, ...}`. The app shows `message` verbatim and keys its buttons on `code`."""
+import json
+import sys
+
+ERRORS: dict[str, str] = {
+    "root": "wm must not run as root",
+    "busy": "Another wm action is running: {action} since {since}",
+    "not_loaded": "The agent is not loaded - use Start",
+    "launchctl_failed": "launchctl {verb} failed (exit {exit}): {output}",
+    "background_disabled": "macOS blocks this background item: turn on Workflow Murygin in "
+                           "System Settings > General > Login Items & Extensions",
+    "bad_tag": "Not a release tag: {tag} (expected vX.Y.Z)",
+    "no_install_source": "Cannot find the install source: {detail}",
+    "install_failed": "uv tool install failed (exit {exit})",
+    "not_paired": "This Mac is not paired - pair it first",
+    "bad_key": "Unknown setting {key}; known: roots, keep_awake.when, keep_awake.power, "
+               "keep_awake.display",
+    "bad_value": "{key}: {reason}",
+    "config_unreadable": "config.toml is not valid TOML ({detail}); nothing was changed",
+    "config_unknown_key": "config.toml has a key wm does not manage: {key}; edit the file by hand",
+    "unknown_tool": "No tool named {tool}; known: claude, cswap, tmux, uv, git, gh",
+    "no_action": "{tool}: {action} is not available here - {why}",
+    "sessions_live": "Update tmux when no session runs: the running tmux server keeps its old "
+                     "version, and a newer client may not reach it",
+    "timeout": "{command} did not finish in {seconds} s and was stopped",
+    "cancelled": "Stopped by you",
+    "not_console": "Run this from the Mac's own screen: the Keychain prompt never appears over "
+                   "SSH or from a background job",
+    "bad_server": "The server must be https://..., or http://127.0.0.1:<port> or "
+                  "http://localhost:<port>",
+    "unreachable": "Cannot reach {server}: {detail}",
+    "refused": "Pairing refused by {server} (HTTP {status}): {detail}",
+    "bad_answer": "Unexpected pairing answer from {server}: nothing was saved",
+}
+
+
+def message(code: str, **fields) -> str:
+    return ERRORS[code].format(**fields)
+
+
+def _print(obj: dict) -> None:
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def emit_ok(payload: dict) -> int:
+    _print({"v": 1, "ok": True, **payload})
+    return 0
+
+
+def emit_fail(code: str, *, exit_code: int = 1, partial: dict | None = None, **fields) -> int:
+    _print({"v": 1, "ok": False, "error": {"code": code, "message": message(code, **fields)},
+            **(partial or {})})
+    return exit_code
+
+
+def emit_line(obj: dict) -> None:
+    """One JSON Line of a streaming answer, flushed so the reader sees it now."""
+    _print(obj)
+
+
+def json_mode(argv: list[str]) -> bool:
+    return "--json" in argv

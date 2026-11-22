@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "ok": true,
+  "path": "/Users/owner/.config/workflow-murygin/config.toml",
+  "exists": false,
+  "config": {
+    "roots": [],
+    "roots_effective": [
+      "/Users/owner"
+    ],
+    "models": [
+      "opus",
+      "fable",
+      "sonnet",
+      "haiku"
+    ],
+    "forbidden_modes": [],
+    "keep_awake": {
+      "when": "sessions",
+      "power": "ac",
+      "display": "allow"
+    }
+  }
+}

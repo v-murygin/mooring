@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "written_at": "2026-11-22T05:01:10Z",
+  "version": "0.5.0",
+  "pid": 811,
+  "core_answering_since": "2026-11-22T04:40:00Z",
+  "agent": {"loaded": true, "running": true, "pid": 4321, "enabled": true,
+            "crashloop": false, "alive_age_seconds": 3},
+  "restarts_last_hour": 0,
+  "gave_up": false,
+  "last_action": {"at": "2026-11-22T04:59:38Z", "action": "start", "ok": true,
+                  "actor": "owner", "detail": "enable: rc=0\nkickstart: rc=0"}
+}

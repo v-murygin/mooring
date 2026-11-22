@@ -38,3 +38,19 @@ def config_path() -> Path:
 
 def offsets_path() -> Path:
     return state_dir() / "offsets.json"
+
+
+def status_path() -> Path:
+    return state_dir() / "status.json"
+
+
+def watchdog_status_path() -> Path:
+    return state_dir() / "watchdog.json"
+
+
+def owner_marker_path() -> Path:
+    return state_dir() / "watchdog.owner"
+
+
+def control_lock_path() -> Path:
+    return state_dir() / "control.lock"

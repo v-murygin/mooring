@@ -1,0 +1,242 @@
+{
+  "v": 1,
+  "ok": false,
+  "checks": [
+    {
+      "id": "wm_path",
+      "ok": false,
+      "severity": "error",
+      "title": "wm is the one launchd runs",
+      "detail": "launchd runs /Users/owner/.local/share/old/bin/wm, not /Users/owner/.local/bin/wm",
+      "fix": {
+        "kind": "action",
+        "action": "repair",
+        "label": "Repair install",
+        "text": null
+      }
+    },
+    {
+      "id": "paired",
+      "ok": true,
+      "severity": "error",
+      "title": "This Mac is paired",
+      "detail": "Machine 3 on https://agents.murygin.app",
+      "fix": null
+    },
+    {
+      "id": "agent_plist",
+      "ok": true,
+      "severity": "error",
+      "title": "The agent's LaunchAgent exists",
+      "detail": "/Users/owner/Library/LaunchAgents/com.murygin.workflow-murygin.agent.plist",
+      "fix": null
+    },
+    {
+      "id": "agent_loaded",
+      "ok": true,
+      "severity": "error",
+      "title": "The agent is loaded",
+      "detail": "Loaded in launchd",
+      "fix": null
+    },
+    {
+      "id": "agent_running",
+      "ok": false,
+      "severity": "error",
+      "title": "The agent is running",
+      "detail": "The job is loaded but has no process for 75 s",
+      "fix": {
+        "kind": "action",
+        "action": "restart",
+        "label": "Restart the agent",
+        "text": null
+      }
+    },
+    {
+      "id": "agent_alive",
+      "ok": true,
+      "severity": "error",
+      "title": "The agent's loop comes round",
+      "detail": "Not running",
+      "fix": null
+    },
+    {
+      "id": "fuse",
+      "ok": true,
+      "severity": "error",
+      "title": "The crash-loop fuse is not tripped",
+      "detail": "Not tripped",
+      "fix": null
+    },
+    {
+      "id": "agent_status",
+      "ok": true,
+      "severity": "warn",
+      "title": "status.json is fresh",
+      "detail": "Not running",
+      "fix": null
+    },
+    {
+      "id": "stuck_threads",
+      "ok": true,
+      "severity": "warn",
+      "title": "No agent thread is stuck",
+      "detail": "None stuck",
+      "fix": null
+    },
+    {
+      "id": "version_match",
+      "ok": true,
+      "severity": "warn",
+      "title": "The running agent is the installed version",
+      "detail": "0.5.0",
+      "fix": null
+    },
+    {
+      "id": "plist_current",
+      "ok": true,
+      "severity": "warn",
+      "title": "Both LaunchAgents are current",
+      "detail": "Both current",
+      "fix": null
+    },
+    {
+      "id": "watchdog",
+      "ok": true,
+      "severity": "warn",
+      "title": "The watchdog is running",
+      "detail": "pid 811, 0 restarts in the last hour",
+      "fix": null
+    },
+    {
+      "id": "core_health",
+      "ok": true,
+      "severity": "error",
+      "title": "The server answers",
+      "detail": "https://agents.murygin.app: 200",
+      "fix": null
+    },
+    {
+      "id": "core_token",
+      "ok": true,
+      "severity": "error",
+      "title": "The server accepts this Mac",
+      "detail": "Last beat accepted",
+      "fix": null
+    },
+    {
+      "id": "panel_link",
+      "ok": true,
+      "severity": "warn",
+      "title": "The panel link is open",
+      "detail": "Open since 04:59",
+      "fix": null
+    },
+    {
+      "id": "hooks",
+      "ok": true,
+      "severity": "error",
+      "title": "Claude Code's hooks point at wm",
+      "detail": "13 of 13",
+      "fix": null
+    },
+    {
+      "id": "fast_hook",
+      "ok": true,
+      "severity": "error",
+      "title": "The fast hook is installed",
+      "detail": "/Users/owner/.local/state/workflow-murygin/bin/wm-hook-fast",
+      "fix": null
+    },
+    {
+      "id": "tool_claude",
+      "ok": true,
+      "severity": "error",
+      "title": "Claude Code is installed",
+      "detail": "2.1.330",
+      "fix": null
+    },
+    {
+      "id": "tool_tmux",
+      "ok": true,
+      "severity": "error",
+      "title": "tmux is installed",
+      "detail": "3.6a",
+      "fix": null
+    },
+    {
+      "id": "tool_uv",
+      "ok": true,
+      "severity": "error",
+      "title": "uv is installed",
+      "detail": "0.12.23",
+      "fix": null
+    },
+    {
+      "id": "tool_git",
+      "ok": true,
+      "severity": "error",
+      "title": "git is installed",
+      "detail": "2.50.1",
+      "fix": null
+    },
+    {
+      "id": "tool_cswap",
+      "ok": true,
+      "severity": "info",
+      "title": "cswap is installed",
+      "detail": "0.29.0",
+      "fix": null
+    },
+    {
+      "id": "cswap_reads",
+      "ok": false,
+      "severity": "warn",
+      "title": "The agent reads cswap",
+      "detail": "Last read 9 min ago",
+      "fix": {
+        "kind": "action",
+        "action": "tool:cswap",
+        "label": "Check cswap access",
+        "text": null
+      }
+    },
+    {
+      "id": "roots",
+      "ok": true,
+      "severity": "error",
+      "title": "Every root is a readable folder",
+      "detail": "/Users/owner/Development",
+      "fix": null
+    },
+    {
+      "id": "roots_protected",
+      "ok": false,
+      "severity": "info",
+      "title": "No root is in a protected folder",
+      "detail": "/Users/owner/Documents/code is inside Documents",
+      "fix": {
+        "kind": "info",
+        "action": null,
+        "label": null,
+        "text": "Folders inside Desktop, Documents, Downloads, iCloud Drive or external disks are protected by macOS. The agent may be refused or may trigger a permission prompt there; prefer folders outside them, such as ~/Development."
+      }
+    },
+    {
+      "id": "console",
+      "ok": true,
+      "severity": "info",
+      "title": "Running on this Mac's own screen",
+      "detail": "Aqua",
+      "fix": null
+    },
+    {
+      "id": "keep_awake",
+      "ok": true,
+      "severity": "info",
+      "title": "Keep-awake follows its setting",
+      "detail": "1 live session, on power",
+      "fix": null
+    }
+  ]
+}

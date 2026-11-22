@@ -1,6 +1,7 @@
 """The `wm` entry point. It imports a subcommand's module only when that subcommand
 runs: `wm hook` fires on every hook event and must not pay for the daemon's imports."""
 import importlib
+import os
 import sys
 
 COMMANDS: dict[str, str] = {
@@ -13,6 +14,11 @@ COMMANDS: dict[str, str] = {
     "ask": "wm_agent.session_cli:ask_main",
     "report": "wm_agent.session_cli:report_main",
     "meta": "wm_agent.session_cli:meta_main",
+    "status": "wm_agent.status_cli:main",
+    "doctor": "wm_agent.doctor:main",
+    "ctl": "wm_agent.ctl:main",
+    "config": "wm_agent.config_cli:main",
+    "tools": "wm_agent.tools:main",
 }
 
 # One line per command, for `wm --help` and each command's own `-h`/`--help`.
@@ -26,6 +32,11 @@ USAGE: dict[str, str] = {
     "ask": "wm ask <text...>  inside a session: ask the owner a question",
     "report": "wm report --status done|failed --summary-file <file> [--attach <json file>]...",
     "meta": "wm meta key=value...  inside a session: label it",
+    "status": "wm status [--json]  the agent, the watchdog and power on this Mac",
+    "doctor": "wm doctor [--json]  check the install and the agent, with a fix for each failure",
+    "ctl": "wm ctl start|stop|restart|update <tag> [--json]  control the agent's launchd job",
+    "config": "wm config get|set <key> <json value> [--json]  read or change config.toml",
+    "tools": "wm tools [run <tool> <action> | prepare cswap] [--json]  the tools the agent uses",
 }
 
 
@@ -51,6 +62,17 @@ def _usage() -> str:
     return "usage:\n" + "".join(f"  {line}\n" for line in USAGE.values()) + "  wm --version"
 
 
+def _refuse_root(args: list[str]) -> int:
+    """Nothing runs as root; the hook, which fires inside every claude, refuses silently."""
+    if args[0] == "hook":
+        return 0
+    from wm_agent import cliout
+    if cliout.json_mode(args[1:]):
+        return cliout.emit_fail("root")
+    print(cliout.message("root"), file=sys.stderr)
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if args[:1] == ["--version"]:
@@ -62,6 +84,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args or args[0] not in COMMANDS:
         print(_usage(), file=sys.stderr)
         return 2
+    if os.geteuid() == 0:
+        return _refuse_root(args)
     module_name, function_name = COMMANDS[args[0]].split(":")
     try:
         return getattr(importlib.import_module(module_name), function_name)(args[1:])

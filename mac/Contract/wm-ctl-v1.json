@@ -1,0 +1,6 @@
+{
+  "v": 1,
+  "ok": true,
+  "action": "restart",
+  "detail": "removed agent.crashloop: ...\nkickstart -k: rc=0"
+}

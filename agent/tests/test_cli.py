@@ -1,3 +1,6 @@
+import importlib
+import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +19,9 @@ def test_commands_name_every_subcommand():
         "watchdog": "wm_agent.watchdog:main", "run": "wm_agent.run:main",
         "ask": "wm_agent.session_cli:ask_main", "report": "wm_agent.session_cli:report_main",
         "meta": "wm_agent.session_cli:meta_main",
+        "status": "wm_agent.status_cli:main", "doctor": "wm_agent.doctor:main",
+        "ctl": "wm_agent.ctl:main", "config": "wm_agent.config_cli:main",
+        "tools": "wm_agent.tools:main",
     }
 
 
@@ -87,3 +93,42 @@ def test_agent_version_without_the_distribution(monkeypatch):
 
     monkeypatch.setattr(metadata, "version", missing)
     assert cli.agent_version() == "0+unknown"
+
+
+def test_new_subcommands_are_listed_with_usage(capsys):
+    for name in ("status", "doctor", "ctl", "config", "tools"):
+        module_name, function_name = cli.COMMANDS[name].split(":")
+        assert callable(getattr(importlib.import_module(module_name), function_name))
+        assert cli.USAGE[name].startswith(f"wm {name} ")
+        assert "[--json]" in cli.USAGE[name]
+    assert cli.main(["--help"]) == 0
+    listed = capsys.readouterr().out
+    assert all(f"  wm {name} " in listed for name in ("status", "doctor", "ctl", "config",
+                                                       "tools"))
+
+
+ROOT_REFUSED = "wm must not run as root"
+
+
+@pytest.mark.parametrize("command", sorted(set(cli.COMMANDS) - {"hook"}))
+def test_root_is_refused_for_every_subcommand(command, monkeypatch, capsys):
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    module_name = cli.COMMANDS[command].split(":")[0]
+    monkeypatch.setitem(sys.modules, module_name, None)
+
+    assert cli.main([command, "--json"]) == 1
+    out, err = capsys.readouterr()
+    assert json.loads(out) == {"v": 1, "ok": False,
+                               "error": {"code": "root", "message": ROOT_REFUSED}}
+    assert err == ""
+
+    assert cli.main([command]) == 1
+    assert capsys.readouterr() == ("", ROOT_REFUSED + "\n")
+
+
+def test_root_hook_exits_0_and_prints_nothing(monkeypatch, capsys):
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setitem(sys.modules, "wm_agent.hook", None)
+    assert cli.main(["hook", "Stop"]) == 0
+    assert cli.main(["hook", "Stop", "--json"]) == 0
+    assert capsys.readouterr() == ("", "")
