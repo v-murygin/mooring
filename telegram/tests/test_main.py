@@ -105,6 +105,7 @@ def test_commands_are_the_spec_list():
         ("new", "Start a session"),
         ("history", "Continue a past conversation"),
         ("machines", "Machines, accounts, agent"),
+        ("schedules", "Recurring sessions"),
         ("settings", "Quiet hours and notifications"),
         ("help", "What this bot does"),
     ]

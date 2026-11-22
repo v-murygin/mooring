@@ -15,7 +15,7 @@ import urllib.parse
 import pytest
 import worlds
 from conftest import FakeTelegram
-from fake_core import FakeCore
+from fake_core import FakeCore, Schedules
 from fake_panel import FakePanel
 
 from wm_telegram import (
@@ -29,6 +29,7 @@ from wm_telegram import (
     newsession,
     prompts,
     replies,
+    schedules_view,
     sessions_view,
     settings_view,
     ui,
@@ -87,6 +88,26 @@ def make_items(sessions):
     return items
 
 
+def make_schedules(machines, sessions):
+    """An enabled, a paused and a finished schedule per world with a machine; ten with 17
+    sessions, so the list has a second page."""
+    fake = Schedules(machines={m["id"]: {"name": m["name"], "online": m["online"]}
+                               for m in machines},
+                     sessions={r["id"]: {"machine_id": r["machine_id"], "cwd": r["cwd"],
+                                         "title": None, "start_prompt": "go", "model": "opus",
+                                         "effort": "high", "permission_mode": "auto"}
+                               for r in sessions})
+    if not machines:
+        return fake
+    fake.add("Daily report")
+    fake.add("Paused", enabled=False)
+    fake.add("Done once", recurrence={"kind": "once", "date": "2026-11-02", "time": "09:00"},
+             enabled=False)
+    for n in range(7 if len(sessions) >= 17 else 0):
+        fake.add(f"job {n}", machine_id=machines[-1]["id"])
+    return fake
+
+
 class Walk:
     """One world's bot, its doubles, and the buttons its screens carried."""
 
@@ -98,8 +119,11 @@ class Walk:
         self._seen = 0
         self.machines = make_machines(machines)
         self.sessions = make_sessions(sessions, self.machines) if machines else []
+        self.schedules = make_schedules(self.machines, self.sessions)
 
         def extra(method, path, body):
+            if path.startswith("/api/schedules"):
+                return self.schedules.route(method, path, body)
             if path == "/api/telegram/settings":
                 return 200, SETTINGS
             if path.startswith("/api/sessions?view=archived"):  # worlds knows no such view
@@ -143,11 +167,14 @@ class Walk:
         self.harvest(data)
 
     def render_everything(self):
-        for text in ("/home", "/inbox", "/sessions", "/machines", "/history", "/settings",
-                     "a draft prompt"):
+        for text in ("/home", "/inbox", "/sessions", "/machines", "/history", "/schedules",
+                     "/settings", "a draft prompt"):
             self.command(text)
-        for data in ("h", "cf", "ml", "hm:0:0"):
+        for data in ("h", "cf", "ml", "hm:0:0", "tl:0", "tl:1"):
             self.press(data)
+        for t in list(self.schedules.rows):  # a card of each, its run-now and delete asks
+            for data in (nav.schedule(t, 0), nav.schedule_run(t, 0), nav.schedule_delete(t, 0)):
+                self.press(data)
         for f in nav.FILTERS:  # every list filter, every machine scope, the second page
             for scope in (0, *(m["id"] for m in self.machines)):
                 self.press(nav.sessions(f, scope, 0))
@@ -178,6 +205,8 @@ class Walk:
             s = row["id"]
             self.press(nav.card(s, nav.back_home()))
             self.press(nav.stop(s, nav.back_home()))
+            if row["origin"] != "external":  # the schedule presets of a platform card
+                self.press(nav.schedule_presets(s, nav.back_home()))
             if row["state"] == "ended" and not row.get("model"):
                 self.press(nav.resume_now(s, nav.back_home()))
         # the notice a reply to an ended session gets, and the other prompts' keyboards
@@ -197,7 +226,8 @@ def recorders(monkeypatch):
             hits.append((module.__name__, route.prefix, callback["data"]))
         monkeypatch.setattr(module, "handle", handle)
 
-    for module in (home, sessions_view, machines_view, history, prompts, settings_view):
+    for module in (home, sessions_view, machines_view, history, prompts, settings_view,
+                   schedules_view):
         screen(module)
     for module, name in ((answer_buttons, "handle_answer_callback"),
                          (newsession, "handle_ns_callback"), (lists, "handle_switch_callback")):

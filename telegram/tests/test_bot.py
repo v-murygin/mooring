@@ -18,6 +18,7 @@ from wm_telegram import (
     newsession,
     prompts,
     replies,
+    schedules_view,
     sessions_view,
     settings_view,
     tgapi,
@@ -55,7 +56,8 @@ def handlers(monkeypatch):
         monkeypatch.setattr(module, attr, make(label))
     for module, label in [(home, "home"), (sessions_view, "sessions"),
                           (machines_view, "machines"), (history, "history"),
-                          (settings_view, "settings"), (prompts, "prompts")]:
+                          (settings_view, "settings"), (prompts, "prompts"),
+                          (schedules_view, "schedules")]:
         monkeypatch.setattr(module, "handle", make(f"{label}.handle"))
         for entry in ("open", "open_card"):
             if hasattr(module, entry):
@@ -134,6 +136,7 @@ def test_start_opens_home_and_help_answers_the_help_text(ctx, tg, handlers):
         "/new - start a session, or just send the prompt\n"
         "/history - continue a past conversation\n"
         "/machines - machines, accounts, agent\n"
+        "/schedules - recurring sessions\n"
         "/settings - quiet hours and notifications\n"
         "\n"
         "Reply to a session message to type into that session.")
@@ -218,6 +221,15 @@ SCREEN_PRESSES = [
     (nav.settings_quiet(2), "settings"),
     (nav.settings_kind("r"), "settings"),
     (nav.resume_reply(42), "prompts"),
+    (nav.schedule_presets(42, "h"), "sessions"),
+    (nav.schedule_preset(42, "d"), "sessions"),
+    (nav.schedules(0), "schedules"),
+    (nav.schedule(1, 0), "schedules"),
+    (nav.schedule_enable(1, 0, False), "schedules"),
+    (nav.schedule_run(1, 0), "schedules"),
+    (nav.schedule_run(1, 0, confirm=True), "schedules"),
+    (nav.schedule_delete(1, 0), "schedules"),
+    (nav.schedule_delete(1, 0, confirm=True), "schedules"),
 ]
 
 

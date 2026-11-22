@@ -9,7 +9,7 @@ from wm_telegram.core import Core
 
 OWNER = 42
 KINDS = ["needs_input", "failed", "report", "paused", "machine_down", "machine_back",
-         "restarted", "command_not_done", "watchdog"]
+         "restarted", "command_not_done", "watchdog", "schedule", "schedule_missed"]
 
 
 @pytest.fixture
@@ -85,6 +85,20 @@ def test_settings_render_quiet_and_every_kind(core, ctx, tg):
     assert ("Agent watchdog: normal", "cf:k:w") in kind_rows
     assert rows[-1] == [{"text": "Home", "callback_data": "h"}]
     assert all(len(d.encode()) < 64 for _t, d in buttons(sent["reply_markup"]))
+
+
+def test_settings_lists_two_new_kinds(core, ctx, tg):
+    serve(core, answer(schedule="silent"))
+    settings_view.open(ctx)
+    kind_rows = buttons({"inline_keyboard": tg.sent()[0]["reply_markup"]["inline_keyboard"][1:-1]})
+    assert kind_rows[-2:] == [("Scheduled runs: silent", "cf:k:t"),
+                              ("Scheduled run missed: normal", "cf:k:u")]
+    assert nav.KINDS["t"] == "schedule" and nav.KINDS["u"] == "schedule_missed"
+    # neither is never-off: both cycle through off, as core allows
+    bot.handle_update(ctx, press("cf:k:t"))
+    serve(core, answer(schedule_missed="silent"))
+    bot.handle_update(ctx, press("cf:k:u"))
+    assert puts(core) == [{"kinds": {"schedule": "off"}}, {"kinds": {"schedule_missed": "off"}}]
 
 
 def test_a_preset_press_puts_the_window(core, ctx, tg):

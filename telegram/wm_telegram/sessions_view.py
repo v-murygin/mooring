@@ -1,16 +1,18 @@
 """sessions_view.py - the Sessions list and the Session card.
 
-Prefixes: `sl s sc sx sxc rn rp tp sa su`. Every press re-reads core and re-renders, so an old
+Prefixes: `sl s sc sx sxc rn rp tp sa su ts tsp`. Every press re-reads core and re-renders, so an old
 screen is never wrong for long; a page past the end is clamped. A card carries its back
 token, so Back lands on the list page it came from. Stop and Resume post once per session
 generation and card message (`ui.once`); core re-validates every action. Resume of a session
 with no model of its own (external, `wm run`) asks Opus or Sonnet first, effort high and mode
-auto as the short form's.
+auto as the short form's. [Schedule] (`ts`) on a platform or local card offers the schedule
+presets (owner decision D6: Telegram creates a schedule only from these); a preset (`tsp`) posts
+`{from_session, recurrence}` once per message, and core fills in the rest.
 """
 
 import posixpath
 
-from . import actions, nav, prompts, ui
+from . import actions, nav, prompts, schedules_view, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
@@ -50,6 +52,14 @@ _KEEP = {"n": {"needs_input"}, "r": {"running", "starting"}, "i": {"idle"}, "a":
 # The order of `a`: needs input, running/starting, idle, then offline-unknown.
 _GROUP = {"needs_input": 0, "running": 1, "starting": 1, "idle": 2}
 _MACHINES_PER_ROW = 4
+# nav.PRESETS code -> (button, recurrence); the times are the schedule's default zone.
+PRESETS = {
+    "d": ("Every day 09:00", {"kind": "daily", "time": "09:00"}),
+    "w": ("Weekdays 09:00", {"kind": "daily", "time": "09:00", "days": [1, 2, 3, 4, 5]}),
+    "m": ("Mondays 09:00", {"kind": "daily", "time": "09:00", "days": [1]}),
+    "h": ("Every hour", {"kind": "interval", "every_minutes": 60}),
+}
+SCHEDULE_NOTE = "The same machine, folder, model and first prompt. Times are New York time."
 
 
 def _selected(label: str, on: bool) -> str:
@@ -241,9 +251,12 @@ def _row_one(row: dict, answer: dict, b: str) -> list[list]:
 
 def _card_markup(ctx, row: dict, answer: dict, b: str) -> dict:
     s = row["id"]
+    two = [ui.url_button("Open in panel", ui.session_url(ctx, s)),
+           ui.button("Refresh", nav.card(s, b))]
+    if row.get("origin") in ("platform", "local"):
+        two.append(ui.button("Schedule", nav.schedule_presets(s, b)))
     return ui.keyboard(_row_one(row, answer, b) + [
-        [ui.url_button("Open in panel", ui.session_url(ctx, s)),
-         ui.button("Refresh", nav.card(s, b))],
+        two,
         [ui.button("Back", nav.back_target(b)), ui.button("Machine", nav.machine(row["machine_id"])),
          ui.button("Home", nav.home())],
     ])
@@ -433,6 +446,42 @@ def _prompt(ctx, callback: dict, purpose: str, s: int) -> None:
         ctx.tg.answer_callback(callback["id"])
 
 
+def _presets(ctx, callback: dict, s: int, b: str) -> None:
+    """`ts`: the card becomes the preset screen; nothing is read or posted yet. A fresh ask
+    releases the preset guard, so a refused preset can be tried again."""
+    ui.release(f"tsp.{s}", ctx.chat_id, callback["message"]["message_id"])
+    cells = [ui.button(label, nav.schedule_preset(s, code)) for code, (label, _) in PRESETS.items()]
+    custom = f"{ctx.panel_url.rstrip('/')}/schedules/new?from={s}"
+    ui.show(ctx, callback, f"<b>Repeat cs-{s} on a schedule</b>\n{SCHEDULE_NOTE}", ui.keyboard([
+        cells[:2], cells[2:], [ui.url_button("Custom in the panel", custom)],
+        [ui.button("Cancel", nav.card(s, b))]]))
+
+
+def _preset(ctx, callback: dict, s: int, k: str) -> None:
+    """`tsp`: POST `{from_session, recurrence}` once per message. Created: the screen says so
+    and opens the schedule; refused or unreachable: a toast (core's detail as is) and the
+    presets stay, so another one or the panel can be tried."""
+    key = f"tsp.{s}"
+    message_id = callback["message"]["message_id"]
+    if not ui.once(key, ctx.chat_id, message_id):
+        ctx.tg.answer_callback(callback["id"], ALREADY_SENT)
+        return
+    try:
+        answer = ctx.core.call("POST", schedules_view.PATH,
+                               {"from_session": s, "recurrence": PRESETS[k][1]})
+    except (CoreDown, CoreRefused) as err:
+        ui.release(key, ctx.chat_id, message_id)
+        ctx.tg.answer_callback(callback["id"], f"{ui.CORE_DOWN} - not scheduled"
+                               if isinstance(err, CoreDown)
+                               else ui.short(err.detail, ui.TOAST_CHARS))
+        return
+    view = answer["schedule"]
+    text = (f"Scheduled <b>{esc(ui.short(view.get('name'), 60))}</b> - next "
+            f"{esc(schedules_view.next_words(view))}")
+    ui.show(ctx, callback, text, ui.keyboard([
+        [ui.button("Open schedule", nav.schedule(view["id"], 0))]]))
+
+
 def handle(ctx, callback: dict, route) -> None:
     args = route.args
     if route.prefix == "sl":
@@ -451,5 +500,9 @@ def handle(ctx, callback: dict, route) -> None:
         _prompt(ctx, callback, "type", args["s"])
     elif route.prefix == "rp":
         _prompt(ctx, callback, "resume", args["s"])
+    elif route.prefix == "ts":
+        _presets(ctx, callback, args["s"], args["b"])
+    elif route.prefix == "tsp":
+        _preset(ctx, callback, args["s"], args["k"])
     else:
         ctx.tg.answer_callback(callback["id"], "Unknown button")

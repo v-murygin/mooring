@@ -2,7 +2,9 @@
 
 Counts are by `display_state`: a session on an offline machine counts under its machine as
 "state unknown" and only in "All sessions". The 4x2 grid never moves: a zero count still
-shows "(0)", so the thumb learns positions, not labels.
+shows "(0)", so the thumb learns positions, not labels. A fifth row under it opens the
+Schedules list; its count is the enabled schedules. That read is optional: when it fails,
+the row stays in place without a count and Home still shows.
 """
 
 from . import nav, ui
@@ -42,7 +44,8 @@ def _machine_lines(machine: dict, rows) -> list[str]:
     return [head, _count_line(rows)]
 
 
-def _screen(sessions: list[dict], machines: list[dict]) -> tuple[str, dict]:
+def _screen(sessions: list[dict], machines: list[dict],
+            schedules: list[dict] | None) -> tuple[str, dict]:
     paired = [m for m in machines if m.get("state", "active") == "active"]
     needs, running, _ = _counts(sessions)
     lines = [TITLE, _count_line(sessions), ""]
@@ -58,6 +61,9 @@ def _screen(sessions: list[dict], machines: list[dict]) -> tuple[str, dict]:
          ui.button("History", nav.history(0, 0))],
         [ui.button("New session", nav.new_prompt()), ui.button("Machines", nav.machines())],
         [ui.button("Settings", nav.settings()), ui.button("Refresh", nav.home())],
+        [ui.button("Schedules" if schedules is None
+                   else f"Schedules ({sum(1 for t in schedules if t.get('enabled'))})",
+                   nav.schedules(0))],
     ])
     return "\n".join(lines), markup
 
@@ -71,7 +77,11 @@ def render(ctx) -> tuple[str, dict]:
         return ui.core_down(nav.home())
     except CoreRefused as err:
         return ui.refused(err.detail, nav.home())
-    return _screen(sessions, machines)
+    try:
+        schedules = ctx.core.call("GET", "/api/schedules").get("schedules") or []
+    except (CoreDown, CoreRefused):
+        schedules = None  # the count is decoration: Home itself must still show
+    return _screen(sessions, machines, schedules)
 
 
 def open(ctx) -> None:

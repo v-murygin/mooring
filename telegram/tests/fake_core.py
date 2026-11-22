@@ -10,9 +10,15 @@ Two ways to answer. `reply()` registers one canned (status, body) per
 `(method, path, body) -> (status, obj) | None` consulted first, for the answers
 that depend on what earlier requests did: the outbox claim hands out one row
 per call.
+
+`Schedules` is core's schedule routes over in-memory rows, for the screens that show them: the
+shapes, statuses and refusal texts are core's (`core/wm_core/schedules.py`), the recurrence
+maths is not (a test sets `next_run_at` itself).
 """
 import json
+import re
 import threading
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -49,6 +55,10 @@ class FakeCore:
                         (self.command, self.path.split("?")[0]), outer.default
                     )
                 status, obj = answer
+                if status in (204, 304):  # core sends no body on these (http._send)
+                    self.send_response(status)
+                    self.end_headers()
+                    return
                 payload = json.dumps(obj).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
@@ -59,6 +69,8 @@ class FakeCore:
             do_GET = _handle
             do_POST = _handle
             do_PUT = _handle
+            do_PATCH = _handle
+            do_DELETE = _handle
 
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self._httpd.server_address[1]}"
@@ -82,3 +94,204 @@ class FakeCore:
 
     def reply(self, method, path, status, obj):
         self.responses[(method, path)] = (status, obj)
+
+
+# --- schedules ---------------------------------------------------------------------------------
+
+NO_PROMPT = "This session has no first prompt - create the schedule in the panel"
+PASSED = "That time has passed"
+OWNER_TZ = "America/New_York"
+_FIELDS = {"name", "machine_id", "cwd", "prompt", "title", "model", "effort", "permission_mode",
+           "switch_to", "worktree", "recurrence", "tz", "overlap", "catch_up_minutes", "enabled"}
+_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def _iso(at: datetime) -> str:
+    return at.isoformat()
+
+
+def in_seconds(seconds: float) -> str:
+    """An ISO time `seconds` from now (negative: in the past), as core writes one."""
+    return _iso(datetime.now(UTC) + timedelta(seconds=seconds))
+
+
+def describe(rule: dict, tz: str = OWNER_TZ) -> str:
+    """core's `recurrence.describe` for the rules these tests use."""
+    if rule["kind"] == "once":
+        day = datetime.fromisoformat(rule["date"])
+        words = f"Once on {_DAYS[day.weekday()]} {day:%b} {day.day} at {rule['time']}"
+    elif rule["kind"] == "daily":
+        days = rule.get("days") or []
+        if not days or len(days) == 7:
+            words = f"Every day at {rule['time']}"
+        elif days == [1, 2, 3, 4, 5]:
+            words = f"Weekdays at {rule['time']}"
+        else:
+            words = f"{', '.join(_DAYS[d - 1] for d in days)} at {rule['time']}"
+    elif rule["kind"] == "interval":
+        hours, minutes = divmod(rule["every_minutes"], 60)
+        words = f"Every {hours} h" if not minutes else f"Every {rule['every_minutes']} min"
+    elif rule["day"] == -1:
+        words = f"Monthly on the last day at {rule['time']}"
+    else:
+        words = f"Monthly on day {rule['day']} at {rule['time']}"
+    if tz != OWNER_TZ:
+        words += f" ({tz.rsplit('/', 1)[-1].replace('_', ' ')})"
+    return words
+
+
+def _normal(rule: dict) -> dict:
+    """core stores a daily rule's `days` sorted, `[]` for every day."""
+    if rule.get("kind") == "daily":
+        return {**rule, "days": sorted(rule.get("days") or [])}
+    return dict(rule)
+
+
+class Schedules:
+    """core's `/api/schedules` routes over `rows` (views by id) and `runs` (by schedule id,
+    newest due first). `machines` maps a machine id to `{name, online}`, `sessions` a session
+    id to `{machine_id, cwd, title, start_prompt, model, effort, permission_mode}`. `posts` is
+    every write a test may assert on: `(method, path, body)`."""
+
+    def __init__(self, machines=None, sessions=None):
+        self.machines = machines or {1: {"name": "Mac Studio", "online": True}}
+        self.sessions = sessions or {}
+        self.rows = {}
+        self.runs = {}
+        self._next_id = 1
+        self._next_run = 1
+        self._next_session = 900
+
+    def add(self, name="Daily report", machine_id=1, recurrence=None, enabled=True,
+            next_run_at="default", runs=(), **extra) -> dict:
+        """A schedule row as core's view serves it; `runs` are `run()` rows, newest first."""
+        rule = _normal(recurrence or {"kind": "daily", "time": "09:00"})
+        sid = extra.pop("id", None) or self._next_id
+        self._next_id = max(self._next_id, sid) + 1
+        tz = extra.pop("tz", OWNER_TZ)
+        if next_run_at == "default":
+            next_run_at = in_seconds(14 * 3600) if enabled else None
+        view = {
+            "id": sid, "name": name, "machine_id": machine_id, "cwd": "/Users/me/dev/proj",
+            "prompt": "Summarise yesterday's failures", "title": None, "model": "opus",
+            "effort": "high", "permission_mode": "auto", "switch_to": None, "worktree": False,
+            "recurrence": rule, "tz": tz, "anchor_at": in_seconds(-86400), "overlap": "skip",
+            "catch_up_minutes": 720, "enabled": enabled, "next_run_at": next_run_at,
+            "created_by": "panel", "created_at": in_seconds(-86400),
+            "updated_at": in_seconds(-3600), "machine_name": self.machines[machine_id]["name"],
+            "describe": describe(rule, tz), "last_run": None,
+        }
+        view.update(extra)
+        self.rows[sid] = view
+        self.runs[sid] = list(runs)
+        self._last(sid)
+        return view
+
+    def run(self, schedule_id, due_at, status="started", session_id=None, reason=None,
+            manual=False, display_state=None) -> dict:
+        """A run row as `GET /api/schedules/<id>` lists it."""
+        run_id = self._next_run
+        self._next_run += 1
+        return {"id": run_id, "schedule_id": schedule_id, "due_at": due_at, "manual": manual,
+                "status": status, "reason": reason, "session_id": session_id,
+                "created_at": due_at, "updated_at": due_at, "display_state": display_state}
+
+    def _last(self, sid):
+        runs = self.runs[sid]
+        newest = max(runs, key=lambda r: r["due_at"]) if runs else None
+        self.rows[sid]["last_run"] = None if newest is None else {
+            k: newest[k] for k in ("status", "due_at", "session_id", "reason")}
+
+    def _upcoming(self, view):
+        if not view["enabled"] or view["next_run_at"] is None:
+            return []
+        first = datetime.fromisoformat(view["next_run_at"])
+        return [_iso(first + timedelta(days=n)) for n in range(5)]
+
+    def _create(self, body):
+        unknown = sorted(set(body) - _FIELDS - {"from_session"})
+        if unknown:
+            return 400, {"detail": f"unknown field {unknown[0]!r}"}
+        given = dict(body)
+        if "from_session" in given:
+            source = self.sessions.get(given.pop("from_session"))
+            if source is None:
+                return 404, {"detail": "not found"}
+            prompt = source.get("start_prompt")
+            if prompt is None and "prompt" not in given:
+                return 400, {"detail": NO_PROMPT}
+            named = prompt if prompt is not None else given["prompt"]
+            given = {"machine_id": source["machine_id"], "cwd": source["cwd"],
+                     "prompt": prompt, "name": (source.get("title")
+                                                 or " ".join(named.split())[:40])[:80],
+                     **{k: source[k] for k in ("model", "effort", "permission_mode")}, **given}
+        rule = given.pop("recurrence", None)
+        if not isinstance(rule, dict):
+            return 400, {"detail": "recurrence is required" if rule is None
+                         else "recurrence must be an object"}
+        step = (rule.get("every_minutes") or 60) * 60 if rule["kind"] == "interval" else 10 * 3600
+        step += 30  # a render a moment later still reads the whole hour
+        view = self.add(recurrence=rule, next_run_at=in_seconds(step), created_by="telegram",
+                        **given)
+        return 201, {"schedule": view}
+
+    def _update(self, view, body):
+        unknown = sorted(set(body) - _FIELDS)
+        if unknown:
+            return 400, {"detail": f"unknown field {unknown[0]!r}"}
+        if "enabled" in body:
+            if not isinstance(body["enabled"], bool):
+                return 400, {"detail": "enabled must be true or false"}
+            if body["enabled"] and not view["enabled"]:
+                rule = view["recurrence"]
+                if rule["kind"] == "once":
+                    return 400, {"detail": PASSED}
+                view["next_run_at"] = in_seconds(10 * 3600)
+            if not body["enabled"]:
+                view["next_run_at"] = None
+                for run in self.runs[view["id"]]:
+                    if run["status"] == "waiting":
+                        run.update(status="cancelled", reason="schedule paused")
+                self._last(view["id"])
+        view.update(body)
+        view["updated_at"] = in_seconds(0)
+        return 200, {"schedule": view}
+
+    def _run_now(self, view):
+        machine = self.machines[view["machine_id"]]
+        if not machine.get("online"):
+            return 409, {"detail": f"{machine['name']} is offline"}
+        session_id = self._next_session
+        self._next_session += 1
+        run = self.run(view["id"], in_seconds(0), session_id=session_id, manual=True,
+                       display_state="starting")
+        self.runs[view["id"]].insert(0, run)
+        self._last(view["id"])
+        return 201, {"run_id": run["id"], "session_id": session_id}
+
+    def route(self, method, path, body):
+        """A FakeCore router for `/api/schedules...`; None for any other path."""
+        if path == "/api/schedules":
+            if method == "GET":
+                rows = sorted(self.rows.values(), key=lambda v: (v["name"], v["id"]))
+                return 200, {"schedules": rows}
+            if method == "POST":
+                return self._create(body or {})
+            return None
+        match = re.fullmatch(r"/api/schedules/(\d+)(/run)?", path)
+        if match is None:
+            return None
+        view = self.rows.get(int(match[1]))
+        if view is None:
+            return 404, {"detail": "not found"}
+        if match[2]:
+            return self._run_now(view) if method == "POST" else None
+        if method == "GET":
+            return 200, {"schedule": view, "runs": self.runs[view["id"]][:50],
+                         "upcoming": self._upcoming(view)}
+        if method == "PATCH":
+            return self._update(view, body or {})
+        if method == "DELETE":
+            del self.rows[view["id"]]
+            return 204, {}
+        return None

@@ -222,7 +222,7 @@ def test_list_core_down_and_refused_offer_retry(ctx, tg, fake_core):
 
 NOTE = "Open the terminal in the panel to answer this one."
 EXTERNAL = {"origin": "external", "model": None, "effort": None, "permission_mode": None}
-PLATFORM_ROWS = [["https://panel.example/sessions/42", "s:42:h"], ["h", "m:1", "h"]]
+PLATFORM_ROWS = [["https://panel.example/sessions/42", "s:42:h", "ts:42:h"], ["h", "m:1", "h"]]
 TYPE_STOP = [["tp:42", "sx:42:h"]]
 
 # state, kind, extra row fields, machine, details kwargs, line 2, extra lines, row one
@@ -294,10 +294,12 @@ def test_card_row_one_by_state(ctx, tg, fake_core, case):
     row = _card_world(fake_core, case)
     bot.handle_update(ctx, press("s:42:h"))
     markup = edits(tg)[0]["reply_markup"]
-    machine_rows = [["https://panel.example/sessions/42", "s:42:h"],
+    schedule = [] if row.get("origin") == "external" else ["ts:42:h"]
+    machine_rows = [["https://panel.example/sessions/42", "s:42:h", *schedule],
                     ["h", f"m:{row['machine_id']}", "h"]]
     assert data_rows(markup) == row_one + machine_rows
-    assert [c["text"] for c in markup["inline_keyboard"][-2]] == ["Open in panel", "Refresh"]
+    assert [c["text"] for c in markup["inline_keyboard"][-2]] == ["Open in panel", "Refresh"] + (
+        ["Schedule"] if schedule else [])
     assert [c["text"] for c in markup["inline_keyboard"][-1]] == ["Back", "Machine", "Home"]
 
 

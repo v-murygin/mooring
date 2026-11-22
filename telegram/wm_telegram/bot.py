@@ -23,6 +23,7 @@ from . import (
     newsession,
     prompts,
     replies,
+    schedules_view,
     sessions_view,
     settings_view,
 )
@@ -38,6 +39,7 @@ COMMANDS = (
     ("new", "Start a session"),
     ("history", "Continue a past conversation"),
     ("machines", "Machines, accounts, agent"),
+    ("schedules", "Recurring sessions"),
     ("settings", "Quiet hours and notifications"),
     ("help", "What this bot does"),
 )
@@ -50,6 +52,7 @@ HELP = (
     "/new - start a session, or just send the prompt\n"
     "/history - continue a past conversation\n"
     "/machines - machines, accounts, agent\n"
+    "/schedules - recurring sessions\n"
     "/settings - quiet hours and notifications\n"
     "\n"
     "Reply to a session message to type into that session."
@@ -132,9 +135,10 @@ CALLBACKS = {
     "nw": _new_prompt,
     "h": _screen(home),
     **{prefix: _screen(sessions_view) for prefix in ("sl", "s", "sc", "sx", "sxc", "rn", "rp",
-                                                      "tp", "sa", "su")},
+                                                      "tp", "sa", "su", "ts", "tsp")},
     **{prefix: _screen(machines_view) for prefix in ("ml", "m", "wd", "wdc", "wu")},
     **{prefix: _screen(history) for prefix in ("hm", "hi", "hg")},
+    **{prefix: _screen(schedules_view) for prefix in ("tl", "t", "te", "tr", "trc", "td", "tdc")},
     "cf": _screen(settings_view),
     "rr": _screen(prompts),
 }
@@ -173,6 +177,8 @@ def _command(ctx, message: dict, text: str) -> None:
         history.open(ctx)
     elif name == "machines":
         machines_view.open(ctx)
+    elif name == "schedules":
+        schedules_view.open(ctx)
     elif name == "settings":
         settings_view.open(ctx)
     else:  # /help and any unknown command: never a draft

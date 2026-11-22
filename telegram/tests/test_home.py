@@ -2,10 +2,11 @@
 
 import pytest
 import worlds
+from fake_core import Schedules
 
 from wm_telegram import bot, home
 from wm_telegram.bot import BotContext
-from wm_telegram.core import Core
+from wm_telegram.core import Core, CoreDown
 
 OWNER = 42
 
@@ -26,7 +27,8 @@ def command(text, message_id=5):
                         "text": text}}
 
 
-def grid(counts=(0, 0, 0)):
+def grid(counts=(0, 0, 0), schedules=0):
+    """The Home keyboard; `schedules` None is the row without a count (its read failed)."""
     needs, running, every = counts
     return {"inline_keyboard": [
         [{"text": f"Needs input ({needs})", "callback_data": "sl:n:0:0"},
@@ -37,6 +39,8 @@ def grid(counts=(0, 0, 0)):
          {"text": "Machines", "callback_data": "ml"}],
         [{"text": "Settings", "callback_data": "cf"},
          {"text": "Refresh", "callback_data": "h"}],
+        [{"text": "Schedules" if schedules is None else f"Schedules ({schedules})",
+          "callback_data": "tl:0"}],
     ]}
 
 
@@ -57,7 +61,7 @@ def test_home_counts_by_display_state_and_per_machine(ctx, tg, fake_core):
                 worlds.session(30, 1, state="ended")]
     worlds.serve(fake_core, machines, sessions)
     bot.handle_update(ctx, command("/home"))
-    assert gets(fake_core) == ["/api/sessions?view=active", "/api/machines"]
+    assert gets(fake_core) == ["/api/sessions?view=active", "/api/machines", "/api/schedules"]
     assert [name for name, _ in tg.calls] == ["send_message"]
     sent = tg.sent()[0]
     assert sent["text"] == (
@@ -81,7 +85,7 @@ def test_home_grid_is_stable_with_zero_counts(ctx, tg, fake_core):
                             "<b>Mac Studio</b> · online\nNo sessions")
     assert sent["reply_markup"] == grid()
     # every cell of the grid is under Telegram's 64 bytes and none is empty
-    for row in sent["reply_markup"]["inline_keyboard"]:
+    for row in sent["reply_markup"]["inline_keyboard"][:4]:
         assert len(row) == 2
 
 
@@ -138,3 +142,43 @@ def test_a_second_home_command_deletes_the_first_screen(ctx, tg, fake_core):
     bot.handle_update(ctx, command("/home", message_id=6))
     assert [name for name, _ in tg.calls] == ["send_message", "send_message", "delete_message"]
     assert tg.calls[2][1] == {"chat_id": OWNER, "message_id": 100}
+
+
+def test_home_has_schedules_row(ctx, tg, fake_core):
+    """The fifth row, under the fixed 4x2 grid: the count is the enabled schedules only."""
+    fake = Schedules()
+    fake.add("Daily report")
+    fake.add("Hourly", recurrence={"kind": "interval", "every_minutes": 60})
+    fake.add("Paused one", enabled=False)
+    worlds.serve(fake_core, [worlds.machine(1, "Mac Studio")], [], extra=fake.route)
+    bot.handle_update(ctx, command("/home"))
+    keyboard = tg.sent()[0]["reply_markup"]
+    assert keyboard == grid(schedules=2)
+    assert keyboard["inline_keyboard"][4] == [{"text": "Schedules (2)", "callback_data": "tl:0"}]
+
+
+@pytest.mark.parametrize("status", [500, 404])
+def test_home_survives_a_failing_schedules_read(ctx, tg, fake_core, status):
+    """Only `/api/schedules` fails (a 500, or a core without the route): the whole grid is
+    still sent and the Schedules row keeps its place, without a count."""
+    machines = [worlds.machine(1, "Mac Studio")]
+    sessions = [worlds.session(10, 1, state="needs_input", kind="ask")]
+    worlds.serve(fake_core, machines, sessions, extra=lambda method, path, body: (
+        (status, {"detail": "boom"}) if path == "/api/schedules" else None))
+    bot.handle_update(ctx, command("/home"))
+    sent = tg.sent()[0]
+    assert sent["text"].startswith("<b>workflow-murygin</b>\n1 needs input · 0 running · 0 idle")
+    assert sent["reply_markup"] == grid((1, 0, 1), schedules=None)
+
+
+def test_home_survives_core_down_on_the_schedules_read(ctx, tg, fake_core, monkeypatch):
+    worlds.serve(fake_core, [worlds.machine(1, "Mac Studio")], [])
+    real = ctx.core.call
+
+    def call(method, path, body=None):
+        if path == "/api/schedules":
+            raise CoreDown("schedules read timed out")
+        return real(method, path, body)
+    monkeypatch.setattr(ctx.core, "call", call)
+    bot.handle_update(ctx, press())
+    assert tg.calls[0][1]["reply_markup"] == grid(schedules=None)

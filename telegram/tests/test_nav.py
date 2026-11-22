@@ -10,7 +10,7 @@ BIG = nav.ID_MAX
 HASH = "0123456789"
 
 
-def encoded(s=7, mid=3, b="h", f="n", m=0, p=2, h="abcdef0123", c="r", n=1, k="d"):
+def encoded(s=7, mid=3, b="h", f="n", m=0, p=2, h="abcdef0123", c="r", n=1, k="d", t=5):
     """(data, expected prefix, expected args) for every encoder."""
     return [
         (nav.home(), "h", {}),
@@ -39,6 +39,16 @@ def encoded(s=7, mid=3, b="h", f="n", m=0, p=2, h="abcdef0123", c="r", n=1, k="d
         (nav.settings(), "cf", {}),
         (nav.settings_quiet(n), "cf", {"n": n}),
         (nav.settings_kind(k), "cf", {"k": k}),
+        (nav.schedules(p), "tl", {"p": p}),
+        (nav.schedule(t, p), "t", {"t": t, "p": p}),
+        (nav.schedule_enable(t, p, False), "te", {"t": t, "p": p, "enabled": False}),
+        (nav.schedule_enable(t, p, True), "te", {"t": t, "p": p, "enabled": True}),
+        (nav.schedule_run(t, p), "tr", {"t": t, "p": p, "confirm": False}),
+        (nav.schedule_run(t, p, confirm=True), "trc", {"t": t, "p": p, "confirm": True}),
+        (nav.schedule_delete(t, p), "td", {"t": t, "p": p, "confirm": False}),
+        (nav.schedule_delete(t, p, confirm=True), "tdc", {"t": t, "p": p, "confirm": True}),
+        (nav.schedule_presets(s, b), "ts", {"s": s, "b": b}),
+        (nav.schedule_preset(s, "w"), "tsp", {"s": s, "k": "w"}),
     ]
 
 
@@ -54,9 +64,11 @@ def test_every_encoder_round_trips_through_parse(b):
     for c in nav.WATCHDOG:
         cases += encoded(c=c)[14:16]
     for k in nav.KINDS:
-        cases += encoded(k=k)[-1:]
+        cases += encoded(k=k)[25:26]
     for n in range(4):
-        cases += encoded(n=n)[-2:-1]
+        cases += encoded(n=n)[24:25]
+    for code in nav.PRESETS:
+        cases.append((nav.schedule_preset(7, code), "tsp", {"s": 7, "k": code}))
     for data, prefix, args in cases:
         assert nav.parse(data) == nav.Route(prefix, args), data
         assert data.split(":", 1)[0] == prefix
@@ -64,7 +76,7 @@ def test_every_encoder_round_trips_through_parse(b):
 
 def test_every_encoder_stays_under_64_bytes_at_the_largest_ids():
     longest_back = nav.back_list("a", BIG, 99)
-    cases = encoded(s=BIG, mid=BIG, b=longest_back, m=BIG, p=99, h="f" * 10)
+    cases = encoded(s=BIG, mid=BIG, b=longest_back, m=BIG, p=99, h="f" * 10, t=BIG)
     for data, prefix, args in cases:
         assert len(data.encode("utf-8")) < nav.MAX_BYTES, data
         assert nav.parse(data) == nav.Route(prefix, args)
@@ -88,6 +100,10 @@ def test_every_encoder_stays_under_64_bytes_at_the_largest_ids():
     "sl:z:0:0", "sl:A:0:0", "sl:a:0:100", "hm:1:123", "hi:1:012345678:0", "hi:1:0123456789a:0",
     "hi:1:ABCDEF0123:0", "hg:1:g123456789", "wd:1:x", "wdc:1:", "wd:1:rr",
     "cf:q:4", "cf:q:", "cf:k:z", "cf:k:", "cf:x:1", "cf:q:1:2",
+    # schedules: an id is required, pages are two digits, te names 0 or 1, presets are dwmh
+    "tl", "tl:", "tl:100", "tl:a", "t:0:0", "t:1", "t:1:0:0", "t:2147483648:0", "te:1:0",
+    "te:1:0:2", "te:1:0:", "tr:1", "trc:0:0", "td:1:100", "tdc:1:0:1", "ts:1", "ts:1:x",
+    "ts:0:h", "tsp:1", "tsp:1:x", "tsp:1:dd", "tsp:0:d", "tsp:1:d:h",
     # the resume model step: one known code or none
     "rn:1:h:", "rn:1:h:x", "rn:1:h:os", "rn:1:h:O", "rn:1:h:o:o",
     # overlong
@@ -152,3 +168,9 @@ def test_new_callbacks_under_64_bytes():
     assert nav.parse(nav.archive(BIG, longest_back)) == nav.Route(
         "sa", {"s": BIG, "b": longest_back})
     assert nav.FILTERS == "anriex"
+
+
+def test_schedule_kinds_are_settings_kinds():
+    assert nav.KINDS["t"] == "schedule" and nav.KINDS["u"] == "schedule_missed"
+    assert nav.parse(nav.settings_kind("u")) == nav.Route("cf", {"k": "u"})
+    assert nav.PRESETS == "dwmh"

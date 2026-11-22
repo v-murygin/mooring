@@ -8,6 +8,10 @@ chars. Every encoder asserts the result stays under Telegram's 64 bytes; `parse`
 
 `ans`, `ns`, `sw`, `swc` and `swx` are not parsed here: their modules decode their own data.
 
+Schedules: `tl:<p>` (the list), `t:<id>:<p>` (a card, `p` = the list page Back returns to),
+`te:<id>:<p>:<e>` (pause `e` = 0, resume `e` = 1), `tr`/`trc` (run now, its confirm), `td`/`tdc`
+(delete, its confirm), `ts:<s>:<b>` (the presets of a session) and `tsp:<s>:<k>` (one preset).
+
 Back token `b`: `h` (Home), `l<f>.<m>.<p>` (a Sessions list) or `m<id>` (a Machine card).
 """
 
@@ -21,11 +25,14 @@ ID_MAX = 2**31 - 1
 FILTERS = "anriex"
 # Notification kind codes of the Settings screen.
 KINDS = {"n": "needs_input", "f": "failed", "r": "report", "p": "paused", "d": "machine_down",
-         "b": "machine_back", "x": "restarted", "c": "command_not_done", "w": "watchdog"}
+         "b": "machine_back", "x": "restarted", "c": "command_not_done", "w": "watchdog",
+         "t": "schedule", "u": "schedule_missed"}
 # Agent watchdog command codes.
 WATCHDOG = {"r": "restart", "s": "start", "t": "stop"}
 # Resume model codes: the model step of a session that has none of its own.
 MODELS = {"o": "opus", "s": "sonnet"}
+# Schedule preset codes of a session's [Schedule] screen.
+PRESETS = "dwmh"
 NOP = "nop"
 
 Route = namedtuple("Route", "prefix args")
@@ -60,10 +67,19 @@ _GRAMMAR = {prefix: re.compile(pattern, re.ASCII) for prefix, pattern in {
     "hi": rf"hi:(?P<mid>{_ID}):(?P<h>{_HASH}):(?P<p>{_PAGE})",
     "hg": rf"hg:(?P<mid>{_ID}):(?P<h>{_HASH})",
     "cf": rf"cf(?::q:(?P<n>[0-3])|:k:(?P<k>[{''.join(KINDS)}]))?",
+    "tl": rf"tl:(?P<p>{_PAGE})",
+    "t": rf"t:(?P<t>{_ID}):(?P<p>{_PAGE})",
+    "te": rf"te:(?P<t>{_ID}):(?P<p>{_PAGE}):(?P<e>[01])",
+    "tr": rf"tr:(?P<t>{_ID}):(?P<p>{_PAGE})",
+    "trc": rf"trc:(?P<t>{_ID}):(?P<p>{_PAGE})",
+    "td": rf"td:(?P<t>{_ID}):(?P<p>{_PAGE})",
+    "tdc": rf"tdc:(?P<t>{_ID}):(?P<p>{_PAGE})",
+    "ts": rf"ts:(?P<s>{_ID}):(?P<b>{_BACK})",
+    "tsp": rf"tsp:(?P<s>{_ID}):(?P<k>[{PRESETS}])",
 }.items()}
 _BACK_RE = re.compile(rf"(?:h|l(?P<f>[{FILTERS}])\.(?P<m>{_ID})\.(?P<p>{_PAGE})"
                       rf"|m(?P<mid>{_ID}))", re.ASCII)
-_CONFIRMED = frozenset({"sxc", "wdc"})
+_CONFIRMED = frozenset({"sxc", "wdc", "trc", "tdc"})
 
 
 def _out(data: str) -> str:
@@ -200,6 +216,37 @@ def settings_kind(k: str) -> str:
     return _out(f"cf:k:{k}")
 
 
+def schedules(p: int) -> str:
+    return _out(f"tl:{p}")
+
+
+def schedule(t: int, p: int) -> str:
+    return _out(f"t:{t}:{p}")
+
+
+def schedule_enable(t: int, p: int, enabled: bool) -> str:
+    """Pause (`enabled` False) or Resume (True): the button names the state it asks for, so a
+    double tap never undoes the first tap."""
+    return _out(f"te:{t}:{p}:{int(enabled)}")
+
+
+def schedule_run(t: int, p: int, confirm: bool = False) -> str:
+    return _out(f"{'trc' if confirm else 'tr'}:{t}:{p}")
+
+
+def schedule_delete(t: int, p: int, confirm: bool = False) -> str:
+    return _out(f"{'tdc' if confirm else 'td'}:{t}:{p}")
+
+
+def schedule_presets(s: int, b: str) -> str:
+    return _out(f"ts:{s}:{b}")
+
+
+def schedule_preset(s: int, k: str) -> str:
+    """`k` is a code of PRESETS."""
+    return _out(f"tsp:{s}:{k}")
+
+
 # --- the parser --------------------------------------------------------------------------------
 
 
@@ -212,9 +259,10 @@ def _id(text: str, zero: bool = False) -> int:
 
 def parse(data: str) -> Route:
     """The route `data` names. `prefix` is the literal first field ("sxc", not "sx"); `args`
-    holds the typed fields: ints `s`, `m`, `p`, `mid`, `n`; strs `b`, `f`, `h`, `c`, `k`,
-    `model` (the model's word, only when the data names one); `confirm` for the stop and
-    watchdog pairs. ValueError on anything outside the grammar."""
+    holds the typed fields: ints `s`, `m`, `p`, `mid`, `n`, `t` (a schedule id); strs `b`, `f`,
+    `h`, `c`, `k`, `model` (the model's word, only when the data names one); bool `enabled`
+    for `te`; `confirm` for the stop, watchdog, run-now and delete pairs. ValueError on anything
+    outside the grammar."""
     if not isinstance(data, str) or len(data.encode("utf-8")) >= MAX_BYTES:
         raise ValueError("not a screen button")
     prefix = data.split(":", 1)[0]
@@ -226,8 +274,10 @@ def parse(data: str) -> Route:
     for name, value in match.groupdict().items():
         if value is None:
             continue
-        if name in ("s", "mid"):
+        if name in ("s", "mid", "t"):
             args[name] = _id(value)
+        elif name == "e":
+            args["enabled"] = value == "1"
         elif name in ("m", "mid0"):
             args["m" if name == "m" else "mid"] = _id(value, zero=True)
         elif name in ("p", "n"):
@@ -239,6 +289,6 @@ def parse(data: str) -> Route:
             args[name] = value
         else:
             args[name] = value
-    if prefix in ("sx", "sxc", "wd", "wdc"):
+    if prefix in ("sx", "sxc", "wd", "wdc", "tr", "trc", "td", "tdc"):
         args["confirm"] = prefix in _CONFIRMED
     return Route(prefix, args)
