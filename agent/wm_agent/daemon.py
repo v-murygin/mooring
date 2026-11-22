@@ -20,6 +20,7 @@ from wm_agent import cli, hook, paths, procs, spool, tmux
 from wm_agent.channel import BACKOFF_CAP_SECONDS, backoff_delays
 from wm_agent.config import AgentConfig
 from wm_agent.http import CoreClient, CoreUnreachable
+from wm_agent.localstatus import LocalStatus, http_failure
 from wm_agent.session_map import Entry, SessionMap
 from wm_agent.tmux import PaneInfo
 from wm_agent.types import CommandResult
@@ -56,6 +57,8 @@ class Timings:
     # later beat.
     accounts_wait: float = 2.0
     attachments_sweep: float = 3600.0
+    # How often the machine's name is read again for the status file.
+    whoami: float = 600.0
 
 
 # The built-in long-lived threads and how long each may go without progress.
@@ -100,6 +103,7 @@ class Components:
     # The attachments sweep (`Attachments.sweep`), run by the pane monitor every
     # `Timings.attachments_sweep` seconds with the wall clock.
     attachments_sweep: Callable[[float], object] | None = None
+    status: LocalStatus | None = None
 
 
 @dataclass
@@ -144,6 +148,8 @@ class Daemon:
         self._folders_read_at: float | None = None
         self._folders_sent: list[str] | None = None
         self._folders_unsent: list[str] | None = None
+        self._whoami_reader: threading.Thread | None = None
+        self._whoami_ok_at: float | None = None
         # pane monitor
         self._ends: dict[tuple[int, int | None], _End] = {}
         self._swept_at: float | None = None
@@ -165,6 +171,8 @@ class Daemon:
             else:
                 log.info("every thread is making progress again")
             self._stuck = stuck
+        if self._c.status is not None:
+            self._c.status.write(stuck)
         if stuck:
             return False
         path = paths.alive_path()
@@ -196,6 +204,7 @@ class Daemon:
             if not self._refused:
                 log.error(REFUSED)
                 self._refused = True
+            self._note_core(False, *http_failure(status))
             self._claim_delay = BACKOFF_CAP_SECONDS
             return
         if status != 200:
@@ -256,6 +265,7 @@ class Daemon:
         """One beat. Every snapshot follows a flush of the spool, so after an outage
         core sees the agent's own end events before a snapshot that omits the session."""
         self.progress("heartbeat")
+        self._read_machine_name()
         if self._reconnect_pending:
             try:
                 self._c.external.recheck_on_connect()
@@ -286,8 +296,11 @@ class Daemon:
             status, _ = self._c.client.request("POST", "/api/machine/heartbeat", body,
                                                retry=False)
             failure = None if 200 <= status < 300 else f"HTTP {status}"
+            if failure is not None:
+                self._note_core(False, *http_failure(status))
         except CoreUnreachable as error:
             failure = f"unreachable ({error})"
+            self._note_core(False, "unreachable", str(error))
         self.progress("heartbeat")
         if failure is not None:
             if not self._beat_failing:
@@ -295,6 +308,7 @@ class Daemon:
             self._beat_failing = True
             self._reconnect_pending = True
             return False
+        self._note_core(True)
         if self._beat_failing:
             log.info("heartbeat delivered again")
         self._beat_failing = False
@@ -303,6 +317,33 @@ class Daemon:
         if "recent_folders" in body:
             self._folders_sent, self._folders_unsent = body["recent_folders"], None
         return True
+
+    def _note_core(self, ok: bool, reason: str | None = None, detail: str | None = None) -> None:
+        if self._c.status is not None:
+            self._c.status.note_beat(ok, reason, detail)
+
+    def _read_machine_name(self) -> None:
+        """The panel's name for this machine, for the status file only, on a reader thread of
+        its own; read again `Timings.whoami` after a read that worked, at the next beat after
+        one that did not."""
+        reader = self._whoami_reader
+        if self._c.status is None or (reader is not None and reader.is_alive()):
+            return
+        if not self._due(self._whoami_ok_at, self._t.whoami):
+            return
+        reader = threading.Thread(target=self._whoami_once, name="wm-whoami", daemon=True)
+        self._whoami_reader = reader
+        reader.start()
+
+    def _whoami_once(self) -> None:
+        try:
+            status, body = self._c.client.request("GET", "/api/machine/whoami", retry=False)
+        except CoreUnreachable:
+            return
+        name = body.get("name") if status == 200 and isinstance(body, dict) else None
+        if isinstance(name, str):
+            self._whoami_ok_at = self._mono()
+            self._c.status.note_machine_name(name)
 
     def _due(self, read_at: float | None, period: float) -> bool:
         return read_at is None or self._mono() - read_at >= period
@@ -339,6 +380,8 @@ class Daemon:
         except Exception as error:  # noqa: BLE001 - a failed read is retried when due
             log.warning("accounts read failed (%s)", type(error).__name__)
             value, version = None, None
+        if self._c.status is not None:
+            self._c.status.note_accounts(value, version)
         with self._accounts_read_lock:
             self._accounts_read = (value, version)
 
@@ -357,6 +400,8 @@ class Daemon:
         panes = self._c.panes()
         if panes is None:
             return
+        if self._c.status is not None:
+            self._c.status.note_panes(panes, spool.has_markers)
         now = self._now()
         current = {(p.session_id, p.generation) for p in panes}
         for key in [key for key in self._ends if key not in current]:
@@ -482,5 +527,7 @@ class Daemon:
         for thread in threads:
             thread.start()
         stop.wait()
+        if c.status is not None:
+            c.status.remove()
         for thread in threads:
             thread.join(5)

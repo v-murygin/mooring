@@ -245,6 +245,20 @@ def test_a_real_pane_receives_the_bytes_a_browser_typed(real_tmux, tmp_path):
     assert tmux.has_session(name) is False
 
 
+def test_list_panes_reads_session_created(real_tmux, tmp_path):
+    before = int(time.time())
+    subprocess.run(tmux.tmux_argv("new-session", "-d", "-s", "cs-77", "-c", str(tmp_path),
+                                  "--", "sleep", "30"), check=True)
+    after = int(time.time())
+    try:
+        panes = tmux.list_panes()
+    finally:
+        tmux.kill_session("cs-77")
+    assert [p.session_id for p in panes] == [77]
+    assert isinstance(panes[0].created_at, int)
+    assert before - 1 <= panes[0].created_at <= after + 1
+
+
 # Names no server runs on: with the guard reverted, teardown kills the named server.
 @pytest.mark.parametrize("name", ["wm-guard-probe", "wm-testx"])
 def test_real_tmux_refuses_a_socket_outside_the_test_names(name, request, monkeypatch):

@@ -241,10 +241,12 @@ class PaneInfo:
     generation: int | None
     # The owner's stop was asked of THIS generation (`mark_stopped`).
     stopped: bool = False
+    # When tmux opened the session, in epoch seconds.
+    created_at: int | None = None
 
 
 _PANE_FORMAT = ("#{session_name}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
-                "\t#{pane_pid}\t#{@wm_generation}\t#{@wm_stopped}")
+                "\t#{pane_pid}\t#{@wm_generation}\t#{@wm_stopped}\t#{session_created}")
 
 
 def _signal_number(name: str) -> int | None:
@@ -258,7 +260,7 @@ def _signal_number(name: str) -> int | None:
 
 
 def _pane_info(session_id: int, fields: list[str]) -> PaneInfo:
-    dead_flag, status, sig, pid, generation, stopped = fields
+    dead_flag, status, sig, pid, generation, stopped, created = fields
     dead = dead_flag == "1"
     dead_status = int(status) if status else None
     if dead and dead_status is None and sig:
@@ -268,7 +270,8 @@ def _pane_info(session_id: int, fields: list[str]) -> PaneInfo:
         dead_status = 128 + number if number is not None else None
     return PaneInfo(session_id, dead, dead_status, sig or None, int(pid),
                     int(generation) if generation else None,
-                    stopped=bool(stopped) and stopped == generation)
+                    stopped=bool(stopped) and stopped == generation,
+                    created_at=int(created) if created else None)
 
 
 def list_panes() -> list[PaneInfo] | None:

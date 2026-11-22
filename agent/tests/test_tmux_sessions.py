@@ -120,7 +120,9 @@ def test_new_session_returns_the_pane_pid_and_sets_generation(tmp_path, monkeypa
     log = fake_claude(monkeypatch, tmp_path)
     pid = tmux.new_session(42, tmp_path, ["claude"], {}, 0)
     assert wait_for(lambda: read_log(log))[0]["pid"] == pid
-    assert tmux.list_panes() == [tmux.PaneInfo(42, False, None, None, pid, 0)]
+    [listed] = tmux.list_panes()
+    assert listed == tmux.PaneInfo(42, False, None, None, pid, 0, created_at=listed.created_at)
+    assert isinstance(listed.created_at, int)
 
 
 def test_an_instant_exit_leaves_a_dead_pane_with_its_status(tmp_path, monkeypatch):
@@ -193,16 +195,17 @@ def test_list_panes_tells_no_server_from_unreadable(monkeypatch):
     assert tmux.list_panes() == []
     record_subprocess(monkeypatch, 1, stderr="error connecting to /x (Permission denied)\n")
     assert tmux.list_panes() is None
-    lines = ("mine\t0\t\t\t11\t\t\n"
-             "cs-4\t1\t\tterm\t12\t2\t2\n"
-             "cs-4\t0\t\t\t13\t2\t\n"
-             "cs-5x\t0\t\t\t14\t\t\n"
-             "cs-6\t1\t0\t\t15\t\t\n"
-             "cs-7\t1\t0\t\t16\t3\t2\n")
+    lines = ("mine\t0\t\t\t11\t\t\t1795000000\n"
+             "cs-4\t1\t\tterm\t12\t2\t2\t1795000001\n"
+             "cs-4\t0\t\t\t13\t2\t\t1795000001\n"
+             "cs-5x\t0\t\t\t14\t\t\t1795000002\n"
+             "cs-6\t1\t0\t\t15\t\t\t\n"
+             "cs-7\t1\t0\t\t16\t3\t2\t1795000003\n")
     record_subprocess(monkeypatch, stdout=lines)
-    assert tmux.list_panes() == [tmux.PaneInfo(4, True, 143, "term", 12, 2, stopped=True),
-                                 tmux.PaneInfo(6, True, 0, None, 15, None),
-                                 tmux.PaneInfo(7, True, 0, None, 16, 3)]
+    assert tmux.list_panes() == [
+        tmux.PaneInfo(4, True, 143, "term", 12, 2, stopped=True, created_at=1795000001),
+        tmux.PaneInfo(6, True, 0, None, 15, None),
+        tmux.PaneInfo(7, True, 0, None, 16, 3, created_at=1795000003)]
 
 
 def test_launch_spec_is_private_and_removed_after_exec(tmp_path, monkeypatch):

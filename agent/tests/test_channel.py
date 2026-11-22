@@ -407,6 +407,49 @@ def test_the_channel_reconnects_after_the_socket_drops(no_backoff):
     assert _payload(second.sent[0]) == b"after the reconnect"
 
 
+def test_on_state_reports_open_and_the_failure_class(no_backoff):
+    """The panel socket's state for the status file: open, or the class of what failed,
+    never its text (which may carry the URL)."""
+    states = []
+    socks = collections.deque()
+
+    def connect(url, token):
+        if not socks:
+            raise ConnectionRefusedError("refused by wss://x/ws?token=abc")
+        return socks.popleft()
+
+    first = _FakeSocket()
+    ch = channel.Channel("wss://x/ws", "tok", connect=connect, interval=0.01)
+    ch.on_state(lambda open, error: states.append((open, error)))
+    try:
+        ch.start()
+        assert _until(lambda: (False, "ConnectionRefusedError") in states)
+        socks.append(first)
+        assert _until(lambda: (True, None) in states)
+        first.close()
+        assert _until(lambda: (False, "_Gone") in states)
+    finally:
+        ch.stop()
+    assert all(error is None if open else error in ("ConnectionRefusedError", "_Gone")
+               for open, error in states)
+
+
+def test_a_raising_state_function_does_not_take_the_window_down(no_backoff):
+    def boom(open, error):
+        raise RuntimeError("broken status")
+
+    sock = _FakeSocket()
+    ch = channel.Channel("wss://x/ws", "tok", connect=lambda url, token: sock, interval=0.01)
+    ch.on_state(boom)
+    try:
+        ch.start()
+        assert _until(ch.is_open)
+        ch.send_frame("cs-1", b"still flowing")
+        assert _until(lambda: sock.sent)
+    finally:
+        ch.stop()
+
+
 def test_a_channel_with_no_url_starts_no_thread():
     """The ordinary state of a Mac with no panel, and it must cost nothing: no
     thread, no dependency, no line every five seconds."""

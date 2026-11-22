@@ -145,6 +145,8 @@ class Channel:
         self._reliable = collections.deque()
         self._reliable_room = threading.Condition(self._lock)
         self._open_fn = None
+        self._state_fn = None
+        self._state_failed = False
         # session -> bytes the bound cost it, until the next frame says so.
         self._dropped = {}
         self._handlers = {}
@@ -225,6 +227,12 @@ class Channel:
         """Register the function this class's own thread calls on every new connection,
         after the reliable queue is cleared; a second registration replaces the first."""
         self._open_fn = fn
+
+    def on_state(self, fn):
+        """Register the function this class's own thread calls with `(True, None)` on every
+        new connection and `(False, <exception class name>)` on every failed connect or
+        dropped socket; a second registration replaces the first."""
+        self._state_fn = fn
 
     def handle(self, kind, fn):
         """Register the function for down frames whose `t` is `kind`; a second
@@ -414,6 +422,7 @@ class Channel:
         if self._failures == 0:
             log.error("panel channel is down (%s): %r", self.url, error)
         self._failures += 1
+        self._tell_state(False, type(error).__name__)
 
     def _note_open(self):
         with self._reliable_room:
@@ -426,12 +435,25 @@ class Channel:
         else:
             log.info("panel channel attached to %s", self.url)
         self._failures = 0
+        self._tell_state(True, None)
         fn = self._open_fn
         if fn is not None:
             try:
                 fn()
             except _SWALLOWED:
                 log.exception("the channel's open function raised")
+
+    def _tell_state(self, is_open, error):
+        fn = self._state_fn
+        if fn is None:
+            return
+        try:
+            fn(is_open, error)
+        except _SWALLOWED:
+            if not self._state_failed:
+                self._state_failed = True
+                log.exception("the channel's state function raised; further failures are "
+                              "not logged")
 
 
 def _close_quietly(conn):

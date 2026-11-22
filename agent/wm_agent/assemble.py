@@ -124,11 +124,14 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
     from wm_agent.external import ExternalTracker
     from wm_agent.forwarder import Forwarder
     from wm_agent.http import CoreClient
+    from wm_agent.localstatus import LocalStatus
     from wm_agent.modeswitch import ModeSwitch
     from wm_agent.queries import Queries
     from wm_agent.session_map import SessionMap
     from wm_agent.terminal import TerminalService
 
+    status = LocalStatus(creds, config)
+    status.clear_leftovers()
     client = CoreClient(creds.server, creds.token)
     session_map = SessionMap()
     _rebuild(session_map, tmux.list_panes)
@@ -154,6 +157,7 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
     for kind in UPLOAD_FRAMES:
         channel.handle(kind, attachments.on_frame)
     channel.on_open(on_open(chat.on_connect, attachments.on_connect))
+    channel.on_state(status.note_panel)
     components = Components(
         client, handlers, tmux.list_panes, session_map, forwarder, external,
         lambda now: startup.check(session_map, now),
@@ -164,6 +168,7 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
          ExtraThread("terminal", TERMINAL_BOUND_SECONDS, terminal.stream_panes),
          ExtraThread("chat", CHAT_BOUND_SECONDS, chat.run)],
         attachments.sweep,
+        status,
     )
     return Daemon(components, timings=timings or Timings())
 

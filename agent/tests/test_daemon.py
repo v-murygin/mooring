@@ -9,7 +9,7 @@ from pathlib import Path
 
 from wm_agent import paths, spool, tmux
 from wm_agent.channel import BACKOFF_CAP_SECONDS
-from wm_agent.config import AgentConfig
+from wm_agent.config import AgentConfig, Credentials
 from wm_agent.daemon import (
     CLAIM_MIN_INTERVAL_SECONDS,
     THREAD_BOUNDS,
@@ -19,6 +19,7 @@ from wm_agent.daemon import (
     Timings,
 )
 from wm_agent.http import CoreUnreachable
+from wm_agent.localstatus import LocalStatus
 from wm_agent.session_map import Entry, SessionMap
 from wm_agent.tmux import PaneInfo
 from wm_agent.types import CommandResult
@@ -112,7 +113,7 @@ def make_daemon(*, client=None, forwarder=None, external=None, panes=list,
                 handlers=None, session_map=None, startup_check=lambda now: None,
                 accounts=lambda: {"active": 1, "accounts": [], "auto_running": False},
                 folders=list, cswap_version=lambda: "claude-swap 0.29.0",
-                extra_threads=(), monotonic=None, now=lambda: NOW, timings=None):
+                extra_threads=(), monotonic=None, now=lambda: NOW, timings=None, status=None):
     components = Components(
         client=client or FakeClient(), handlers=handlers or {}, panes=panes,
         session_map=session_map if session_map is not None else SessionMap(),
@@ -120,7 +121,7 @@ def make_daemon(*, client=None, forwarder=None, external=None, panes=list,
         startup_check=startup_check, accounts=accounts, folders=folders,
         cswap_version=cswap_version,
         config=AgentConfig(roots=(Path("~/work"),), models=("opus",), forbidden_modes=()),
-        extra_threads=extra_threads)
+        extra_threads=extra_threads, status=status)
     return Daemon(components, now=now, timings=timings or Timings(), monotonic=monotonic or time.monotonic)
 
 
@@ -644,6 +645,19 @@ def test_a_stuck_extra_thread_stops_the_alive_file():
     assert quiet.alive_once() is False                       # never reported: stuck after 30 s
 
 
+def test_alive_once_writes_status_even_when_stuck():
+    clock = Clock()
+    status = LocalStatus(Credentials("https://x", 3, "t"),
+                         AgentConfig(roots=(), models=(), forbidden_modes=()))
+    d = make_daemon(monotonic=clock, status=status)
+    alive = _old_alive_file()
+    clock.t += 200
+    fresh(d, "claim", "heartbeat", "panes", "external")
+    assert d.alive_once() is False
+    assert alive.stat().st_mtime == 1_000_000
+    assert json.loads(paths.status_path().read_text())["stuck"] == ["forwarder"]
+
+
 def test_run_starts_every_thread_with_its_progress_and_stops():
     clock = Clock()
     started = threading.Event()
@@ -671,3 +685,4 @@ def test_timings_defaults():
     assert THREAD_BOUNDS == {"claim": 90.0, "heartbeat": 90.0, "panes": 30.0,
                              "forwarder": 90.0, "external": 30.0}
     assert timedelta(seconds=Timings().ack_linger) == timedelta(minutes=10)
+    assert timedelta(seconds=Timings().whoami) == timedelta(minutes=10)
