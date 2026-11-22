@@ -1,13 +1,9 @@
 """history.py - a machine's past Claude conversations, and Continue.
 
-Prefixes: `hm` (the list of a machine, `mid` 0 = pick a machine), `hi` (one item) and `hg`
-(Continue). The list lives on the Mac: every press asks its agent again through the panel's
-internal route (up to 10 s), so a press answers first and shows a loading line. An item is
-named by `nav.history_hash` of its `claude_session_id` and found again in the fresh list.
-
-Continue starts the conversation as a new platform session (`resume_from`). A conversation
-that already runs as a session offers its card instead, one that ended as a platform or
-local session offers Resume of that session.
+Prefixes `hm` (a machine's list, `mid` 0 = pick a machine), `hi` (one item), `hg` (Continue). The
+list lives on the Mac and is asked again on every press; an item is named by `nav.history_hash`.
+Continue starts a new platform session (`resume_from`), or offers the running session's card or
+the ended session's Resume.
 """
 
 import posixpath

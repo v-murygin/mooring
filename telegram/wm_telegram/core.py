@@ -1,18 +1,8 @@
 """core.py - telegram's HTTP client of core, and its only way to the outbox.
 
-Stdlib only (urllib.request): this container installs nothing, so it cannot
-reach Postgres even by accident. Every read and every write is one authenticated
-JSON call to core, which stays the single Postgres client in the system.
-
-The bearer is WM_TELEGRAM_TOKEN. core decides the actor from which bearer
-matched (`telegram`), so nothing here needs to - or may - name an actor in a
-body.
-
-Two failure shapes, and they are different decisions for the caller:
-CoreDown means the answer is unknown (core unreachable, timed out, or answered
-nonsense), CoreRefused means core answered and said no. Neither may reach a
-worker thread as an unhandled exception, because a dead thread is a bot that
-stops answering without logging anything.
+Stdlib only; every call is one JSON request with the WM_TELEGRAM_TOKEN bearer, and core takes
+the actor from the bearer. CoreDown means the answer is unknown, CoreRefused that core said no;
+neither may kill a worker thread.
 """
 
 import http.client

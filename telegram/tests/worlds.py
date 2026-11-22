@@ -1,13 +1,7 @@
 """Fixture worlds for the screen tests: machines and sessions shaped like core's answers.
 
-`machine()` is a row as `GET /api/machines` serves it, `session()` a row as
-`GET /api/sessions` serves it before the machine half is joined in, `detail()` the body of
-`GET /api/sessions/<id>`. `serve()` installs a `FakeCore.router` over those lists: it joins
-each session with its machine the way core's `serialize_session` does (`online`,
-`machine_name`, `account`, `display_state`) at answer time, so a test can change a list
-between two presses. Any other request falls through to the fake's canned replies.
-
-Wave 2 lanes use this file and never edit it; a test that needs more adds a local fixture.
+`serve()` installs a `FakeCore.router` that joins each session with its machine at answer time,
+as core's `serialize_session` does, so a test can change a list between two presses.
 """
 
 import urllib.parse

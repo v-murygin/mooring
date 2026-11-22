@@ -1,21 +1,10 @@
 """panel_input.py - the client of the panel's internal input route.
 
-Stdlib only (urllib.request). One call is one `POST <base>/internal/sessions/<id>/input`
-with the WM_TELEGRAM_TOKEN bearer, and its answer is one result word, never an
-exception: "sent" only after the panel says the agent acked the keys.
-
-The panel's answers: 200 -> sent; 409 -> the body's `reason` (panel_typing,
-dialog_open, dialog_changed); 503 -> offline (the Mac's socket is down or never
-acked); 404 -> not_typable; 502 `core_unreachable` -> core_unreachable (the panel could
-not look the session up in core, so nothing was typed). Anything else - a connection error, a timeout, another
-status, a body that does not parse - is "unreachable": the panel itself did not answer
-usefully, which is never the same as the Mac being offline.
-
-`history(machine_id)` is `GET <base>/internal/machines/<id>/history`, the machine's past
-Claude conversations from its agent: `("ok", items)`, or `("offline" | "timeout" |
-"unreachable", None)` for the panel's 503, its 504, and anything else.
-
-Nothing here logs or raises, so the bearer can reach no log line or traceback.
+Stdlib only. `POST <base>/internal/sessions/<id>/input` answers one result word, never an
+exception: "sent" only after the agent acked the keys; a 409's `reason`; 503 "offline"; 404
+"not_typable"; 502 "core_unreachable"; anything else "unreachable" (the panel did not answer
+usefully, which is not the Mac being offline). `history` reads the machine's past conversations.
+Nothing here logs or raises, so the bearer reaches no log line.
 """
 
 import http.client

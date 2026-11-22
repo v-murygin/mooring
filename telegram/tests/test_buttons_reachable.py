@@ -1,13 +1,8 @@
 """No dead buttons: every button on every screen reaches a handler, under 64 bytes.
 
-Phase 1 renders the screens for real (core and panel are loopback doubles, Telegram is the
-`FakeTelegram` recorder) and harvests every `callback_data` the keyboards carry. Phase 2
-sends each one through `bot.handle_update` with the handlers replaced by recorders: it must
-reach exactly one handler, the one `bot.CALLBACKS` names for its first field, and never the
-"Unknown button" answer. The screens come from what the bot renders, so a new screen's
-buttons are walked as soon as a command or press reaches it, and
-`test_every_registered_prefix_has_a_button` fails when a prefix in `bot.CALLBACKS` is
-rendered nowhere.
+The screens are rendered for real and every `callback_data` harvested; each must then reach
+exactly the handler `bot.CALLBACKS` names for its first field. A registered prefix rendered
+nowhere fails `test_every_registered_prefix_has_a_button`.
 """
 
 import urllib.parse

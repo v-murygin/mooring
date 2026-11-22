@@ -1,13 +1,7 @@
-"""A stdlib stand-in for the panel's internal listener.
+"""A stdlib stand-in for the panel's internal listener, on a real socket like `fake_core.py`.
 
-A real socket, like `fake_core.py`, so `PanelInput`'s headers, bodies, timeouts and
-status handling run for real. `calls` and `headers` are what the tests assert against;
-`hang_seconds` makes a wedged panel.
-
-Two ways to answer. `script` is a list of `(status, body)` consumed one per call (the
-last entry repeats once the list is down to one). `router` is a callable
-`(method, path, body) -> (status, body) | None` consulted first. A `str` body is
-written as is, so a test can send a garbled answer; anything else is JSON.
+`script` is a list of `(status, body)` consumed one per call (the last repeats); `router` is
+consulted first. A `str` body is written as is, so a test can send a garbled answer.
 """
 import json
 import threading

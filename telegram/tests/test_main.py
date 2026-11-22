@@ -91,14 +91,14 @@ def test_bot_id_is_the_token_prefix():
         assert tg_main.bot_id_of(token) == 0
 
 
-def test_commands_are_the_spec_list():
+def test_commands_are_the_menu_list():
     sys.path.insert(0, str(TG_DIR))
     from conftest import FakeTelegram
 
     from wm_telegram import bot
     from wm_telegram import main as tg_main
 
-    spec = [
+    expected = [
         ("home", "Counts and shortcuts"),
         ("inbox", "Sessions that need input"),
         ("sessions", "Active sessions"),
@@ -109,9 +109,9 @@ def test_commands_are_the_spec_list():
         ("settings", "Quiet hours and notifications"),
         ("help", "What this bot does"),
     ]
-    assert list(bot.COMMANDS) == spec
+    assert list(bot.COMMANDS) == expected
     # every menu command is one the bot opens, and the help text names it
-    for name, _ in spec:
+    for name, _ in expected:
         assert f"/{name}" in bot.HELP or name == "help"
 
     tg = FakeTelegram()

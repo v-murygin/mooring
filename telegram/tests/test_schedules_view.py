@@ -214,7 +214,7 @@ def test_a_deleted_schedule_card_says_not_found(ctx, tg, fake_core, world):
 
 def test_pause_resume_patch_enabled(ctx, tg, fake_core, world):
     """The button names the state it asks for, so a double tap of Pause sends the same
-    idempotent `{"enabled": false}` twice and never resumes (no guard: fix round 1, I2)."""
+    idempotent `{"enabled": false}` twice and never resumes (no guard)."""
     world.add("Daily report")
     bot.handle_update(ctx, press("te:1:0:0"))
     bot.handle_update(ctx, press("te:1:0:0", cb_id="cb2"))  # a double tap of Pause
@@ -281,7 +281,7 @@ def test_run_now_offline_shows_cores_text(ctx, tg, fake_core, world):
 
 
 def test_a_refusal_worded_like_core_down_is_still_a_refusal(ctx, tg, fake_core, world):
-    """The core-down branch is decided by the failure, not by the toast's words (M3)."""
+    """The core-down branch is decided by the failure, not by the toast's words."""
     world.add("Daily report")
     detail = f"{ui.CORE_DOWN} - says a proxy"
     fake_core.router = lambda method, path, body: (

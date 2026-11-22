@@ -1,13 +1,9 @@
-"""schedules_view.py - the Schedules list and the Schedule card (`/schedules`, spec S.6).
+"""schedules_view.py - the Schedules list and the Schedule card (`/schedules`).
 
-Prefixes: `tl t te tr trc td tdc`. Every press re-reads core and re-renders; nothing is kept
-here. Pause and Resume send only `{"enabled": ...}` (a body `enabled: false` is what cancels a
-waiting run in core); each button names the state it asks for and the PATCH is idempotent, so
-they carry no double-tap guard. Run now and Delete are asked first and post once per card message
-(`ui.once`); a fresh ask releases its confirm, as the machine card's watchdog does. A schedule is
-created only from a session card's presets (`sessions_view`, owner decision D6) or in the panel.
-
-Times are shown on the schedule's own wall clock (`tz`), as core's notices write them.
+Every press re-reads core. Pause and Resume send only `{"enabled": ...}` (idempotent, no
+double-tap guard); Run now and Delete ask first and post once per card message. Telegram creates
+a schedule only from a session card's presets (`sessions_view`). Times are on the schedule's own
+wall clock.
 """
 
 from datetime import UTC, datetime

@@ -1,16 +1,9 @@
 """newsession.py - the new-session short form: a draft message and its buttons.
 
-A plain message from the owner becomes one card (a reply to the draft) that walks
-machine -> account -> folder -> model -> confirm. Every button carries the whole
-state so far in its callback_data (under 64 bytes), so the bot keeps no per-card
-memory except the double-tap guard `_started`. The draft text is read back from
-the card's `reply_to_message`.
-
-"Continue a past dialog" (on the account and folder steps) lists the machine's history
-(`l<page>`); picking one (`h<hash>`) replaces account and folder - the folder is the
-conversation's own, the account stays the active one - and the draft becomes the first
-message of the resumed conversation. The list lives on the Mac, so those steps show a
-loading line first and Start reads it again.
+A plain message becomes one card walking machine -> account -> folder -> model -> confirm. Each
+button carries the whole state in its callback_data, so the bot keeps no per-card memory beyond
+the double-tap guard `_started`. "Continue a past dialog" picks a conversation from the
+machine's history, whose folder replaces the chosen one.
 """
 
 import hashlib

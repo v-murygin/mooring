@@ -1,18 +1,9 @@
 """prompts.py - force-reply prompts: Type, Resume with a message, Update agent tag, New.
 
-A prompt is a bot message with a force-reply markup, sent as a reply to whatever asked for
-it. Its first line is its whole state - no core record, no memory - so a reply to it is
-routed by reading that line back. Only the bot's own message is a prompt: the owner's text
-that happens to read "cs-42 · type a message" is not.
-
-A reply to a prompt: `type` goes through the same checks as a reply to a session notice,
-`resume` resumes the ended session with the text, `tag` asks the machine's watchdog to
-update the agent to that tag, `new` is a new-session draft. `rr:<s>` (the button under
-"cs-<s> has ended.") resumes with the owner's text that message replies to.
-
-A resume needs a model, effort and permission mode; a session started outside the platform
-or by `wm run` has none stored (core refuses such a body), so it is not posted: the owner is
-pointed to the session card, whose Resume asks for the model.
+A prompt's first line is its whole state, so a reply is routed by reading that line back; only
+the bot's own message counts as a prompt. `rr:<s>` resumes an ended session with the text the
+message replies to. A session with no stored model (external, `wm run`) is not resumed from a
+prompt: the owner is pointed to its card.
 """
 
 import re

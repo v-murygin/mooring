@@ -1,16 +1,8 @@
 """The stdlib-only guard: the telegram image installs nothing.
 
-This is the only mechanical check that the container will boot at all. These
-tests run under a venv that may carry more than the image does, so a leftover
-`import psycopg` passes every other test in the suite and fails only in
-production - where the failure mode is a poll thread that dies on import and a
-bot that stops answering without saying why.
-
-It reads the imports, not the text. A substring scan for the forbidden names
-goes red on clean code (a docstring saying the module has no database import),
-so whoever ran it would weaken it, and a weakened check is what lets the real
-regression through. Every import must resolve to the standard library or to
-this package; nothing else is installed.
+The test venv may carry more than the image, so a leftover third-party import passes every
+other test and fails only in production. It reads the imports, not the text: every import must
+resolve to the standard library or to this package.
 """
 
 import ast

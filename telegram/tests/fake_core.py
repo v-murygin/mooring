@@ -1,19 +1,9 @@
-"""A stdlib stand-in for core.
+"""A stdlib stand-in for core on a real socket, so the client's headers, bodies, timeouts and
+statuses run for real; `hang_seconds` makes a wedged core.
 
-A real socket, so the client's headers, bodies, timeouts and status handling
-are exercised for real rather than monkeypatched away. `calls` and `headers`
-are what the literal-body and bearer tests assert against; `hang_seconds` makes
-a wedged core.
-
-Two ways to answer. `reply()` registers one canned (status, body) per
-(method, path) and is enough for a client test. `router` is a callable
-`(method, path, body) -> (status, obj) | None` consulted first, for the answers
-that depend on what earlier requests did: the outbox claim hands out one row
-per call.
-
-`Schedules` is core's schedule routes over in-memory rows, for the screens that show them: the
-shapes, statuses and refusal texts are core's (`core/wm_core/schedules.py`), the recurrence
-maths is not (a test sets `next_run_at` itself).
+`reply()` registers one canned (status, body) per (method, path); `router`, consulted first,
+answers what depends on earlier requests. `Schedules` serves core's schedule shapes and refusal
+texts over in-memory rows; a test sets `next_run_at` itself.
 """
 import json
 import re

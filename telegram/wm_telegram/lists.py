@@ -1,13 +1,8 @@
 """lists.py - the account Switch buttons.
 
-A Switch press asks first with the panel's warning (Switch / Cancel); only Switch posts the
-command, once per card. The bot does not poll the command: when it expires, times out or
-fails, core's `command_not_done` notification arrives as its own message.
-
-Callback data: `sw:<machine id>:<account>` (ask), `swc:<machine id>:<account>`
-(confirm), `swx:<machine id>` (cancel) - at most 17 bytes for an int4 id, under Telegram's 64.
-Cancel and a sent switch end on the Machine card; a bare `swx` (a card sent before the
-Machines screens) ends on the Machines list.
+`sw:<machine>:<account>` asks with the panel's warning, `swc:` confirms (posted once per card),
+`swx:<machine>` cancels; a bare `swx` ends on the Machines list. The bot does not poll the
+command: core's `command_not_done` notice arrives on its own.
 """
 
 import re

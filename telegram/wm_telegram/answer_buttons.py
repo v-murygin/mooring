@@ -1,20 +1,10 @@
 """answer_buttons.py - answer buttons on a waiting session's message.
 
-A button's `callback_data` is `ans:<session>:<marker id>:<choice>`, as core's `callbacks_for`
-writes it; the choice token is opaque here and goes back to core unchanged. A press reads the
-session first, then asks core to consume the marker (compare-and-set: a double tap, a stale
-button and a press losing to the panel all get 409), and only then types core's keys through
-the panel. The keyboard comes off before the keys go, so a second press cannot follow them.
-
-Once core has consumed the marker, no Telegram failure may stop the keys or the reopen: every
-Telegram call from there on is guarded, logged by method and exception type only, and passed.
-
-An answer the panel could not deliver is reopened in core: the dialog is still open on the Mac,
-and without the marker core would read the session as running. The card gets its keyboard back
-only when the owner can usefully press again (the panel was busy, or the Mac or the panel was
-away).
-
-Every label comes from the card's own keyboard (core's words for the TUI's options).
+`callback_data` is `ans:<session>:<marker id>:<choice>`, as core's `callbacks_for` writes it. A
+press asks core to consume the marker (409 for a double tap, a stale button or a press that lost
+to the panel), takes the keyboard off, then types core's keys through the panel. After the
+consume every Telegram call is guarded, so nothing stops the keys or the reopen; an answer the
+panel could not deliver is reopened in core.
 """
 
 import http.client

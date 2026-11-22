@@ -1,13 +1,9 @@
 """sessions_view.py - the Sessions list and the Session card.
 
-Prefixes: `sl s sc sx sxc rn rp tp sa su ts tsp`. Every press re-reads core and re-renders, so an old
-screen is never wrong for long; a page past the end is clamped. A card carries its back
-token, so Back lands on the list page it came from. Stop and Resume post once per session
-generation and card message (`ui.once`); core re-validates every action. Resume of a session
-with no model of its own (external, `wm run`) asks Opus or Sonnet first, effort high and mode
-auto as the short form's. [Schedule] (`ts`) on a platform or local card offers the schedule
-presets (owner decision D6: Telegram creates a schedule only from these); a preset (`tsp`) posts
-`{from_session, recurrence}` once per message, and core fills in the rest.
+Every press re-reads core; a card carries its back token. Stop and Resume post once per
+generation and card message (`ui.once`). Resume of a session with no model of its own asks Opus
+or Sonnet first. [Schedule] offers the presets, Telegram's only way to create a schedule; a
+preset posts `{from_session, recurrence}` once per message.
 """
 
 import posixpath
@@ -187,7 +183,7 @@ def _state_line(row: dict) -> str:
 
 
 def _worktree_line(row: dict) -> str | None:
-    """D3: a worktree the automatic cleanup kept says so, and whether it has changes."""
+    """A worktree the automatic cleanup kept says so, and whether it has changes."""
     tree = row.get("worktree")
     if not isinstance(tree, dict):
         return None

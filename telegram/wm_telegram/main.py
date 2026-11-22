@@ -1,14 +1,7 @@
 """main.py - telegram entrypoint: env validation, worker threads, shutdown.
 
-Exit 1 naming every missing key, an integer WM_TELEGRAM_CHAT_ID, a stop flag on
-SIGTERM/SIGINT, and a watchdog that exits nonzero the moment a worker thread
-dies so the container is restarted rather than left silently deaf. The same
-watchdog touches HEARTBEAT_PATH while every worker keeps turning its loop, and the
-image's HEALTHCHECK reads that file's age, not core's health. No database:
-core owns the outbox, and this process reaches it only over HTTP.
-
-WM_TELEGRAM_BOT_TOKEN is required here because this process is the only place
-in the system that holds it.
+A watchdog exits nonzero the moment a worker thread dies, and touches HEARTBEAT_PATH while every
+worker keeps turning; the image's HEALTHCHECK reads that file's age. No database.
 """
 
 import http.client

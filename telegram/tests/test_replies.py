@@ -331,7 +331,7 @@ def test_a_hung_or_absent_panel_is_unreachable_and_the_token_never_leaks(panel, 
 
 
 def test_a_partial_slash_command_is_never_typed(ctx, core, panel, tg):
-    # F25 FAIL-2: Claude Code ran `/help` for a typed `/hel`.
+    # Claude Code runs `/help` for a typed `/hel`.
     core.lookup(555, session_id=42)
     for text in ("/hel", "/hel \n", "/", "/knap"):
         handle_reply(ctx, reply(text=text))
@@ -374,7 +374,7 @@ def test_the_built_in_names_are_the_panels():
 
 
 def test_model_and_effort_are_never_typed(ctx, core, panel, tg):
-    # Typed, they save the Mac's default model (spike S2): the panel's chip restarts instead.
+    # Typed, they save the Mac's default model: the panel's chip restarts instead.
     core.lookup(555, session_id=42)
     for text in ("/model haiku", "/model", "/effort high", " /MODEL x"):
         handle_reply(ctx, reply(text=text))

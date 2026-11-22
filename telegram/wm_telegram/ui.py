@@ -1,13 +1,8 @@
 """ui.py - how a screen reaches the chat, and the pieces every screen is built from.
 
-A screen is a message the owner pulled. A press edits the screen it is on (`show`); a
-command sends a fresh one at the bottom and deletes the previous command screen (best
-effort, `open_screen`). A press is answered exactly once on every path. A slow press
-answers first and shows a loading line (`loading`, then `put`).
-
-When the message to edit is gone or can no longer be edited, the screen is sent as a new
-message instead. A 429 is logged and, while the callback is unanswered, toasted; nothing
-here retries or edits on a timer.
+A press edits its screen (`show`); a command sends a fresh one and deletes the previous command
+screen. A press is answered exactly once on every path; a slow one shows a loading line first. A
+message that can no longer be edited is sent anew; nothing here retries on a timer.
 """
 
 import http.client
@@ -26,7 +21,7 @@ log = logging.getLogger("wm-telegram")
 TOAST_CHARS = 200
 CORE_DOWN = "Core is unreachable"
 # `/model` and `/effort` as the first word of any text the bot would hand to Claude, typed or as
-# a first prompt: either saves the Mac's default model or effort (spike S2). `\s` and `strip`
+# a first prompt: either saves the Mac's default model or effort. `\s` and `strip`
 # cover any Unicode whitespace. The one place the rule lives; `replies` re-exports it.
 SAVES_DEFAULT = re.compile(r"/(model|effort)(\s|$)", re.IGNORECASE)
 USE_MODEL_CHIP = ("Change the model with the model chip in the panel - it restarts the session "

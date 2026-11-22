@@ -1,29 +1,11 @@
-"""delivery.py - the notification outbox's one consumer.
+"""delivery.py - the notification outbox's one consumer, and the only holder of the bot token.
 
-Everything that wants to reach the owner's chat writes a row to core's outbox
-and stops there. This loop turns those rows into messages, and it is the only
-place in the system holding WM_TELEGRAM_BOT_TOKEN.
-
-Best-effort, deliberately, on every failure and in both directions:
-
-- a send that fails -> logged, and the claim is RELEASED rather than acked, so
-  the row is claimable again instead of lost. Nothing was sent, so giving the
-  row back cannot duplicate a message. The one permanent failure a row's own
-  buttons can cause is caught first (`deliver`). A transport error, a 5xx, a
-  429, a 401/403/404 or a 400 "chat not found" (the bot or the chat, not the
-  row) or a garbled answer
-  says nothing about the row and is never counted against it: an outage of
-  any length ends with every row delivered. A row REFUSED (`_is_refusal`)
-  SEND_ATTEMPTS times in a row is marked refused in core instead of released,
-  so one row Telegram refuses for good cannot block every row behind it.
-- the send succeeds but the ack that follows it fails to reach core -> logged,
-  and the row is left claimed - NEVER released here. The owner already has the
-  message; releasing would buy them a second copy of it at once. Core takes
-  back a lease older than its LEASE_SECONDS, so an ack that never lands costs
-  at most one second copy, that much later.
-- a core that cannot answer the claim -> back off and try again. Nothing here
-  may raise into the thread: a dead delivery thread is a queue that keeps
-  working while the owner silently stops hearing about it.
+- A failed send is logged and the claim RELEASED: nothing was sent, so nothing duplicates. A
+  failure about the bot, the chat or the transport never counts against the row; a row Telegram
+  refuses SEND_ATTEMPTS times in a row is marked refused, so it cannot block the rows behind it.
+- A sent row whose ack fails stays claimed, NEVER released (the lease expiry costs at most one
+  late second copy).
+- A core that cannot answer the claim is retried with backoff; nothing raises into the thread.
 
 Log lines carry ids and exception type names, never titles or text.
 """
@@ -85,17 +67,9 @@ def _cut(fact, by: int, marker: str) -> str:
 
 def build_message_text(title: str, text: str, facts: Sequence[str] = (),
                        limit: int = MESSAGE_LIMIT) -> str:
-    """The message a notification becomes, guaranteed to fit `limit`.
-
-    THE GUARD IS ON THE FACT VALUES, NEVER ON THE ASSEMBLED STRING: `_fact_line`
-    wraps each label in `<b>`, so a cut taken on the rendered text can land
-    inside a tag and Telegram answers 400 on malformed HTML - the very failure
-    this exists to prevent. Trimming the value BEFORE it is escaped and wrapped
-    leaves every block well-formed by construction.
-
-    The title and the subject are trimmed only as a last resort, after every
-    fact has given up what it can: they are the identity of the message.
-    """
+    """The message a notification becomes, guaranteed to fit `limit`. The cut is taken on the
+    fact values before they are escaped and wrapped, never on the rendered HTML, where it could
+    land inside a tag (a 400). The title and subject are trimmed last."""
     facts = list(facts)
     marker = _MARKER
 
@@ -145,17 +119,9 @@ def build_keyboard(buttons: list[dict], callbacks: list[dict],
 
 
 def deliver(core, tg, chat_id: int, row: dict) -> int | None:
-    """Send one claimed notification row; returns its Telegram message id.
-    Raises only what the send raises.
-
-    A ROW'S OWN BUTTONS ARE GIVEN UP BEFORE THE MESSAGE IS. core checks a
-    button URL's shape, and Telegram can still refuse one with a 400
-    (BUTTON_URL_INVALID for https://localhost, say). That is permanent, so on a
-    400 for a row that carries buttons or callbacks, the message is sent once
-    more without a keyboard, the URL buttons listed as facts under a note
-    saying why, and that send is the one acked. A second failure is not about
-    the buttons and raises as any other.
-    """
+    """Send one claimed notification row; returns its Telegram message id. Raises only what the
+    send raises. A 400 for a row with buttons (e.g. BUTTON_URL_INVALID) is permanent, so the
+    message is sent once more without a keyboard, the URL buttons listed as facts."""
     buttons = row.get("buttons") or []
     callbacks = row.get("callbacks") or []
     facts = list(row.get("facts") or [])
@@ -219,18 +185,10 @@ def _chat_not_found(err) -> bool:
 
 
 def _is_refusal(err) -> bool:
-    """Whether a failed send says the row itself is unsendable.
-
-    A 4xx other than 429 and CHAT_WIDE_CODES is Telegram refusing this message
-    (a 400 after the button fallback, a 413). Not counted: a transport failure
-    (URLError, a timeout, any OSError, a cut response), a 5xx, a 429, a
-    chat-wide 4xx and a garbled 200 (a ValueError: a body that is not JSON, or
-    `GarbledAnswer`, a 200 without a message id) are about the moment or the
-    whole chat, not the row, so an incident never marks every row refused in
-    turn; the backlog shows in /api/health. Anything else (a KeyError on a
-    malformed button, say) is counted: it is no outage, and a retry that never
-    ends would hold every row behind this one.
-    """
+    """Whether a failed send says the row itself is unsendable: a 4xx other than 429 and
+    CHAT_WIDE_CODES, or an unexpected error. A transport failure, a 5xx, a 429, a chat-wide 4xx
+    and a garbled 200 are about the moment or the chat, so an incident never marks every row
+    refused in turn."""
     if isinstance(err, urllib.error.HTTPError):
         return (400 <= err.code < 500 and err.code != 429 and err.code not in CHAT_WIDE_CODES
                 and not _chat_not_found(err))
@@ -239,16 +197,9 @@ def _is_refusal(err) -> bool:
 
 def delivery_loop(core, tg, chat_id: int, should_stop, sleep_fn=time.sleep,
                   log=print) -> None:
-    """Drain the notification outbox into the owner's chat until should_stop().
-
-    One row per claim: 1 s after a send, POLL_SECONDS after an empty claim, a
-    failed claim or a failed send (or Telegram's `retry_after` after a 429).
-    Without the sleep after a failed send a Telegram outage turns into a
-    claim/send/release spin against core and api.telegram.org.
-
-    `sleep_fn` is injected so a test can run this loop without spending the
-    interval; the container passes nothing and gets time.sleep.
-    """
+    """Drain the notification outbox into the owner's chat until should_stop(). One row per
+    claim: 1 s after a send, POLL_SECONDS (or a 429's `retry_after`) after an empty or failed
+    claim or a failed send, so an outage never becomes a spin."""
     chat_id = int(chat_id)
     failures: dict[int, int] = {}
     while not should_stop():

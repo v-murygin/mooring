@@ -1,15 +1,9 @@
 """replies.py - the owner's replies to session messages.
 
-A reply to one of the bot's force-reply prompts is routed by the prompt itself and never
-looked up in core (`prompts.route_reply`). A reply to a message core sent about a session
-types the reply's text into that session through the panel's input route. The checks run
-in a fixed order: the lookup (an unknown message is a new-session draft), an "Other..."
-prompt, `/model` or `/effort` (before the ended offer, whose button would resume with that
-text), an ended session (offered a resume with this text), a read-only external one, an open
-dialog, a startup or usage-limit menu, a lone `/word` that is no built-in command, and only
-then the panel. "Sent" is said only after the panel answered that the agent acked the keys.
-
-Every answer is a reply to the owner's message, in parse_mode HTML.
+A reply to a prompt is routed by the prompt (`prompts.route_reply`). A reply to a session message
+types its text through the panel after checks in a fixed order: the lookup, an "Other..." prompt,
+`/model` or `/effort`, an ended session, a read-only external one, an open dialog, a startup or
+usage-limit menu, a lone `/word` that is no built-in command. "Sent" only after the agent acked.
 """
 
 import re
@@ -27,7 +21,7 @@ DIALOG_KINDS = frozenset({"permission", "question", "elicitation", "notify"})
 TERMINAL_KINDS = frozenset({"startup", "quota"})
 
 # A reply that is one `/word` and nothing else: Claude Code completes a partial name to its
-# menu's top entry on Enter (`/hel` ran `/help`, F25 FAIL-2), and the bot has no list to
+# menu's top entry on Enter (`/hel` ran `/help`), and the bot has no list to
 # complete from, so only an exact built-in is typed. A dot makes it text, not a command. The names of the panel's vetted list
 # (`panel/web/src/lib/builtinCommands.ts`; a test keeps the two equal).
 LONE_COMMAND = re.compile(r"/([\w:-]*)\s*", re.ASCII)
@@ -35,7 +29,7 @@ BUILTIN_COMMANDS = frozenset({"add-dir", "agents", "clear", "compact", "config",
     "doctor", "export", "help", "hooks", "init", "mcp", "memory", "permissions", "plugin",
     "pr-comments", "review", "rewind", "security-review", "status", "todos", "usage"})
 # `/model` and `/effort`, typed or sent as a resume message, save the Mac's default model or
-# effort (spike S2): never sent, with words after them or not, in any case (`ui.saves_default`).
+# effort: never sent, with words after them or not, in any case (`ui.saves_default`).
 SAVES_DEFAULT = ui.SAVES_DEFAULT
 USE_MODEL_CHIP = ui.USE_MODEL_CHIP
 # The bot has no skill list to check a name against, so a lone skill name is refused with the way

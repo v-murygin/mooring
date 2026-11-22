@@ -1,18 +1,9 @@
 """nav.py - the callback_data grammar of the screens: encoders, back tokens and one parser.
 
-Pure: no I/O. ASCII only, `:` between fields, the router dispatches on the first field.
-Ids are decimal 1..2147483647, `m` in a Sessions list and `mid` in a History list may be 0
-("all machines" / "pick a machine"), a page is 0..99 and a history hash is 10 lowercase hex
-chars. Every encoder asserts the result stays under Telegram's 64 bytes; `parse` is one
-`re.fullmatch` per prefix and raises ValueError on anything else.
-
-`ans`, `ns`, `sw`, `swc` and `swx` are not parsed here: their modules decode their own data.
-
-Schedules: `tl:<p>` (the list), `t:<id>:<p>` (a card, `p` = the list page Back returns to),
-`te:<id>:<p>:<e>` (pause `e` = 0, resume `e` = 1), `tr`/`trc` (run now, its confirm), `td`/`tdc`
-(delete, its confirm), `ts:<s>:<b>` (the presets of a session) and `tsp:<s>:<k>` (one preset).
-
-Back token `b`: `h` (Home), `l<f>.<m>.<p>` (a Sessions list) or `m<id>` (a Machine card).
+Pure and ASCII, `:` between fields; every encoder asserts Telegram's 64-byte limit and `parse`
+is one `re.fullmatch` per prefix (ValueError otherwise). `ans`, `ns`, `sw`, `swc` and `swx` are
+decoded by their own modules. Back token `b`: `h` (Home), `l<f>.<m>.<p>` (a Sessions list) or
+`m<id>` (a Machine card).
 """
 
 import hashlib
