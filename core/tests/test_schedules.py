@@ -1,4 +1,4 @@
-"""Scheduled tasks (spec S.3, S.4, S.7): the routes, and the scheduler step at fixed clocks.
+"""Scheduled tasks: the routes, and the scheduler step at fixed clocks.
 
 The step tests run `schedules.tick` at NOW, a fixed time years ahead, with the machine's last
 beat set against that clock; the route tests run on the real clock, as the dispatcher does.

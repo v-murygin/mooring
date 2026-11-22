@@ -1,4 +1,4 @@
-"""Reconciliation against heartbeat snapshots (spec 7): two absences, the boot rule, generations."""
+"""Reconciliation against heartbeat snapshots: two absences, the boot rule, generations."""
 
 from datetime import timedelta
 

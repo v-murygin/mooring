@@ -68,7 +68,7 @@ def _has_nul(value) -> bool:
 
 
 # `/model` and `/effort` as the first word of a prompt: Claude Code runs them and saves the Mac's
-# default model or effort (spike S2). Every prompt and resume message goes through this check.
+# default model or effort. Every prompt and resume message goes through this check.
 _SAVES_DEFAULT = re.compile(r"/(model|effort)(\s|$)", re.IGNORECASE)
 MODEL_COMMAND = ("Change the model with the model chip - /model and /effort would change the "
                  "Mac's default")

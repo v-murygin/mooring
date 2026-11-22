@@ -1,14 +1,8 @@
 """Server side of the per-machine watchdog: its heartbeat, the owner's commands, its ledger.
 
-The watchdog is a launchd job beside the agent and independent of it, so a hung agent can
-still be revived from the panel. The owner's start/stop/restart/update land here as rows;
-the watchdog polls `claim`, does the work locally and posts the result.
-
-Every function is scoped by machine_id and leaves the commit to the caller.
-
-EVERY COMMAND STATE CHANGE WRITES TWO ROWS: a `watchdog_events` row (the record) and an
-outbox notification (what reaches the owner's phone). A command that can stop the agent is
-reachable from a browser, and the notification is what makes that visible.
+Every function is scoped by machine_id and leaves the commit to the caller. Every command state
+change writes a `watchdog_events` row AND an outbox notification: a command that can stop the
+agent is reachable from a browser, and the notification makes that visible.
 """
 
 import re

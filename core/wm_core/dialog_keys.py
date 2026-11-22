@@ -1,12 +1,9 @@
-"""The keys that answer a Claude Code TUI dialog (spike row 20, `docs/spike/dialog-keys.md`).
+"""The keys that answer a Claude Code TUI dialog.
 
-Key strings are literal bytes, as the terminal sends them (`"\\r"` Enter, `"\\x1b"` Esc,
-`"\\x1b[B"` Down, `"\\x1b[C"` Right, digits). A string holding several keys is typed one key per
-send. In every numbered permission, plan and single-select menu a digit selects and confirms at
-once; Esc on a permission dialog acts as No. No and Esc fire no hook.
-
-`expect` is text the screen shows while the dialog is open (at most `EXPECT_CHARS` characters of
-the chosen option's label); the agent refuses to type when it is not on the screen.
+Key strings are literal terminal bytes; a string of several keys is typed one key per send. In a
+numbered menu a digit selects and confirms at once; Esc on a permission dialog acts as No, and
+neither fires a hook. `expect` is text the open dialog shows; the agent types only while it is on
+the screen.
 """
 
 from __future__ import annotations
@@ -27,8 +24,8 @@ _RIGHT = "\x1b[C"
 _ENTER = "\r"
 _SPACE = " "
 
-# tool -> choice -> (button label, keys, expect). "default" is every tool the spike did not
-# single out: `1. Yes` first and Esc as No held on every permission dialog it drew.
+# tool -> choice -> (button label, keys, expect). "default": `1. Yes` first and Esc as No hold on
+# every other permission dialog.
 _EDIT = {
     "allow": ("Yes", "1", "Yes"),
     "always": ("Yes, accept edits this session", "2", "Yes, and switch to accept"),

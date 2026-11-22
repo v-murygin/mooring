@@ -1,5 +1,5 @@
-"""Worktree sessions (spec P14): the start arg, what a worktree start reports, the owner's
-removal, and the automatic cleanup of owner decision D3."""
+"""Worktree sessions: the start arg, what a worktree start reports, the owner's removal, and the
+automatic cleanup."""
 
 from datetime import timedelta
 
@@ -178,7 +178,7 @@ def test_resume_refused_after_removal(conn):
     assert status == 409 and out["detail"] == "Its worktree was removed - Duplicate it instead"
 
 
-# --- D3: automatic cleanup --------------------------------------------------------------------
+# --- automatic cleanup ------------------------------------------------------------------------
 
 
 def test_cleanup_offers_worktrees_ended_a_day_ago(conn):

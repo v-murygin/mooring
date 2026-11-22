@@ -358,7 +358,7 @@ def test_unreadable_fields_are_rejected_at_warning_with_type_and_class(conn, mon
 
 
 def test_an_idle_reminder_leaves_last_activity_at(conn):
-    # F25 M2: the panel's unread dot reads last_activity_at.
+    # the panel's unread dot reads last_activity_at
     mid, token = machine(conn)
     sid = add_session(conn, mid, state="idle")
     before = session_row(conn, sid)["last_activity_at"]

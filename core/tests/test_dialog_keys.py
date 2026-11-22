@@ -1,4 +1,4 @@
-"""The dialog key table against the spike's record of what each key did (spike row 20)."""
+"""The dialog key table against `docs/spike/dialog-keys.md`, the record of what each key did."""
 
 import re
 from pathlib import Path
@@ -8,11 +8,11 @@ import pytest
 from wm_core import dialog_keys
 from wm_core.dialog_keys import free_text_keys, keys_for, permission_labels
 
-SPIKE_TABLE = Path(__file__).resolve().parents[2] / "docs" / "spike" / "dialog-keys.md"
+KEYS_DOC = Path(__file__).resolve().parents[2] / "docs" / "spike" / "dialog-keys.md"
 DOWN = "\x1b[B"
 KEY = re.compile(r"\\x1b(\[[A-D])?|\\r|[0-9]| ")
 
-# The spike's choice names -> the platform's choice; the rest are dialog rows no button offers.
+# The doc's choice names -> the platform's choice; the rest are dialog rows no button offers.
 PERMISSION_CHOICE = {
     "Yes": "allow", "Yes + auto mode": "allow",
     "Always allow dir": "always", "Don't ask again": "always", "Accept edits": "always",
@@ -28,7 +28,7 @@ def _rows():
     """(section, dialog, tool, labels, choice, sends, verified) per table row with a choice;
     a blank dialog or tool cell continues the row above."""
     section = dialog = tool = None
-    for line in SPIKE_TABLE.read_text().splitlines():
+    for line in KEYS_DOC.read_text().splitlines():
         if line.startswith("## "):
             section, dialog, tool = line[3:].strip(), None, None
             continue
@@ -55,7 +55,7 @@ def _menu_keys(sends: list[str]) -> str:
     return "".join(sends)
 
 
-def test_every_verified_row_of_the_spike_table_maps():
+def test_every_verified_row_of_the_dialog_keys_doc_maps():
     verified: dict[str, dict[str, set[str]]] = {}
     alias: dict[str, str] = {}
     checked = {"question": 0, "free text": 0, "multi": 0, "elicitation": 0}
@@ -68,7 +68,7 @@ def test_every_verified_row_of_the_spike_table_maps():
                 alias[tool] = same.group(1)
             if choice in PERMISSION_NOT_OFFERED:
                 continue
-            assert choice in PERMISSION_CHOICE, f"unmapped spike choice {choice!r} ({dialog})"
+            assert choice in PERMISSION_CHOICE, f"unmapped doc choice {choice!r} ({dialog})"
             ours = PERMISSION_CHOICE[choice]
             verified.setdefault(tool, {}).setdefault(ours, set()).add(_menu_keys(sends))
         elif section == "AskUserQuestion":

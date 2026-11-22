@@ -1,4 +1,4 @@
-"""Fork (spec P10): a new session continues a copy of another one's conversation, in its folder
+"""Fork: a new session continues a copy of another one's conversation, in its folder
 and on its machine; and the detail's start prompt that a Duplicate prefills."""
 
 from helpers import PANEL_TOKEN, call

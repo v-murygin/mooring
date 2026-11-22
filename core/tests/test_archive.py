@@ -1,4 +1,4 @@
-"""Archive (spec P9): only ended sessions, hidden from the ended and all lists, back by unarchive
+"""Archive: only ended sessions, hidden from the ended and all lists, back by unarchive
 or a resume."""
 
 from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, call

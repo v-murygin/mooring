@@ -1,11 +1,8 @@
-"""Answer buttons (spec 12): what a needs-input session offers, the compare-and-set that consumes
-its one open marker, the reopen after an undelivered answer, and the Telegram reply lookup.
+"""Answer buttons: what a needs-input session offers, the compare-and-set that consumes its one
+open marker, the reopen after an undelivered answer, and the Telegram reply lookup.
 
-A button is offered, and accepted, only while exactly one marker is open, because the TUI shows
-one dialog at a time. Marker ids are never reused in a session, so a stale button can never
-match a newer dialog. Lock order: the `sessions` row first, then the `session_events` row.
-
-This module never imports `notify` (`notify.needs_input` calls `callbacks_for`).
+A button is offered and accepted only while exactly one marker is open: the TUI shows one dialog
+at a time. Lock order: the `sessions` row, then the `session_events` row. Never imports `notify`.
 """
 
 from __future__ import annotations

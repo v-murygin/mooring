@@ -213,7 +213,7 @@ def test_the_exact_call_key_is_tried_first():
 
 @pytest.mark.parametrize("tool", ["Bash", "Edit", "Write", "mcp__probe__ask"])
 def test_an_auto_allowed_call_of_the_same_tool_never_clears_a_waiting_one(tool):
-    # spike row 3: these tools' inputs are identical, so a PostToolUse with another key is
+    # these tools' inputs are identical, so a PostToolUse with another key is
     # another call - one the mode allowed without a dialog
     v, _ = run(view(), [perm("k1", tool=tool), note("permission_prompt"), post("k2", tool=tool)])
     assert (v.state, v.needs_input_kind, [m.call_key for m in v.markers]) == (
@@ -332,7 +332,7 @@ def test_other_stop_failure_sends_failed():
 
 
 def test_an_external_stop_failure_sends_no_failed_message():
-    # spec 13: external sessions get no "failed"; the state still follows the event
+    # external sessions get no "failed"; the state still follows the event
     effect = apply_event(step(view(origin="external"), perm("k1")),
                          ev("StopFailure", error="server_error"))
     assert (effect.state, effect.markers, effect.last_error, effect.notices) == (
@@ -357,7 +357,7 @@ def test_two_open_dialogs_each_get_their_own_message_oldest_first():
 
 
 def test_clear_closes_the_dialogs_a_terminal_answer_leaves_open():
-    """Spike row 6: a dialog answered "No" in the terminal fires no hook; `/clear` then starts a
+    """A dialog answered "No" in the terminal fires no hook; `/clear` then starts a
     conversation with no dialog on screen."""
     elicit = ev("Elicitation", server_name="s", message="m")
     for origin in ("platform", "local"):
@@ -533,8 +533,7 @@ def test_kind_of_prefers_the_newest_dialog():
 
 
 def test_an_idle_reminder_on_an_idle_session_is_not_activity():
-    # F25 M2: Claude Code's idle Notification moved last_activity_at, and a read row
-    # turned unread with no new turn.
+    # a read row must not turn unread on Claude Code's idle Notification
     idle = view(state="idle")
     assert apply_event(idle, ev("Notification", notification_type="idle_prompt",
                                 message="waiting")).activity is False

@@ -11,7 +11,7 @@ from . import http, tgsettings
 LEASE_SECONDS = 300
 # The most rows one claim marks suppressed before it answers None; the next claim goes on.
 SUPPRESS_LIMIT = 50
-# The push lane (P13): a row older than this is never pushed (no storm after a deploy or an
+# The push lane: a row older than this is never pushed (no storm after a deploy or an
 # outage), a push lease older than this is taken back, and a subscription is dropped at this
 # many failures in a row.
 PUSH_MAX_AGE_SECONDS = 600

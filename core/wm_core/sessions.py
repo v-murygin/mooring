@@ -1,16 +1,9 @@
-"""Sessions (spec 8): the rows and their routes, the one guarded end, the session effects of
-machine commands, and reconciliation against heartbeat snapshots (spec 7).
+"""Sessions: the rows and their routes, the one guarded end, the session effects of machine
+commands, and reconciliation against heartbeat snapshots.
 
-Every function writes in the caller's transaction and never commits; a route commits once
-through the dispatcher. Lock order everywhere: the `sessions` rows first (`FOR UPDATE`, in
-ascending id, one statement), then any session event or notification, so an event batch and a
-heartbeat on the same sessions can never deadlock.
-
-`commands` and `machines` import this module at their top, so neither is read here at module
-top.
-
-The two-absences counter is this process's memory (spec 15): a restart starts every count
-again, which can only delay a `vanished`, never cause one.
+Nothing here commits. Lock order: the `sessions` rows first (`FOR UPDATE`, ascending id, one
+statement), then any event or notification. `commands` and `machines` import this module at their
+top. The two-absences counter lives in memory: a restart can only delay a `vanished`.
 """
 
 import logging
@@ -35,7 +28,7 @@ OFFLINE_STATE = "unknown - machine offline"
 EXPIRED_START = "The machine did not pick up the start (machine unreachable)."
 LOST_START = "The machine did not answer the start and does not list the session."
 FAILED_START = "The start failed."
-# D3: an ended session's worktree is offered to the agent for removal this long after the end;
+# An ended session's worktree is offered to the agent for removal this long after the end;
 # a removal that got no answer (machine asleep, no result) is offered again after the retry.
 WORKTREE_CLEANUP_AFTER = timedelta(hours=24)
 WORKTREE_CLEANUP_RETRY = timedelta(hours=1)
@@ -171,7 +164,7 @@ def _view(row: dict) -> states.SessionView:
 
 
 def load_view(conn, session_id: int, *, lock: bool) -> tuple[dict, states.SessionView] | None:
-    """The row (with `machine_name`) and the view C4 maps events on; `FOR UPDATE` when `lock`."""
+    """The row (with `machine_name`) and the view events map on; `FOR UPDATE` when `lock`."""
     sql = _VIEW_SQL + (" FOR UPDATE OF s" if lock else "")
     row = conn.execute(sql, (session_id,)).fetchone()
     if row is None:
@@ -287,7 +280,7 @@ def apply_effect(conn, session_id: int, effect: states.Effect, event_id: str | N
 
 
 def require_features(conn, machine_id: int) -> None:
-    """409 for a machine whose agent predates fork, worktree and worktree_remove (spec 2.3)."""
+    """409 for a machine whose agent predates fork, worktree and worktree_remove."""
     row = conn.execute(
         "SELECT name, agent_version FROM machines WHERE id = %s", (machine_id,)
     ).fetchone()
@@ -522,7 +515,7 @@ def _worktree_in_use(conn, row: dict, path: str) -> bool:
 def _removal_args(session_id: int, worktree: dict, *, auto: bool) -> dict:
     args = {"session_id": session_id, "path": worktree["path"], "repo": worktree["repo"]}
     if auto:
-        # D3: the agent removes it only when clean and its branch has nothing beyond its base
+        # the agent removes it only when clean and its branch has nothing beyond its base
         args.update(auto=True, branch=worktree["branch"])
         if "base" in worktree:
             args["base"] = worktree["base"]
@@ -553,13 +546,10 @@ def request_worktree_remove(conn, session_id: int, actor: str, now: datetime) ->
 
 
 def queue_worktree_cleanup(conn, now: datetime) -> int:
-    """D3: offer the agent the worktree of each session ended WORKTREE_CLEANUP_AFTER ago that
-    is neither removed nor kept, on an online machine whose agent knows the command. The agent
-    removes it only when it is clean and its branch has no commits beyond its base, and answers
-    `failed` with `data.has_changes` otherwise; that answer marks it kept (`on_command_result`).
-    No removal is open for the row, and none was queued in the last WORKTREE_CLEANUP_RETRY, so a
-    machine that never answers is asked again hourly, not every tick. A worktree another session
-    works in (live, or ended under WORKTREE_CLEANUP_AFTER ago) waits. Returns the count."""
+    """Offer the agent the worktree of each session ended WORKTREE_CLEANUP_AFTER ago that is
+    neither removed nor kept, on an online machine whose agent knows the command; a refusal
+    marks it kept. One offer per WORKTREE_CLEANUP_RETRY, and a worktree another session works in
+    waits. Returns the count."""
     rows = conn.execute(
         "SELECT s.id, s.machine_id, s.worktree, m.agent_version FROM sessions s "
         "  JOIN machines m ON m.id = s.machine_id "
@@ -660,7 +650,7 @@ def _automatic(command: dict) -> bool:
 
 def _command_not_done(conn, command: dict) -> None:
     if _automatic(command):
-        # D3: the cleanup tells no one; a kept worktree shows as kept on the row instead
+        # the cleanup tells no one; a kept worktree shows as kept on the row instead
         return
     session_id = command.get("session_id")
     if session_id is not None:
@@ -717,7 +707,7 @@ def _result_worktree(value) -> dict | None:
 
 
 def on_command_result(conn, command: dict, now: datetime) -> None:
-    """C2's `record_result` hook, for a result applied to a claimed command."""
+    """The `record_result` hook, for a result applied to a claimed command."""
     if command["type"] == "worktree_remove" and command.get("session_id") is not None:
         _worktree_result(conn, command, now)
     if command["type"] in _NOT_DONE:
@@ -750,7 +740,7 @@ def on_command_result(conn, command: dict, now: datetime) -> None:
 
 
 def on_command_expired(conn, command: dict, now: datetime) -> None:
-    """C2's hook for a command that expired unclaimed: it never ran."""
+    """The hook for a command that expired unclaimed: it never ran."""
     if command["type"] in _NOT_DONE:
         _command_not_done(conn, command)
         return
@@ -761,7 +751,7 @@ def on_command_expired(conn, command: dict, now: datetime) -> None:
 
 
 def on_command_timeout(conn, command: dict, now: datetime) -> None:
-    """C2's hook for a claimed command with no result in time. A start or resume then leaves
+    """The hook for a claimed command with no result in time. A start or resume then leaves
     `starting` only by its events or the snapshot; the timeout is recorded."""
     if command["type"] in _NOT_DONE:
         _command_not_done(conn, command)
@@ -785,8 +775,7 @@ def _snapshot_items(snapshot: list[dict]) -> dict[int, dict]:
 
 
 def _start_lost(conn, session_id: int) -> bool:
-    """The newest start/resume was claimed and never answered (C2 marked it `failed` with no
-    result)."""
+    """The newest start/resume was claimed and never answered (`failed` with no result)."""
     row = conn.execute(
         "SELECT status, result FROM machine_commands WHERE session_id = %s "
         "AND type IN ('start', 'resume') ORDER BY created_at DESC, id DESC LIMIT 1",
@@ -824,7 +813,7 @@ def _rebooted(conn, machine_id: int, rows: list[dict], boot_time: datetime, now:
 
 def reconcile(conn, machine_id: int, snapshot: list[dict] | None, boot_time: datetime | None,
               now: datetime) -> None:
-    """C1's heartbeat hook. The boot rule runs on every beat, a null snapshot included; only a
+    """The heartbeat hook. The boot rule runs on every beat, a null snapshot included; only a
     non-null snapshot moves platform and local rows. Silence moves nothing."""
     rows = conn.execute(
         "SELECT * FROM sessions WHERE machine_id = %s AND state <> 'ended' ORDER BY id FOR UPDATE",

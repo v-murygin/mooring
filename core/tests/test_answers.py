@@ -54,7 +54,7 @@ def ingest(conn, token: str, sid: int, type_: str, *, generation: int = 0, **fie
 
 def needs_permission(conn, tool: str = "Bash", *, session=None, key: str = "k1",
                      agent: str | None = None) -> tuple[int, int, int]:
-    """A session with a permission marker made by C4 from an ingested `PermissionRequest`."""
+    """A session with a permission marker made from an ingested `PermissionRequest`."""
     sid, token = session or new_session(conn)
     ingest(conn, token, sid, "PermissionRequest", call_key=key, tool_name=tool, agent_id=agent)
     row = session_row(conn, sid)

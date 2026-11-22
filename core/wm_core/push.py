@@ -1,4 +1,4 @@
-"""Web push (P13): subscription routes. The outbox lane lives in `outbox.py`."""
+"""Web push subscription routes. The outbox lane lives in `outbox.py`."""
 
 import re
 from urllib.parse import urlsplit
@@ -20,7 +20,7 @@ def _b64(value, name: str, length: int) -> str:
 
 def upsert_subscription(conn, body: dict) -> int:
     """Store one browser subscription, keyed by its endpoint: the same endpoint again replaces
-    its keys and label and keeps its row. 400 for anything the spec refuses."""
+    its keys and label and keeps its row. 400 for a bad body."""
     http.refuse_nul(body)
     endpoint = body.get("endpoint")
     if (

@@ -1,4 +1,4 @@
-"""Recurrence rules (spec S.2): the next occurrence of each kind, DST, bounds and the words."""
+"""Recurrence rules: the next occurrence of each kind, DST, bounds and the words."""
 
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise

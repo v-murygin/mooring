@@ -1,4 +1,4 @@
-"""The agent version gate (spec 2.3): fork, worktree and worktree removal need agent 0.4.0;
+"""The agent version gate: fork, worktree and worktree removal need agent 0.4.0;
 everything else works with any agent."""
 
 import pytest

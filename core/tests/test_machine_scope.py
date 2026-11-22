@@ -1,4 +1,4 @@
-"""Machine scope as a table over every machine route (spec 18): machine B's token never reads or
+"""Machine scope as a table over every machine route: machine B's token never reads or
 changes machine A's rows, whatever the path or the body names."""
 
 import uuid

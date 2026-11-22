@@ -1,4 +1,4 @@
-"""Notification builders (spec 13): the text, dedupe key and buttons of every platform message.
+"""Notification builders: the text, dedupe key and buttons of every platform message.
 
 Builders are pure; `write` queues one outbox row in the caller's transaction.
 """
@@ -156,7 +156,7 @@ def restarted(machine_name: str, count: int, machine_id: int, boot_time: datetim
 
 def command_not_done(machine_name: str, command: dict) -> Notice | None:
     """A `stop`, `switch_account` or `worktree_remove` that never ran: expired unclaimed,
-    claimed with no answer (C2 marks it `failed` with no `result`), or answered `failed` by the
+    claimed with no answer (marked `failed` with no `result`), or answered `failed` by the
     agent."""
     status = command["status"]
     if command["type"] == "stop":

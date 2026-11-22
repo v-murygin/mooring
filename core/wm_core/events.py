@@ -1,19 +1,10 @@
-"""The event batch (spec 7 `POST /api/machine/events`): hook and agent events the agent has
-already attributed to one of this machine's sessions.
+"""`POST /api/machine/events`: hook and agent events already attributed to this machine's sessions.
 
-Each item runs in its own savepoint. Only a bad item is `rejected` - malformed, another
-machine's session, fields the state mapping cannot read, or a value Postgres refuses as data
-(`DataError`, such as a NUL byte) - because the agent never sends a rejected item again. Any
-other database error (a deadlock, a serialization failure, a lock timeout, a lost connection)
-fails the whole request, so the agent keeps its spool offset and resends, and `event_id` makes
-the resend safe.
-
-Log lines carry a reason, an event type or an exception class, never an event's fields. An
-item whose fields the state mapping cannot read is logged at WARNING: a mapping regression
-would otherwise drop every such event with no visible signal.
-
-A `wm.report`'s `session_events` row keeps only its `status`: the bounded copy lives in the
-session row, so no report body is kept twice or shipped with every event list.
+Each item runs in its own savepoint. Only a bad item is `rejected` (malformed, another machine's
+session, unreadable fields, a `DataError`), because the agent never resends one; any other
+database error fails the whole request so the agent resends and `event_id` dedupes it.
+Unreadable fields log at WARNING, so a mapping bug is never silent. A `wm.report` event keeps only
+its `status`; the body lives on the session row.
 """
 
 import json

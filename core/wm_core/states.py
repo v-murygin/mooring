@@ -1,22 +1,8 @@
-"""Session state mapping (spec 8): the effect of one event on one session.
+"""Session state mapping: the effect of one event on one session.
 
-`apply_event` is pure: C3 loads a `SessionView`, applies the returned `Effect` and writes its
-notices in the event's transaction.
-
-The `fields` contract. `Event.fields` is the hook allowlist as A2 normalized it ("The `fields`
-allowlist" in Task A2). These are the only names read here; any other key (`oversize`, `signal`,
-`blob_missing`) is ignored.
-- Hook events: `notification_type`, `message`, `transcript_path`, `source` (SessionStart),
-  `reason` (SessionEnd), `call_key`, `agent_id`, `tool_name`, `is_interrupt`, `server_name`
-  (Elicitation, ElicitationResult - the server name is the key, there is no elicitation id),
-  `internal` (UserPromptSubmit only: true for the `<task-notification>` prompt Claude Code injects
-  when a background subagent finishes - not owner input), `background_tasks` (int: the count of
-  the payload's subagent or workflow `background_tasks` entries), `error` (StopFailure),
-  `questions` (AskUserQuestion only: `[{"question": str, "options": [str], "multi_select": bool}]`),
-  `elicitation_field` (`{"name": str, "kind": "enum" | "boolean", "values": [str]}`, absent when
-  the schema is not one such field).
-- Agent events: `exit_status`, `pane_dead`, `pid_gone` (`wm.ended`), `text` (`wm.ask`), `status`,
-  `summary`, `attachments` (`wm.report`), `meta` (`wm.meta`).
+`apply_event` is pure: the caller loads a `SessionView`, applies the returned `Effect` and writes
+its notices in the event's transaction. `Event.fields` is the agent's hook allowlist
+(`wm_agent.hook`); any other key is ignored.
 """
 
 from __future__ import annotations
@@ -34,9 +20,9 @@ END_REASONS = ("stopped", "exited", "crashed", "vanished", "rebooted", "start_fa
 _TOOL_KINDS = ("permission", "question")
 _QUOTA_OPEN = ("quota_auto_resume_stale", "quota_auto_resume_disabled")
 _DIALOG_PROMPTS = ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog")
-# Kinds a dialog answered in the terminal leaves open, since no hook reports it (spike row 6).
+# Kinds a dialog answered in the terminal leaves open, since no hook reports it.
 _UNREPORTED = ("permission", "question", "notify")
-# The tools whose PostToolUse input differs from their request's (spike row 3), so their call
+# The tools whose PostToolUse input differs from their request's, so their call
 # key cannot match; every other tool's input is identical.
 _INPUT_CHANGES = ("AskUserQuestion", "ExitPlanMode")
 _UNCHANGED = None
@@ -142,7 +128,7 @@ def markers_from_rows(rows: list[dict]) -> tuple[Marker, ...]:
 
 
 def _settle(state: str, target: str | None, markers: list[Marker]) -> tuple[str, str | None]:
-    """Rule 16: open markers mean `needs_input`; otherwise the rule's target state, or the old
+    """Open markers mean `needs_input`; otherwise the rule's target state, or the old
     state when the rule names none (`starting` and a marker-less `needs_input` become `running`)."""
     if markers:
         return "needs_input", kind_of(tuple(markers))
@@ -209,11 +195,11 @@ def _permission_detail(marker: Marker) -> str:
     return f"Permission: {marker.tool_name}"
 
 
-# Rules 3-15, one function per event type, each working on the `_Step`.
+# One rule per event type, each working on the `_Step`.
 
 def _clear_conversation(s: _Step) -> None:
     """`/clear` in a platform or local session: a new conversation has no dialog open, so the
-    kinds a terminal answer leaves behind go (spike row 6)."""
+    kinds a terminal answer leaves behind go."""
     if s.view.origin != "external":
         s.remove(lambda m: m.kind in _UNREPORTED)
 
@@ -263,7 +249,7 @@ def _pre_tool_use(s: _Step) -> None:
 
 def _tool_done(s: _Step) -> None:
     """PostToolUse and PostToolUseFailure: the marker with the call's exact key. Only for a tool
-    whose input changes on the way (spike row 3) and with no exact match, the oldest marker of
+    whose input changes on the way and with no exact match, the oldest marker of
     the same agent and tool - one agent shows one dialog at a time - so an auto-allowed call of
     another tool never clears a waiting dialog."""
     key, agent, tool = (s.fields.get("call_key"), s.fields.get("agent_id"),
@@ -292,6 +278,7 @@ def _clear_tool_marker(s: _Step, match) -> None:
 
 
 def _elicitation(s: _Step) -> None:
+    # an elicitation has no id of its own: its server name is the key
     server = s.fields.get("server_name")
     prefix = f"mcp__{server}__"
     s.remove(lambda m: m.kind == "elicitation" and m.call_key == server)
@@ -336,7 +323,7 @@ def _notification(s: _Step) -> None:
         s.remove(lambda m: m.kind == "quota")
         s.target = "running"
     elif kind == "idle_prompt":
-        # judged on the session as it stands after rule 2's clears
+        # judged on the session as it stands after the startup and quota clears
         state, current_kind = _settle(s.view.state, _UNCHANGED, s.markers)
         if state == "running" or (
             state == "needs_input" and current_kind in ("permission", "question", "notify")
@@ -361,7 +348,7 @@ def _stop_failure(s: _Step) -> None:
         s.notices.append(notify.paused(s.current(), s.event.event_id))
     else:
         s.last_error = error
-        # spec 13: a session started outside the platform gets no "failed" message
+        # a session started outside the platform gets no "failed" message
         if s.view.origin != "external":
             s.notices.append(notify.failed(s.current(), "stop_failure", error,
                                            s.event.event_id))
@@ -406,11 +393,10 @@ _RULES = {
 
 
 def apply_event(view: SessionView, event: Event) -> Effect:
-    # rule 1
     if view.state == "ended" or event.generation != view.generation:
         return _recorded(view)
     hook = not event.type.startswith("wm.")
-    # rules 13 and 14: the two ends
+    # the two ends
     if event.type == "wm.ended":
         if view.origin == "external":
             return _ended(view, event, "exited", event.fields.get("exit_status"))
@@ -423,7 +409,6 @@ def apply_event(view: SessionView, event: Event) -> Effect:
         return _recorded(view)
 
     s = _Step(view, event)
-    # rule 2
     if hook:
         s.remove(lambda m: m.kind == "startup")
         if not (event.type == "Notification"
@@ -432,7 +417,6 @@ def apply_event(view: SessionView, event: Event) -> Effect:
     rule = _RULES.get(event.type)
     if rule is not None:
         rule(s)
-    # rule 16
     state, kind = _settle(view.state, s.target, s.markers)
     unchanged = (state, kind, tuple(s.markers)) == (view.state, view.needs_input_kind,
                                                      view.markers)

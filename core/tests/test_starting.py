@@ -1,4 +1,4 @@
-"""Leaving `starting` (spec 7, five routes), and what a stop or a switch that never ran says."""
+"""Leaving `starting` (five routes), and what a stop or a switch that never ran says."""
 
 from datetime import timedelta
 

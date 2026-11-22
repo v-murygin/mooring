@@ -1,19 +1,9 @@
-"""Scheduled tasks (spec S): the schedule rows and their routes, and the scheduler step that
-starts their runs.
+"""Scheduled tasks: the schedule rows and their routes, and the scheduler step that starts runs.
 
-`tick` runs in its own savepoint of `scheduler.run_tick`, every TICK_SECONDS. It takes every
-enabled schedule that is due and every schedule with a waiting run (a `once` is disabled the
-moment its due waits), `FOR UPDATE SKIP LOCKED`, and settles each in
-its own savepoint, so one bad row never blocks the rest and an owner's edit holding a row only
-delays that row. Lock order: the schedule row, then its runs, then what `sessions.create` writes,
-then the notices.
-
-A run row is unique on `(schedule_id, due_at)`: a due that already has a run is never started
-again, whatever re-reads an older `next_run_at`. A start is queued only for an online machine,
-so a sleeping Mac gets a `waiting` run, never a `start` the 60 s pending TTL would expire.
-
-`scheduler` imports this module at its top, so neither `scheduler` nor `recurrence` (which reads
-`scheduler`) is read here at module top.
+`tick` takes due and waiting schedules `FOR UPDATE SKIP LOCKED`, each in its own savepoint. Lock
+order: the schedule, its runs, what `sessions.create` writes, the notices. A run is unique on
+`(schedule_id, due_at)`, so a due never starts twice. A sleeping Mac gets a `waiting` run, never a
+`start` the pending TTL would expire. `scheduler` imports this module at its top.
 """
 
 import logging
@@ -38,7 +28,7 @@ RUNS_SHOWN = 50
 UPCOMING = 5
 # The states of a previous run that block the next one under `skip` and `wait`. An idle session
 # sits at the prompt with its turn done, so it is no overlap; one that needs input still is: the
-# owner owes it an answer. (Spec S.3 step 4 says `state <> 'ended'`; R3 ruling.)
+# owner owes it an answer.
 OVERLAP_STATES = ("starting", "running", "needs_input")
 # With `catch_up_minutes = 0` only a tick this close to its due starts it.
 ON_TIME = timedelta(seconds=60)
@@ -448,7 +438,7 @@ def _coalesce(schedule: dict, now: datetime) -> tuple[list[datetime], datetime |
 
 
 def _settle_due(conn, schedule: dict, machine: dict, now: datetime) -> None:
-    """S.3 steps 1-6 for a schedule whose `next_run_at` has come."""
+    """Settle a schedule whose `next_run_at` has come."""
     dues, following = _coalesce(schedule, now)
     due = dues[-1]
     if len(dues) > 1:
@@ -504,7 +494,7 @@ def _tick_one(conn, schedule: dict, now: datetime) -> None:
 
 
 def tick(conn, now: datetime) -> None:
-    """One pass over the due and waiting schedules (S.3), each in its own savepoint; a failing
+    """One pass over the due and waiting schedules, each in its own savepoint; a failing
     one is logged by id and type and tried again next tick."""
     rows = conn.execute(
         "SELECT * FROM schedules s WHERE s.deleted_at IS NULL "
@@ -561,7 +551,7 @@ def update(conn, schedule_id: int, body: dict, now: datetime) -> dict:
     """Change any field. A new `recurrence` or `tz` re-anchors at now and recomputes the next
     due; enabling recomputes it from now (time missed while paused is not caught up); pausing
     clears it. A waiting run is cancelled only by a body `enabled: false` or a new `recurrence`
-    or `tz` (S.3); any other edit leaves it waiting."""
+    or `tz`; any other edit leaves it waiting."""
     http.refuse_nul(body)
     row = _locked(conn, schedule_id)
     changes = _fields(body)

@@ -1,11 +1,8 @@
-"""The scheduler thread: every TICK_SECONDS, the machine down and back alerts, the expiry of
-stale commands, the scheduled runs (schedules.py), the automatic worktree cleanup and the expiry
-of watchdog commands.
+"""The scheduler thread: machine down/back alerts, command expiry, scheduled runs, the automatic
+worktree cleanup and watchdog command expiry, every TICK_SECONDS.
 
-Connection model: the loop holds no database connection. Each pass opens its own
-`with db.connect() as conn:` (non-autocommit), runs the tick on it and commits once, so a stalled
-pass never strands an idle-in-transaction connection. Inside the tick each step runs in its own
-savepoint, so one failing step neither rolls back nor blocks the others.
+Each pass opens its own connection and commits once, so a stalled pass never strands an
+idle-in-transaction connection; each step is its own savepoint.
 """
 
 import copy
@@ -47,12 +44,10 @@ def _owner_time(dt):
 
 
 def open_outage(conn, machine_id: int) -> str | None:
-    """The machine's outage the outbox says was announced and has not come back, by the UTC ISO
-    time of its last beat - or None.
+    """The UTC ISO time of the last beat of the machine's announced, still open outage, or None.
 
-    The latest down alert only, because an outage is over the moment a later one starts. Only
-    the scheduler's own rows, so no other row is read back as a time to parse. The trailing
-    colon in the pattern keeps machine 1 from matching machine 12's keys.
+    Only the latest down alert counts. The trailing colon in the pattern keeps machine 1 from
+    matching machine 12's keys.
     """
     prefix = f"{DOWN_KEY}{machine_id}:"
     row = conn.execute(
@@ -95,24 +90,12 @@ def _watched_for(now, state):
 
 
 def machine_alerts(conn, now: datetime, state: dict) -> None:
-    """Tell the owner once when a machine stops beating, and once when it is back.
+    """Tell the owner once when a machine stops beating, and once (silently) when it is back.
 
-    A machine never heard from (`last_seen_at` NULL) says nothing. The age is read against
-    `now`, the tick's clock, not the database's.
-
-    UNLESS CORE WAS THE ONE AWAY. Core stores the beats, so a core or database outage longer
-    than the threshold leaves the same stale rows as machines that are off. The down alert
-    therefore also waits until this process has ticked without a gap for MACHINE_ALERT_SECONDS
-    (`_watched_for`): long enough for a live machine to have beaten into it.
-
-    FIRE-ONCE THROUGH `state` AND THROUGH THE OUTBOX. `state["down"]` holds each machine's
-    announced outage (its last beat's time); each row's dedupe key is built from that same time,
-    and a fresh process reads the open outages back from the outbox before its first decision -
-    so a redeploy mid-outage neither repeats the alert nor loses the back that ends it. `state`
-    moves only with a committed tick (`run_tick`, `scheduler_loop`), so a rolled-back row is
-    written again on the next tick.
-
-    The back is silent: it closes the alert, and nothing waits on the owner.
+    A core or database outage leaves the same stale beats as a machine that is off, so a down
+    alert also waits until this process has ticked without a gap for MACHINE_ALERT_SECONDS.
+    Dedupe keys are built from the last beat's time and a fresh process reads open outages back
+    from the outbox, so a redeploy mid-outage neither repeats the alert nor loses its back.
     """
     watched = _watched_for(now, state)
     if "down" not in state:
@@ -157,15 +140,9 @@ def _log_error(log, what, err):
 
 
 def run_tick(conn, now: datetime, state: dict, log=print) -> None:
-    """One tick's database work on `conn`; the caller commits.
-
-    Five savepoints, each logged and skipped on failure so the others still run: the machine
-    alerts, the command expiry, the scheduled runs (each schedule in a savepoint of its own), the
-    worktree cleanup, the watchdog command expiry. The alerts run on a copy of `state`
-    that is merged back only once their savepoint is released - into the nested `down` dict in
-    place, so the copy `scheduler_loop` takes is what keeps a tick that fails at its commit from
-    keeping its announcements.
-    """
+    """One tick's database work on `conn`; the caller commits. Each step is a savepoint, logged
+    and skipped on failure. The alerts work on a copy of `state`, merged into `down` in place
+    only once their savepoint is released."""
     # Opens the tick's transaction: on an idle connection a `transaction()` block is the outer
     # transaction and commits on its own, and the blocks below must be savepoints.
     conn.execute("SELECT 1")
@@ -204,13 +181,9 @@ def run_tick(conn, now: datetime, state: dict, log=print) -> None:
 
 
 def scheduler_loop(should_stop, now_fn=None, sleep_fn=time.sleep, log=print) -> None:
-    """Tick every TICK_SECONDS until `should_stop()`; the thread never crashes.
-
-    Each pass ticks on a DEEP copy of `state` and keeps it only once the commit lands: `down` is
-    a nested dict, and a shallow copy would let a rolled-back tick's announcement survive, so
-    the alert it wrote would never be written again. Any error is logged and `state` kept. The
-    sleep runs in 1 s steps, checking `should_stop`, so shutdown stays responsive.
-    """
+    """Tick every TICK_SECONDS until `should_stop()`; the thread never crashes. Each pass works
+    on a DEEP copy of `state` (a rolled-back announcement must not survive) and keeps it only
+    once the commit lands."""
     if now_fn is None:
         now_fn = http.utcnow
     state = {}

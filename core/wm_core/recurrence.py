@@ -1,11 +1,8 @@
-"""Recurrence rules of a schedule (spec S.2): validation, the next occurrence, and the words both
-fronts show.
+"""Recurrence rules of a schedule: validation, the next occurrence, and the words both fronts show.
 
-Pure: no database, no clock. Times in a rule are wall times in the schedule's zone; every
-instant in and out is UTC-aware. A wall time that does not exist (spring forward) runs at the
-same wall time plus the gap, and an ambiguous one (fall back) runs once, at its first occurrence:
-both are what `fold=0` resolves to. `interval` counts absolute minutes from the anchor, so DST
-never moves it.
+Pure. Rule times are wall times in the schedule's zone; instants are UTC-aware. `fold=0` runs a
+nonexistent wall time (spring forward) after the gap and an ambiguous one (fall back) once, at its
+first occurrence. `interval` counts absolute minutes from the anchor, so DST never moves it.
 """
 
 import calendar
