@@ -4,12 +4,12 @@
 
 import { useEffect, useState } from 'react'
 import {
-  Check, Cloud, Copy, ExternalLink, FolderOpen, SquareArrowOutUpRight, SquareTerminal, TriangleAlert, WifiOff,
+  Archive, ArchiveRestore, Check, Cloud, Copy, ExternalLink, FolderOpen, PenLine, SquareArrowOutUpRight, SquareTerminal, TriangleAlert, WifiOff,
   type LucideIcon,
 } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 
-import type { SessionOrigin, SessionRow as Row } from '@/api/sessions'
+import { archiveSession, unarchiveSession, type SessionOrigin, type SessionRow as Row } from '@/api/sessions'
 import { Age } from '@/components/Age'
 import { Lamp } from '@/components/Lamp'
 import { ProjectAvatar } from '@/components/ProjectAvatar'
@@ -23,6 +23,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { durationLabel } from '@/lib/age'
+import { hasDraft } from '@/lib/drafts'
 import { listTime } from '@/lib/listTime'
 import { statusLabel } from '@/lib/tone'
 import { cn } from '@/lib/utils'
@@ -94,14 +95,25 @@ function presentation(state: string) {
  *  time a copy lands, so the row itself says what happened for a moment
  *  ("Copied session id", or "Not copied" when the clipboard refused): a
  *  refused write must not look like a copied one. */
-export function SessionRow({ row, current = false, compact = false }: {
+export function SessionRow({ row, current = false, compact = false, unread = false, onChanged }: {
   row: Row
   current?: boolean
   compact?: boolean
+  /** Spec P1: finished something since this browser last looked. The list
+   *  decides it (`isUnread`); an orange row never also shows it. */
+  unread?: boolean
+  /** An archive or unarchive went through: the list reads again. */
+  onChanged?: () => void
 }) {
   const navigate = useNavigate()
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
+  const archived = Boolean(row.archived_at)
   const look = presentation(row.display_state)
+  // An archived row (the Archived view) is a finished one, drawn faded.
+  if (archived) look.faded = true
+  const draft = hasDraft(row.id)
+  const blue = unread && !look.asking
+  const canArchive = row.state === 'ended' && !archived
   const OriginIcon = ORIGIN_ICON[row.origin] ?? Cloud
   const project = projectName(row)
   const title = sessionTitle(row)
@@ -123,10 +135,19 @@ export function SessionRow({ row, current = false, compact = false }: {
     navigator.clipboard.writeText(text).then(() => setCopyNote({ ok: true, text: `Copied ${what}` }), refused)
   }
 
+  function toggleArchive() {
+    const run = archived ? unarchiveSession : archiveSession
+    run(row.id).then(
+      () => onChanged?.(),
+      () => setCopyNote({ ok: false, text: archived ? 'Not unarchived' : 'Not archived' }),
+    )
+  }
+
   return (
     <li
       data-state={row.display_state}
       data-faded={look.faded ? 'true' : 'false'}
+      data-unread={blue ? 'true' : undefined}
       onContextMenu={(event) => {
         // The menu is portalled but still a React child: a right-click inside
         // it bubbles here and must not move it.
@@ -162,11 +183,29 @@ export function SessionRow({ row, current = false, compact = false }: {
             <span className="relative flex shrink-0 items-center" title={lastActivity(row.last_activity_at)}>
               {look.asking ? (
                 <>
+                  {draft && (
+                    <>
+                      <PenLine aria-hidden="true" strokeWidth={1.75} className="mr-1 size-3.5 text-muted-foreground" />
+                      <span className="sr-only">draft</span>
+                    </>
+                  )}
                   <Lamp tone="blocked" size="lg" />
                   <span className="sr-only">{statusLabel('needs_input')}</span>
                 </>
               ) : (
                 <>
+                  {draft && (
+                    <>
+                      <PenLine aria-hidden="true" strokeWidth={1.75} className="mr-1 size-3.5 text-muted-foreground" />
+                      <span className="sr-only">draft</span>
+                    </>
+                  )}
+                  {blue && (
+                    <>
+                      <span className="mr-1.5 inline-flex"><Lamp tone="running" size="lg" /></span>
+                      <span className="sr-only">unread</span>
+                    </>
+                  )}
                   {!look.offline && <span className="sr-only">{statusLabel(row.display_state)}</span>}
                   <span aria-hidden="true" className="num text-caption font-normal text-muted-foreground">
                     {listTime(row.last_activity_at)}
@@ -198,6 +237,15 @@ export function SessionRow({ row, current = false, compact = false }: {
                   : <TriangleAlert strokeWidth={1.75} className="size-3.5" />}
                 {copyNote.ok ? 'Copied' : 'Not copied'}
               </span>
+            )}
+            {archived && (
+              <button
+                type="button"
+                onClick={toggleArchive}
+                className="relative z-[2] inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-meta font-medium text-foreground hover:bg-well coarse:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <ArchiveRestore aria-hidden="true" strokeWidth={1.75} className="size-3.5" />Unarchive
+              </button>
             )}
             {look.offline && (
               <span className="inline-flex shrink-0 items-center gap-1 text-st-warn">
@@ -238,6 +286,14 @@ export function SessionRow({ row, current = false, compact = false }: {
             <DropdownMenuItem onSelect={() => copy(row.cwd, 'folder path')}>
               <FolderOpen aria-hidden="true" strokeWidth={1.75} />Copy folder path
             </DropdownMenuItem>
+            {(canArchive || archived) && (
+              <DropdownMenuItem onSelect={toggleArchive}>
+                {archived
+                  ? <ArchiveRestore aria-hidden="true" strokeWidth={1.75} />
+                  : <Archive aria-hidden="true" strokeWidth={1.75} />}
+                {archived ? 'Unarchive' : 'Archive'}
+              </DropdownMenuItem>
+            )}
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>

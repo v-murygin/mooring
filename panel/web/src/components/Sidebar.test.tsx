@@ -11,7 +11,8 @@ const { listSessions, listMachines } = vi.hoisted(() => ({
 }))
 vi.mock('@/api/sessions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/sessions')>()),
-  listSessions,
+  // The list reads the page call; `listSessions` stays the spy on filter and rows.
+  listSessionsPage: async (filter: unknown) => ({ sessions: await listSessions(filter), archived_count: 0 }),
 }))
 vi.mock('@/api/machines', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/machines')>()),

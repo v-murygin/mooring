@@ -3,14 +3,15 @@
 
 import type * as React from 'react'
 import { useEffect, useId, useState } from 'react'
-import { ChevronDown, MessagesSquare, Monitor, Search, SlidersHorizontal, SquarePen } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Archive, CheckCheck, ChevronDown, MessagesSquare, Monitor, Search, SlidersHorizontal, SquarePen } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
 import { listMachines } from '@/api/machines'
-import { listSessions, type SessionFilter, type SessionOrigin, type SessionRow as Row } from '@/api/sessions'
+import { archiveEnded, listSessionsPage, type SessionFilter, type SessionOrigin, type SessionRow as Row } from '@/api/sessions'
 import { Banner } from '@/components/Banner'
 import { BrandMark } from '@/components/Brand'
+import { Confirm } from '@/components/Confirm'
 import { EmptyState } from '@/components/EmptyState'
 import { Loading } from '@/components/Loading'
 import { Segmented } from '@/components/Segmented'
@@ -20,6 +21,7 @@ import { useShell } from '@/components/useShell'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { clearAttention, setAttention } from '@/lib/attention'
+import { isUnread, markAllRead, useSeen, type Seen } from '@/lib/seen'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn } from '@/lib/utils'
 import { usePoll } from '@/usePoll'
@@ -31,6 +33,7 @@ const VIEWS: { value: View; label: string }[] = [
   { value: 'ended', label: 'Ended' },
   { value: 'all', label: 'All' },
 ]
+const VIEW_PARAMS: View[] = ['active', 'ended', 'all', 'archived']
 const STATES = ['starting', 'running', 'needs_input', 'idle', 'ended']
 const ORIGINS: SessionOrigin[] = ['platform', 'local', 'external']
 
@@ -102,7 +105,12 @@ export function SessionsPane({ variant = 'page', heading = 'h1', currentId, clas
   currentId?: number
   className?: string
 }) {
-  const [view, setView] = useState<View>('active')
+  // `?view=` only picks where the list starts; the switch below is local.
+  const [params] = useSearchParams()
+  const [view, setView] = useState<View>(() => {
+    const asked = params.get('view') as View | null
+    return asked && VIEW_PARAMS.includes(asked) ? asked : 'active'
+  })
   const [machineId, setMachineId] = useState('')
   const [state, setState] = useState('')
   const [origin, setOrigin] = useState('')
@@ -114,12 +122,24 @@ export function SessionsPane({ variant = 'page', heading = 'h1', currentId, clas
   if (origin) filter.origin = origin as SessionOrigin
   const unfiltered = view === 'active' && !machineId && !state && !origin
 
-  const sessions = usePoll(() => listSessions(filter), [view, machineId, state, origin])
+  const sessions = usePoll(() => listSessionsPage(filter), [view, machineId, state, origin])
+  const rows = sessions.data?.sessions ?? null
+  const seen = useSeen(rows ?? [])
+  const [confirmArchive, setConfirmArchive] = useState(false)
+  const [archiveError, setArchiveError] = useState(false)
+  // What core really archived, said after the bulk call (the dialog's count
+  // came from the last poll and can differ).
+  const [archivedNote, setArchivedNote] = useState<number | null>(null)
+  const switchView = (next: View) => {
+    setArchiveError(false)
+    setArchivedNote(null)
+    setView(next)
+  }
   const machines = usePoll(listMachines)
   const Heading = heading
   const sidebar = variant === 'sidebar'
 
-  const asking = (sessions.data ?? []).filter(waiting).length
+  const asking = (rows ?? []).filter(waiting).length
   useEffect(() => { setAttention(asking) }, [asking])
   useEffect(() => () => clearAttention(), [])
 
@@ -132,15 +152,61 @@ export function SessionsPane({ variant = 'page', heading = 'h1', currentId, clas
     />
   )
   const filters = (
-    <Filters state={state} origin={origin} onState={setState} onOrigin={setOrigin} />
+    <Filters
+      state={state}
+      origin={origin}
+      onState={setState}
+      onOrigin={setOrigin}
+      onMarkAllRead={() => {
+        // Nothing loaded, or no row with a time: nothing to read, and the
+        // browser's clock is never a stand-in for core's.
+        if (rows?.some((r) => r.last_activity_at)) markAllRead(rows)
+      }}
+    />
   )
   const search = <SearchBox value={query} onChange={setQuery} />
+  // Ended rows that "Archive all ended" would take (spec P9): the view as
+  // core filtered it, so only offered while no status or origin narrows it.
+  const endedCount = view === 'ended' && !state && !origin ? rows?.length ?? 0 : 0
+  const archiveAll = endedCount > 0 && (
+    <Button variant="ghost" size="sm" className="self-start text-muted-foreground" onClick={() => { setArchiveError(false); setConfirmArchive(true) }}>
+      <Archive aria-hidden="true" strokeWidth={1.75} />Archive all ended
+    </Button>
+  )
+  const archiveNotes = (
+    <>
+      {archiveError && <p role="alert" className="text-meta text-st-warn">Not archived - try again</p>}
+      {archivedNote !== null && (
+        <p role="status" className="text-meta text-muted-foreground">
+          Archived {archivedNote} {archivedNote === 1 ? 'session' : 'sessions'}
+        </p>
+      )}
+    </>
+  )
+  const confirm = confirmArchive && (
+    <Confirm
+      title={`Archive ${endedCount} ended ${endedCount === 1 ? 'session' : 'sessions'}?`}
+      detail="They leave the lists. Show archived brings them back."
+      confirmLabel="Archive"
+      onCancel={() => setConfirmArchive(false)}
+      onConfirm={() => {
+        archiveEnded(machineId ? Number(machineId) : undefined).then(
+          (result) => { setConfirmArchive(false); setArchivedNote(result.archived); sessions.refresh() },
+          () => { setConfirmArchive(false); setArchiveError(true) },
+        )
+      }}
+    />
+  )
   const segmented = (
-    <Segmented label="Sessions to show" value={view} options={VIEWS} onChange={(v) => setView(v as View)} />
+    <Segmented label="Sessions to show" value={view} options={VIEWS} onChange={(v) => switchView(v as View)} />
   )
   const list = (
     <SessionList
       poll={sessions}
+      view={view}
+      seen={seen}
+      onView={switchView}
+      onChanged={sessions.refresh}
       query={query}
       currentId={currentId}
       compact={sidebar}
@@ -160,8 +226,11 @@ export function SessionsPane({ variant = 'page', heading = 'h1', currentId, clas
             {segmented}
             {filters}
           </div>
+          {archiveAll}
+          {archiveNotes}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">{list}</div>
+        {confirm}
       </div>
     )
   }
@@ -175,7 +244,10 @@ export function SessionsPane({ variant = 'page', heading = 'h1', currentId, clas
       <Heading className="text-balance text-display">Sessions</Heading>
       {search}
       <div>{segmented}</div>
+      {archiveAll}
+      {archiveNotes}
       <div className="pt-1">{list}</div>
+      {confirm}
     </div>
   )
 }
@@ -224,8 +296,11 @@ function MachineSwitcher({ value, onChange, machines, sidebar }: {
   )
 }
 
+/** `id="sessions-search"` is the hook the `/` shortcut (F14) focuses. */
+const SEARCH_ID = 'sessions-search'
+
 function SearchBox({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const id = useId()
+  const id = SEARCH_ID
   return (
     <div className="relative">
       <label htmlFor={id} className="sr-only">Search sessions</label>
@@ -253,11 +328,12 @@ function SearchBox({ value, onChange }: { value: string; onChange: (value: strin
 
 /** Status and Origin, the two filters used least, behind one button. A dot on
  *  the button says one of them is set, so a narrowed list is never a mystery. */
-function Filters({ state, origin, onState, onOrigin }: {
+function Filters({ state, origin, onState, onOrigin, onMarkAllRead }: {
   state: string
   origin: string
   onState: (value: string) => void
   onOrigin: (value: string) => void
+  onMarkAllRead: () => void
 }) {
   const set = state !== '' || origin !== ''
   return (
@@ -278,6 +354,9 @@ function Filters({ state, origin, onState, onOrigin }: {
             <option value="">Any origin</option>
             {ORIGINS.map((o) => <option key={o} value={o}>{o}</option>)}
           </FilterSelect>
+          <Button variant="ghost" size="sm" className="justify-start text-muted-foreground" onClick={onMarkAllRead}>
+            <CheckCheck aria-hidden="true" strokeWidth={1.75} />Mark all read
+          </Button>
         </div>
       </PopoverContent>
     </Popover>
@@ -301,8 +380,12 @@ function FilterSelect({ label, value, onChange, children }: {
   )
 }
 
-function SessionList({ poll, query, currentId, compact, groupLevel, offerNew }: {
-  poll: { data: Row[] | null; error: Error | null; stale: boolean }
+function SessionList({ poll, view, seen, onView, onChanged, query, currentId, compact, groupLevel, offerNew }: {
+  poll: { data: { sessions: Row[]; archived_count: number } | null; error: Error | null; stale: boolean }
+  view: View
+  seen: Seen
+  onView: (view: View) => void
+  onChanged: () => void
   query: string
   currentId?: number
   compact: boolean
@@ -318,10 +401,14 @@ function SessionList({ poll, query, currentId, compact, groupLevel, offerNew }: 
     }
     return <Loading level="rows" what="Loading sessions" />
   }
-  const rows = poll.data.filter((row) => matches(row, query))
+  const rows = poll.data.sessions.filter((row) => matches(row, query))
+  const archivedCount = poll.data.archived_count
   return (
     <div className="flex flex-col gap-4">
       {poll.stale && <Banner kind="stale" />}
+      {view === 'archived' && (
+        <h3 className="px-3 text-meta font-medium text-foreground">Archived sessions</h3>
+      )}
       {rows.length === 0 ? (
         <EmptyState
           icon={MessagesSquare}
@@ -333,8 +420,21 @@ function SessionList({ poll, query, currentId, compact, groupLevel, offerNew }: 
         </EmptyState>
       ) : (
         grouped(rows).map((group) => (
-          <GroupList key={group.key} group={group} level={groupLevel} currentId={currentId} compact={compact} />
+          <GroupList
+            key={group.key}
+            group={group}
+            level={groupLevel}
+            currentId={currentId}
+            compact={compact}
+            seen={seen}
+            onChanged={onChanged}
+          />
         ))
+      )}
+      {(view === 'ended' || view === 'all') && archivedCount > 0 && (
+        <Button variant="ghost" size="sm" className="justify-start text-muted-foreground" onClick={() => onView('archived')}>
+          <Archive aria-hidden="true" strokeWidth={1.75} />Show archived ({archivedCount})
+        </Button>
       )}
     </div>
   )
@@ -343,11 +443,13 @@ function SessionList({ poll, query, currentId, compact, groupLevel, offerNew }: 
 /** One group: "Needs you" with its count in the one orange number, or a
  *  machine under Happy's thin machine header (a hairline, the name, a
  *  hairline), then its rows on one card. */
-function GroupList({ group, level: Level, currentId, compact }: {
+function GroupList({ group, level: Level, currentId, compact, seen, onChanged }: {
   group: Group
   level: 'h2' | 'h3'
   currentId?: number
   compact: boolean
+  seen: Seen
+  onChanged: () => void
 }) {
   const id = useId()
   return (
@@ -370,7 +472,14 @@ function GroupList({ group, level: Level, currentId, compact }: {
       )}
       <ul className="flex flex-col rounded-lg bg-card p-1">
         {group.rows.map((row) => (
-          <SessionRow key={row.id} row={row} current={row.id === currentId} compact={compact} />
+          <SessionRow
+            key={row.id}
+            row={row}
+            current={row.id === currentId}
+            compact={compact}
+            unread={isUnread(row, seen, currentId ?? null)}
+            onChanged={onChanged}
+          />
         ))}
       </ul>
     </section>

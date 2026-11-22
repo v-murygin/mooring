@@ -6,13 +6,21 @@ import type { SessionRow } from '@/api/sessions'
 import type { Machine } from '@/api/machines'
 import { ApiError } from '@/api/client'
 
-const { listSessions, listMachines } = vi.hoisted(() => ({
+const { listSessions, listMachines, archiveEnded, archived } = vi.hoisted(() => ({
   listSessions: vi.fn(),
   listMachines: vi.fn(),
+  archiveEnded: vi.fn(),
+  archived: { count: 0 },
 }))
+// The page call is the one the list makes; `listSessions` stays the spy on the
+// filter and on the rows, `archived.count` is core's archived_count.
 vi.mock('@/api/sessions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/sessions')>()),
-  listSessions,
+  listSessionsPage: async (filter: unknown) => ({
+    sessions: await listSessions(filter),
+    archived_count: archived.count,
+  }),
+  archiveEnded,
 }))
 vi.mock('@/api/machines', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/machines')>()),
@@ -20,6 +28,17 @@ vi.mock('@/api/machines', async (importOriginal) => ({
 }))
 
 import { Sessions } from './Sessions'
+
+let store: Map<string, string>
+// Node's own `localStorage` global shadows jsdom's and is unusable here.
+function stubStorage() {
+  store = new Map()
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v) },
+    removeItem: (k: string) => { store.delete(k) },
+  })
+}
 
 // lib/attention captures the page's own title once, on the first count, so it
 // is set before any test renders a waiting row.
@@ -45,6 +64,9 @@ function machine(id: number, name: string): Machine {
 }
 
 beforeEach(() => {
+  stubStorage()
+  archived.count = 0
+  archiveEnded.mockReset().mockResolvedValue({ archived: 2 })
   listSessions.mockReset().mockResolvedValue([
     row({ id: 42, meta: { label: 'Panel work' } }),
     row({ id: 43, title: null, cwd: '/Users/me/Development/site', origin: 'external',
@@ -53,7 +75,7 @@ beforeEach(() => {
   listMachines.mockReset().mockResolvedValue([{ ...machine(1, 'book'), online: false }, machine(2, 'studio')])
 })
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('Sessions', () => {
   it('shows the unreachable banner and no list or empty state when core does not answer', async () => {
@@ -194,5 +216,100 @@ describe('Sessions', () => {
     await waitFor(() => expect(listSessions).toHaveBeenLastCalledWith({ view: 'ended' }))
     await screen.findByText('No sessions match.')
     expect(screen.queryByRole('link', { name: 'Start a session' })).toBeNull()
+  })
+
+  it('Show archived (N) switches to the archived view', async () => {
+    archived.count = 3
+    listSessions.mockResolvedValue([row({ id: 80, title: 'Done one', state: 'ended', display_state: 'ended' })])
+    render(<MemoryRouter><Sessions /></MemoryRouter>)
+    await screen.findByRole('link', { name: 'Done one' })
+    // Not in Active.
+    expect(screen.queryByRole('button', { name: /Show archived/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Ended' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Show archived (3)' }))
+    await waitFor(() => expect(listSessions).toHaveBeenLastCalledWith({ view: 'archived' }))
+    expect(await screen.findByText('Archived sessions')).toBeInTheDocument()
+  })
+
+  it("the archived view's rows are faded", async () => {
+    listSessions.mockResolvedValue([row({
+      id: 81, title: 'Old one', state: 'ended', display_state: 'ended', archived_at: '2026-11-20T12:00:00Z',
+    })])
+    render(<MemoryRouter initialEntries={['/?view=archived']}><Sessions /></MemoryRouter>)
+    const link = await screen.findByRole('link', { name: 'Old one' })
+    expect(listSessions).toHaveBeenLastCalledWith({ view: 'archived' })
+    expect(link.closest('li')).toHaveAttribute('data-faded', 'true')
+    expect(screen.getByRole('button', { name: 'Unarchive' })).toBeInTheDocument()
+  })
+
+  it('Archive all ended confirms with the count and posts', async () => {
+    listSessions.mockResolvedValue([
+      row({ id: 82, title: 'E1', state: 'ended', display_state: 'ended' }),
+      row({ id: 83, title: 'E2', state: 'ended', display_state: 'ended' }),
+    ])
+    render(<MemoryRouter><Sessions /></MemoryRouter>)
+    await screen.findByRole('link', { name: 'E1' })
+    expect(screen.queryByRole('button', { name: 'Archive all ended' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Ended' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Archive all ended' }))
+    expect(await screen.findByText('Archive 2 ended sessions?')).toBeInTheDocument()
+    expect(archiveEnded).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
+    await waitFor(() => expect(archiveEnded).toHaveBeenCalledWith(undefined))
+    // Core's count, not the dialog's (the mock answers 2; say a third ended meanwhile).
+    expect(await screen.findByText('Archived 2 sessions')).toBeInTheDocument()
+  })
+
+  it('the real archived count is shown, not the dialog count', async () => {
+    archiveEnded.mockResolvedValue({ archived: 3 })
+    listSessions.mockResolvedValue([row({ id: 82, title: 'E1', state: 'ended', display_state: 'ended' })])
+    render(<MemoryRouter><Sessions /></MemoryRouter>)
+    await screen.findByRole('link', { name: 'E1' })
+    fireEvent.click(screen.getByRole('button', { name: 'Ended' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Archive all ended' }))
+    expect(await screen.findByText('Archive 1 ended session?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
+    expect(await screen.findByText('Archived 3 sessions')).toBeInTheDocument()
+  })
+
+  it('a failed archive-all error goes away on a view switch', async () => {
+    archiveEnded.mockRejectedValue(new Error('boom'))
+    listSessions.mockResolvedValue([row({ id: 82, title: 'E1', state: 'ended', display_state: 'ended' })])
+    render(<MemoryRouter><Sessions /></MemoryRouter>)
+    await screen.findByRole('link', { name: 'E1' })
+    fireEvent.click(screen.getByRole('button', { name: 'Ended' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Archive all ended' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Archive' }))
+    expect(await screen.findByText('Not archived - try again')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    await waitFor(() => expect(screen.queryByText('Not archived - try again')).toBeNull())
+  })
+
+  it('Mark all read on an empty list writes nothing', async () => {
+    listSessions.mockResolvedValue([])
+    render(<MemoryRouter><Sessions /></MemoryRouter>)
+    await screen.findByText('No sessions match.')
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark all read' }))
+    expect(store.has('wm.seen')).toBe(false)
+  })
+
+  it('Mark all read clears every dot', async () => {
+    store.set('wm.seen', JSON.stringify({ v: 1, since: '2026-11-20T10:00:00Z', ids: {} }))
+    listSessions.mockResolvedValue([
+      row({ id: 90, title: 'Fresh', state: 'idle', display_state: 'idle', last_activity_at: '2026-11-20T11:00:00Z' }),
+      row({ id: 91, title: 'Fresher', state: 'idle', display_state: 'idle', last_activity_at: '2026-11-20T11:30:00Z' }),
+    ])
+    render(<MemoryRouter><Sessions /></MemoryRouter>)
+    await screen.findByRole('link', { name: 'Fresh' })
+    expect(screen.getAllByText('unread')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark all read' }))
+    await waitFor(() => expect(screen.queryByText('unread')).toBeNull())
+  })
+
+  it('the search box carries the hook the / shortcut uses', async () => {
+    render(<MemoryRouter><Sessions /></MemoryRouter>)
+    expect(screen.getByRole('searchbox', { name: 'Search sessions' })).toHaveAttribute('id', 'sessions-search')
   })
 })

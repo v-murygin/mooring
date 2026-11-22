@@ -1,9 +1,33 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 import type { SessionRow as Row } from '@/api/sessions'
 import { SessionRow } from './SessionRow'
+
+const { archiveSession, unarchiveSession } = vi.hoisted(() => ({
+  archiveSession: vi.fn(),
+  unarchiveSession: vi.fn(),
+}))
+vi.mock('@/api/sessions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/sessions')>()),
+  archiveSession,
+  unarchiveSession,
+}))
+
+
+let store: Map<string, string>
+// Node's own `localStorage` global shadows jsdom's and is unusable here.
+function stubStorage() {
+  store = new Map()
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v) },
+    removeItem: (k: string) => { store.delete(k) },
+  })
+}
+
+beforeEach(stubStorage)
 
 function row(over: Partial<Row> = {}): Row {
   return {
@@ -16,12 +40,17 @@ function row(over: Partial<Row> = {}): Row {
   }
 }
 
-function show(r: Row, current = false) {
-  render(<MemoryRouter><ul><SessionRow row={r} current={current} /></ul></MemoryRouter>)
+function show(r: Row, current = false, extra: { unread?: boolean; onChanged?: () => void } = {}) {
+  render(<MemoryRouter><ul><SessionRow row={r} current={current} {...extra} /></ul></MemoryRouter>)
   return screen.getByRole('listitem')
 }
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  archiveSession.mockReset().mockResolvedValue({})
+  unarchiveSession.mockReset().mockResolvedValue({})
+})
 
 describe('SessionRow', () => {
   it('one link covers the row and is named by the title', () => {
@@ -129,5 +158,68 @@ describe('SessionRow', () => {
   it('the current row is marked for the reader', () => {
     show(row(), true)
     expect(screen.getByRole('link', { name: 'Fix it' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('an unread idle row shows the blue dot and says unread', () => {
+    const item = show(row({ state: 'idle', display_state: 'idle' }), false, { unread: true })
+    expect(item.querySelector('[data-lamp="running"]')).not.toBeNull()
+    expect(within(item).getByText('unread')).toHaveClass('sr-only')
+    // The time is still there.
+    expect(item.querySelector('.num')).not.toBeNull()
+  })
+
+  it('a read row has no dot', () => {
+    const item = show(row({ state: 'idle', display_state: 'idle' }))
+    expect(item.querySelector('[data-lamp]')).toBeNull()
+    expect(within(item).queryByText('unread')).toBeNull()
+  })
+
+  it('a needs-input row shows orange, not blue', () => {
+    const item = show(
+      row({ state: 'needs_input', display_state: 'needs_input', markers: [{ id: 3, kind: 'question', text: 'Which way?' }] }),
+      false, { unread: true },
+    )
+    expect(item.querySelector('[data-lamp="blocked"]')).not.toBeNull()
+    expect(item.querySelector('[data-lamp="running"]')).toBeNull()
+    expect(within(item).queryByText('unread')).toBeNull()
+  })
+
+  it('a row with a draft shows the draft mark', () => {
+    store.set('wm.draft.42', JSON.stringify({ text: 'half a thought', at: Date.now() }))
+    const item = show(row({ state: 'idle', display_state: 'idle' }))
+    expect(within(item).getByText('draft')).toHaveClass('sr-only')
+    cleanup()
+    const plain = show(row({ id: 43, state: 'idle', display_state: 'idle' }))
+    expect(within(plain).queryByText('draft')).toBeNull()
+  })
+
+  it('right-click offers Archive on an ended row and Unarchive on an archived one', async () => {
+    const onChanged = vi.fn()
+    const item = show(row({ state: 'ended', display_state: 'ended' }), false, { onChanged })
+    fireEvent.contextMenu(item)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Archive' }))
+    await waitFor(() => expect(archiveSession).toHaveBeenCalledWith(42))
+    await waitFor(() => expect(onChanged).toHaveBeenCalled())
+    cleanup()
+
+    const gone = show(row({ id: 44, state: 'ended', display_state: 'ended', archived_at: '2026-11-20T12:00:00Z' }))
+    fireEvent.contextMenu(gone)
+    expect(await screen.findByRole('menuitem', { name: 'Unarchive' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Archive' })).toBeNull()
+    cleanup()
+
+    // A running row cannot be archived.
+    const live = show(row({ id: 45 }))
+    fireEvent.contextMenu(live)
+    await screen.findByRole('menuitem', { name: 'Open' })
+    expect(screen.queryByRole('menuitem', { name: 'Archive' })).toBeNull()
+  })
+
+  it('a refused archive says so on the row', async () => {
+    archiveSession.mockRejectedValue(new Error('409'))
+    const item = show(row({ state: 'ended', display_state: 'ended' }))
+    fireEvent.contextMenu(item)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Archive' }))
+    expect(await screen.findByText('Not archived')).toBeInTheDocument()
   })
 })
