@@ -14,6 +14,8 @@ final class AppServices {
     let config: ConfigStore
     let doctor: DoctorStore
     let tools: ToolsStore
+    let runner: ActionRunner
+    let loginItem: LoginItem
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -25,6 +27,8 @@ final class AppServices {
         config = ConfigStore(status: status)
         doctor = DoctorStore(status: status)
         tools = ToolsStore(status: status)
+        runner = ActionRunner(status: status)
+        loginItem = LoginItem(canChange: environment.registersLoginItem)
         if environment != .notConfigured {
             status.start()
         }
@@ -111,5 +115,7 @@ extension View {
             .environment(services.config)
             .environment(services.doctor)
             .environment(services.tools)
+            .environment(services.runner)
+            .environment(services.loginItem)
     }
 }

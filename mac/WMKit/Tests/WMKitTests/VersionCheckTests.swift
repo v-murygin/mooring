@@ -1,0 +1,105 @@
+import Testing
+import WMKit
+
+struct VersionCheckTests {
+    private let app = SemVer(0, 5, 0)
+
+    @Test func sameVersionIsQuiet() {
+        let verdict = VersionCheck.verdict(
+            app: app, running: SemVer(0, 5, 0), onDisk: SemVer(0, 5, 0), availability: .ready
+        )
+        #expect(verdict == .same)
+        #expect(verdict.message(app: app, running: SemVer(0, 5, 0), onDisk: SemVer(0, 5, 0)) == nil)
+    }
+
+    @Test func nothingToCompareIsQuiet() {
+        #expect(VersionCheck.verdict(app: app, running: nil, onDisk: nil, availability: .missing) == .same)
+        #expect(VersionCheck.verdict(app: app, running: nil, onDisk: nil, availability: .unknown) == .same)
+    }
+
+    @Test func preContractAgentOffersUpdate() {
+        let verdict = VersionCheck.verdict(app: app, running: nil, onDisk: nil, availability: .preContract)
+        #expect(verdict == .agentOlder(target: app, preContract: true))
+        #expect(
+            verdict.message(app: app, running: nil, onDisk: nil) == "The agent is older than this app (0.5.0)"
+        )
+    }
+
+    @Test func anOlder05AgentOffersWmCtlUpdate() {
+        let app = SemVer(0, 6, 0)
+        let verdict = VersionCheck.verdict(
+            app: app, running: SemVer(0, 5, 0), onDisk: SemVer(0, 5, 0), availability: .ready
+        )
+        #expect(verdict == .agentOlder(target: app, preContract: false))
+        #expect(
+            verdict.message(app: app, running: SemVer(0, 5, 0), onDisk: SemVer(0, 5, 0))
+                == "Agent 0.5.0 is older than this app (0.6.0)"
+        )
+    }
+
+    @Test func anOlderRunningAgentWithANewWmOnDiskStillCounts() {
+        let verdict = VersionCheck.verdict(
+            app: app, running: SemVer(0, 4, 9), onDisk: SemVer(0, 5, 0), availability: .ready
+        )
+        #expect(verdict == .agentOlder(target: app, preContract: false))
+    }
+
+    @Test func aNewerAgentSaysTheAppIsOlder() {
+        let verdict = VersionCheck.verdict(
+            app: app, running: SemVer(0, 5, 0), onDisk: SemVer(0, 6, 0), availability: .ready
+        )
+        #expect(verdict == .appOlder(agent: SemVer(0, 6, 0)))
+        #expect(
+            verdict.message(app: app, running: SemVer(0, 5, 0), onDisk: SemVer(0, 6, 0))
+                == "This app (0.5.0) is older than the agent (0.6.0)"
+        )
+    }
+
+    @Test func aV2ContractHidesAllButStartStopRestart() {
+        let verdict = VersionCheck.verdict(
+            app: app, running: nil, onDisk: SemVer(0, 5, 0), availability: .newerContract
+        )
+        #expect(verdict == .newerContract)
+        #expect(
+            verdict.message(app: app, running: nil, onDisk: nil)
+                == "This agent is newer than the app - update the app"
+        )
+
+        let kept: [WmCommand] = [.ctl(.start), .ctl(.stop), .ctl(.restart)]
+        let hidden: [WmCommand] = [
+            .ctl(.update(tag: "v0.6.0")), .install(watchdog: true), .toolsRun(tool: "tmux", action: "update"),
+            .configSet(key: "roots", json: "[]"), .prepareCswap, .pair(code: "ABCD1234", server: "https://x"),
+            .doctor, .tools, .shell(script: "true"),
+        ]
+        #expect(kept.allSatisfy { VersionCheck.allows($0, availability: .newerContract) })
+        #expect(hidden.allSatisfy { !VersionCheck.allows($0, availability: .newerContract) })
+        #expect(hidden.allSatisfy { VersionCheck.allows($0, availability: .ready) })
+    }
+
+    @Test func theAboutLineNamesAllThree() {
+        #expect(
+            VersionCheck.aboutLine(app: app, running: "0.5.0", onDisk: "0.5.0", availability: .ready)
+                == "App 0.5.0, agent 0.5.0 (running), wm 0.5.0 (on disk)"
+        )
+        #expect(
+            VersionCheck.aboutLine(app: app, running: nil, onDisk: nil, availability: .missing)
+                == "App 0.5.0, agent not running, wm not found"
+        )
+        #expect(
+            VersionCheck.aboutLine(app: app, running: nil, onDisk: nil, availability: .preContract)
+                == "App 0.5.0, agent version unknown, wm older than 0.5.0"
+        )
+    }
+
+    @Test func theAppInstallLinesNameTheReleaseAndUseAFreshFolder() {
+        let download = #"d=$(mktemp -d) && gh release download v0.6.0 -R v-murygin/workflow-murygin"#
+            + #" -p 'WorkflowMurygin-*.dmg*' -D "$d" \"#
+        let check = #"  && cd "$d" && shasum -a 256 -c WorkflowMurygin-0.6.0.dmg.sha256"#
+            + " && open WorkflowMurygin-0.6.0.dmg"
+        #expect(VersionCheck.appInstallLines(version: SemVer(0, 6, 0)) == download + "\n" + check)
+
+        let latest = VersionCheck.appInstallLines(version: nil)
+        #expect(latest.hasPrefix("d=$(mktemp -d) && gh release download -R v-murygin/"))
+        #expect(!latest.contains("~/Downloads"))
+    }
+}

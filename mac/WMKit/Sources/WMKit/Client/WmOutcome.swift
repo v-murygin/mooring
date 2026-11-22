@@ -72,7 +72,7 @@ public enum WmReply<Value: Sendable>: Sendable {
         switch self {
         case .ok: nil
         case .failed(let failure): failure.message
-        case .newerContract: "This agent is newer than the app - update the app"
+        case .newerContract: VersionCheck.newerAgentMessage
         case .problem(let outcome): outcome.problem
         }
     }

@@ -170,12 +170,17 @@ public final class StatusStore {
     /// Start, Stop, Restart or Update, then a fresh `wm status`.
     public func ctl(_ action: CtlAction) async -> WmOutcome {
         guard let client = wmClient() else { return .notFound }
-        lastOwnerAction = now()
+        noteOwnerAction()
         ctlRunning = action
         let outcome = await client.run(.ctl(action))
         ctlRunning = nil
         await refreshAfterAction()
         return outcome
+    }
+
+    /// The owner started something on the agent from the app: Start, an install, an update.
+    public func noteOwnerAction() {
+        lastOwnerAction = now()
     }
 
     /// The client, looked for again while there is none.

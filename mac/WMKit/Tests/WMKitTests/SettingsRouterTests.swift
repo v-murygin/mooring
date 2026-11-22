@@ -45,3 +45,11 @@ struct SettingsRouterTests {
         ])
     }
 }
+
+struct SettingsTabTests {
+    @Test func accountsShowsOnlyWhileCswapIsFound() {
+        #expect(SettingsTab.shown(cswapFound: true) == SettingsTab.allCases)
+        let withoutAccounts: [SettingsTab] = [.general, .agent, .connection, .power, .tools, .diagnostics]
+        #expect(SettingsTab.shown(cswapFound: false) == withoutAccounts)
+    }
+}

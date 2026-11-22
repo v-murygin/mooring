@@ -1,6 +1,5 @@
 import AppKit
 import Observation
-import ServiceManagement
 import WMKit
 
 @MainActor
@@ -70,6 +69,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !preferences.didFirstLaunch else { return }
         preferences.didFirstLaunch = true
         // A failure shows in General as the login item's status.
-        try? SMAppService.mainApp.register()
+        services.loginItem.set(true)
     }
 }
