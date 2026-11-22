@@ -30,12 +30,12 @@ struct ToolRowDisplayTests {
         #expect(ToolRowDisplay.unavailableLine(uv) == nil)
     }
 
-    @Test func aLockedButtonSaysAnotherInstallIsRunning() throws {
+    @Test func aLockedButtonNamesWhatHoldsTheAgent() throws {
         let uv = try ToolFixtures.tool("uv")
         let update = ToolFixtures.action(uv, "update")
 
         #expect(ToolRowDisplay.button(update, lock: nil).enabled)
-        let locked = ToolRowDisplay.button(update, lock: .install)
+        let locked = ToolRowDisplay.button(update, lock: .action(BusyReason.install))
         #expect(!locked.enabled)
         #expect(locked.help == "Another install is running")
     }
@@ -107,6 +107,16 @@ struct ToolRowDisplayTests {
         #expect(rows[1].action == nil)
     }
 
+    @Test func anAgentWithoutTheJsonCommandsOffersItsUpdateOnTheWmRow() {
+        let rows = ToolRowDisplay.derived(
+            doctor: nil, wm: nil, verdict: .agentOlder(target: SemVer(0, 5, 0), preContract: true)
+        )
+
+        #expect(rows[1].value == "older than 0.5.0")
+        #expect(rows[1].action == .updateAgent)
+        #expect(VersionVerdict.agentOlder(target: SemVer(0, 5, 0), preContract: true).updateAgentTitle == "Update Agent…")
+    }
+
     @Test func anOlderAgentOffersTheUpdate() throws {
         let verdict = VersionVerdict.agentOlder(target: SemVer("0.5.0")!, preContract: false)
 
@@ -129,8 +139,8 @@ struct ToolRowDisplayTests {
     }
 
     @Test func eachLockExplainsItself() {
-        #expect(ToolLock.install.help == "Another install is running")
-        #expect(ToolLock.accessCheck.help == "Checking cswap access")
+        #expect(ToolLock.action("The agent is restarting").help == "The agent is restarting")
+        #expect(ToolLock.accessCheck.help == "The cswap access check is running")
         #expect(ToolLock.agentBusy("ctl restart").help == "The agent is busy: ctl restart")
     }
 

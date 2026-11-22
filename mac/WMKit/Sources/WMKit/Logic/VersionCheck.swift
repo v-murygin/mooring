@@ -25,6 +25,15 @@ public enum VersionVerdict: Equatable, Sendable {
     }
 }
 
+extension VersionVerdict {
+    /// The button that updates an older agent. An agent without the JSON commands shows its
+    /// install line in a confirm first.
+    public var updateAgentTitle: String? {
+        guard case .agentOlder(_, let preContract) = self else { return nil }
+        return preContract ? "Update Agent…" : "Update Agent"
+    }
+}
+
 /// Local version comparison only; the app never asks the network.
 public enum VersionCheck {
     public static let newerAgentMessage = "This agent is newer than the app - update the app"
@@ -67,10 +76,24 @@ public enum VersionCheck {
     /// An agent newer than the contract this app reads still takes Start, Stop and Restart:
     /// `wm ctl` stays stable. Everything else waits for an app update.
     public static func allows(_ command: WmCommand, availability: WmAvailability) -> Bool {
-        guard availability == .newerContract else { return true }
-        switch command {
-        case .ctl(.start), .ctl(.stop), .ctl(.restart): return true
-        default: return false
+        refusal(command, availability: availability) == nil
+    }
+
+    /// Why this agent cannot take `command`, said instead of running it; nil when it can. An
+    /// agent from before the JSON commands takes only its update, which is not a wm command.
+    public static func refusal(_ command: WmCommand, availability: WmAvailability) -> String? {
+        switch (availability, command) {
+        case (.newerContract, .ctl(.start)), (.newerContract, .ctl(.stop)), (.newerContract, .ctl(.restart)),
+             (.newerContract, .status):
+            return nil
+        case (.newerContract, _):
+            return newerAgentMessage
+        case (.preContract, .status), (.preContract, .shell), (.preContract, .toolDir):
+            return nil
+        case (.preContract, _):
+            return WmOutcome.preContract.problem
+        case (.unknown, _), (.missing, _), (.ready, _):
+            return nil
         }
     }
 

@@ -1,3 +1,5 @@
+import Foundation
+
 /// Whether the agent's job runs, as the Run the agent switch shows it.
 public enum AgentRunState: Equatable, Sendable {
     case on
@@ -91,21 +93,39 @@ public enum AgentActions {
     /// launchd says; a fact launchd did not give leaves it unknown, never off.
     public static func runState(_ job: JobState?) -> AgentRunState {
         guard let job else { return .unknown }
-        if job.enabled == false { return .off }
-        guard let enabled = job.enabled, let loaded = job.loaded else { return .unknown }
+        return runState(enabled: job.enabled, loaded: job.loaded)
+    }
+
+    /// The job as `wm status` reports it, else as the watchdog last saw it, the order the menu
+    /// state reads them in. A watchdog file older than its stale limit counts as no reading, so
+    /// no Start, Stop or Restart comes from an old file. Unknown when neither has launchd's answer.
+    public static func runState(wm: WmStatus?, watchdog: WatchdogStatus?, now: Date) -> AgentRunState {
+        let fromWm = runState(wm?.jobs.agent)
+        guard fromWm == .unknown, let watchdog,
+              now.timeIntervalSince(watchdog.writtenAt) <= HealthRules.staleWatchdogSeconds
+        else { return fromWm }
+        return runState(enabled: watchdog.agent.enabled, loaded: watchdog.agent.loaded)
+    }
+
+    /// The same rule for launchd's facts from any reading, also the watchdog's.
+    public static func runState(enabled: Bool?, loaded: Bool?) -> AgentRunState {
+        if enabled == false { return .off }
+        guard let enabled, let loaded else { return .unknown }
         return enabled && loaded ? .on : .off
     }
 
-    public static func runControls(availability: WmAvailability, job: JobState?) -> AgentRunControls {
-        availability == .newerContract ? .startStop : .toggle(runState(job))
+    public static func runControls(availability: WmAvailability, run: AgentRunState) -> AgentRunControls {
+        availability == .newerContract ? .startStop : .toggle(run)
     }
 
     /// An install rewrites the hooks and the LaunchAgents, so `wm doctor` runs again after it;
-    /// the shell command is the update that ends in `wm install --watchdog`.
-    public static func rerunsDoctor(after command: WmCommand) -> Bool {
+    /// the shell command is the update that ends in `wm install --watchdog`. A refused run
+    /// changed nothing.
+    public static func rerunsDoctor(after command: WmCommand, result: RunResult?) -> Bool {
+        guard result?.refused == false else { return false }
         switch command {
-        case .install, .shell: true
-        default: false
+        case .install, .shell: return true
+        default: return false
         }
     }
 

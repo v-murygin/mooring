@@ -5,13 +5,22 @@ import Observation
 @MainActor
 @Observable
 public final class ConfigStore {
-    public private(set) var config: ConfigAnswer?
+    private var lastConfig: ConfigAnswer?
+    private var lastProblem: String?
+
+    /// The config last read, while the agent still takes `wm config`: one that turned older or
+    /// newer than the app offers no values from before.
+    public var config: ConfigAnswer? { refusal == nil ? lastConfig : nil }
+
+    /// The agent's version when it takes no `wm config`, else the last failure as wm worded it.
+    public var problem: String? { refusal ?? lastProblem }
+
+    private var refusal: String? { VersionCheck.refusal(.configGet, availability: status.availability) }
+
     public private(set) var loading = false
     /// The key being set.
     public private(set) var saving: String?
     public private(set) var lastSet: ConfigSetAnswer?
-    /// The last failure, as wm worded it.
-    public private(set) var problem: String?
 
     @ObservationIgnored private let status: StatusStore
 
@@ -24,26 +33,35 @@ public final class ConfigStore {
     }
 
     private func load(fresh: Bool) async {
+        guard refusal == nil else {
+            lastConfig = nil
+            return
+        }
         guard let client = status.wmClient() else {
-            problem = WmOutcome.notFound.problem
+            lastProblem = WmOutcome.notFound.problem
             return
         }
         loading = true
         let reply = await client.run(.configGet, fresh: fresh).reply(ConfigAnswer.self)
         loading = false
         if case .ok(let answer) = reply {
-            config = answer
-            problem = nil
+            lastConfig = answer
+            lastProblem = nil
         } else {
-            problem = reply.message
+            lastProblem = reply.message
         }
     }
 
-    /// Sets one key to `value` as JSON; then reads the config and `wm status` again.
+    /// Sets one key to `value` as JSON; then reads the config and `wm status` again. `saving`
+    /// holds until the config read back shows the new value, so no control offers the old one.
     @discardableResult
     public func set(_ key: String, to value: some Encodable) async -> ConfigSetAnswer? {
+        guard refusal == nil else {
+            lastConfig = nil
+            return nil
+        }
         guard let client = status.wmClient() else {
-            problem = WmOutcome.notFound.problem
+            lastProblem = WmOutcome.notFound.problem
             return nil
         }
         let encoder = JSONEncoder()
@@ -52,14 +70,15 @@ public final class ConfigStore {
         saving = key
         let reply = await client.run(.configSet(key: key, json: String(decoding: json, as: UTF8.self)))
             .reply(ConfigSetAnswer.self)
-        saving = nil
         guard case .ok(let answer) = reply else {
-            problem = reply.message
+            saving = nil
+            lastProblem = reply.message
             return nil
         }
         lastSet = answer
-        problem = nil
+        lastProblem = nil
         await load(fresh: true)
+        saving = nil
         await status.refreshAfterAction()
         return answer
     }

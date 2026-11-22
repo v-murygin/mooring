@@ -127,8 +127,8 @@ CATALOG = (
           _BREW_SCRIPT, found=False),
 )
 
-LABELS = {"install": "Install", "update": "Update", "signin": "Sign in",
-          "check": "Check cswap access"}
+LABELS = {"install": "Install", "update": "Update", "signin": "Sign In",
+          "check": "Check cswap Access"}
 _INSTALLED_BY = {"native": "the Claude Code installer", "uv": "uv", "brew": "Homebrew",
                  "script": "the uv installer"}
 

@@ -14,11 +14,24 @@ struct AgentTab: View {
     @State private var preparingUpdate = false
     @State private var updateProblem: String?
 
+    @State private var ctlFrom: CtlOrigin?
+    /// Counts the times the watchdog's file went past its stale limit while the tab showed, so a
+    /// Start or Stop taken from it goes then, with nothing else changing.
+    @State private var watchdogAged = 0
+
     /// The end of the last Start, Stop or Restart from this tab.
     private struct CtlResult: Equatable {
         let ok: Bool
         let text: String
         let followUp: AgentFollowUp?
+        let origin: CtlOrigin
+    }
+
+    /// The section whose button ran a `wm ctl`: its line shows there.
+    private enum CtlOrigin {
+        case run
+        case fuse
+        case watchdog
     }
 
     var body: some View {
@@ -44,13 +57,16 @@ struct AgentTab: View {
                     job: status.wm?.jobs.watchdog,
                     file: status.watchdog,
                     now: status.now,
-                    locked: locked,
+                    lockReason: lockReason,
+                    startReason: startReason,
                     onInstall: installWatchdog,
-                    onStart: { Task { await ctl(.start) } }
-                )
+                    onStart: { Task { await ctl(.start, from: .watchdog) } }
+                ) {
+                    ctlLine(.watchdog)
+                }
                 versionSection
                 repairSection
-                RootsEditor(locked: locked, restartTitle: restartTitle, onRestart: restart)
+                RootsEditor(lockReason: lockReason, restartTitle: restartTitle, onRestart: restart)
             }
         }
         .formStyle(.grouped)
@@ -72,8 +88,17 @@ struct AgentTab: View {
         }
         .onChange(of: runner.endedAt) { _, ended in
             // The output sheet is modal on this window, so the tab that started a run sees it end.
-            guard ended != nil, let command = runner.shown?.command, AgentActions.rerunsDoctor(after: command) else { return }
+            guard ended != nil, let command = runner.shown?.command,
+                  AgentActions.rerunsDoctor(after: command, result: runner.result)
+            else { return }
             Task { await doctor.run() }
+        }
+        .task(id: status.watchdog?.writtenAt) {
+            guard let written = status.watchdog?.writtenAt else { return }
+            let left = written.addingTimeInterval(HealthRules.staleWatchdogSeconds + 1).timeIntervalSince(status.now())
+            guard left > 0 else { return }
+            try? await Task.sleep(for: .seconds(left))
+            if !Task.isCancelled { watchdogAged += 1 }
         }
         .task(id: ctlResult) {
             // A success line goes after a while; a failure stays until the next action.
@@ -84,6 +109,12 @@ struct AgentTab: View {
     }
 
     private var locked: Bool { runner.actionsLocked }
+    private var lockReason: String? { runner.lockReason }
+
+    /// Why Start waits: another action, or launchd's answer is unknown (a newer agent still takes it).
+    private var startReason: String? {
+        lockReason ?? (runControls == .toggle(.unknown) ? MenuAgentItems.unknownLine : nil)
+    }
 
     // MARK: Run
 
@@ -97,14 +128,15 @@ struct AgentTab: View {
                 }
             }
             LabeledContent {
+                // Restart needs a job known to run, as in the menu; a newer agent still takes it.
                 Button(restartTitle, action: restart)
-                    .disabled(locked || runState == .off)
-                    .lockedHelp(locked)
+                    .disabled(locked || runControls == .toggle(.off) || runControls == .toggle(.unknown))
+                    .lockedHelp(lockReason)
             } label: {
                 Text("Restart the agent")
                 Text("Sessions keep running; the panel reconnects in a few seconds.")
             }
-            ctlLine
+            ctlLine(.run)
         }
     }
 
@@ -118,7 +150,7 @@ struct AgentTab: View {
                     Button("Stop…") { perform(AgentActions.setRunning(false)) }
                 }
                 .disabled(locked)
-                .lockedHelp(locked)
+                .lockedHelp(lockReason)
             } label: {
                 Text("Run the agent")
                 Text(footnote)
@@ -142,14 +174,18 @@ struct AgentTab: View {
             }
             .controlSize(.mini)
             .disabled(locked)
-            .lockedHelp(locked)
+            .lockedHelp(lockReason)
         }
     }
 
-    private var runState: AgentRunState { AgentActions.runState(status.wm?.jobs.agent) }
+    /// The job as the menu reads it: `wm status`, else the watchdog's last pass.
+    private var runState: AgentRunState {
+        _ = watchdogAged
+        return AgentActions.runState(wm: status.wm, watchdog: status.watchdog, now: status.now())
+    }
 
     private var runControls: AgentRunControls {
-        AgentActions.runControls(availability: status.availability, job: status.wm?.jobs.agent)
+        AgentActions.runControls(availability: status.availability, run: runState)
     }
 
     private var restartTitle: String { restartAsks ? "Restart…" : "Restart" }
@@ -160,32 +196,49 @@ struct AgentTab: View {
 
     private var jobText: String {
         guard let job = status.wm?.jobs.agent else { return "Not read yet" }
+        // launchctl did not answer wm: the watchdog's last pass says it, and the row says so.
+        let fromWatchdog = AgentActions.runState(job) == .unknown && runState != .unknown
+        let probe = fromWatchdog ? status.watchdog?.agent : nil
+        let source = fromWatchdog ? " (the watchdog's last reading)" : ""
         switch runState {
         case .unknown:
             return "Unknown - launchctl did not answer in time"
         case .off:
             if !job.plist { return "Not installed" }
-            return job.enabled == false ? "Stopped by you" : "Not loaded"
+            return ((probe?.enabled ?? job.enabled) == false ? "Stopped by you" : "Not loaded") + source
         case .on:
-            switch job.running {
-            case true?: return job.pid.map { "Running, pid \($0)" } ?? "Running"
-            case false?: return "Loaded, not running"
-            case nil: return "Loaded; whether it runs is unknown"
+            let pid = probe?.pid ?? job.pid
+            switch probe?.running ?? job.running {
+            case true?: return (pid.map { "Running, pid \($0)" } ?? "Running") + source
+            case false?: return "Loaded, not running" + source
+            case nil: return "Loaded; whether it runs is unknown" + source
             }
+        }
+    }
+
+    /// Where the line of a `wm ctl` shows: beside the button that ran it, else in the Run section;
+    /// the fuse's section goes once the agent has started.
+    private func place(_ origin: CtlOrigin?) -> CtlOrigin {
+        switch origin {
+        case .fuse? where status.wm?.fuse.tripped != true: .run
+        case let origin?: origin
+        case nil: .run
         }
     }
 
     /// The `wm ctl` on its way, or how the last one ended, with the one button that helps.
     @ViewBuilder
-    private var ctlLine: some View {
+    private func ctlLine(_ section: CtlOrigin) -> some View {
         if let action = status.ctlRunning {
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text(running(action))
-                    .foregroundStyle(.secondary)
+            if place(ctlFrom) == section {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(running(action))
+                        .foregroundStyle(.secondary)
+                }
             }
-        } else if let result = ctlResult {
+        } else if let result = ctlResult, place(result.origin) == section {
             HStack(alignment: .firstTextBaseline) {
                 Label {
                     Text(result.text)
@@ -196,19 +249,19 @@ struct AgentTab: View {
                         .foregroundStyle(result.ok ? .green : .red)
                 }
                 Spacer()
-                followUpButton(result.followUp)
+                followUpButton(result.followUp, origin: result.origin)
             }
         }
     }
 
     @ViewBuilder
-    private func followUpButton(_ followUp: AgentFollowUp?) -> some View {
+    private func followUpButton(_ followUp: AgentFollowUp?, origin: CtlOrigin) -> some View {
         switch followUp {
         case .start?:
-            Button("Start") { Task { await ctl(.start) } }
+            Button("Start") { Task { await ctl(.start, from: origin) } }
                 .disabled(locked)
         case .tryAgain(let action)?:
-            Button("Try Again") { Task { await ctl(action) } }
+            Button("Try Again") { Task { await ctl(action, from: origin) } }
                 .disabled(locked)
         case .openLoginItems?:
             Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
@@ -237,22 +290,25 @@ struct AgentTab: View {
         perform(AgentActions.restart(agent: status.agent))
     }
 
-    private func ctl(_ action: CtlAction) async {
-        guard !locked else {
-            ctlResult = CtlResult(ok: false, text: ActionRunner.busyMessage, followUp: nil)
+    private func ctl(_ action: CtlAction, from origin: CtlOrigin = .run) async {
+        if let lockReason {
+            ctlResult = CtlResult(ok: false, text: lockReason, followUp: nil, origin: origin)
             return
         }
         ctlResult = nil
+        ctlFrom = origin
         let outcome = await status.ctl(action)
+        ctlFrom = nil
         switch outcome.reply(CtlAnswer.self) {
         case .ok:
-            ctlResult = CtlResult(ok: true, text: AgentActions.done(action), followUp: nil)
+            ctlResult = CtlResult(ok: true, text: AgentActions.done(action), followUp: nil, origin: origin)
         case .failed(let failure):
             ctlResult = CtlResult(
-                ok: false, text: failure.message, followUp: AgentActions.followUp(failure, after: action)
+                ok: false, text: failure.message, followUp: AgentActions.followUp(failure, after: action),
+                origin: origin
             )
         case let reply:
-            ctlResult = CtlResult(ok: false, text: reply.message ?? "", followUp: nil)
+            ctlResult = CtlResult(ok: false, text: reply.message ?? "", followUp: nil, origin: origin)
         }
     }
 
@@ -261,9 +317,9 @@ struct AgentTab: View {
     private func fuseSection(_ fuse: Fuse) -> some View {
         Section {
             LabeledContent {
-                Button("Clear and Start") { Task { await ctl(.start) } }
-                    .disabled(locked)
-                    .lockedHelp(locked)
+                Button("Clear and Start") { Task { await ctl(.start, from: .fuse) } }
+                    .disabled(startReason != nil)
+                    .lockedHelp(startReason)
             } label: {
                 Label("The agent stopped itself after repeated crashes", systemImage: "exclamationmark.triangle.fill")
                     .symbolRenderingMode(.multicolor)
@@ -281,6 +337,7 @@ struct AgentTab: View {
                     .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
             }
+            ctlLine(.fuse)
         }
     }
 
@@ -321,7 +378,7 @@ struct AgentTab: View {
                 LabeledContent {
                     Button(restartAsks ? title + "…" : title, action: restart)
                         .disabled(locked)
-                        .lockedHelp(locked)
+                        .lockedHelp(lockReason)
                 } label: {
                     Text("A newer agent is installed")
                     Text("The agent still runs the version it started with.")
@@ -336,7 +393,7 @@ struct AgentTab: View {
                         }
                         Button(update.title) { startUpdate(update) }
                             .disabled(locked || preparingUpdate)
-                            .lockedHelp(locked)
+                            .lockedHelp(lockReason)
                     }
                 } label: {
                     Text(updateLine(update))
@@ -386,15 +443,7 @@ struct AgentTab: View {
             switch prepared {
             case .success(let plan):
                 pendingRun = ConfirmedRun(
-                    confirm: CommandConfirm(
-                        title: "Update the agent to \(update.target.tag)?",
-                        intro: "This agent has no JSON commands. The app runs this once: it installs the "
-                            + "release from where the agent was installed from, then rewrites the hooks and "
-                            + "the LaunchAgents:",
-                        command: plan.command,
-                        downloads: plan.downloads,
-                        confirm: "Update"
-                    ),
+                    confirm: plan.confirm(update.target),
                     command: .shell(script: plan.command),
                     title: title
                 )
@@ -411,7 +460,7 @@ struct AgentTab: View {
             LabeledContent {
                 Button("Repair", action: repair)
                     .disabled(locked)
-                    .lockedHelp(locked)
+                    .lockedHelp(lockReason)
             } label: {
                 Text("Repair install")
                 Text(
@@ -462,7 +511,7 @@ struct AgentTab: View {
             _ = router.takeAction()
             guard let update = versionActions.update else { return }
             if locked {
-                updateProblem = ActionRunner.busyMessage
+                updateProblem = lockReason
             } else {
                 startUpdate(update)
             }

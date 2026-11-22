@@ -183,7 +183,7 @@ struct PairFlowTests {
         #expect(flow.pairing)
         #expect(!flow.canPair)
         let refused = await runner.run(.install(watchdog: true), title: "Install")
-        #expect(refused.message == ActionRunner.busyMessage)
+        #expect(refused.message == "This Mac is pairing")
         #expect(fake.calls().filter { $0.hasPrefix("install|") }.isEmpty)
 
         #expect(await pairing.value.ok)
@@ -200,8 +200,22 @@ struct PairFlowTests {
         #expect(flow.warning == nil)
 
         #expect(await flow.start() == .warning)
+        #expect(flow.startWarning == flow.warning)
         #expect(flow.code == "ABCD2345")
         #expect(fake.calls().filter { $0.hasPrefix("pair|") }.isEmpty)
+    }
+
+    @Test func aLinkWhoseFirstStatusFailsStillWarnsBeforeTheSheet() async throws {
+        let fake = try FakeWm(#"case "$1" in status) sleep 3 ;; esac"#)
+        let quick = WmClient(wm: fake.url, home: home, user: "owner", sshAuthSock: nil, timeout: { _ in .seconds(1) })
+        let status = StatusStore(stateDir: state.url, client: quick, isAlive: { _ in true })
+        let flow = PairFlow(status: status, runner: ActionRunner(status: status))
+        flow.receive(link)
+
+        #expect(await flow.start() == .warning)
+        #expect(status.wm == nil)
+        #expect(flow.startWarning == PairFlow.mayBePairedWarning)
+        #expect(pairCalls(fake).isEmpty)
     }
 
     @Test func aMacThatIsNotPairedGoesStraightToTheSheet() async throws {

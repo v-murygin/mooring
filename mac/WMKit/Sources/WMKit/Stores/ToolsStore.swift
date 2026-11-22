@@ -25,10 +25,19 @@ public enum ToolStep: Equatable, Sendable {
 @MainActor
 @Observable
 public final class ToolsStore {
-    public private(set) var report: ToolsReport?
     public private(set) var loading = false
-    /// Why the last scan gave no report.
-    public private(set) var problem: String?
+    private var lastReport: ToolsReport?
+    private var lastProblem: String?
+
+    /// The last scan, while the agent still takes `wm tools`: one that turned older or newer than
+    /// the app keeps no rows or buttons from before.
+    public var report: ToolsReport? { refusal == nil ? lastReport : nil }
+
+    /// Why there is no report: the agent's version, or how the last scan failed.
+    public var problem: String? { refusal ?? lastProblem }
+
+    /// Why this agent cannot take `wm tools` or the access check; nil when it can.
+    public var refusal: String? { VersionCheck.refusal(.tools, availability: status.availability) }
     public var checking: Bool { status.accessChecking }
     public private(set) var cswapCheck: CswapCheck?
 
@@ -40,18 +49,22 @@ public final class ToolsStore {
     }
 
     public func load() async {
+        guard refusal == nil else {
+            lastReport = nil
+            return
+        }
         guard let client = status.wmClient() else {
-            problem = WmOutcome.notFound.problem
+            lastProblem = WmOutcome.notFound.problem
             return
         }
         loading = true
         let reply = await client.run(.tools).reply(ToolsReport.self)
         loading = false
         if case .ok(let report) = reply {
-            self.report = report
-            problem = nil
+            lastReport = report
+            lastProblem = nil
         } else {
-            problem = reply.message
+            lastProblem = reply.message
         }
     }
 
@@ -64,9 +77,9 @@ public final class ToolsStore {
     /// Why every button waits; nil when none does.
     public func lock(by runner: ActionRunner) -> ToolLock? {
         if checking { return .accessCheck }
-        if runner.actionsLocked { return .install }
+        if let reason = runner.lockReason { return .action(reason) }
         guard let holder = report?.busy else { return nil }
-        return holder.action == "tools run" ? .install : .agentBusy(holder.action)
+        return holder.action == "tools run" ? .action(BusyReason.install) : .agentBusy(holder.action)
     }
 
     public func now() -> Date { status.now() }
@@ -79,7 +92,7 @@ public final class ToolsStore {
     public func step(for tool: ToolRow, action: ToolAction, runner: ActionRunner) -> ToolStep {
         let button = ToolRowDisplay.button(action, lock: lock(by: runner))
         guard button.enabled, let kind = action.kind.value else {
-            return .refused(button.help ?? ActionRunner.busyMessage)
+            return .refused(button.help ?? BusyReason.install)
         }
         switch kind {
         case .copy:
@@ -97,6 +110,10 @@ public final class ToolsStore {
     }
 
     public func checkCswap() async {
+        if let refusal = VersionCheck.refusal(.prepareCswap, availability: status.availability) {
+            cswapCheck = .refused(refusal)
+            return
+        }
         guard !checking, let client = status.wmClient() else { return }
         status.accessChecking = true
         cswapCheck = nil

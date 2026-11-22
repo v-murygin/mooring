@@ -10,6 +10,7 @@ struct CommandConfirmTests {
         #expect(install.footer == "Runs as you, without administrator rights. The output stays on this Mac.")
         #expect(install.downloadsLine == nil)
         #expect(install.siteLine == nil)
+        #expect(install.cancelIsDefault)
 
         let script = "curl -fsSL https://claude.ai/install.sh | bash\n  # second line kept as is "
         let tool = CommandConfirm(
@@ -23,5 +24,17 @@ struct CommandConfirmTests {
         #expect(tool.command == script)
         #expect(tool.downloadsLine == "Downloads from: https://claude.ai/install.sh")
         #expect(tool.siteLine == "Vendor site: https://claude.com/claude-code")
+    }
+
+    @Test func theAgentUpdateTakesReturnAndAnInstallLeavesItToCancel() {
+        let plan = BootstrapPlan(command: "uv tool install --force 'x' && wm install --watchdog", downloads: "https://github.com/owner/repo")
+
+        let update = plan.confirm(SemVer(0, 5, 0))
+
+        #expect(update.title == "Update the agent to v0.5.0?")
+        #expect(update.confirm == "Update")
+        #expect(!update.cancelIsDefault)
+        #expect(update.downloadsLine == "Downloads from: https://github.com/owner/repo")
+        #expect(CommandConfirm.installLaunchAgents.cancelIsDefault)
     }
 }

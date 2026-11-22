@@ -34,7 +34,7 @@ struct ConnectionTab: View {
                 startPairing()
             }
         }
-        .alert("Pair this Mac again?", isPresented: $asksPairAgain, presenting: flow.warning) { _ in
+        .alert("Pair this Mac again?", isPresented: $asksPairAgain, presenting: flow.startWarning) { _ in
             Button("Cancel", role: .cancel) { flow.reset() }
             Button("Pair Again") { showsPairSheet = true }
                 .keyboardShortcut(.defaultAction)
@@ -109,6 +109,8 @@ struct ConnectionTab: View {
                 // While the server refuses the token, the note above holds the one Pair Again button.
                 if !shown.refused {
                     Button(shown.paired == true ? "Pair Again…" : "Pair…") { startPairing() }
+                        .disabled(pairRefusal != nil)
+                        .help(pairRefusal ?? "")
                 }
             } label: {
                 Text("Pairing")
@@ -141,6 +143,11 @@ struct ConnectionTab: View {
                 }
             }
         }
+    }
+
+    /// Why this agent cannot pair from the app: it is older or newer than the app.
+    private var pairRefusal: String? {
+        VersionCheck.refusal(.pair(code: "", server: ""), availability: status.availability)
     }
 
     private func machineText(_ shown: ConnectionDisplay) -> String? {

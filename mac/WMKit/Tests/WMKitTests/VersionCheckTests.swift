@@ -76,6 +76,21 @@ struct VersionCheckTests {
         #expect(hidden.allSatisfy { VersionCheck.allows($0, availability: .ready) })
     }
 
+    @Test func anAgentWithoutTheJsonCommandsTakesOnlyItsUpdate() {
+        let taken: [WmCommand] = [.status, .shell(script: "true"), .toolDir]
+        let refused: [WmCommand] = [
+            .doctor, .tools, .configGet, .configSet(key: "roots", json: "[]"), .prepareCswap,
+            .ctl(.start), .ctl(.update(tag: "v0.5.0")), .install(watchdog: true),
+            .toolsRun(tool: "tmux", action: "update"), .pair(code: "ABCD2345", server: "https://x"),
+        ]
+
+        #expect(taken.allSatisfy { VersionCheck.allows($0, availability: .preContract) })
+        for command in refused {
+            #expect(VersionCheck.refusal(command, availability: .preContract)
+                == "This agent is older than the app and has no JSON commands - update the agent")
+        }
+    }
+
     @Test func theAboutLineNamesAllThree() {
         #expect(
             VersionCheck.aboutLine(app: app, running: "0.5.0", onDisk: "0.5.0", availability: .ready)

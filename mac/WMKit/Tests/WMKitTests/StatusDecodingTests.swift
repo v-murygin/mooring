@@ -64,7 +64,7 @@ struct StatusDecodingTests {
 
         let doctor = try fixture(DoctorReport.self, "wm-doctor-v1.json")
         #expect(!doctor.ok)
-        #expect(doctor.checks.first?.fix == .action(id: "repair", label: "Repair install"))
+        #expect(doctor.checks.first?.fix == .action(id: "repair", label: "Repair Install"))
         #expect(doctor.checks.first { $0.id == "paired" }?.fix == nil)
         #expect(doctor.checks.first { $0.id == "roots_protected" }?.severity == .known(.info))
 

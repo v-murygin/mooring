@@ -3,8 +3,11 @@ import SwiftUI
 import WMKit
 
 /// Open Panel, the agent's Start, Stop and Restart, Settings and Quit. The agent's items wait
-/// while another action runs; while launchd did not answer there are none, only Try Again.
+/// while another action runs; while launchd did not answer there are none, only Try Again, once
+/// in the whole menu.
 struct MenuActions: View {
+    /// The banners above: one of them may already say why and offer Try Again.
+    let banners: [MenuBanner]
     @Environment(MenuCommands.self) private var commands
 
     var body: some View {
@@ -26,9 +29,14 @@ struct MenuActions: View {
             Button("Stop Agent…") { commands.stopAgent() }
                 .disabled(commands.locked)
             restart(enabled: true)
-        case .unknown(let line):
-            Text(line)
-            Button(MenuAgentItems.tryAgain) { commands.tryAgain() }
+        case .unknown:
+            // A banner above may already say it and offer Try Again; the menu has one of each.
+            if !banners.contains(where: { $0.message == MenuAgentItems.unknownLine }) {
+                Text(MenuAgentItems.unknownLine)
+            }
+            if !banners.contains(where: { $0.action == .refresh }) {
+                Button(MenuAgentItems.tryAgain) { commands.tryAgain() }
+            }
         }
         Divider()
         Button("Settings…") { commands.showSettings() }

@@ -13,7 +13,7 @@ struct MenuHeaderTests {
     private static func line(
         _ state: MenuState, _ agent: AgentStatus?, ctl: CtlAction? = nil
     ) -> String {
-        MenuHeader.line(state: state, agent: agent, ctl: ctl, now: now, timeZone: newYork)
+        MenuHeader.line(state: state, agent: agent, ctl: ctl, now: now, timeZone: newYork, runState: .on)
     }
 
     private static func sessions(_ live: Int, waiting: Int) -> (inout [String: Any]) -> Void {
@@ -40,6 +40,18 @@ struct MenuHeaderTests {
             == "Online - 3 sessions, 2 wait for you")
         #expect(Self.line(.active(1), try Self.agent(Self.sessions(1, waiting: 0))) == "Online - 1 session")
         #expect(Self.line(.idle, try Self.agent(Self.sessions(0, waiting: 0))) == "Online - no sessions")
+    }
+
+    @Test func aNotRunningAgentWhileLaunchdDidNotAnswerIsUnknown() {
+        let line = MenuHeader.line(
+            state: .problem(.agentNotRunning), agent: nil, ctl: nil, now: Self.now, runState: .unknown
+        )
+
+        #expect(line == "Agent state unknown")
+        #expect(MenuHeader.line(state: .stopped, agent: nil, ctl: nil, now: Self.now, runState: .unknown)
+            == "Agent state unknown")
+        #expect(MenuHeader.line(state: .problem(.agentNotRunning), agent: nil, ctl: nil, now: Self.now, runState: .on)
+            == "Agent not running")
     }
 
     @Test func offlineNamesTheServerAndSinceWhen() throws {

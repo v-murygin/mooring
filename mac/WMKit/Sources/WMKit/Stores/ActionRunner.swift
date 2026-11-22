@@ -14,11 +14,14 @@ public struct RunResult: Equatable, Sendable {
     /// The exit code of wm or of the command it ran; nil when nothing ran to an end.
     public let exit: Int?
     public let message: String?
+    /// Nothing ran: another action held the agent, or the agent cannot take the command.
+    public let refused: Bool
 
-    public init(ok: Bool, exit: Int?, message: String?) {
+    public init(ok: Bool, exit: Int?, message: String?, refused: Bool = false) {
         self.ok = ok
         self.exit = exit
         self.message = message
+        self.refused = refused
     }
 
     /// It went through, but a step's outcome is unknown: launchctl did not answer in time.
@@ -37,7 +40,6 @@ public struct RunResult: Equatable, Sendable {
 @MainActor
 @Observable
 public final class ActionRunner {
-    public nonisolated static let busyMessage = "Another install is running"
     public static let keptLines = 200
     /// How wm's step log says launchctl left a step unknown.
     static let noAnswer = "launchctl did not answer in time"
@@ -64,9 +66,17 @@ public final class ActionRunner {
 
     public var isBusy: Bool { running != nil }
 
-    /// Every other action on the agent waits: a run is on its way, or a `wm ctl`.
-    public var actionsLocked: Bool {
-        isBusy || status.ctlRunning != nil || status.accessChecking || status.pairRunning
+    /// Every other action on the agent waits: a run is on its way, a `wm ctl`, the cswap access
+    /// check or a pairing.
+    public var actionsLocked: Bool { lockReason != nil }
+
+    /// What holds the agent now, in words; nil while nothing does.
+    public var lockReason: String? {
+        if let running { return BusyReason.of(running.command) }
+        if let ctl = status.ctlRunning { return BusyReason.of(ctl) }
+        if status.accessChecking { return BusyReason.cswapCheck }
+        if status.pairRunning { return BusyReason.pairing }
+        return nil
     }
 
     /// Runs `command` to its end, then a fresh `wm status`. While another run or a `wm ctl` is on
@@ -74,14 +84,13 @@ public final class ActionRunner {
     /// run is on screen, which it leaves alone.
     @discardableResult
     public func run(_ command: WmCommand, title: String) async -> RunResult {
-        if isBusy {
-            return RunResult(ok: false, exit: nil, message: Self.busyMessage)
+        if let reason = lockReason {
+            return isBusy
+                ? RunResult(ok: false, exit: nil, message: reason, refused: true)
+                : refuse(command, title: title, reason)
         }
-        if status.ctlRunning != nil || status.accessChecking || status.pairRunning {
-            return refuse(command, title: title, Self.busyMessage)
-        }
-        guard VersionCheck.allows(command, availability: status.availability) else {
-            return refuse(command, title: title, VersionCheck.newerAgentMessage)
+        if let refusal = VersionCheck.refusal(command, availability: status.availability) {
+            return refuse(command, title: title, refusal)
         }
         guard let client = status.wmClient() else {
             return refuse(command, title: title, WmOutcome.notFound.problem)
@@ -116,7 +125,7 @@ public final class ActionRunner {
     }
 
     private func refuse(_ command: WmCommand, title: String, _ message: String?) -> RunResult {
-        let refusal = RunResult(ok: false, exit: nil, message: message)
+        let refusal = RunResult(ok: false, exit: nil, message: message, refused: true)
         lines = []
         shown = RunningAction(title: title, command: command, startedAt: now())
         endedAt = shown?.startedAt

@@ -53,7 +53,7 @@ struct ActionRunnerTests {
         #expect(installs(fake) == 2)
     }
 
-    @Test func aBusyRunnerRefusesASecondRunWithAnotherInstallIsRunning() async throws {
+    @Test func aBusyRunnerRefusesASecondRunNamingTheRunOnItsWay() async throws {
         let fake = try installWm("sleep 1; echo first")
         let (runner, _) = runner(fake)
         let first = Task { await runner.run(.install(watchdog: true), title: "First") }
@@ -61,8 +61,8 @@ struct ActionRunnerTests {
 
         let refused = await runner.run(.toolsRun(tool: "tmux", action: "update"), title: "Second")
 
-        #expect(refused == RunResult(ok: false, exit: nil, message: "Another install is running"))
-        #expect(refused.line == "Another install is running")
+        #expect(refused == RunResult(ok: false, exit: nil, message: "An install of the agent is running", refused: true))
+        #expect(refused.line == "An install of the agent is running")
         #expect(runner.running?.title == "First")
         _ = await first.value
         #expect(fake.calls().filter { $0.hasPrefix("tools|") }.isEmpty)
@@ -241,7 +241,7 @@ struct ActionRunnerTests {
 
         let refused = await runner.run(.install(watchdog: true), title: "Install the LaunchAgents")
 
-        #expect(refused == RunResult(ok: false, exit: nil, message: "Another install is running"))
+        #expect(refused == RunResult(ok: false, exit: nil, message: "The agent is restarting", refused: true))
         #expect(runner.result == refused)
         #expect(runner.shown?.title == "Install the LaunchAgents")
         #expect(!runner.isBusy)

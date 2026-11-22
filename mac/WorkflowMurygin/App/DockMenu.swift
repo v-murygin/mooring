@@ -19,8 +19,8 @@ enum DockMenu {
         case .startStop, .unavailable:
             menu.addItem(start)
             menu.addItem(stop)
-        case .unknown(let line):
-            menu.addItem(ActionItem(line, enabled: false) {})
+        case .unknown:
+            menu.addItem(ActionItem(MenuAgentItems.unknownLine, enabled: false) {})
             menu.addItem(ActionItem(MenuAgentItems.tryAgain) { commands.tryAgain() })
         }
         menu.addItem(.separator())

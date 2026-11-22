@@ -279,7 +279,7 @@ def test_the_fuse_detail_is_its_note(doc):
     fuse.crashloop_path().write_text("6 starts inside 600s; wm agent stopped itself.")
     result = doc.results()["fuse"]
     assert result["detail"] == "6 starts inside 600s; wm agent stopped itself."
-    assert result["fix"]["label"] == "Clear and start"
+    assert result["fix"]["label"] == "Clear and Start"
 
 
 def test_a_raising_check_is_reported_and_the_run_goes_on(doc):
@@ -433,7 +433,7 @@ def test_human_form_lists_failing_first(doc, capsys, monkeypatch):
         "FAIL error tmux is installed: Not found",
         "           fix: Install tmux",
         "FAIL warn  No agent thread is stuck: Stuck: pane-monitor",
-        "           fix: Restart the agent",
+        "           fix: Restart Agent",
         "FAIL info  Running on this Mac's own screen: Background",
         "           fix: Run over SSH: Keychain checks are unknown here",
     ]

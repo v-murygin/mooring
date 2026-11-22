@@ -95,14 +95,11 @@ struct AccountsTab: View {
     private var access: some View {
         Section {
             LabeledContent {
-                let lock = tools.lock(by: runner)
-                let button = Button("Check cswap Access", action: runCheck)
-                    .disabled(lock != nil)
-                if let lock {
-                    button.help(lock.help)
-                } else {
-                    button
-                }
+                // An agent older or newer than the app takes no access check; a lock waits.
+                let why = tools.refusal ?? tools.lock(by: runner)?.help
+                Button("Check cswap Access", action: runCheck)
+                    .disabled(why != nil)
+                    .lockedHelp(why)
             } label: {
                 Text("cswap access")
                 Text("Reads the accounts from this app the way the agent does. "

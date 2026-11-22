@@ -1,3 +1,5 @@
+import Foundation
+
 /// What a banner's menu item does.
 public enum MenuBannerAction: Equatable, Sendable {
     /// Opens Settings at the tab, and starts the action there.
@@ -27,36 +29,42 @@ public enum MenuBanners {
         state: MenuState,
         wm: WmStatus?,
         agent: AgentStatus?,
+        watchdog: WatchdogStatus?,
         availability: WmAvailability,
         version: SemVer,
         setup: [SetupStepState],
-        doctorErrors: Int
+        doctorErrors: Int,
+        now: Date
     ) -> [MenuBanner] {
         var banners: [MenuBanner] = []
-        let launchdAnswered = AgentActions.runState(wm?.jobs.agent) != .unknown
+        let run = AgentActions.runState(wm: wm, watchdog: watchdog, now: now)
+        // "Set up this Mac - <step>": the item says the first half, its subtitle the step.
         if let step = setup.first(where: { $0.status == .next && $0.step != .done })?.step {
             banners.append(MenuBanner(
-                message: "Set up this Mac - \(step.title)", button: "Set Up This Mac…",
-                action: .settings(.general, nil)
+                message: step.title, button: "Set Up This Mac…", action: .settings(.general, nil)
             ))
         }
         if let fuse = wm?.fuse, fuse.tripped {
             let note = fuse.note?.split(separator: "\n").first.map { " - \($0)" } ?? ""
             let message = "The agent stopped itself after repeated crashes" + note
-            banners.append(launchdAnswered
+            banners.append(run != .unknown
                 ? MenuBanner(message: message, button: "Clear and Start", action: .ctl(.start))
                 : MenuBanner(message: message, button: MenuAgentItems.tryAgain, action: .refresh))
         }
         if state == .problem(.agentNotRunning) {
             let message = "The agent is not running"
-            switch AgentActions.runState(wm?.jobs.agent) {
-            case .on:
-                banners.append(MenuBanner(message: message, button: "Restart Agent", action: .ctl(.restart)))
-            case .off:
-                banners.append(MenuBanner(message: message, button: "Start Agent", action: .ctl(.start)))
-            case .unknown:
-                banners.append(MenuBanner(message: message, button: MenuAgentItems.tryAgain, action: .refresh))
+            // A restart asks first while sessions run, so its item ends in an ellipsis then.
+            let asks = AgentActions.restart(agent: agent) != .run(.restart)
+            let (button, action): (String, MenuBannerAction) = switch run {
+            case .on: (asks ? "Restart Agent…" : "Restart Agent", .ctl(.restart))
+            case .off: ("Start Agent", .ctl(.start))
+            case .unknown: (MenuAgentItems.tryAgain, .refresh)
             }
+            banners.append(MenuBanner(
+                message: run != .unknown ? message
+                    : wm == nil ? MenuAgentItems.notReadLine : MenuAgentItems.unknownLine,
+                button: button, action: action
+            ))
         }
         if agent?.core.isRefused == true, wm?.paired != false {
             banners.append(MenuBanner(
@@ -90,9 +98,9 @@ public enum MenuBanners {
         case .same:
             return nil
         case .agentOlder:
-            return MenuBanner(
-                message: message, button: "Update Agent…", action: .settings(.agent, .updateAgent)
-            )
+            return verdict.updateAgentTitle.map {
+                MenuBanner(message: message, button: $0, action: .settings(.agent, .updateAgent))
+            }
         case .appOlder, .newerContract:
             return MenuBanner(message: message, button: "How to Update", action: .settings(.general, nil))
         }

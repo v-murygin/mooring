@@ -25,11 +25,13 @@ struct CswapCheckStatus: View {
 
     private func result(_ check: CswapCheck) -> some View {
         let failed = CswapAccessText.isFailure(check)
+        let refused = if case .refused = check { true } else { false }
         let lines = CswapAccessText.lines(check, now: tools.now())
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: failed ? "xmark.circle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(failed ? .red : .green)
-                .accessibilityLabel(failed ? "Failed" : "Passed")
+            // An agent older or newer than the app is a version to update, not a failed check.
+            Image(systemName: refused ? "exclamationmark.circle" : failed ? "xmark.circle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(refused ? Color.secondary : failed ? Color.red : Color.green)
+                .accessibilityLabel(refused ? "Not run" : failed ? "Failed" : "Passed")
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                     Text(line)

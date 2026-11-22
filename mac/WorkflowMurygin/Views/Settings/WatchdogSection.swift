@@ -3,21 +3,26 @@ import WMKit
 
 /// The watchdog's job and its last pass: whether it runs, how often it restarted the agent,
 /// whether it gave up, and what it did last.
-struct WatchdogSection: View {
+struct WatchdogSection<Line: View>: View {
     let job: JobState?
     let file: WatchdogStatus?
     let now: () -> Date
-    let locked: Bool
+    /// What holds the agent; nil while nothing does.
+    let lockReason: String?
+    /// Why Start waits; nil when it can run.
+    let startReason: String?
     let onInstall: () -> Void
     let onStart: () -> Void
+    /// How a Start from this section went.
+    @ViewBuilder let line: Line
 
     var body: some View {
         Section("Watchdog") {
             if job?.plist == false {
                 LabeledContent {
                     Button("Install Watchdog…", action: onInstall)
-                        .disabled(locked)
-                        .lockedHelp(locked)
+                        .disabled(lockReason != nil)
+                        .lockedHelp(lockReason)
                 } label: {
                     Text("Not installed")
                     Text(AgentActions.watchdogMissing)
@@ -35,8 +40,8 @@ struct WatchdogSection: View {
                 if file.gaveUp {
                     LabeledContent {
                         Button("Start", action: onStart)
-                            .disabled(locked)
-                            .lockedHelp(locked)
+                            .disabled(startReason != nil)
+                            .lockedHelp(startReason)
                     } label: {
                         Label("Gave up restarting - start the agent to reset it", systemImage: "exclamationmark.triangle.fill")
                             .symbolRenderingMode(.multicolor)
@@ -46,6 +51,7 @@ struct WatchdogSection: View {
                     LabeledContent("Last action", value: lastActionText(action))
                 }
             }
+            line
         }
     }
 

@@ -74,7 +74,7 @@ struct KeepaliveView: View {
             .onAppear {
                 services.opener.attach(openSettings)
                 #if DEBUG
-                if case .fixture(let fixture) = services.environment, fixture.menuWindow {
+                if case .fixture(let fixture) = services.environment, fixture.openMenu {
                     MenuCommands.openStatusMenuForCapture()
                 }
                 #endif

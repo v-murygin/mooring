@@ -86,24 +86,33 @@ public enum PowerText {
         runs until the battery is empty.
         """
 
-    /// The lid box. `sleepDisabled` nil (not known) reads as not disabled.
+    static let unknownLine = "Whether sleep is disabled on this Mac is not known: the agent did not read it."
+
+    /// The lid box. While sleep is disabled the box says so first, and the rule it overrides reads
+    /// as what normally happens; while that is not known, it says so and offers both lines.
     public static func lidBox(sleepDisabled: Bool?) -> [LidLine] {
-        if sleepDisabled == true {
+        switch sleepDisabled {
+        case true?:
             return [
                 .text("Sleep is disabled on this Mac (pmset disablesleep 1): the lid does not stop it now."),
                 .text(warning + " Undo it when you no longer need it:"),
                 .copy(undoCommand),
-                .text(explanation),
+                .text("Normally, " + explanation.prefix(1).lowercased() + explanation.dropFirst()),
             ]
+        case false?:
+            return enableLines
+        case nil:
+            return [.text(unknownLine)] + enableLines
         }
-        return [
-            .text(explanation),
-            .text("If you accept the risk, this keeps the Mac awake with the lid closed, on battery too:"),
-            .copy(disableCommand),
-            .text(warning + " Undo it when you no longer need it:"),
-            .copy(undoCommand),
-        ]
     }
+
+    private static let enableLines: [LidLine] = [
+        .text(explanation),
+        .text("If you accept the risk, this keeps the Mac awake with the lid closed, on battery too:"),
+        .copy(disableCommand),
+        .text(warning + " Undo it when you no longer need it:"),
+        .copy(undoCommand),
+    ]
 
     /// What closing the lid did on the owner's MacBook, once measured; nil until then.
     public static let lidResult: String? = nil

@@ -42,7 +42,7 @@ struct VisibilityRuleTests {
             VisibilityRule.bothOffMessage
                 == "To open it again, open it from Applications or Spotlight - it then opens Settings."
         )
-        #expect(VisibilityRule.bothOffConfirm == "Hide both")
+        #expect(VisibilityRule.bothOffConfirm == "Hide Both")
         #expect(VisibilityRule.bothOffCancel == "Cancel")
     }
 }

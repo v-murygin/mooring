@@ -15,15 +15,21 @@ struct MenuContent: View {
         // Sessions, the links and keep-awake come only from a file the running agent wrote.
         let agent = status.agentFile == .fresh ? status.agent : nil
 
-        MenuBannerItems(banners: MenuBanners.evaluate(
-            state: state, wm: status.wm, agent: status.agent, availability: status.availability,
+        let banners = MenuBanners.evaluate(
+            state: state, wm: status.wm, agent: status.agent, watchdog: status.watchdog,
+            availability: status.availability,
             version: AppIdentity.version,
             setup: SetupSteps.evaluate(tools: tools.report, availability: status.availability, wm: status.wm),
-            doctorErrors: doctor.errorCount
-        ))
+            doctorErrors: doctor.errorCount,
+            now: now
+        )
+        MenuBannerItems(banners: banners)
 
         Section(MenuHeader.title(agent: status.agent)) {
-            Text(MenuHeader.line(state: state, agent: agent, ctl: status.ctlRunning, now: now))
+            Text(MenuHeader.line(
+                state: state, agent: agent, ctl: status.ctlRunning, now: now,
+                runState: AgentActions.runState(wm: status.wm, watchdog: status.watchdog, now: now)
+            ))
             if let failure = commands.recentFailure {
                 Text(failure)
             }
@@ -44,6 +50,6 @@ struct MenuContent: View {
             }
         }
 
-        MenuActions()
+        MenuActions(banners: banners)
     }
 }

@@ -40,7 +40,12 @@ struct PowerTab: View {
 
     private var keepAwake: some View {
         Section("Keep the Mac awake") {
-            if let problem = config.problem {
+            if let refusal = VersionCheck.refusal(.configGet, availability: status.availability) {
+                // The agent's version, not a failure: said as the other tabs say it.
+                Label(refusal, systemImage: "exclamationmark.circle")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let problem = config.problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)

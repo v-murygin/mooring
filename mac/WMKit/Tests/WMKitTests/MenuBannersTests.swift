@@ -9,22 +9,29 @@ struct MenuBannersTests {
         var availability: WmAvailability = .ready
         var agent: (inout [String: Any]) -> Void = { _ in }
         var wm: (inout [String: Any]) -> Void = { _ in }
+        var watchdog: (inout [String: Any]) -> Void = { _ in }
         var noAgent = false
         var noWm = false
+        var noWatchdog = true
         /// The fixtures' agent and wm are 0.5.0.
         var app = SemVer(0, 5, 0)
         var setup: [SetupStepState] = SetupStep.allCases.map { SetupStepState(step: $0, status: .done) }
         var doctorErrors = 0
+        /// The example watchdog file was written 4 s before this.
+        var now = utc("2026-11-22T05:01:14Z")
 
         func banners() throws -> [MenuBanner] {
             MenuBanners.evaluate(
                 state: state,
                 wm: noWm ? nil : try ContractFiles.decode(WmStatus.self, "wm-status-v1.json", wm),
                 agent: noAgent ? nil : try ContractFiles.decode(AgentStatus.self, "status-v1.json", agent),
+                watchdog: noWatchdog
+                    ? nil : try ContractFiles.decode(WatchdogStatus.self, "watchdog-v1.json", watchdog),
                 availability: availability,
                 version: app,
                 setup: setup,
-                doctorErrors: doctorErrors
+                doctorErrors: doctorErrors,
+                now: now
             )
         }
     }
@@ -68,7 +75,7 @@ struct MenuBannersTests {
         let banners = try scene.banners()
 
         #expect(banners == [MenuBanner(
-            message: "Set up this Mac - Pair this Mac", button: "Set Up This Mac…",
+            message: "Pair this Mac", button: "Set Up This Mac…",
             action: .settings(.general, nil)
         )])
     }
@@ -107,6 +114,7 @@ struct MenuBannersTests {
     @Test func anAgentThatIsNotRunningOffersRestartWhenTheJobIsLoaded() throws {
         var scene = Scene()
         scene.state = .problem(.agentNotRunning)
+        scene.noAgent = true
         scene.wm = {
             Self.setJob(&$0) {
                 $0["running"] = false
@@ -135,7 +143,8 @@ struct MenuBannersTests {
         let banners = try scene.banners()
 
         #expect(banners == [MenuBanner(
-            message: "The agent is not running", button: "Try Again", action: .refresh
+            message: "Agent state unknown - launchctl did not answer in time", button: "Try Again",
+            action: .refresh
         )])
     }
 
@@ -158,7 +167,73 @@ struct MenuBannersTests {
         scene.state = .problem(.agentNotRunning)
         scene.noWm = true
 
+        let banners = try scene.banners()
+
+        #expect(banners.map(\.action) == [.refresh])
+        #expect(banners.map(\.message) == ["Agent state unknown - wm has not answered yet"])
+    }
+
+    private static func probe(loaded: Bool?, enabled: Bool?) -> (inout [String: Any]) -> Void {
+        { object in
+            var agent = object["agent"] as! [String: Any]
+            agent["loaded"] = loaded ?? NSNull()
+            agent["enabled"] = enabled ?? NSNull()
+            agent["running"] = false
+            agent["pid"] = NSNull()
+            object["agent"] = agent
+        }
+    }
+
+    @Test func withLaunchdSilentForWmTheWatchdogsLoadedReadingOffersRestart() throws {
+        var scene = Scene()
+        scene.state = .problem(.agentNotRunning)
+        scene.wm = Self.unanswered
+        scene.noAgent = true
+        scene.noWatchdog = false
+        scene.watchdog = Self.probe(loaded: true, enabled: true)
+
+        #expect(try scene.banners() == [MenuBanner(
+            message: "The agent is not running", button: "Restart Agent", action: .ctl(.restart)
+        )])
+    }
+
+    @Test func withLaunchdSilentForWmTheWatchdogsUnloadedReadingOffersStart() throws {
+        var scene = Scene()
+        scene.state = .problem(.agentNotRunning)
+        scene.wm = Self.unanswered
+        scene.noWatchdog = false
+        scene.watchdog = Self.probe(loaded: false, enabled: true)
+
+        #expect(try scene.banners().map(\.action) == [.ctl(.start)])
+    }
+
+    @Test func aStaleWatchdogReadingOffersOnlyTryAgain() throws {
+        var scene = Scene()
+        scene.state = .problem(.agentNotRunning)
+        scene.wm = Self.unanswered
+        scene.noWatchdog = false
+        scene.watchdog = Self.probe(loaded: true, enabled: true)
+        scene.now = utc("2026-11-22T05:02:11Z")
+
         #expect(try scene.banners().map(\.action) == [.refresh])
+    }
+
+    @Test func withNoReadingOfLaunchdAnywhereTheBannerOffersTryAgain() throws {
+        var scene = Scene()
+        scene.state = .problem(.agentNotRunning)
+        scene.wm = Self.unanswered
+        scene.noWatchdog = false
+        scene.watchdog = Self.probe(loaded: nil, enabled: nil)
+
+        #expect(try scene.banners().map(\.action) == [.refresh])
+    }
+
+    @Test func theBannersRestartSaysItAsksWhileSessionsAreLive() throws {
+        var scene = Scene()
+        scene.state = .problem(.agentNotRunning)
+        scene.wm = { Self.setJob(&$0) { $0["running"] = false; $0["pid"] = NSNull() } }
+
+        #expect(try scene.banners().map(\.button) == ["Restart Agent…"])
     }
 
     @Test func anAgentTheOwnerStoppedHasNoBanner() throws {
@@ -181,19 +256,19 @@ struct MenuBannersTests {
         )])
     }
 
-    @Test func anOlderAgentOffersTheUpdate() throws {
+    @Test func anOlderAgentOffersTheUpdateThatRunsAtOnce() throws {
         var scene = Scene()
         scene.app = SemVer(0, 6, 0)
 
         let banners = try scene.banners()
 
         #expect(banners == [MenuBanner(
-            message: "Agent 0.5.0 is older than this app (0.6.0)", button: "Update Agent…",
+            message: "Agent 0.5.0 is older than this app (0.6.0)", button: "Update Agent",
             action: .settings(.agent, .updateAgent)
         )])
     }
 
-    @Test func anAgentWithoutTheJsonCommandsOffersTheUpdate() throws {
+    @Test func anAgentWithoutTheJsonCommandsOffersTheUpdateThatAsksFirst() throws {
         var scene = Scene()
         scene.availability = .preContract
         scene.noWm = true
@@ -259,7 +334,7 @@ struct MenuBannersTests {
         let messages = try scene.banners().map(\.message)
 
         #expect(messages == [
-            "Set up this Mac - Install the tools",
+            "Install the tools",
             "The agent stopped itself after repeated crashes - 3 crashes in 10 minutes",
             "The server refused this Mac's token",
             "This app (0.4.1) is older than the agent (0.5.0)",

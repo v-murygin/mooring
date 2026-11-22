@@ -4,7 +4,7 @@ import os
 import Synchronization
 
 /// Runs `wm` subcommands: an absolute path and an argv array, never a shell (except the
-/// `shell` command), a fixed environment, stdin `/dev/null`, a time-out per command, and one
+/// `shell` and `toolDir` commands), a fixed environment, stdin `/dev/null`, a time-out per command, and one
 /// run per join key in flight.
 public actor WmClient {
     /// The time between SIGTERM and SIGKILL when the app stops a command.
@@ -106,7 +106,10 @@ public actor WmClient {
         _ command: WmCommand, id: UUID, lines: (@Sendable (Data) -> Void)?
     ) async -> WmOutcome {
         defer { abandoned.remove(id) }
-        let program = if case .shell = command { shell } else { wm }
+        let program = switch command {
+        case .shell, .toolDir: shell
+        default: wm
+        }
         guard FileManager.default.isExecutableFile(atPath: program.path) else {
             Self.log(command, .notFound)
             return .notFound

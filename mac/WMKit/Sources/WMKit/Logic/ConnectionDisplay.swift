@@ -34,12 +34,13 @@ public struct ConnectionDisplay: Equatable, Sendable {
         wm: WmStatus?,
         agent: AgentStatus?,
         agentFile: AgentFileState,
+        availability: WmAvailability = .ready,
         now: Date,
         timeZone: TimeZone = .current
     ) -> ConnectionDisplay {
         let paired = wm?.paired
         let reading = paired == false ? nil : agent
-        let unknown = unknownLine(paired: paired, agent: agent, file: agentFile)
+        let unknown = unknownLine(paired: paired, agent: agent, file: agentFile, availability: availability)
         return ConnectionDisplay(
             server: paired == false ? nil : (wm?.server ?? reading?.server),
             machineName: reading?.machineName,
@@ -68,9 +69,15 @@ public struct ConnectionDisplay: Equatable, Sendable {
         return url.appending(path: "")
     }
 
-    private static func unknownLine(paired: Bool?, agent: AgentStatus?, file: AgentFileState) -> StatusLine? {
+    private static func unknownLine(
+        paired: Bool?, agent: AgentStatus?, file: AgentFileState, availability: WmAvailability
+    ) -> StatusLine? {
         if paired == false {
             return StatusLine(tone: .unknown, text: "Not paired")
+        }
+        // An agent from before the JSON commands writes no state file, running or not.
+        if availability == .preContract {
+            return StatusLine(tone: .unknown, text: "Not known - this agent does not report it")
         }
         switch file {
         case .fresh where agent != nil: return nil
@@ -106,6 +113,8 @@ public struct ConnectionDisplay: Equatable, Sendable {
 
 extension StatusStore {
     public var connectionDisplay: ConnectionDisplay {
-        ConnectionDisplay.evaluate(wm: wm, agent: agent, agentFile: agentFile, now: now())
+        ConnectionDisplay.evaluate(
+            wm: wm, agent: agent, agentFile: agentFile, availability: availability, now: now()
+        )
     }
 }

@@ -10,8 +10,33 @@ struct DoctorList: View {
     @Environment(ActionRunner.self) private var runner
     @Environment(SettingsRouter.self) private var router
     @State private var showsPassed = false
+    @State private var asking: AgentConfirm?
+    @State private var askingFor: String?
+    @State private var fixResult: FixResult?
+
+    /// How the last Start or Restart from a check's fix button ended, shown under that check.
+    private struct FixResult: Equatable {
+        let check: String
+        let ok: Bool
+        let text: String
+    }
 
     var body: some View {
+        checks
+            .alert(
+                asking?.title ?? "",
+                isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+                presenting: asking
+            ) { confirm in
+                Button(confirm.button) { Task { await fix(confirm.action, check: askingFor ?? "") } }
+                    .keyboardShortcut(.defaultAction)
+                Button("Cancel", role: .cancel) {}
+            } message: { confirm in
+                Text(confirm.message)
+            }
+    }
+
+    private var checks: some View {
         Section("Checks") {
             summary
             if let report = doctor.report {
@@ -43,7 +68,7 @@ struct DoctorList: View {
             Button("Run Again") {
                 Task { await doctor.run() }
             }
-            .disabled(doctor.running)
+            .disabled(doctor.running || !VersionCheck.allows(.doctor, availability: status.availability))
         }
     }
 
@@ -85,6 +110,17 @@ struct DoctorList: View {
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    if let result = fixResult, result.check == check.id {
+                        Label {
+                            Text(result.text)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: result.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                .foregroundStyle(result.ok ? .green : .red)
+                        }
+                        .font(.callout)
+                    }
                 }
             }
             .accessibilityElement(children: .combine)
@@ -113,22 +149,18 @@ struct DoctorList: View {
     private func fixButton(_ check: DoctorCheck) -> some View {
         switch check.fix {
         case .action(let id, let label)?:
-            switch DoctorRows.target(forFix: id, check: check.id) {
-            case .ctl(let action)?:
-                Button(label) {
-                    Task {
-                        _ = await status.ctl(action)
-                        await doctor.run()
-                    }
+            if let target = DoctorRows.target(forFix: id, check: check.id) {
+                let title = DoctorRows.buttonTitle(label, target: target, restartAsks: restartAsks)
+                switch target {
+                case .ctl(let action):
+                    Button(title) { press(action, check: check.id) }
+                        .disabled(runner.actionsLocked)
+                        .lockedHelp(runner.lockReason)
+                case .open(let tab, let action):
+                    // The tab that owns the action runs it, with its own confirm and lock; the doctor
+                    // runs again when this pane shows again.
+                    Button(title) { router.open(tab, action: action) }
                 }
-                .disabled(runner.actionsLocked)
-                .lockedHelp(runner.actionsLocked)
-            case .open(let tab, let action)?:
-                // The tab that owns the action runs it, with its own confirm and lock; the doctor
-                // runs again when this pane shows again.
-                Button(label) { router.open(tab, action: action) }
-            case nil:
-                EmptyView()
             }
         case .copy(let text, let label)?:
             Button(label) {
@@ -138,5 +170,35 @@ struct DoctorList: View {
         case .info?, nil:
             EmptyView()
         }
+    }
+
+    private var restartAsks: Bool {
+        if case .confirm = AgentActions.restart(agent: status.agent) { true } else { false }
+    }
+
+    /// Start runs at once; a restart asks first while sessions run, as everywhere else.
+    private func press(_ action: CtlAction, check: String) {
+        if action == .restart, case .confirm(let question) = AgentActions.restart(agent: status.agent) {
+            askingFor = check
+            asking = question
+        } else {
+            Task { await fix(action, check: check) }
+        }
+    }
+
+    /// Runs the fix unless another action took the agent meanwhile, says how it ended under its
+    /// check, and runs the doctor again.
+    private func fix(_ action: CtlAction, check: String) async {
+        if let reason = runner.lockReason {
+            fixResult = FixResult(check: check, ok: false, text: reason)
+            return
+        }
+        fixResult = nil
+        let reply = await status.ctl(action).reply(CtlAnswer.self)
+        fixResult = switch reply {
+        case .ok: FixResult(check: check, ok: true, text: AgentActions.done(action))
+        default: FixResult(check: check, ok: false, text: reply.message ?? "")
+        }
+        await doctor.run()
     }
 }

@@ -61,6 +61,18 @@ public struct DoctorRows: Equatable, Sendable {
         return parts.joined(separator: ", ")
     }
 
+    /// The fix button's title: the agent's label, with an ellipsis where the action asks or opens a
+    /// sheet before it acts. A restart asks while sessions run.
+    public static func buttonTitle(_ label: String, target: DoctorFixTarget, restartAsks: Bool) -> String {
+        let asks = switch target {
+        case .ctl(.restart): restartAsks
+        case .ctl: false
+        case .open(_, .pairAgain?), .open(_, .installWatchdog?), .open(_, .runTool?): true
+        case .open: false
+        }
+        return asks ? label + "…" : label
+    }
+
     /// The action behind a check's fix; nil for one this app has no button for. `tool:cswap` is
     /// the access check on `cswap_reads` and the install on the missing tool.
     public static func target(forFix id: String, check: String) -> DoctorFixTarget? {

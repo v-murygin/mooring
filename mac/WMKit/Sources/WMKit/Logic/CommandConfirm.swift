@@ -12,6 +12,9 @@ public struct CommandConfirm: Equatable, Hashable, Identifiable, Sendable {
     public let site: String?
     public let footer: String
     public let confirm: String
+    /// Return chooses Cancel: an install the owner may not have meant. An update the owner asked
+    /// for a moment ago takes Return itself.
+    public let cancelIsDefault: Bool
 
     public init(
         title: String,
@@ -20,7 +23,8 @@ public struct CommandConfirm: Equatable, Hashable, Identifiable, Sendable {
         downloads: String? = nil,
         site: String? = nil,
         footer: String = runsAsYou,
-        confirm: String
+        confirm: String,
+        cancelIsDefault: Bool = true
     ) {
         self.title = title
         self.intro = intro
@@ -29,6 +33,7 @@ public struct CommandConfirm: Equatable, Hashable, Identifiable, Sendable {
         self.site = site
         self.footer = footer
         self.confirm = confirm
+        self.cancelIsDefault = cancelIsDefault
     }
 
     public var id: String { title + "\n" + command }

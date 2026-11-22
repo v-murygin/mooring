@@ -145,9 +145,9 @@ struct GeneralTab: View {
                 NSWorkspace.shared.open(AppIdentity.builtInServer.appending(path: "machines"))
             }
         case .paired:
-            Button("Pair...") { router.open(.connection, action: .pairAgain) }
+            Button("Pair…") { router.open(.connection, action: .pairAgain) }
         case .launchAgents:
-            let install = Button("Install") {
+            Button("Install…") {
                 pendingRun = ConfirmedRun(
                     confirm: .installLaunchAgents,
                     command: .install(watchdog: true),
@@ -155,11 +155,7 @@ struct GeneralTab: View {
                 )
             }
             .disabled(runner.actionsLocked)
-            if runner.actionsLocked {
-                install.help(ActionRunner.busyMessage)
-            } else {
-                install
-            }
+            .lockedHelp(runner.lockReason)
         case .done:
             EmptyView()
         }
@@ -299,8 +295,8 @@ struct GeneralTab: View {
                     Label(message, systemImage: "exclamationmark.circle")
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if case .agentOlder = verdict {
-                        Button("Update agent") { router.open(.agent, action: .updateAgent) }
+                    if let title = verdict.updateAgentTitle {
+                        Button(title) { router.open(.agent, action: .updateAgent) }
                     }
                 }
             }

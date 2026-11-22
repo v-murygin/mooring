@@ -11,7 +11,7 @@
       "fix": {
         "kind": "action",
         "action": "repair",
-        "label": "Repair install",
+        "label": "Repair Install",
         "text": null
       }
     },
@@ -48,7 +48,7 @@
       "fix": {
         "kind": "action",
         "action": "restart",
-        "label": "Restart the agent",
+        "label": "Restart Agent",
         "text": null
       }
     },
@@ -197,7 +197,7 @@
       "fix": {
         "kind": "action",
         "action": "tool:cswap",
-        "label": "Check cswap access",
+        "label": "Check cswap Access",
         "text": null
       }
     },

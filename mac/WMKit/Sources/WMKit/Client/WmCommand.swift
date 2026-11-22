@@ -18,8 +18,12 @@ public enum WmCommand: Equatable, Hashable, Sendable {
     case prepareCswap
     case pair(code: String, server: String)
     case install(watchdog: Bool)
-    /// A `/bin/zsh -c` script with the same environment; the only command that is not wm.
+    /// A `/bin/zsh -c` script with the same environment; with `toolDir`, the only commands that
+    /// are not wm.
     case shell(script: String)
+    /// `uv tool dir` through the same shell: where uv keeps its tools. It answers at once, so it
+    /// gets a short wall of its own.
+    case toolDir
 
     /// The arguments after the program.
     public var argv: [String] {
@@ -38,6 +42,7 @@ public enum WmCommand: Equatable, Hashable, Sendable {
         case .pair(let code, let server): ["pair", code, "--server", server, "--json"]
         case .install(let watchdog): watchdog ? ["install", "--watchdog"] : ["install"]
         case .shell(let script): ["-c", script]
+        case .toolDir: ["-c", "uv tool dir"]
         }
     }
 
@@ -45,7 +50,7 @@ public enum WmCommand: Equatable, Hashable, Sendable {
     public var timeout: Duration {
         switch self {
         case .status, .configGet, .configSet: .seconds(10)
-        case .doctor, .tools, .pair: .seconds(30)
+        case .doctor, .tools, .pair, .toolDir: .seconds(30)
         case .ctl(.update): .seconds(960)
         case .ctl: .seconds(60)
         case .toolsRun, .shell: .seconds(960)
@@ -70,7 +75,7 @@ public enum WmCommand: Equatable, Hashable, Sendable {
     /// The answer is one JSON object on stdout; otherwise stdout is text for the owner.
     var answersJSON: Bool {
         switch self {
-        case .install, .shell: false
+        case .install, .shell, .toolDir: false
         default: true
         }
     }
@@ -95,6 +100,7 @@ public enum WmCommand: Equatable, Hashable, Sendable {
         case .pair: "pair"
         case .install: "install"
         case .shell: "shell"
+        case .toolDir: "uv tool dir"
         }
     }
 }

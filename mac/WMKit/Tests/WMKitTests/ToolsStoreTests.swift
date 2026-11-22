@@ -145,7 +145,7 @@ struct ToolsStoreTests {
         #expect(tools.lock(by: runner) == .accessCheck)
         #expect(runner.actionsLocked)
         let refused = await runner.run(.toolsRun(tool: "uv", action: "update"), title: "Update uv")
-        #expect(refused.message == ActionRunner.busyMessage)
+        #expect(refused.message == "The cswap access check is running")
         await check.value
         #expect(!tools.locked(by: runner))
         #expect(!runner.actionsLocked)

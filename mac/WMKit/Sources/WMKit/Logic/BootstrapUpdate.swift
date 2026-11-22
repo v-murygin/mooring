@@ -14,6 +14,25 @@ public struct BootstrapPlan: Equatable, Sendable {
     public let command: String
     /// The repository the install fetches, without the tag.
     public let downloads: String
+
+    public init(command: String, downloads: String) {
+        self.command = command
+        self.downloads = downloads
+    }
+
+    /// What the owner reads before it runs. The owner asked for the update a moment ago, so
+    /// Update takes Return.
+    public func confirm(_ version: SemVer) -> CommandConfirm {
+        CommandConfirm(
+            title: "Update the agent to \(version.tag)?",
+            intro: "This agent has no JSON commands. The app runs this once: it installs the release from "
+                + "where the agent was installed from, then rewrites the hooks and the LaunchAgents:",
+            command: command,
+            downloads: downloads,
+            confirm: "Update",
+            cancelIsDefault: false
+        )
+    }
 }
 
 /// The update of an agent from before the JSON commands (0.4.x), which has no `wm ctl update`:
@@ -39,8 +58,11 @@ public enum BootstrapUpdate {
         guard let client = status.wmClient() else {
             return .failure(BootstrapProblem(prefix + (WmOutcome.notFound.problem ?? "")))
         }
-        let outcome = await client.run(.shell(script: "uv tool dir"))
+        let outcome = await client.run(.toolDir)
         guard case .answer(let data, let exit) = outcome else {
+            if case .timedOut(let seconds) = outcome {
+                return .failure(BootstrapProblem(prefix + "uv tool dir did not answer in \(seconds) s"))
+            }
             return .failure(BootstrapProblem(prefix + "uv tool dir: " + (outcome.problem ?? "")))
         }
         let lines = String(decoding: data, as: UTF8.self)

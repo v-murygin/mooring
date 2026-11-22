@@ -4,10 +4,18 @@ import Observation
 @MainActor
 @Observable
 public final class DoctorStore {
-    public private(set) var report: DoctorReport?
     public private(set) var running = false
-    /// Why the last run gave no report.
-    public private(set) var problem: String?
+    private var lastReport: DoctorReport?
+    private var lastProblem: String?
+
+    /// The last report, while the agent still takes `wm doctor`: one that turned older or newer
+    /// than the app keeps no checks or fix buttons from before.
+    public var report: DoctorReport? { refusal == nil ? lastReport : nil }
+
+    /// Why there is no report: the agent's version, or how the last run failed.
+    public var problem: String? { refusal ?? lastProblem }
+
+    private var refusal: String? { VersionCheck.refusal(.doctor, availability: status.availability) }
 
     @ObservationIgnored private let status: StatusStore
 
@@ -21,18 +29,22 @@ public final class DoctorStore {
     }
 
     public func run() async {
+        guard refusal == nil else {
+            lastReport = nil
+            return
+        }
         guard let client = status.wmClient() else {
-            problem = WmOutcome.notFound.problem
+            lastProblem = WmOutcome.notFound.problem
             return
         }
         running = true
         let reply = await client.run(.doctor).reply(DoctorReport.self)
         running = false
         if case .ok(let report) = reply {
-            self.report = report
-            problem = nil
+            lastReport = report
+            lastProblem = nil
         } else {
-            problem = reply.message
+            lastProblem = reply.message
         }
     }
 }

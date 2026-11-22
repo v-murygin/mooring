@@ -65,6 +65,22 @@ struct BootstrapUpdateTests {
         #expect(shell.calls().count == 1)
     }
 
+    @Test func aHangingUvToolDirEndsAtItsWallWithAClearMessage() async throws {
+        let shell = try FakeWm("sleep 5")
+        let client = WmClient(
+            wm: shell.url, home: home, user: "owner", sshAuthSock: nil,
+            timeout: { $0 == .toolDir ? .seconds(1) : $0.timeout }, shell: shell.url
+        )
+        let status = StatusStore(stateDir: state.url, client: client, isAlive: { _ in true })
+
+        let prepared = await BootstrapUpdate.prepare(status: status, version: SemVer(0, 5, 0))
+
+        #expect(prepared == .failure(BootstrapProblem(
+            "Cannot find the install source: uv tool dir did not answer in 1 s"
+        )))
+        #expect(WmCommand.toolDir.timeout == .seconds(30))
+    }
+
     @Test func aFailingUvToolDirSaysWhy() async throws {
         let shell = try FakeWm("echo 'uv: command not found'\nexit 127")
 

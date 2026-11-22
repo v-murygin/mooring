@@ -289,4 +289,83 @@ struct StatusStoreTests {
         #expect(store.wm?.jobs.agent.enabled == false)
         #expect(store.wm?.jobs.agent.running == false)
     }
+
+    @Test func anAgentWithoutTheJsonCommandsIsAskedForNothingButItsStatus() async throws {
+        let fake = try FakeWm("echo 'usage: wm <command>' >&2\nexit 2")
+        let status = store(fake)
+        await status.refresh()
+        #expect(status.availability == .preContract)
+        let doctor = DoctorStore(status: status)
+        let tools = ToolsStore(status: status)
+        let config = ConfigStore(status: status)
+
+        await doctor.run()
+        await tools.load()
+        await config.load()
+        await tools.checkCswap()
+
+        let said = "This agent is older than the app and has no JSON commands - update the agent"
+        #expect(doctor.problem == said)
+        #expect(tools.problem == said)
+        #expect(config.problem == said)
+        #expect(tools.cswapCheck == .refused(said))
+        #expect(fake.calls() == ["status|--json|"])
+    }
+
+
+    /// A wm that answers status, tools, doctor and config from the contract's examples, until
+    /// `status.json` beside it is replaced.
+    private func contractWm() throws -> FakeWm {
+        let fake = try FakeWm("""
+            case "$1 $2" in
+              "status --json") cat "$DIR/status.json"; exit $(cat "$DIR/status.exit" 2>/dev/null || echo 0) ;;
+              "tools --json") cat "$DIR/tools.json" ;;
+              "doctor --json") cat "$DIR/doctor.json" ;;
+              "config get") cat "$DIR/config.json" ;;
+            esac
+            """)
+        try fake.answer(ContractFiles.text("wm-status-v1.json"), as: "status.json")
+        try fake.answer(ContractFiles.text("wm-tools-v1.json"), as: "tools.json")
+        try fake.answer(ContractFiles.text("wm-doctor-v1.json"), as: "doctor.json")
+        try fake.answer(ContractFiles.text("wm-config-v1.json"), as: "config.json")
+        return fake
+    }
+
+    @Test(arguments: [
+        ("newer", "This agent is newer than the app - update the app"),
+        ("older", "This agent is older than the app and has no JSON commands - update the agent"),
+    ])
+    func anAgentThatChangesContractWhileTheAppRunsKeepsNoStaleControls(change: String, said: String) async throws {
+        let fake = try contractWm()
+        let status = store(fake)
+        let tools = ToolsStore(status: status)
+        let doctor = DoctorStore(status: status)
+        let config = ConfigStore(status: status)
+        await status.refresh()
+        await tools.load()
+        await doctor.run()
+        await config.load()
+        #expect(status.availability == .ready)
+        #expect(tools.report != nil && doctor.report != nil && config.config != nil)
+
+        if change == "newer" {
+            try fake.answer(#"{"v": 2, "ok": true, "renamed": true}"#, as: "status.json")
+        } else {
+            try fake.write("echo 'usage: wm <command>' >&2\nexit 2")
+        }
+        await status.refresh()
+
+        #expect(tools.report == nil)
+        #expect(doctor.report == nil)
+        #expect(doctor.errorCount == 0)
+        #expect(config.config == nil)
+        #expect(tools.problem == said)
+        #expect(doctor.problem == said)
+        #expect(config.problem == said)
+        let calls = fake.calls().count
+        await tools.checkCswap()
+        #expect(tools.cswapCheck == .refused(said))
+        #expect(fake.calls().count == calls)
+    }
+
 }

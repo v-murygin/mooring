@@ -325,6 +325,7 @@ struct WmClientTests {
             (.install(watchdog: true), ["install", "--watchdog"], .seconds(120)),
             (.install(watchdog: false), ["install"], .seconds(120)),
             (.shell(script: "true"), ["-c", "true"], .seconds(960)),
+            (.toolDir, ["-c", "uv tool dir"], .seconds(30)),
         ]
         for (command, argv, timeout) in table {
             #expect(command.argv == argv)

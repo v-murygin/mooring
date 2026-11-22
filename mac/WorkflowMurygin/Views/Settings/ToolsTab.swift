@@ -58,7 +58,8 @@ struct ToolsTab: View {
     @ViewBuilder
     private var notScanned: some View {
         if let problem = tools.problem {
-            Label(problem, systemImage: "exclamationmark.triangle")
+            // The agent's version reads as the other tabs say it; a failed scan as a warning.
+            Label(problem, systemImage: tools.refusal == nil ? "exclamationmark.triangle" : "exclamationmark.circle")
                 .foregroundStyle(.secondary)
         } else {
             HStack(spacing: 8) {
@@ -159,19 +160,30 @@ struct ToolsTab: View {
             Spacer(minLength: 12)
             if let action = derived.action {
                 let lock = tools.lock(by: runner)
-                Button(action.title) { open(action) }
-                    .disabled(lock != nil || (action == .check && doctor.running))
+                // The update of an agent without the JSON commands shows its install line first.
+                Button(action == .updateAgent ? (verdict.updateAgentTitle ?? action.title) : action.title) {
+                    open(action)
+                }
+                    .disabled(lock != nil || (action == .check && !canCheck))
                     .help(lock?.help ?? "")
             }
         }
         .accessibilityElement(children: .contain)
     }
 
-    private var derivedRows: [DerivedToolRow] {
-        let verdict = VersionCheck.verdict(
+    /// The hooks are read by `wm doctor`, which an agent older or newer than the app does not take.
+    private var canCheck: Bool {
+        !doctor.running && VersionCheck.allows(.doctor, availability: status.availability)
+    }
+
+    private var verdict: VersionVerdict {
+        VersionCheck.verdict(
             app: AppIdentity.version, agent: status.agent, wm: status.wm, availability: status.availability
         )
-        return ToolRowDisplay.derived(doctor: doctor.report, wm: status.wm, verdict: verdict)
+    }
+
+    private var derivedRows: [DerivedToolRow] {
+        ToolRowDisplay.derived(doctor: doctor.report, wm: status.wm, verdict: verdict)
     }
 
     private func open(_ action: DerivedToolAction) {

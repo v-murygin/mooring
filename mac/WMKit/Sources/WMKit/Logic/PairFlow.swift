@@ -50,20 +50,29 @@ public final class PairFlow {
         return status.wm?.paired == true ? "Pair this Mac again" : "Pair this Mac"
     }
 
+    static let newCodeNote = " A new code pairs it as the machine you created in the panel; the old entry "
+        + "stays in the panel until you remove it there."
+
     /// Said before the sheet while this Mac is paired.
     public var warning: String? {
         guard let wm = status.wm, wm.paired else { return nil }
         let machine = wm.machineId.map { "This Mac is paired as machine \($0)." } ?? "This Mac is paired."
-        return machine + " A new code pairs it as the machine you created in the panel; the old entry "
-            + "stays in the panel until you remove it there."
+        return machine + Self.newCodeNote
     }
+
+    /// Said before the sheet while wm has not told whether this Mac is paired.
+    public static let mayBePairedWarning = "This Mac may already be paired: wm has not answered yet."
+        + newCodeNote
+
+    /// The warning the last `start()` chose to show; nil when it chose the sheet.
+    public private(set) var startWarning: String?
 
     public var waitingForWm: Bool { status.availability == .missing }
 
     /// wm has not answered yet since the app started.
     public var lookingForWm: Bool { status.availability == .unknown }
 
-    /// Why Pair is off although the values may be complete.
+    /// Why Pair is off although the values may be complete. The pairing on its way says so itself.
     public var blocker: String? {
         switch status.availability {
         case .missing: return Self.wmMissingMessage
@@ -72,10 +81,10 @@ public final class PairFlow {
         case .newerContract: return VersionCheck.newerAgentMessage
         case .ready: break
         }
-        return runner.actionsLocked ? ActionRunner.busyMessage : nil
+        return pairing ? nil : runner.lockReason
     }
 
-    public var canPair: Bool { draft != nil && blocker == nil }
+    public var canPair: Bool { draft != nil && blocker == nil && !pairing }
 
     /// What runs after a pairing that worked.
     public var followUp: WmCommand {
@@ -90,12 +99,17 @@ public final class PairFlow {
     }
 
     /// Chooses how pairing opens. Before wm's first answer whether this Mac is paired is not known
-    /// yet, so the choice waits for that answer.
+    /// yet, so the choice waits for that answer; with none, the warning shows anyway.
     public func start() async -> Start {
         if status.wm == nil, status.availability == .unknown {
             await status.refresh()
         }
-        return warning == nil ? .sheet : .warning
+        if status.wm == nil, status.availability == .unknown {
+            startWarning = Self.mayBePairedWarning
+        } else {
+            startWarning = warning
+        }
+        return startWarning == nil ? .sheet : .warning
     }
 
     /// Fills the values from a pairing link; a link that is refused fills nothing.

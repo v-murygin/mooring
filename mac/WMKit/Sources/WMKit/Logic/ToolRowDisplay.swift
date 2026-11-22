@@ -16,8 +16,8 @@ public struct ToolButton: Equatable, Sendable {
 
 /// Why every button waits.
 public enum ToolLock: Equatable, Sendable {
-    /// A tool run, a `wm ctl` or another install holds the agent.
-    case install
+    /// An action of this app holds the agent; the text names it.
+    case action(String)
     /// The cswap access check is waiting on the Keychain.
     case accessCheck
     /// Another wm action holds the control lock.
@@ -25,8 +25,8 @@ public enum ToolLock: Equatable, Sendable {
 
     public var help: String {
         switch self {
-        case .install: ActionRunner.busyMessage
-        case .accessCheck: CswapAccessText.checking
+        case .action(let reason): reason
+        case .accessCheck: BusyReason.cswapCheck
         case .agentBusy(let action): action.map { "The agent is busy: \($0)" } ?? "The agent is busy"
         }
     }
@@ -41,7 +41,7 @@ public enum DerivedToolAction: Equatable, Sendable {
     public var title: String {
         switch self {
         case .repair: "Repair"
-        case .updateAgent: "Update agent"
+        case .updateAgent: "Update Agent"
         case .check: "Check"
         }
     }
@@ -104,7 +104,7 @@ public enum ToolRowDisplay {
     /// Who holds the control lock, as one line; nil when nobody does.
     public static func holderLine(_ holder: LockHolder?, now: Date) -> String? {
         guard let holder else { return nil }
-        let head = holder.action == "tools run" ? ActionRunner.busyMessage : ToolLock.agentBusy(nil).help
+        let head = holder.action == "tools run" ? BusyReason.install : ToolLock.agentBusy(nil).help
         let what = holder.action ?? "another action"
         guard let since = holder.since else { return "\(head): \(what)" }
         return "\(head): \(what), \(Ages.since(since, now: now))"
@@ -134,6 +134,13 @@ public enum ToolRowDisplay {
 
     private static func agent(_ wm: WmStatus?, _ verdict: VersionVerdict) -> DerivedToolRow {
         let name = "wm (the agent)"
+        if case .agentOlder(_, preContract: true) = verdict {
+            // No `wm status` to read the version from: older than the JSON commands, and the update.
+            return DerivedToolRow(
+                id: "wm", name: name, value: "older than \(ContractVersion.minAgent)", status: .missingOptional,
+                action: .updateAgent
+            )
+        }
         guard let wm else {
             return DerivedToolRow(id: "wm", name: name, value: nil, status: nil, action: nil)
         }

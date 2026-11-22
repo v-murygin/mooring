@@ -51,6 +51,27 @@ struct ConfigStoreTests {
         #expect(fake.calls().prefix(3) == [sets[0], "config|get|--json|", "status|--json|"])
     }
 
+    @Test func aSetHoldsTheControlsUntilTheConfigIsReadBack() async throws {
+        let fake = try FakeWm("""
+            case "$1 $2" in
+              "config set") cat "$DIR/set.json" ;;
+              "config get") sleep 1; cat "$DIR/get.json" ;;
+              "status --json") cat "$DIR/status.json" ;;
+            esac
+            """)
+        try fake.answer(ContractFiles.text("wm-config-set-v1.json"), as: "set.json")
+        try fake.answer(ContractFiles.text("wm-config-v1.json"), as: "get.json")
+        try fake.answer(ContractFiles.text("wm-status-v1.json"), as: "status.json")
+        let (_, config) = stores(fake)
+
+        let set = Task { await config.set("keep_awake.when", to: "off") }
+        #expect(await eventually { fake.calls().contains("config|get|--json|") })
+        #expect(config.saving == "keep_awake.when")
+        _ = await set.value
+        #expect(config.saving == nil)
+        #expect(config.config != nil)
+    }
+
     @Test func aBadValueFailureIsShownVerbatim() async throws {
         let failure = #"""
             {"v": 1, "ok": false,

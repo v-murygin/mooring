@@ -94,7 +94,15 @@ struct PowerTextTests {
         #expect(lines[2] == .copy("sudo pmset disablesleep 1"))
         #expect(lines[3].isText(containing: "Warning: a closed MacBook in a bag"))
         #expect(lines[4] == .copy("sudo pmset disablesleep 0"))
-        #expect(PowerText.lidBox(sleepDisabled: nil) == lines)
+    }
+
+    @Test func anUnknownSleepSettingSaysItIsNotKnownBeforeBothLines() {
+        let lines = PowerText.lidBox(sleepDisabled: nil)
+
+        #expect(lines.first == .text(
+            "Whether sleep is disabled on this Mac is not known: the agent did not read it."
+        ))
+        #expect(Array(lines.dropFirst()) == PowerText.lidBox(sleepDisabled: false))
     }
 
     @Test func withSleepDisabledTheBoxLeadsWithTheDisabledNoteAndTheUndoLine() {
@@ -107,6 +115,7 @@ struct PowerTextTests {
         #expect(undo == 2)
         #expect(!lines.contains(.copy("sudo pmset disablesleep 1")))
         #expect(lines[1].isText(containing: "Undo it when you no longer need it"))
+        #expect(lines.last?.isText(containing: "Normally, with the lid closed a MacBook sleeps") == true)
     }
 
     @Test func onlyTheTwoPmsetLinesAreCopyable() {

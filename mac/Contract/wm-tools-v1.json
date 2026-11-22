@@ -29,7 +29,7 @@
         },
         {
           "id": "signin",
-          "label": "Sign in",
+          "label": "Sign In",
           "kind": "copy",
           "runnable": true,
           "display": "claude, then /login",
@@ -62,7 +62,7 @@
         },
         {
           "id": "check",
-          "label": "Check cswap access",
+          "label": "Check cswap Access",
           "kind": "check",
           "runnable": true,
           "display": "wm tools prepare cswap",

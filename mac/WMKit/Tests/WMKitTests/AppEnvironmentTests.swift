@@ -24,7 +24,7 @@ struct AppEnvironmentTests {
         suite.defaults.set("/tmp/wm-test/state", forKey: AppEnvironment.Argument.stateDir)
         suite.defaults.set("/tmp/wm-test/bin/wm", forKey: AppEnvironment.Argument.wmPath)
         suite.defaults.set("power", forKey: AppEnvironment.Argument.openSettings)
-        suite.defaults.set(true, forKey: AppEnvironment.Argument.menuWindow)
+        suite.defaults.set(true, forKey: AppEnvironment.Argument.openMenu)
         suite.defaults.set("light", forKey: AppEnvironment.Argument.appearance)
 
         let environment = AppEnvironment.resolve(defaults: suite.defaults, home: home, allowOverrides: true)
@@ -33,7 +33,7 @@ struct AppEnvironmentTests {
             stateDir: URL(fileURLWithPath: "/tmp/wm-test/state", isDirectory: true),
             wm: URL(fileURLWithPath: "/tmp/wm-test/bin/wm", isDirectory: false),
             openSettings: .power,
-            menuWindow: true,
+            openMenu: true,
             appearance: .light
         )
         #expect(environment == .fixture(expected))
@@ -55,7 +55,7 @@ struct AppEnvironmentTests {
             return
         }
         #expect(fixture.openSettings == nil)
-        #expect(!fixture.menuWindow)
+        #expect(!fixture.openMenu)
         #expect(fixture.appearance == nil)
     }
 

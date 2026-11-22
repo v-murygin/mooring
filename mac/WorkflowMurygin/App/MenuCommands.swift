@@ -48,15 +48,16 @@ final class MenuCommands {
 
     // MARK: State the menus read
 
-    /// Start, Stop and Restart wait while another action runs or its question is up, and need
-    /// a wm with `wm ctl`.
+    /// Start, Stop and Restart wait while another action runs or its question is up, until the
+    /// first reading, and without a wm that has `wm ctl`.
     var locked: Bool {
-        runner.actionsLocked || confirming
-            || status.availability == .missing || status.availability == .preContract
+        runner.actionsLocked || confirming || agentItems == .unavailable
     }
 
     var agentItems: MenuAgentItems {
-        MenuAgentItems.evaluate(availability: status.availability, job: status.wm?.jobs.agent)
+        MenuAgentItems.evaluate(
+            availability: status.availability, wm: status.wm, watchdog: status.watchdog, now: status.now()
+        )
     }
 
     /// The last failed action, while it is recent.

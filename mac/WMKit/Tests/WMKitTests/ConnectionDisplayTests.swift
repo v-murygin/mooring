@@ -95,4 +95,14 @@ struct ConnectionDisplayTests {
         #expect(shown.server == "https://agents.murygin.app")
         #expect(shown.machineName == "MacBook")
     }
+
+    @Test func anAgentWithoutTheJsonCommandsIsNotCalledStopped() {
+        let shown = ConnectionDisplay.evaluate(
+            wm: nil, agent: nil, agentFile: .stopped, availability: .preContract, now: now, timeZone: utcZone
+        )
+
+        #expect(shown.heartbeat == StatusLine(tone: .unknown, text: "Not known - this agent does not report it"))
+        #expect(shown.panelLink == shown.heartbeat)
+    }
+
 }

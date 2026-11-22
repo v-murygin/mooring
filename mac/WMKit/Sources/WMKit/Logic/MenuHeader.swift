@@ -7,14 +7,18 @@ public enum MenuHeader {
         agent?.machineName ?? "This Mac"
     }
 
-    /// One line for the agent's state. A `wm ctl` on its way says what it does instead.
+    /// One line for the agent's state. A `wm ctl` on its way says what it does instead. While
+    /// launchd's answer is unknown, a stopped or not-running agent is only as known as that answer.
     public static func line(
-        state: MenuState, agent: AgentStatus?, ctl: CtlAction?, now: Date, timeZone: TimeZone = .current
+        state: MenuState, agent: AgentStatus?, ctl: CtlAction?, now: Date, timeZone: TimeZone = .current,
+        runState: AgentRunState
     ) -> String {
         if let ctl {
             return progress(ctl)
         }
         switch state {
+        case .problem(.agentNotRunning) where runState == .unknown, .stopped where runState == .unknown:
+            return "Agent state unknown"
         case .problem(let problem):
             return line(problem)
         case .stopped:

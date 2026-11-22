@@ -6,7 +6,8 @@ import WMKit
 /// The folders the panel can use: a list with add and remove buttons beneath it. Each change
 /// goes to `wm config set roots`; wm's warnings show under the list.
 struct RootsEditor: View {
-    let locked: Bool
+    /// What holds the agent; nil while nothing does.
+    let lockReason: String?
     /// "Restart…" while the restart asks first.
     let restartTitle: String
     let onRestart: () -> Void
@@ -35,8 +36,8 @@ struct RootsEditor: View {
             if AgentActions.rootsNeedRestart(wm: status.wm, agent: status.agent, lastSet: rootsSet) {
                 LabeledContent {
                     Button(restartTitle, action: onRestart)
-                        .disabled(locked)
-                        .lockedHelp(locked)
+                        .disabled(lockReason != nil)
+                        .lockedHelp(lockReason)
                 } label: {
                     Label(AgentActions.rootsRestartNote, systemImage: "arrow.clockwise.circle.fill")
                         .foregroundStyle(.primary)

@@ -13,7 +13,7 @@ public enum VisibilityRule {
     public static let bothOffTitle = "Workflow Murygin will have no icon."
     public static let bothOffMessage =
         "To open it again, open it from Applications or Spotlight - it then opens Settings."
-    public static let bothOffConfirm = "Hide both"
+    public static let bothOffConfirm = "Hide Both"
     public static let bothOffCancel = "Cancel"
 
     /// True when turning `icon` off would leave the app with neither icon.

@@ -11,16 +11,17 @@ public enum AppEnvironment: Equatable, Sendable {
         public let stateDir: URL
         public let wm: URL
         public let openSettings: SettingsTab?
-        public let menuWindow: Bool
+        /// Opens the menu bar menu after launch, so it can be captured.
+        public let openMenu: Bool
         public let appearance: Appearance?
 
         public init(
-            stateDir: URL, wm: URL, openSettings: SettingsTab?, menuWindow: Bool, appearance: Appearance?
+            stateDir: URL, wm: URL, openSettings: SettingsTab?, openMenu: Bool, appearance: Appearance?
         ) {
             self.stateDir = stateDir
             self.wm = wm
             self.openSettings = openSettings
-            self.menuWindow = menuWindow
+            self.openMenu = openMenu
             self.appearance = appearance
         }
     }
@@ -36,7 +37,7 @@ public enum AppEnvironment: Equatable, Sendable {
         public static let stateDir = "wmStateDir"
         public static let wmPath = "wmPath"
         public static let openSettings = "wmOpenSettings"
-        public static let menuWindow = "wmMenuWindow"
+        public static let openMenu = "wmOpenMenu"
         public static let appearance = "wmAppearance"
     }
 
@@ -53,7 +54,7 @@ public enum AppEnvironment: Equatable, Sendable {
             stateDir: stateDir,
             wm: wm,
             openSettings: defaults.string(forKey: Argument.openSettings).flatMap(SettingsTab.init),
-            menuWindow: defaults.bool(forKey: Argument.menuWindow),
+            openMenu: defaults.bool(forKey: Argument.openMenu),
             appearance: defaults.string(forKey: Argument.appearance).flatMap(Appearance.init)
         ))
     }

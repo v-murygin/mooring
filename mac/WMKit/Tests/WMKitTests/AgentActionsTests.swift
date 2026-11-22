@@ -164,10 +164,10 @@ struct AgentActionsTests {
     }
 
     @Test func aNewerContractAgentStillGetsStartAndStop() throws {
-        #expect(AgentActions.runControls(availability: .newerContract, job: nil) == .startStop)
-        #expect(AgentActions.runControls(availability: .newerContract, job: try wm().jobs.agent) == .startStop)
-        #expect(AgentActions.runControls(availability: .ready, job: try wm().jobs.agent) == .toggle(.on))
-        #expect(AgentActions.runControls(availability: .ready, job: nil) == .toggle(.unknown))
+        #expect(AgentActions.runControls(availability: .newerContract, run: AgentActions.runState(nil)) == .startStop)
+        #expect(AgentActions.runControls(availability: .newerContract, run: AgentActions.runState(try wm().jobs.agent)) == .startStop)
+        #expect(AgentActions.runControls(availability: .ready, run: AgentActions.runState(try wm().jobs.agent)) == .toggle(.on))
+        #expect(AgentActions.runControls(availability: .ready, run: AgentActions.runState(nil)) == .toggle(.unknown))
         // wm ctl stays stable: the runner lets exactly these through for a newer agent.
         for action in [CtlAction.start, .stop, .restart] {
             #expect(VersionCheck.allows(.ctl(action), availability: .newerContract))
@@ -175,12 +175,51 @@ struct AgentActionsTests {
     }
 
     @Test func doctorRunsAgainAfterARepairOrAnInstall() throws {
-        #expect(AgentActions.rerunsDoctor(after: AgentActions.repair(try wm())))
-        #expect(AgentActions.rerunsDoctor(after: AgentActions.repair(nil)))
-        #expect(AgentActions.rerunsDoctor(after: .install(watchdog: true)))
-        #expect(AgentActions.rerunsDoctor(after: .shell(script: "uv tool install --force 'x' && wm install --watchdog")))
-        #expect(!AgentActions.rerunsDoctor(after: .ctl(.update(tag: "v0.6.0"))))
-        #expect(!AgentActions.rerunsDoctor(after: .toolsRun(tool: "claude", action: "update")))
+        let ran = RunResult(ok: true, exit: 0, message: nil)
+        #expect(AgentActions.rerunsDoctor(after: AgentActions.repair(try wm()), result: ran))
+        #expect(AgentActions.rerunsDoctor(after: AgentActions.repair(nil), result: ran))
+        #expect(AgentActions.rerunsDoctor(after: .install(watchdog: true), result: RunResult(ok: false, exit: 1, message: nil)))
+        #expect(AgentActions.rerunsDoctor(
+            after: .shell(script: "uv tool install --force 'x' && wm install --watchdog"), result: ran
+        ))
+        #expect(!AgentActions.rerunsDoctor(after: .ctl(.update(tag: "v0.6.0")), result: ran))
+        #expect(!AgentActions.rerunsDoctor(after: .toolsRun(tool: "claude", action: "update"), result: ran))
+    }
+
+    @Test func aRefusedRepairRunsNoDoctor() {
+        let refused = RunResult(ok: false, exit: nil, message: BusyReason.cswapCheck, refused: true)
+
+        #expect(!AgentActions.rerunsDoctor(after: .install(watchdog: true), result: refused))
+        #expect(!AgentActions.rerunsDoctor(after: .install(watchdog: true), result: nil))
+    }
+
+    @Test func launchdSilentForWmReadsTheWatchdogsLastPass() throws {
+        let silent = try wm { object in
+            var jobs = object["jobs"] as! [String: [String: Any]]
+            for key in ["loaded", "running", "pid", "enabled"] { jobs["agent"]?[key] = NSNull() }
+            object["jobs"] = jobs
+        }
+        func watchdog(loaded: Bool?) throws -> WatchdogStatus {
+            try decode(WatchdogStatus.self, "watchdog-v1.json") { object in
+                var agent = object["agent"] as! [String: Any]
+                agent["loaded"] = loaded ?? NSNull()
+                agent["enabled"] = loaded == nil ? NSNull() : true
+                object["agent"] = agent
+            }
+        }
+
+        // The example watchdog file was written at 05:01:10; it is stale 60 s later.
+        let fresh = utc("2026-11-22T05:02:10Z")
+        let stale = utc("2026-11-22T05:02:11Z")
+        #expect(AgentActions.runState(wm: silent, watchdog: try watchdog(loaded: true), now: fresh) == .on)
+        #expect(AgentActions.runState(wm: silent, watchdog: try watchdog(loaded: true), now: stale) == .unknown)
+        #expect(AgentActions.runState(wm: silent, watchdog: try watchdog(loaded: false), now: fresh) == .off)
+        #expect(AgentActions.runState(wm: silent, watchdog: try watchdog(loaded: nil), now: fresh) == .unknown)
+        #expect(AgentActions.runState(wm: silent, watchdog: nil, now: fresh) == .unknown)
+        // wm's own answer wins over the watchdog's older one.
+        #expect(AgentActions.runState(wm: try wm(), watchdog: try watchdog(loaded: false), now: fresh) == .on)
+        #expect(AgentActions.runControls(availability: .ready, run: .unknown) == .toggle(.unknown))
+        #expect(AgentActions.runControls(availability: .newerContract, run: .unknown) == .startStop)
     }
 
     @Test func eachDoneActionHasItsWord() {

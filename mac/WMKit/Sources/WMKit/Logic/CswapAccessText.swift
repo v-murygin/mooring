@@ -5,6 +5,8 @@ public enum CswapCheck: Equatable, Sendable {
     case reads(accounts: Int, agentReadAt: Date?)
     /// `code` is wm's error code; `message` is shown as it is.
     case failed(code: String?, message: String)
+    /// Nothing ran: the agent is older or newer than the app; the text says so.
+    case refused(String)
 }
 
 /// The words of the cswap access check, the same wherever the check shows.
@@ -26,10 +28,15 @@ public enum CswapAccessText {
             return ["This app: read \(count)", agent]
         case .failed(let code, let message):
             return code == notConsole ? [message] : [message, alwaysAllow]
+        case .refused(let message):
+            return [message]
         }
     }
 
     public static func isFailure(_ check: CswapCheck) -> Bool {
-        if case .failed = check { true } else { false }
+        switch check {
+        case .reads: false
+        case .failed, .refused: true
+        }
     }
 }

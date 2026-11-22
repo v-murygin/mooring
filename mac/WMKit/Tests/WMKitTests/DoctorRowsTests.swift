@@ -75,6 +75,22 @@ struct DoctorRowsTests {
         #expect(DoctorRows.target(forFix: "tool:cswap", check: "cswap_reads") == .open(.tools, .checkCswap))
     }
 
+    @Test func aFixThatAsksFirstEndsInAnEllipsis() {
+        #expect(DoctorRows.buttonTitle("Pair Again", target: .open(.connection, .pairAgain), restartAsks: false)
+            == "Pair Again…")
+        #expect(DoctorRows.buttonTitle("Install Watchdog", target: .open(.agent, .installWatchdog), restartAsks: false)
+            == "Install Watchdog…")
+        #expect(DoctorRows.buttonTitle(
+            "Install cswap", target: .open(.tools, .runTool(id: "cswap", action: "install")), restartAsks: false
+        ) == "Install cswap…")
+        #expect(DoctorRows.buttonTitle("Restart Agent", target: .ctl(.restart), restartAsks: true) == "Restart Agent…")
+        #expect(DoctorRows.buttonTitle("Restart Agent", target: .ctl(.restart), restartAsks: false) == "Restart Agent")
+        #expect(DoctorRows.buttonTitle("Repair Install", target: .open(.agent, .repair), restartAsks: true)
+            == "Repair Install")
+        #expect(DoctorRows.buttonTitle("Check cswap Access", target: .open(.tools, .checkCswap), restartAsks: true)
+            == "Check cswap Access")
+    }
+
     @Test func anUnknownFixHasNoButton() {
         #expect(DoctorRows.target(forFix: "teleport", check: "x") == nil)
         #expect(DoctorRows.target(forFix: "open_settings:nowhere", check: "x") == nil)

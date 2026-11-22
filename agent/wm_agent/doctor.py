@@ -122,10 +122,10 @@ def info(text: str) -> dict:
     return {"kind": "info", "action": None, "label": None, "text": text}
 
 
-REPAIR = action("repair", "Repair install")
-START = action("start", "Start the agent")
-RESTART = action("restart", "Restart the agent")
-PAIR = action("pair", "Pair this Mac")
+REPAIR = action("repair", "Repair Install")
+START = action("start", "Start Agent")
+RESTART = action("restart", "Restart Agent")
+PAIR = action("pair", "Pair This Mac")
 
 
 @dataclass(frozen=True)
@@ -241,7 +241,7 @@ def _fuse(ctx):
     state = _status(ctx)["fuse"]
     if state["tripped"]:
         return _failed(state["note"] or "agent.crashloop exists",
-                       action("start", "Clear and start"))
+                       action("start", "Clear and Start"))
     return _passed("Not tripped")
 
 
@@ -290,7 +290,7 @@ def _watchdog(ctx):
     status = _status(ctx)
     job, file, age = (status["jobs"]["watchdog"], status["watchdog"],
                       status["watchdog_age_seconds"])
-    install_it = action("install_watchdog", "Install the watchdog")
+    install_it = action("install_watchdog", "Install Watchdog")
     if not job["plist"]:
         return _failed("Not installed", install_it)
     if not _fact(job, "loaded"):
@@ -303,7 +303,7 @@ def _watchdog(ctx):
     restarts = file.get("restarts_last_hour")
     if file.get("gave_up"):
         return _failed(f"Gave up after {restarts} restarts in the last hour",
-                       action("start", "Start the agent"))
+                       START)
     return _passed(f"pid {job['pid']}, {restarts} restarts in the last hour")
 
 
@@ -323,7 +323,7 @@ def _core_token(ctx):
     core = (agent or {}).get("core") or {}
     if core.get("reason") == "refused":
         return _failed(f"The server refuses this Mac's token ({core.get('detail')})",
-                       action("pair", "Pair again"))
+                       action("pair", "Pair Again"))
     return _passed("Last beat accepted" if core.get("last_ok_at") else "Not refused")
 
 
@@ -414,7 +414,7 @@ def _cswap_reads(ctx):
         return _passed("Not running")
     accounts = (_agent_file(ctx) or {}).get("accounts")
     age = cliout.ago(accounts.get("read_at") if isinstance(accounts, dict) else None, ctx.now)
-    fix = action("tool:cswap", "Check cswap access")
+    fix = action("tool:cswap", "Check cswap Access")
     if age is None:
         return _failed("The agent has not read cswap yet", fix)
     if age >= CSWAP_READ_MAX_SECONDS:
@@ -428,7 +428,7 @@ def _roots(ctx):
            if not (root.is_dir() and os.access(root, os.R_OK | os.X_OK))]
     if bad:
         return _failed("Not a readable folder: " + ", ".join(bad),
-                       action("open_settings:agent", "Open Agent settings"))
+                       action("open_settings:agent", "Open Agent Settings"))
     return _passed(", ".join(map(str, roots)))
 
 
