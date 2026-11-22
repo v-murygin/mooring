@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import type { Machine } from '@/api/machines'
 import type { SessionDetail } from '@/api/sessions'
 import { SessionInfo } from './SessionInfo'
+import { publishSessionTabs } from './SessionTabs'
 import { useCommandFollow } from './useCommandFollow'
 
 function detail(over: Partial<SessionDetail['session']> = {}, events: SessionDetail['events'] = []): SessionDetail {
@@ -74,7 +75,16 @@ function renderInfo(d: SessionDetail, {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  publishSessionTabs(null)
 })
+
+const AT_040: Machine = { ...MACHINE, agent_version: '0.4.0' }
+const WORKTREE = {
+  path: '/Users/me/app/.claude/worktrees/cs-42', branch: 'wm/cs-42', repo: '/Users/me/app', base: '23e5692',
+}
+const ENDED = { state: 'ended' as const, display_state: 'ended', ended_at: '2026-11-20T12:00:00Z', end_reason: 'exited' }
+const postsTo = (m: ReturnType<typeof vi.fn>, part: string) =>
+  m.mock.calls.filter(([u, i]) => i?.method === 'POST' && String(u).includes(part))
 
 describe('SessionInfo', () => {
   it('an expired stop says the machine is unreachable', async () => {
@@ -167,5 +177,169 @@ describe('SessionInfo', () => {
     renderInfo(detail())
     fireEvent.click(screen.getByRole('button', { name: 'Timeline (0)' }))
     expect(screen.getByText('No events yet.')).toBeInTheDocument()
+  })
+
+  it('Archive is offered only for an ended session, and Unarchive for an archived one', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => reply({ session: {} }))
+    vi.stubGlobal('fetch', fetchMock)
+    renderInfo(detail())
+    expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Unarchive' })).toBeNull()
+    cleanup()
+
+    renderInfo(detail(ENDED))
+    fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
+    await vi.waitFor(() => expect(postsTo(fetchMock, '/sessions/42/archive')).toHaveLength(1))
+    // Said at once, before the next poll brings the row.
+    expect(await screen.findByRole('button', { name: 'Unarchive' })).toBeInTheDocument()
+    cleanup()
+
+    renderInfo(detail({ ...ENDED, archived_at: '2026-11-20T13:00:00Z' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Unarchive' }))
+    await vi.waitFor(() => expect(postsTo(fetchMock, '/sessions/42/unarchive')).toHaveLength(1))
+    expect(await screen.findByRole('button', { name: 'Archive' })).toBeInTheDocument()
+  })
+
+  it("Duplicate opens /new with the source's settings", () => {
+    renderInfo(detail(ENDED))
+    expect(screen.getByRole('link', { name: 'Duplicate' })).toHaveAttribute('href', '/new?duplicate=42')
+  })
+
+  it('Fork is offered for a session with a conversation, and opens the fork dialog', () => {
+    renderInfo(detail())
+    expect(screen.queryByRole('button', { name: 'Fork' })).toBeNull()
+    cleanup()
+    renderInfo(detail({ claude_session_id: 'abc' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Fork' }))
+    expect(screen.getByRole('dialog', { name: 'Fork cs-42' })).toBeInTheDocument()
+  })
+
+  it('names the session it was forked from, as a link', () => {
+    renderInfo(detail({ forked_from: 12 }))
+    expect(screen.getByRole('link', { name: 'Forked from cs-12' })).toHaveAttribute('href', '/sessions/12')
+  })
+
+  it('the Changes item says the summary and opens the tab', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) =>
+      url === '/_api/sessions/42/changes'
+        ? reply({ repo: '/Users/me/app', branch: 'main', head: 'x', truncated: false, files: [
+          { path: 'a.ts', status: 'M', added: 3, removed: 1, binary: false },
+          { path: 'b.ts', status: 'A', added: 10, removed: 0, binary: false },
+        ] })
+        : reply({}, 404)))
+    const openTab = vi.fn()
+    publishSessionTabs({ tab: 'chat', available: ['chat', 'terminal', 'changes'], openTab })
+    renderInfo(detail(), { machine: AT_040 })
+    const item = screen.getByRole('button', { name: 'Changes' })
+    expect(await screen.findByText('2 files, +13 -1')).toBeInTheDocument()
+    fireEvent.click(item)
+    expect(openTab).toHaveBeenCalledWith('changes')
+    cleanup()
+
+    // No Changes tab on screen (an agent below 0.4.0): no item.
+    publishSessionTabs({ tab: 'chat', available: ['chat', 'terminal'], openTab })
+    renderInfo(detail(), { machine: MACHINE })
+    expect(screen.queryByRole('button', { name: 'Changes' })).toBeNull()
+  })
+
+  it('the Changes summary is read again when the session goes idle or ends', async () => {
+    let added = 3
+    const fetchMock = vi.fn().mockImplementation(async (url: string) =>
+      url === '/_api/sessions/42/changes'
+        ? reply({ repo: '/Users/me/app', branch: 'main', head: 'x', truncated: false, files: [
+          { path: 'a.ts', status: 'M', added, removed: 1, binary: false },
+        ] })
+        : reply({}, 404))
+    vi.stubGlobal('fetch', fetchMock)
+    publishSessionTabs({ tab: 'chat', available: ['chat', 'terminal', 'changes'], openTab: () => {} })
+    const view = render(<MemoryRouter><Framed d={detail()} placement="column" machine={AT_040} /></MemoryRouter>)
+    expect(await screen.findByText('1 file, +3 -1')).toBeInTheDocument()
+    added = 7
+    view.rerender(<MemoryRouter><Framed d={detail({ last_activity_at: '2026-11-20T10:05:00Z' })} placement="column" machine={AT_040} /></MemoryRouter>)
+    view.rerender(<MemoryRouter><Framed d={detail({ state: 'idle', display_state: 'idle' })} placement="column" machine={AT_040} /></MemoryRouter>)
+    expect(await screen.findByText('1 file, +7 -1')).toBeInTheDocument()
+    added = 9
+    view.rerender(<MemoryRouter><Framed d={detail({ ...ENDED })} placement="column" machine={AT_040} /></MemoryRouter>)
+    expect(await screen.findByText('1 file, +9 -1')).toBeInTheDocument()
+    const reads = fetchMock.mock.calls.filter(([u]) => u === '/_api/sessions/42/changes').length
+    expect(reads).toBe(3)
+  })
+
+  it('shows the worktree with its path to copy', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    renderInfo(detail({ worktree: WORKTREE }))
+    expect(screen.getByText('Worktree - wm/cs-42')).toBeInTheDocument()
+    expect(screen.getByText(WORKTREE.path)).toBeInTheDocument()
+    // Live: no removal yet.
+    expect(screen.queryByRole('button', { name: 'Remove worktree' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy worktree path' }))
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(WORKTREE.path))
+    cleanup()
+    renderInfo(detail({ ...ENDED, worktree: { ...WORKTREE, kept_at: '2026-11-21T12:00:00Z', has_changes: true } }))
+    expect(screen.getByText('has changes')).toBeInTheDocument()
+  })
+
+  it('Remove worktree confirms and follows the command', async () => {
+    let status = 'done'
+    let detailText: string | null = null
+    const fetchMock = vi.fn().mockImplementation(async (url: string) =>
+      url.includes('/commands/')
+        ? reply({ command: { id: 'c1', type: 'worktree_remove', status, detail: detailText } })
+        : reply({ command_id: 'c1' }, 201))
+    vi.stubGlobal('fetch', fetchMock)
+    renderInfo(detail({ ...ENDED, worktree: WORKTREE }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove worktree' }))
+    expect(screen.getByRole('dialog', { name: 'Remove the worktree of cs-42?' })).toHaveTextContent(
+      'Its folder goes; the branch wm/cs-42 stays. Refused while it has uncommitted changes.')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(await screen.findByText('Removed')).toBeInTheDocument()
+    expect(postsTo(fetchMock, '/sessions/42/worktree/remove')).toHaveLength(1)
+    // Until the poll brings `removed_at`, a second removal is not offered.
+    expect(screen.getByRole('button', { name: 'Remove worktree' })).toBeDisabled()
+    cleanup()
+
+
+    status = 'failed'
+    detailText = "fatal: '/Users/me/app/.claude/worktrees/cs-42' contains modified or untracked files"
+    renderInfo(detail({ ...ENDED, worktree: WORKTREE }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove worktree' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(await screen.findByText(`Failed: ${detailText}`)).toBeInTheDocument()
+    cleanup()
+
+    status = 'expired'
+    renderInfo(detail({ ...ENDED, worktree: WORKTREE }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove worktree' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(await screen.findByText('studio is unreachable - not done')).toBeInTheDocument()
+    cleanup()
+
+    // A fork working in the worktree: core refuses, and its text is said.
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () =>
+      reply({ detail: 'Another session works in this worktree' }, 409)))
+    renderInfo(detail({ ...ENDED, worktree: WORKTREE }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove worktree' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(await screen.findByText('Another session works in this worktree')).toBeInTheDocument()
+  })
+
+  it('a removal that deleted ignored files names them', async () => {
+    // git deletes ignored files with the worktree; the agent names them, and so does the panel.
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) =>
+      url.includes('/commands/')
+        ? reply({ command: { id: 'c1', type: 'worktree_remove', status: 'done',
+          detail: 'removed; deleted ignored files: .env, notes/' } })
+        : reply({ command_id: 'c1' }, 201)))
+    renderInfo(detail({ ...ENDED, worktree: WORKTREE }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove worktree' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(await screen.findByText('Removed - deleted ignored files: .env, notes/')).toBeInTheDocument()
+  })
+
+  it('a removed worktree says so and offers no removal', () => {
+    renderInfo(detail({ ...ENDED, worktree: { ...WORKTREE, removed_at: '2026-11-21T09:00:00Z' } }))
+    expect(screen.getByText('Worktree removed')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Remove worktree' })).toBeNull()
   })
 })

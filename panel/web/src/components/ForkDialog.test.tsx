@@ -1,0 +1,98 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+
+import type { SessionRow } from '@/api/sessions'
+import { ForkDialog } from './ForkDialog'
+
+function row(over: Partial<SessionRow> = {}): SessionRow {
+  return {
+    id: 12, machine_id: 2, machine_name: 'studio', online: true, account: 1, origin: 'platform',
+    title: 'Fix it', cwd: '/Users/me/app', model: 'sonnet', effort: 'low', permission_mode: 'plan',
+    state: 'running', display_state: 'running', needs_input_kind: null, markers: [],
+    generation: 1, meta: {}, created_at: '2026-11-20T10:00:00Z', last_activity_at: null,
+    ended_at: null, end_reason: null, tmux_name: 'cs-12', claude_session_id: 'abc', ...over,
+  }
+}
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+const fetchMock = vi.fn()
+const created = () =>
+  JSON.parse(fetchMock.mock.calls.find(([u, i]) => u === '/_api/sessions' && i?.method === 'POST')![1].body)
+
+function renderFork(session: SessionRow, onCancel = () => {}) {
+  render(
+    <MemoryRouter initialEntries={['/sessions/12']}>
+      <Routes>
+        <Route path="/sessions/12" element={<ForkDialog session={session} onCancel={onCancel} />} />
+        <Route path="/sessions/:id" element={<p>new session page</p>} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+beforeEach(() => {
+  fetchMock.mockReset().mockImplementation(async () => json({ session_id: 77, command_id: 'c' }, 201))
+  vi.stubGlobal('fetch', fetchMock)
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe('ForkDialog', () => {
+  it('Fork posts fork_from and opens the new session', async () => {
+    renderFork(row())
+    const dialog = screen.getByRole('dialog', { name: 'Fork cs-12' })
+    expect(dialog).toHaveTextContent(
+      'A new session continues a copy of this conversation. The original is not changed.')
+    // Preset from the source.
+    expect(screen.getByLabelText('Model')).toHaveValue('sonnet')
+    expect(screen.getByLabelText('Effort')).toHaveValue('low')
+    expect(screen.getByLabelText('Permission mode')).toHaveValue('plan')
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'opus' } })
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'try the other way' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    expect(await screen.findByText('new session page')).toBeInTheDocument()
+    const body = created()
+    expect(body).toMatchObject({
+      machine_id: 2, fork_from: 12, model: 'opus', effort: 'low', permission_mode: 'plan',
+      prompt: 'try the other way',
+    })
+    expect(body).not.toHaveProperty('worktree')
+    expect(body).not.toHaveProperty('title')
+  })
+
+  it('takes the panel defaults for a source without settings, and no message is sent as none', async () => {
+    renderFork(row({ origin: 'external', model: null, effort: null, permission_mode: null, title: null }))
+    expect(screen.getByRole('dialog', { name: 'Fork cs-12' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await screen.findByText('new session page')
+    const body = created()
+    expect(body).toMatchObject({ fork_from: 12, model: 'opus', effort: 'high', permission_mode: 'auto' })
+    expect(body).not.toHaveProperty('prompt')
+  })
+
+  it('New worktree sends worktree: true', async () => {
+    renderFork(row())
+    const sw = screen.getByRole('switch', { name: 'New worktree' })
+    expect(sw).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(sw)
+    expect(sw).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    await screen.findByText('new session page')
+    expect(created()).toMatchObject({ fork_from: 12, worktree: true })
+  })
+
+  it("a refusal says core's text and keeps the dialog", async () => {
+    fetchMock.mockImplementation(async () =>
+      json({ detail: 'studio runs agent 0.3.1; update it to 0.4.0 first' }, 409))
+    const onCancel = vi.fn()
+    renderFork(row(), onCancel)
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    expect(await screen.findByText('studio runs agent 0.3.1; update it to 0.4.0 first')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Fork cs-12' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onCancel).toHaveBeenCalled()
+  })
+})

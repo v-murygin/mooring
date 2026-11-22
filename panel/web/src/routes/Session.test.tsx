@@ -568,4 +568,62 @@ describe('Session', () => {
     expect(await screen.findByText('above gauge=true')).toBeInTheDocument()
     expect(screen.queryByLabelText('Message')).toBeNull()
   })
+
+  it('the ended dock archives the session beside Resume', async () => {
+    current = detail({ state: 'ended', display_state: 'ended', ended_at: '2026-11-20T12:00:00Z' })
+    renderSession()
+    const dock = await screen.findByRole('region', { name: /^Ended/ })
+    fireEvent.click(within(dock).getByRole('button', { name: 'Archive' }))
+    await waitFor(() => expect(posts('/sessions/42/archive')).toHaveLength(1))
+    expect(within(dock).getByRole('button', { name: 'Resume' })).toBeInTheDocument()
+    cleanup()
+
+    // A live session has no ended dock, so nothing to archive.
+    current = detail()
+    renderSession()
+    await screen.findByRole('heading', { level: 1, name: 'Fix it' })
+    expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull()
+  })
+
+  it("a removed worktree says so and Resume is refused with core's text", async () => {
+    current = detail({
+      state: 'ended', display_state: 'ended', ended_at: '2026-11-20T12:00:00Z',
+      worktree: {
+        path: '/Users/me/app/.claude/worktrees/cs-42', branch: 'wm/cs-42', repo: '/Users/me/app',
+        removed_at: '2026-11-21T09:00:00Z',
+      },
+    })
+    const base = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      String(url).endsWith('/resume')
+        ? new Response(JSON.stringify({ detail: 'Its worktree was removed - Duplicate it instead' }), { status: 409 })
+        : base(url, init))
+    renderSession()
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume session' }))
+    expect(await screen.findByText('Its worktree was removed - Duplicate it instead')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Session info' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Session info' })
+    expect(within(sheet).getByText('Worktree removed')).toBeInTheDocument()
+    expect(within(sheet).getByRole('link', { name: 'Duplicate' })).toHaveAttribute('href', '/new?duplicate=42')
+  })
+
+  it('the Changes tab lists what the Mac answers', async () => {
+    current = detail()
+    stubStorage()
+    stubWidth(false)
+    agentAt('0.4.0')
+    const base = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      url === '/_api/sessions/42/changes'
+        ? new Response(JSON.stringify({
+          repo: '/Users/me/app', branch: 'main', head: 'x', truncated: false,
+          files: [{ path: 'src/a.ts', status: 'M', added: 2, removed: 1, binary: false }],
+        }))
+        : base(url, init))
+    renderSession()
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Changes' }), { button: 0 })
+    expect(await screen.findByText('1 file, +2 -1')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /src\/a\.ts/ })).toBeInTheDocument()
+  })
 })

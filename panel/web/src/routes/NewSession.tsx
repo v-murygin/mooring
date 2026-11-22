@@ -1,13 +1,15 @@
 // Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/app/(app)/new/index.tsx (MIT)
 // Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/AgentInput.tsx (MIT)
 
-import { ArrowUp, Check, Folder, FolderSearch, LoaderCircle, Monitor, Shield, Type, UserRound } from 'lucide-react'
+import {
+  ArrowUp, Check, Folder, FolderSearch, GitBranch, LoaderCircle, Monitor, Shield, Type, UserRound,
+} from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
 import { listMachines, type Machine } from '@/api/machines'
-import { createSession, type NewSessionBody } from '@/api/sessions'
+import { createSession, getSession, type NewSessionBody } from '@/api/sessions'
 import { AccountSelect } from '@/components/AccountSwitch'
 import { Banner } from '@/components/Banner'
 import { FolderPicker } from '@/components/FolderPicker'
@@ -17,6 +19,7 @@ import { Notice } from '@/components/Notice'
 import { ItemGroup } from '@/components/ItemGroup'
 import { OfflineHelp } from '@/components/OfflineHelp'
 import { AppBar, PageHeader } from '@/components/PageShell'
+import { sessionTitle } from '@/components/SessionHeader'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -24,17 +27,15 @@ import {
 } from '@/components/ui/select'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
+import { WorktreeSwitch } from '@/components/WorktreeSwitch'
 import { clearDraft, loadDraft, saveDraft } from '@/lib/drafts'
+import { DEFAULT_OPTIONS, EFFORTS, MODELS, PERMISSION_MODES } from '@/lib/sessionOptions'
 import { useMediaQuery } from '@/lib/useMediaQuery'
-import { cn } from '@/lib/utils'
+import { cn, errorText } from '@/lib/utils'
 import { usePoll } from '@/usePoll'
 
-const MODELS = ['opus', 'fable', 'sonnet', 'haiku']
-const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
-const MODES = ['acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan']
 
 interface Options { model: string; effort: string; permission_mode: string }
-const DEFAULTS: Options = { model: 'opus', effort: 'high', permission_mode: 'auto' }
 
 const storageKey = (machineId: number, cwd: string) => `wm-new-session:${machineId}:${cwd}`
 
@@ -45,16 +46,16 @@ const DRAFT_SAVE_MS = 400
 function readOptions(key: string): Options {
   try {
     const raw = localStorage.getItem(key)
-    if (!raw) return DEFAULTS
+    if (!raw) return DEFAULT_OPTIONS
     const saved = JSON.parse(raw) as Partial<Options>
     return {
-      model: MODELS.includes(saved.model ?? '') ? saved.model! : DEFAULTS.model,
-      effort: EFFORTS.includes(saved.effort ?? '') ? saved.effort! : DEFAULTS.effort,
-      permission_mode: MODES.includes(saved.permission_mode ?? '')
-        ? saved.permission_mode! : DEFAULTS.permission_mode,
+      model: MODELS.includes(saved.model ?? '') ? saved.model! : DEFAULT_OPTIONS.model,
+      effort: EFFORTS.includes(saved.effort ?? '') ? saved.effort! : DEFAULT_OPTIONS.effort,
+      permission_mode: PERMISSION_MODES.includes(saved.permission_mode ?? '')
+        ? saved.permission_mode! : DEFAULT_OPTIONS.permission_mode,
     }
   } catch {
-    return DEFAULTS
+    return DEFAULT_OPTIONS
   }
 }
 
@@ -148,7 +149,13 @@ function FolderRow({ folder, pressed, onPick }: { folder: string; pressed: boole
 /** The New session form. Its prompt and title are a draft in this browser
  *  (`wm.draft.new`, spec P8): restored when the URL brings no prompt of its
  *  own, saved 400 ms after typing, cleared once a session is created - except
- *  for a resume (`resume_from`). */
+ *  for a resume (`resume_from`) and a duplicate.
+ *
+ *  `?duplicate=<id>` (spec P10) reads that session and fills the form like
+ *  it: machine, folder, model, effort, permission mode, "<title> (copy)" and
+ *  its first prompt. A worktree session duplicates into a new worktree of the
+ *  same repo. "New worktree" (spec P14) starts the session in a fresh git
+ *  worktree of the folder's repo. */
 export function NewSession() {
   const [params] = useSearchParams()
   const navigate = useNavigate()
@@ -157,15 +164,20 @@ export function NewSession() {
   const resumeFrom = params.get('resume_from')
   // A resume fixes the machine and the folder: the transcript lives there.
   const fixed = resumeFrom !== null
+  const duplicateId = Number(params.get('duplicate')) || null
+  // A resume and a duplicate bring their own text: neither takes the draft,
+  // keeps its text as one, nor clears one.
+  const noDraft = fixed || duplicateId !== null
   const askedMachine = Number(params.get('machine')) || null
   const [pickedMachine, setPickedMachine] = useState<number | null>(askedMachine)
   const [cwd, setCwd] = useState(fixed ? params.get('cwd') ?? '' : '')
   const [browsing, setBrowsing] = useState(false)
-  const [options, setOptions] = useState<Options>(DEFAULTS)
+  const [options, setOptions] = useState<Options>(DEFAULT_OPTIONS)
   const [account, setAccount] = useState<number | null>(null)
+  const [worktree, setWorktree] = useState(false)
   // A resume carries its conversation on: an unrelated draft is not put in
   // its box, nor its own text kept as one.
-  const [draft] = useState(() => (params.get('prompt') === null && !fixed ? loadDraft('new') : null))
+  const [draft] = useState(() => (params.get('prompt') === null && !noDraft ? loadDraft('new') : null))
   const [prompt, setPromptState] = useState(params.get('prompt') ?? draft?.prompt ?? '')
   const [title, setTitleState] = useState(draft?.title ?? '')
   // Typed since the last save: a restored or prefilled form is not re-saved.
@@ -183,18 +195,49 @@ export function NewSession() {
     setTitleState(value)
   }
   useEffect(() => {
-    if (!typed.current || fixed) return
+    if (!typed.current || noDraft) return
     const timer = window.setTimeout(() => {
       if (!typed.current) return
       typed.current = false
       saveDraft('new', { prompt, title })
     }, DRAFT_SAVE_MS)
     return () => window.clearTimeout(timer)
-  }, [prompt, title, fixed])
+  }, [prompt, title, noDraft])
   // Leaving within the 400 ms still keeps what was typed, as the composer does.
   useEffect(() => () => {
-    if (typed.current && !fixed) saveDraft('new', latest.current)
-  }, [fixed])
+    if (typed.current && !noDraft) saveDraft('new', latest.current)
+  }, [noDraft])
+
+  // The source of a duplicate, read once; its folder's remembered options do
+  // not overwrite the source's own.
+  const [duplicate, setDuplicate] = useState<'loading' | 'done' | { error: string }>(
+    duplicateId === null ? 'done' : 'loading')
+  const keepOptions = useRef<string | null>(null)
+  useEffect(() => {
+    if (duplicateId === null) return
+    let live = true
+    getSession(duplicateId).then(({ session: src }) => {
+      if (!live) return
+      const folder = src.worktree ? src.worktree.repo : src.cwd
+      const copied = `${sessionTitle(src)} (copy)`
+      setPickedMachine(src.machine_id)
+      setCwd(folder)
+      setOptions({
+        model: src.model ?? DEFAULT_OPTIONS.model,
+        effort: src.effort ?? DEFAULT_OPTIONS.effort,
+        permission_mode: src.permission_mode ?? DEFAULT_OPTIONS.permission_mode,
+      })
+      keepOptions.current = storageKey(src.machine_id, folder)
+      setWorktree(Boolean(src.worktree))
+      setPromptState(src.start_prompt ?? '')
+      setTitleState(copied)
+      latest.current = { prompt: src.start_prompt ?? '', title: copied }
+      setDuplicate('done')
+    }, (err: unknown) => {
+      if (live) setDuplicate({ error: errorText(err, 'core did not answer') })
+    })
+    return () => { live = false }
+  }, [duplicateId])
   const [busy, setBusy] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
   const wide = useMediaQuery('(min-width: 768px)')
@@ -207,7 +250,12 @@ export function NewSession() {
 
   const key = machine && cwd ? storageKey(machine.id, cwd) : null
   useEffect(() => {
-    if (key) setOptions(readOptions(key))
+    if (!key) return
+    if (key === keepOptions.current) {
+      keepOptions.current = null
+      return
+    }
+    setOptions(readOptions(key))
   }, [key])
 
   function pickMachine(id: number) {
@@ -228,10 +276,11 @@ export function NewSession() {
     const active = machine.accounts?.active
     if (account !== null && active != null && account !== active) body.switch_to = account
     if (resumeFrom) body.resume_from = resumeFrom
+    if (worktree) body.worktree = true
     try {
       const { session_id } = await createSession(body)
       typed.current = false
-      clearDraft('new')
+      if (!noDraft) clearDraft('new')
       if (key) writeOptions(key, options)
       navigate(`/sessions/${session_id}`)
     } catch (err) {
@@ -253,7 +302,9 @@ export function NewSession() {
           {wide && <PageHeader title="New session" />}
           {loadError && !machines && <Banner kind={kind} />}
           {!machines && !loadError && <Loading what="Loading machines" level="rows" count={3} />}
-          {machines && (
+          {typeof duplicate === 'object' && <Notice>{duplicate.error}</Notice>}
+          {machines && duplicate === 'loading' && <Loading what="Reading the session to copy" level="block" />}
+          {machines && duplicate !== 'loading' && (
             <form onSubmit={submit} className="flex min-h-[calc(100dvh-9rem)] flex-col gap-4">
               <ItemGroup>
                 <Row tile={<Monitor aria-hidden="true" strokeWidth={1.75} />}>
@@ -311,6 +362,12 @@ export function NewSession() {
                   </>
                 ))}
 
+                {machine && (
+                  <Row tile={<GitBranch aria-hidden="true" strokeWidth={1.75} />} className="py-0">
+                    <WorktreeSwitch checked={worktree} onChange={setWorktree} />
+                  </Row>
+                )}
+
                 {machine && <AccountRow machine={machine} account={account} setAccount={setAccount} />}
 
                 <Row tile={<Type aria-hidden="true" strokeWidth={1.75} />}>
@@ -341,7 +398,7 @@ export function NewSession() {
                     className="min-h-16 resize-none border-0 bg-transparent p-1 focus-visible:ring-0 focus-visible:ring-offset-0"
                     onChange={(e) => setPrompt(e.target.value)} />
                   <div className="flex flex-wrap items-center gap-2">
-                    <Choice label="Permission mode" id="ns-mode" value={options.permission_mode} values={MODES}
+                    <Choice label="Permission mode" id="ns-mode" value={options.permission_mode} values={PERMISSION_MODES}
                       icon={<Shield aria-hidden="true" strokeWidth={1.75} className="size-3.5" />}
                       onChange={(permission_mode) => setOptions({ ...options, permission_mode })} />
                     <Choice label="Model" id="ns-model" value={options.model} values={MODELS}

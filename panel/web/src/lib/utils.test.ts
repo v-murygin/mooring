@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { cn } from './utils'
+import { ApiError } from '@/api/client'
+import { cn, errorText, folderLeaf } from './utils'
 
 describe('cn', () => {
   it('keeps a panel font size beside a text colour', () => {
@@ -12,5 +13,24 @@ describe('cn', () => {
   it('keeps a status colour beside a panel font size', () => {
     // Plain twMerge returned `text-st-blocked` alone: every chip lost its size.
     expect(cn('text-caption text-st-blocked')).toBe('text-caption text-st-blocked')
+  })
+})
+
+describe('folderLeaf', () => {
+  it("is the path's last part, a trailing slash or not, and the path itself when it has none", () => {
+    expect(folderLeaf('/Users/me/app')).toBe('app')
+    expect(folderLeaf('/Users/me/app/')).toBe('app')
+    expect(folderLeaf('~/Development')).toBe('Development')
+    expect(folderLeaf('app')).toBe('app')
+    expect(folderLeaf('/')).toBe('/')
+  })
+})
+
+describe('errorText', () => {
+  it("says the error's own words, else the fallback", () => {
+    expect(errorText(new ApiError('error', 409, 'A running session cannot be archived'), 'x'))
+      .toBe('A running session cannot be archived')
+    expect(errorText(new Error(''), 'core did not answer')).toBe('core did not answer')
+    expect(errorText('boom', 'core did not answer')).toBe('core did not answer')
   })
 })

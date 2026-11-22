@@ -1,7 +1,9 @@
 import { useId, useState } from 'react'
 import type * as React from 'react'
 
-import type { ResumeBody, SessionDetail, SessionRow } from '@/api/sessions'
+import {
+  archiveSession, unarchiveSession, type ResumeBody, type SessionDetail, type SessionRow,
+} from '@/api/sessions'
 import type { Machine } from '@/api/machines'
 import { AccountSelect } from '@/components/AccountSwitch'
 import { Field } from '@/components/Field'
@@ -12,12 +14,10 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
+import { DEFAULT_OPTIONS, EFFORTS, MODELS, PERMISSION_MODES, withCurrent } from '@/lib/sessionOptions'
 import { toneText } from '@/lib/tone'
-import { cn } from '@/lib/utils'
+import { cn, errorText } from '@/lib/utils'
 
-const MODELS = ['opus', 'fable', 'sonnet', 'haiku']
-const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
-const PERMISSION_MODES = ['acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan']
 
 type Session = SessionDetail['session']
 
@@ -36,10 +36,6 @@ export function CommandNote({ busy, outcome, className }: {
   )
 }
 
-function withCurrent(options: string[], current: string | null): string[] {
-  return current && !options.includes(current) ? [current, ...options] : options
-}
-
 /** Model, effort and permission mode preset from the row and always sent:
  *  core refuses to resume a `local` or `external` row without them. An
  *  external row has none of its own, so the panel's defaults stand in. */
@@ -50,9 +46,9 @@ export function ResumeDialog({ session, machine, title, onCancel, onSubmit }: {
   onCancel: () => void
   onSubmit: (body: ResumeBody) => void
 }) {
-  const [model, setModel] = useState(session.model ?? 'opus')
-  const [effort, setEffort] = useState(session.effort ?? 'high')
-  const [mode, setMode] = useState(session.permission_mode ?? 'auto')
+  const [model, setModel] = useState(session.model ?? DEFAULT_OPTIONS.model)
+  const [effort, setEffort] = useState(session.effort ?? DEFAULT_OPTIONS.effort)
+  const [mode, setMode] = useState(session.permission_mode ?? DEFAULT_OPTIONS.permission_mode)
   const [message, setMessage] = useState('')
   const [account, setAccount] = useState<number | null>(null)
   const ids = { model: useId(), effort: useId(), mode: useId(), message: useId() }
@@ -112,8 +108,32 @@ export function ResumeDialog({ session, machine, title, onCancel, onSubmit }: {
 }
 
 /** More of the ended dock's actions, beside Resume: the quiet Archive button
- *  (spec P9). `onChanged` refreshes the screen after one. Stub until F13
- *  fills it: it renders nothing. */
-export function EndedDockExtras(_props: { session: SessionRow; onChanged: () => void }) {
-  return null
+ *  (spec P9), Unarchive once archived. `onChanged` refreshes the screen
+ *  after one. A refusal is core's text, said beside the button. */
+export function EndedDockExtras({ session, onChanged }: { session: SessionRow; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const archived = Boolean(session.archived_at)
+
+  async function press() {
+    setBusy(true)
+    setRefusal(null)
+    try {
+      await (archived ? unarchiveSession(session.id) : archiveSession(session.id))
+    } catch (err) {
+      setRefusal(errorText(err, 'core did not answer'))
+    } finally {
+      setBusy(false)
+      onChanged()
+    }
+  }
+
+  return (
+    <>
+      <Button variant="quiet" className="min-h-10 shrink-0 rounded-full px-4" disabled={busy} onClick={() => void press()}>
+        {archived ? 'Unarchive' : 'Archive'}
+      </Button>
+      {refusal && <p role="alert" className={cn('min-w-0 text-meta', toneText.bad)}>{refusal}</p>}
+    </>
+  )
 }

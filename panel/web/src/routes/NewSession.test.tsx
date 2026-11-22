@@ -251,4 +251,86 @@ describe('NewSession', () => {
     view.unmount()
     expect(JSON.parse(localStorage.getItem('wm.draft.new')!)).toMatchObject({ prompt: 'quick thought', title: '' })
   })
+
+  it('New worktree sends worktree: true', async () => {
+    const fetchMock = stub()
+    renderAt('/new?machine=4')
+    fireEvent.click(await screen.findByRole('button', { name: '/work/a' }))
+    const sw = screen.getByRole('switch', { name: 'New worktree' })
+    expect(sw).toHaveAttribute('aria-checked', 'false')
+    expect(sw).toHaveAccessibleDescription("A new branch wm/cs-N in the repo's .claude/worktrees/, from the last commit")
+    fireEvent.click(sw)
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+    await screen.findByText('session page')
+    expect(created(fetchMock)).toMatchObject({ machine_id: 4, cwd: '/work/a', worktree: true })
+  })
+
+  describe('a duplicate', () => {
+    const source = (over: Record<string, unknown> = {}) => ({
+      session: {
+        id: 400, machine_id: 4, machine_name: 'studio', online: true, origin: 'platform',
+        title: 'Release 0.2.1', cwd: '/work/release', model: 'sonnet', effort: 'low', permission_mode: 'plan',
+        state: 'ended', worktree: null, start_prompt: 'Cut release 0.2.1: bump, tag, deploy.', ...over,
+      },
+      events: [], answer: { buttons: [], reason: null },
+    })
+    function stubDuplicate(detail: unknown) {
+      const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) =>
+        url === '/_api/machines' ? reply({ machines })
+          : url === '/_api/sessions/400' ? reply(detail)
+            : url === '/_api/sessions' && init?.method === 'POST' ? reply({ session_id: 42, command_id: 'c' }, 201)
+              : reply({}, 404))
+      vi.stubGlobal('fetch', fetchMock)
+      return fetchMock
+    }
+
+    it('prefills the prompt and folder', async () => {
+      // An unrelated draft is not put in its box, nor cleared by its start.
+      localStorage.setItem('wm.draft.new', JSON.stringify({ prompt: 'stale', title: 'old', at: Date.now() }))
+      // The folder's remembered options do not overwrite the source's.
+      localStorage.setItem('wm-new-session:4:/work/release',
+        JSON.stringify({ model: 'haiku', effort: 'max', permission_mode: 'manual' }))
+      const fetchMock = stubDuplicate(source())
+      renderAt('/new?duplicate=400')
+      await waitFor(() => expect(screen.getByLabelText('Prompt')).toHaveValue('Cut release 0.2.1: bump, tag, deploy.'))
+      expect(screen.getByLabelText(/Title/)).toHaveValue('Release 0.2.1 (copy)')
+      expect(screen.getByText('/work/release')).toBeInTheDocument()
+      expect(screen.getByLabelText('Machine')).toHaveTextContent('studio')
+      expect(screen.getByLabelText('Model')).toHaveTextContent('sonnet')
+      expect(screen.getByLabelText('Effort')).toHaveTextContent('low')
+      expect(screen.getByLabelText('Permission mode')).toHaveTextContent('plan')
+      expect(screen.getByRole('switch', { name: 'New worktree' })).toHaveAttribute('aria-checked', 'false')
+      fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+      await screen.findByText('session page')
+      expect(created(fetchMock)).toEqual({
+        machine_id: 4, cwd: '/work/release', model: 'sonnet', effort: 'low', permission_mode: 'plan',
+        prompt: 'Cut release 0.2.1: bump, tag, deploy.', title: 'Release 0.2.1 (copy)',
+      })
+      expect(JSON.parse(localStorage.getItem('wm.draft.new')!)).toMatchObject({ prompt: 'stale' })
+    })
+
+    it('of a worktree session starts a new worktree of the same repo', async () => {
+      const fetchMock = stubDuplicate(source({
+        title: null, cwd: '/work/release/.claude/worktrees/cs-400', start_prompt: null,
+        worktree: { path: '/work/release/.claude/worktrees/cs-400', branch: 'wm/cs-400', repo: '/work/release' },
+      }))
+      renderAt('/new?duplicate=400')
+      await waitFor(() => expect(screen.getByLabelText(/Title/)).toHaveValue('cs-400 (copy)'))
+      expect(screen.getByLabelText('Prompt')).toHaveValue('')
+      expect(screen.getByText('/work/release')).toBeInTheDocument()
+      expect(screen.getByRole('switch', { name: 'New worktree' })).toHaveAttribute('aria-checked', 'true')
+      fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+      await screen.findByText('session page')
+      expect(created(fetchMock)).toMatchObject({ cwd: '/work/release', worktree: true })
+    })
+
+    it("says core's refusal when the source cannot be read", async () => {
+      vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) =>
+        url === '/_api/machines' ? reply({ machines }) : reply({ detail: 'not found' }, 404)))
+      renderAt('/new?duplicate=400')
+      expect(await screen.findByText('not found')).toBeInTheDocument()
+      // The form is still there to fill by hand.
+      expect(screen.getByLabelText('Prompt')).toHaveValue('')
+    })
+  })
 })

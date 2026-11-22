@@ -9,7 +9,7 @@ import type { SessionDetail, SessionRow } from '@/api/sessions'
 import { useShell } from '@/components/useShell'
 import { StatusChip } from '@/components/StatusChip'
 import { Button } from '@/components/ui/button'
-import { cn } from '@/lib/utils'
+import { cn, folderLeaf } from '@/lib/utils'
 
 /** A session's name: its title, or its tmux name when it has none. */
 export function sessionTitle(row: Pick<SessionRow, 'id' | 'title'>): string {
@@ -20,8 +20,7 @@ export function sessionTitle(row: Pick<SessionRow, 'id' | 'title'>): string {
 export function projectName(row: Pick<SessionRow, 'meta' | 'cwd'>): string {
   const label = row.meta?.label
   if (typeof label === 'string' && label.trim()) return label
-  const parts = row.cwd.replace(/\/+$/, '').split('/')
-  return parts[parts.length - 1] || row.cwd
+  return folderLeaf(row.cwd)
 }
 
 export function modelEffort(row: Pick<SessionRow, 'model' | 'effort'>): string {
@@ -45,7 +44,8 @@ export function NativeSelect({ className, ...props }: React.ComponentProps<'sele
 
 /** The top of the Session screen (spec 6.2, Happy's chat header): the back
  *  chevron below 768 (the sidebar is home from there), the title as a control
- *  that opens Session info, the status line (state, machine, cs-id), the
+ *  that opens Session info, the status line (state, machine, cs-id, and
+ *  "Archived" for an archived session, spec P9 - it may be opened by URL), the
  *  Chat / Terminal tabs and the info button.
  *
  *  The header is its own small grid, so the tabs are ONE element moved by area:
@@ -107,6 +107,7 @@ export function SessionHeader({ detail, infoOpen, onOpenInfo, onToggleInfo, info
           <StatusChip status={s.display_state} />
           <span className="min-w-0 truncate">{s.machine_name}</span>
           <span className="machine shrink-0" translate="no">cs-{s.id}</span>
+          {s.archived_at && <span className="shrink-0">Archived</span>}
         </div>
       </div>
       {tabs && (

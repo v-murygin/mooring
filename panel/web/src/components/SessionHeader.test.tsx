@@ -109,4 +109,22 @@ describe('SessionHeader', () => {
     expect(screen.getByText('machine offline')).toBeInTheDocument()
     expect(container.querySelector('[data-lamp][data-faded="true"]')).not.toBeNull()
   })
+
+  it('says Archived in the status line of an archived session, and nothing of it otherwise', () => {
+    render(
+      <MemoryRouter>
+        <SessionHeader detail={detail({ state: 'ended', display_state: 'ended', archived_at: '2026-11-21T09:00:00Z' })}
+          infoOpen={false} onOpenInfo={() => {}} onToggleInfo={() => {}} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('Archived')).toBeInTheDocument()
+    cleanup()
+    render(
+      <MemoryRouter>
+        <SessionHeader detail={detail({ state: 'ended', display_state: 'ended', archived_at: null })}
+          infoOpen={false} onOpenInfo={() => {}} onToggleInfo={() => {}} />
+      </MemoryRouter>,
+    )
+    expect(screen.queryByText('Archived')).toBeNull()
+  })
 })
