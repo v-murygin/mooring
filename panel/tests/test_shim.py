@@ -270,7 +270,7 @@ def test_health_still_answers_when_machines_fails(client, core):
     assert r.status_code == 200 and r.json() == {"core": {"ok": True}, "machines": None}
 
 
-# --- archive and worktree (P9, P14) -------------------------------------------------
+# --- archive and worktree -----------------------------------------------------------
 
 def test_archive_reaches_core(client, core):
     client.post("/_api/sessions/7/archive", json={"evil": 1})
@@ -314,7 +314,7 @@ def test_new_session_forwards_fork_from_and_worktree(client, core):
     assert core.calls == []
 
 
-# --- push subscriptions (P13) -------------------------------------------------------
+# --- push subscriptions -------------------------------------------------------------
 
 P256DH = "B" + "a" * 86
 AUTH_KEY = "c" * 22
@@ -470,7 +470,7 @@ def test_query_route_core_down_is_502(client, queries, monkeypatch):
     assert queries[0] == []
 
 
-# --- attachments (P5) ---------------------------------------------------------------
+# --- attachments --------------------------------------------------------------------
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
@@ -576,7 +576,7 @@ def test_attachment_409_for_external_or_ended(client, core, uploads):
         assert (r.status_code, r.json()) == (status, {"detail": detail})
 
 
-# --- schedules (S.4) ----------------------------------------------------------------
+# --- schedules ----------------------------------------------------------------------
 
 def test_schedules_list_and_get_reach_core(client, core):
     client.get("/_api/schedules")

@@ -548,7 +548,7 @@ def test_a_session_id_is_a_positive_decimal_and_nothing_else():
         assert not relay.is_session_id(bad)
 
 
-# --- read queries (spec 2.1) -------------------------------------------------
+# --- read queries ------------------------------------------------------------
 
 def answerer(data=None, ok=True, reason=None, delay=0.0):
     """An agent that answers every `query` frame."""
@@ -635,7 +635,7 @@ def test_query_refused_reason_passed(caplog):
     assert "secret/path.py" not in caplog.text and "/w" not in caplog.text
 
 
-# --- the mode switch (spec 2.2, P2) -----------------------------------------
+# --- the mode switch ---------------------------------------------------------
 
 def mode_acker(mode="plan", ok=True, reason=None):
     def on_send(ws, frame):
@@ -713,7 +713,7 @@ def test_mode_ack_reaches_browser_with_mode():
     asyncio.run(body())
 
 
-# --- uploads (spec P5) -------------------------------------------------------
+# --- uploads -----------------------------------------------------------------
 
 def upload_agent(path="/state/attachments/cs-7/0a1b2c3d-shot.png", refuse=None, hang_after=None):
     """An agent that acks `upload-end` with `path`, refuses the begin with `refuse`, or hangs

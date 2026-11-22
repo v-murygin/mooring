@@ -39,7 +39,7 @@ def named_body(fields: dict[str, type], data: dict) -> dict:
 
     An absent field is left out rather than sent as null. The EXACT type is
     compared, not isinstance: bool is a subclass of int, so isinstance(True, int)
-    would let a JSON `true` through as 1. (Copied from AW/panel/api/upstream.py:202-222.)
+    would let a JSON `true` through as 1.
     """
     body = {}
     for name, want in fields.items():
@@ -238,12 +238,10 @@ async def machine_history(machine_id: int):
     return JSONResponse({"items": items})
 
 
-# --- reads from the agent and uploads to it (spec 2.1, P4, P5, P6) -----------------------
+# --- reads from the agent and uploads to it ----------------------------------------------
 #
-# The session's machine and folder come from core at the moment of the request, never
-# from the browser: the browser names only the `files` query text and the `diff` path,
-# both validated again on the agent. Contents travel agent -> relay -> browser in
-# memory and are never logged.
+# The session's machine and folder come from core, never from the browser, which names only
+# the `files` query text and the `diff` path. Contents are never logged.
 
 MAX_FILES_QUERY_CHARS = 200
 MAX_PATH_CHARS = 4096
@@ -388,7 +386,7 @@ async def _read_capped(request: Request) -> bytes | None:
 @router.post("/sessions/{session_id}/attachments")
 async def upload_attachment(session_id: int, request: Request):
     """Raw bytes in, `201 {path, name, size}` out: the absolute path the agent wrote the
-    file to. No writer claim: an upload types nothing (spec 2.2)."""
+    file to. No writer claim: an upload types nothing."""
     name = _filename(request)
     if name is None:
         return JSONResponse({"detail": "X-WM-Filename must name the file"}, status_code=400)
@@ -416,7 +414,7 @@ async def upload_attachment(session_id: int, request: Request):
     return JSONResponse({"path": path, "name": name, "size": len(data)}, status_code=201)
 
 
-# --- schedules (spec S.4) ---------------------------------------------------------------
+# --- schedules --------------------------------------------------------------------------
 
 _SCHEDULE = {
     "name": str, "machine_id": int, "cwd": str, "prompt": str, "title": str, "model": str,
@@ -468,7 +466,7 @@ async def run_schedule(schedule_id: int):
     return await _proxy("POST", f"/api/schedules/{schedule_id}/run", {})
 
 
-# --- web push (spec P13) ----------------------------------------------------------------
+# --- web push ---------------------------------------------------------------------------
 
 @router.get("/push/config")
 async def push_config():

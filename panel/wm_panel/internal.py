@@ -1,15 +1,8 @@
-"""The internal listener: reachable from the Docker network only, never routed
-publicly, never mounted on the public app.
+"""The internal listener: reachable from the Docker network only, never mounted on the public app.
 
-Two routes, both with the Telegram bearer. Telegram's way to type into a
-session: `POST /internal/sessions/<id>/input`. It answers `{reason}` bodies,
-which telegram branches on: the relay's outcomes, 401/400, and 502
-`core_unreachable` / `panel_misconfigured` when the session lookup in core fails
-(nothing was typed). Request bodies are never logged.
-
-And a machine's past conversations: `GET /internal/machines/<id>/history` ->
-200 `{items}`, 503 `{reason: "offline"}`, 504 `{reason: "timeout"}`, 401, and 404
-`{reason: "not_found"}` for a non-numeric id.
+Two routes with the Telegram bearer: `POST /internal/sessions/<id>/input` (answers `{reason}`
+bodies telegram branches on; 502 when the core lookup fails, nothing typed) and
+`GET /internal/machines/<id>/history`. Request bodies are never logged.
 """
 import hmac
 import json

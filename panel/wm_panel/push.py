@@ -1,13 +1,8 @@
-"""The web push sender: a second, independent consumer of core's outbox (spec P13).
+"""The web push sender: a second, independent consumer of core's outbox.
 
-One background task, started with the app when both VAPID keys are set. Every
-`interval` seconds it asks core for the next row to push; core answers it with every
-stored subscription (or nothing) and has already left out rows Telegram would not
-ring for, suppressed rows and rows older than ten minutes. Each subscription gets one
-encrypted POST; the outcome per subscription goes back to core, which deletes the
-gone ones and counts failures.
-
-LOGS CARRY COUNTS AND STATUS CODES ONLY: never a title, a text, an endpoint or a key.
+One background task, started when both VAPID keys are set: it claims the next row from core
+(which already filtered it) with every subscription, sends each one encrypted POST and reports
+the outcomes back. LOGS CARRY COUNTS AND STATUS CODES ONLY.
 """
 import asyncio
 import contextlib
@@ -22,7 +17,7 @@ from wm_panel import config, webpush
 
 log = logging.getLogger("wm-panel.push")
 
-BODY_CHARS = 200                 # owner decision D7: the text, cut to 200 characters
+BODY_CHARS = 200                 # the text, cut to 200 characters
 MAX_PAYLOAD_BYTES = 3 * 1024     # before encryption
 KIND_CHARS = 32
 URL_CHARS = 64                   # a panel path the notification names itself (the test push)
@@ -73,12 +68,8 @@ def _own_path(url: object) -> str | None:
 
 def payload(notification: dict) -> bytes:
     """`{title, body, url, kind, session_id}` as UTF-8 JSON, at most MAX_PAYLOAD_BYTES.
-
-    Title and text are cut to BODY_CHARS characters and the kind to KIND_CHARS, so the JSON
-    is at most a few hundred octets over 2 * 4 * BODY_CHARS. `ensure_ascii=False`: an
-    escaped emoji costs twelve octets, its UTF-8 four. The url is the notification's own
-    `url` when it is a short panel path (the test push opens Settings), else the session,
-    else the Machines page."""
+    `ensure_ascii=False`: an escaped emoji costs twelve octets, its UTF-8 four. The url is the
+    notification's own short panel path, else the session, else the Machines page."""
     session_id = notification.get("session_id")
     if not isinstance(session_id, int) or isinstance(session_id, bool):
         session_id = None

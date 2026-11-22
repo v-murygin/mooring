@@ -1,10 +1,7 @@
 """The two socket routes, against a fake core on a real loopback socket.
 
-Every socket is driven through ONE TestClient entered as a context manager, so
-all of them share a single event loop - the shape the deployed panel runs in
-(uvicorn, one worker). Without entering it, starlette gives each websocket
-session its own portal thread, a concurrency model that does not exist in
-production.
+Every socket is driven through ONE entered TestClient, so all share one event loop, as the
+deployed panel (uvicorn, one worker) does; otherwise starlette gives each its own portal thread.
 """
 import asyncio
 import json
