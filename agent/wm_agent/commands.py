@@ -282,7 +282,7 @@ def make_handlers(ctx: CommandContext, *, sleep: Callable[[float], None] = time.
             panes = tmux.list_panes()
             if panes is not None:
                 now = _find(panes, session_id)
-                if now is not None and now.dead and now.pane_pid == pid \
+                if now is not None and now.dead and now.pane_pid in (pid, None) \
                         and first.generation is not None:
                     tmux.mark_stopped(session_id, first.generation)
                 if now is None or now.dead or now.pane_pid != pid:

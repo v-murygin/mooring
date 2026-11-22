@@ -119,7 +119,7 @@ class Components:
 class _End:
     """A `wm.ended` this process spooled for a dead pane, until the pane is gone."""
     event_id: str
-    pane_pid: int
+    pane_pid: int | None
     acked_at: float | None = None
 
 
@@ -441,7 +441,8 @@ class Daemon:
         for pane in panes:
             key = (pane.session_id, pane.generation)
             if pane.dead and key not in self._ends:
-                self._ends[key] = _End(self._spool_end(pane, now), pane.pane_pid)
+                pid = self._dead_pid(pane)
+                self._ends[key] = _End(self._spool_end(pane, pid, now), pid)
         stopped = {(p.session_id, p.generation) for p in panes if p.stopped}
         reaping = set()
         for (session_id, generation), end in self._ends.items():
@@ -470,9 +471,17 @@ class Daemon:
         except Exception as error:  # noqa: BLE001 - a failed sweep waits for the next hour
             log.warning("attachments sweep raised %s", type(error).__name__)
 
-    def _spool_end(self, pane: PaneInfo, now: datetime) -> str:
+    def _dead_pid(self, pane: PaneInfo) -> int | None:
+        """The pid that died: tmux 3.8 prints none for a dead pane, so the map's, while it is
+        this generation."""
+        if pane.pane_pid is not None:
+            return pane.pane_pid
+        entry = self._c.session_map.get(pane.session_id)
+        return entry.pane_pid if entry and entry.generation == (pane.generation or 0) else None
+
+    def _spool_end(self, pane: PaneInfo, pid: int | None, now: datetime) -> str:
         record = hook.base_record(
-            "wm.ended", claude_pid=pane.pane_pid, claude_pid_start=None, cwd=None,
+            "wm.ended", claude_pid=pid, claude_pid_start=None, cwd=None,
             claude_session_id=None, wm_session_id=pane.session_id,
             fields={"exit_status": pane.dead_status, "pane_dead": True,
                     "signal": pane.dead_signal},
@@ -498,6 +507,8 @@ class Daemon:
                     os.rmdir(paths.attachments_dir(session_id))
                 except OSError:
                     pass  # not there, not empty, or a link: the sweep decides
+        if end.pane_pid is None:
+            return
         for kind in spool.MARKER_KINDS:
             spool.clear_marker(end.pane_pid, kind, None)
 

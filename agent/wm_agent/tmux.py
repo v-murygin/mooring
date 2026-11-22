@@ -237,7 +237,8 @@ class PaneInfo:
     dead: bool
     dead_status: int | None
     dead_signal: str | None
-    pane_pid: int
+    # None for a dead pane on tmux 3.8, which no longer prints the pid that died.
+    pane_pid: int | None
     generation: int | None
     # The owner's stop was asked of THIS generation (`mark_stopped`).
     stopped: bool = False
@@ -268,7 +269,7 @@ def _pane_info(session_id: int, fields: list[str]) -> PaneInfo:
         # shell's 128 + signum gives every dead pane one
         number = _signal_number(sig)
         dead_status = 128 + number if number is not None else None
-    return PaneInfo(session_id, dead, dead_status, sig or None, int(pid),
+    return PaneInfo(session_id, dead, dead_status, sig or None, int(pid) if pid else None,
                     int(generation) if generation else None,
                     stopped=bool(stopped) and stopped == generation,
                     created_at=int(created) if created else None)

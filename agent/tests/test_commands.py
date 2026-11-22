@@ -362,14 +362,14 @@ class Clock:
         self.kills.append((pid, sig, self.now))
 
 
-def _fake_stop_tmux(monkeypatch, clock, dies_at=None):
+def _fake_stop_tmux(monkeypatch, clock, dies_at=None, dead_pid=4242):
     interrupts = []
     monkeypatch.setattr(tmux, "has_session", lambda name: True)
     monkeypatch.setattr(tmux, "interrupt", lambda sid: interrupts.append((sid, clock.now)) or True)
 
     def list_panes():
         dead = dies_at is not None and dies_at(clock)
-        return [PaneInfo(9, dead, 0 if dead else None, None, 4242, 0)]
+        return [PaneInfo(9, dead, 0 if dead else None, None, dead_pid if dead else 4242, 0)]
 
     monkeypatch.setattr(tmux, "list_panes", list_panes)
     return interrupts
@@ -422,6 +422,15 @@ def test_the_stop_mark_is_set_only_once_the_pane_is_seen_dead(monkeypatch):
                         lambda sid, gen: marks.append((sid, gen, clock.now)) or True)
     assert _stop(clock).detail == "stopped after interrupt"
     assert marks == [(9, 0, 1.0)]
+
+
+def test_a_dead_pane_tmux_prints_with_no_pid_is_still_marked_stopped(monkeypatch):
+    marks = []
+    monkeypatch.setattr(tmux, "mark_stopped", lambda sid, gen: marks.append((sid, gen)) or True)
+    clock = Clock()
+    _fake_stop_tmux(monkeypatch, clock, dies_at=lambda c: c.now >= 1.0, dead_pid=None)
+    assert _stop(clock).detail == "stopped after interrupt"
+    assert marks == [(9, 0)]
 
 
 def test_stop_without_a_session_is_not_running_and_a_live_one_stops(lab):

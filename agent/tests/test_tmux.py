@@ -259,6 +259,21 @@ def test_list_panes_reads_session_created(real_tmux, tmp_path):
     assert before - 1 <= panes[0].created_at <= after + 1
 
 
+# tmux 3.8 prints an empty `#{pane_pid}` for a dead pane; 3.7 printed the pid that died.
+_DEAD_38 = "cs-3\t1\t\tkill\t\t1\t\t1795383644"
+_LIVE_38 = "cs-2\t0\t\t\t254\t2\t\t1795383644"
+_DEAD_37 = "cs-4\t1\t3\t\t4321\t5\t5\t1795383644"
+
+
+def test_a_dead_pane_with_no_pid_hides_no_other_pane(run):
+    run(stdout=f"{_DEAD_38}\n{_LIVE_38}\n{_DEAD_37}\n")
+    assert tmux.list_panes() == [
+        tmux.PaneInfo(3, True, 137, "kill", None, 1, created_at=1795383644),
+        tmux.PaneInfo(2, False, None, None, 254, 2, created_at=1795383644),
+        tmux.PaneInfo(4, True, 3, None, 4321, 5, stopped=True, created_at=1795383644),
+    ]
+
+
 # Names no server runs on: with the guard reverted, teardown kills the named server.
 @pytest.mark.parametrize("name", ["wm-guard-probe", "wm-testx"])
 def test_real_tmux_refuses_a_socket_outside_the_test_names(name, request, monkeypatch):
