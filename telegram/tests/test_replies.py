@@ -352,3 +352,13 @@ def test_an_exact_built_in_a_command_with_words_and_a_path_are_typed(ctx, core, 
 def test_the_built_in_names_are_the_panels():
     source = Path(__file__).resolve().parents[2] / "panel/web/src/lib/builtinCommands.ts"
     assert BUILTIN_COMMANDS == set(re.findall(r"\{ name: '([^']+)'", source.read_text()))
+
+
+def test_model_and_effort_are_never_typed(ctx, core, panel, tg):
+    # Typed, they save the Mac's default model (spike S2): the panel's chip restarts instead.
+    core.lookup(555, session_id=42)
+    for text in ("/model haiku", "/model", "/effort high", " /MODEL x"):
+        handle_reply(ctx, reply(text=text))
+    assert panel.calls == []
+    chip = "Change the model with the model chip in the panel - it restarts the session safely"
+    assert answers(tg) == [chip] * 4

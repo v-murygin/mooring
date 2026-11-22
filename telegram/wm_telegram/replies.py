@@ -5,8 +5,8 @@ looked up in core (`prompts.route_reply`). A reply to a message core sent about 
 types the reply's text into that session through the panel's input route. The checks run
 in a fixed order: the lookup (an unknown message is a new-session draft), an "Other..."
 prompt, an ended session (offered a resume with this text), a read-only external one, an
-open dialog, a startup or usage-limit menu, a lone `/word` that is no built-in command, and
-only then the panel. "Sent" is said only
+open dialog, a startup or usage-limit menu, `/model` or `/effort`, a lone `/word` that is no
+built-in command, and only then the panel. "Sent" is said only
 after the panel answered that the agent acked the keys.
 
 Every answer is a reply to the owner's message, in parse_mode HTML.
@@ -34,6 +34,11 @@ LONE_COMMAND = re.compile(r"/([\w:.-]*)\s*", re.ASCII)
 BUILTIN_COMMANDS = frozenset({"add-dir", "agents", "clear", "compact", "config", "context", "cost",
     "doctor", "export", "help", "hooks", "init", "mcp", "memory", "permissions", "plugin",
     "pr-comments", "review", "rewind", "security-review", "status", "todos", "usage"})
+# `/model` and `/effort`, typed, save the Mac's default model or effort (spike S2): never
+# typed, with words after them or not, in any case.
+SAVES_DEFAULT = re.compile(r"/(model|effort)(\s|$)", re.ASCII | re.IGNORECASE)
+USE_MODEL_CHIP = ("Change the model with the model chip in the panel - it restarts the session "
+                  "safely")
 NOT_A_COMMAND = "Not sent - /{name} is not a built-in command. Pick it from the / list in the panel"
 
 USE_BUTTONS = "Use the buttons above"
@@ -139,6 +144,9 @@ def type_into(ctx, message: dict, target: dict) -> None:
         answer(OPEN_TERMINAL)
         return
 
+    if SAVES_DEFAULT.match(text.strip()):
+        answer(USE_MODEL_CHIP)
+        return
     lone = LONE_COMMAND.fullmatch(text)
     if lone is not None and lone[1] not in BUILTIN_COMMANDS:
         answer(NOT_A_COMMAND.format(name=esc(lone[1])))

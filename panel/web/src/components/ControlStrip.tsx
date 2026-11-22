@@ -23,7 +23,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { primaryAction } from '@/lib/composerAction'
 import { clearDraft, loadDraft, saveDraft } from '@/lib/drafts'
-import { finalizeMessage, loneCommand } from '@/lib/mentions'
+import { finalizeMessage, loneCommand, savesDefaultModel } from '@/lib/mentions'
 import type { ClaimState, Connection, SessionSocket } from '@/lib/sessionSocket'
 import { statusLabel, statusTone, toneText } from '@/lib/tone'
 import { cn } from '@/lib/utils'
@@ -44,6 +44,7 @@ const DIALOG_OPEN = 'Not sent - a dialog is open. Answer it with the buttons or 
 const NOT_CONFIRMED = 'Not confirmed - check the terminal before sending again'
 const TOO_LONG = 'Too long to send - a message is at most 8192 characters'
 const notACommand = (name: string) => `Pick a command from the list - /${name} is not one`
+const USE_MODEL_CHIP = 'Change the model with the model chip - it restarts the session safely'
 
 /** The Esc key's bytes: what the Esc key chip sends, and what Interrupt sends. */
 const ESC = '\x1b'
@@ -349,6 +350,11 @@ export function ControlStrip({ socket, detail, onAnswered, features = false, mac
     const message = finalizeMessage(text)
     if (message.length > MAX_TEXT) {
       setNote(TOO_LONG)
+      return
+    }
+    // Typed, `/model` and `/effort` save the Mac's default (spike S2).
+    if (savesDefaultModel(message)) {
+      setNote(USE_MODEL_CHIP)
       return
     }
     // Claude Code runs its menu's top entry for a partial `/word` (`/hel` ran

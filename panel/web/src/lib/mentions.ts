@@ -63,3 +63,10 @@ export function loneCommand(text: string): string | null {
   const match = /^\/([\w:.-]*)\s*$/.exec(text)
   return match ? match[1] : null
 }
+
+/** `/model` or `/effort`, any case, with words after it or not, once trimmed. Typed,
+ *  either saves the Mac's default model or effort (spike S2), so neither is ever sent:
+ *  the model chip restarts the session instead. */
+export function savesDefaultModel(text: string): boolean {
+  return /^\/(model|effort)(\s|$)/i.test(text.trim())
+}

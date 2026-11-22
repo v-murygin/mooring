@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { activeToken, applyChoice, finalizeMessage, loneCommand } from '@/lib/mentions'
+import { activeToken, applyChoice, finalizeMessage, loneCommand, savesDefaultModel } from '@/lib/mentions'
 
 describe('activeToken', () => {
   it('a slash only counts at position 0', () => {
@@ -69,6 +69,17 @@ describe('loneCommand', () => {
   it('is null for words after it, a path, a leading space or plain text', () => {
     for (const text of ['/review the diff', '/Users/me/a.png', ' /hel', 'hel', '@a.md', '']) {
       expect(loneCommand(text)).toBeNull()
+    }
+  })
+})
+
+describe('savesDefaultModel', () => {
+  it('is /model or /effort by name, any case, words or not, after trimming', () => {
+    for (const text of ['/model haiku', '/model', '/effort high', ' /MODEL x', '/Effort\n']) {
+      expect(savesDefaultModel(text)).toBe(true)
+    }
+    for (const text of ['/models', '/modelx y', 'use /model haiku', '/review', 'model', '']) {
+      expect(savesDefaultModel(text)).toBe(false)
     }
   })
 })

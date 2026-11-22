@@ -365,6 +365,19 @@ describe('ComposerAutocomplete', () => {
     expect(sent).toHaveLength(4)
   })
 
+  it('/model and /effort are never typed, with or without words', async () => {
+    // Typed, they save the Mac's default model (spike S2): the chip restarts instead.
+    const { ws, box } = setup()
+    for (const typed of ['/model haiku', '/model', '/effort high', ' /MODEL x']) {
+      type(box, typed)
+      key(box, 'Escape')
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      expect(keysSent(ws)).toEqual([])
+      expect(box).toHaveValue(typed)
+      expect(screen.getByText('Change the model with the model chip - it restarts the session safely')).toBeInTheDocument()
+    }
+  })
+
   it('below agent 0.4.0 only a built-in name is a command', async () => {
     const { ws, box } = setup({ features: false })
     type(box, '/deploy')
