@@ -755,3 +755,160 @@ def test_a_watchdog_machine_cannot_ask_for_a_command(conn):
 def test_the_watchdog_read_needs_a_credential(conn):
     mid, _ = wd(conn)
     assert call(conn, "GET", f"/api/machines/{mid}/watchdog", None)[0] == 401
+
+
+# --- threads, summaries, details -------------------------------------------------------
+
+
+def _threads(conn):
+    rows = conn.execute(
+        "SELECT thread_key, thread_step FROM notifications ORDER BY id"
+    ).fetchall()
+    conn.rollback()
+    return [(r["thread_key"], r["thread_step"]) for r in rows]
+
+
+def _result(conn, token, cid, body):
+    return call(conn, "POST", f"/api/machine/watchdog/commands/{cid}/result", token, body)
+
+
+def _callbacks(conn):
+    rows = conn.execute("SELECT callbacks FROM notifications ORDER BY id").fetchall()
+    conn.rollback()
+    return [r["callbacks"] for r in rows]
+
+
+def test_each_transition_has_its_thread_key_and_step(conn):
+    mid, _ = wd(conn)
+    done = ask(conn, mid, "update")["command"]["id"]
+    watchdog.claim(conn, mid)
+    watchdog.finish(conn, mid, done, "done", None)
+    failed = ask(conn, mid, "stop")["command"]["id"]
+    watchdog.claim(conn, mid)
+    watchdog.finish(conn, mid, failed, "failed", "launchctl: 5")
+    expired = ask(conn, mid, "start")["command"]["id"]
+    age(conn, expired, watchdog.PENDING_TTL_MINUTES + 1)
+    watchdog.expire_stale(conn)
+    watchdog.report_event(conn, mid, "gave_up", {"restarts": 3}, None, None)
+    conn.commit()
+    key = "watchdog:command:{}".format
+    assert _threads(conn) == [
+        (key(done), "first"), (key(done), "progress"), (key(done), "final_ok"),
+        (key(failed), "first"), (key(failed), "progress"), (key(failed), "final_fail"),
+        (key(expired), "first"), (key(expired), "final_fail"),
+        (None, None),
+    ]
+
+
+def test_summary_accepted_capped_and_nul_refused(conn):
+    mid, token = wd(conn)
+    stored = []
+    for summary, status in (("a\x00b", 400), (5, 400), ("x" * 250, 200), (None, 200),
+                            ("", 200), ("The agent is not loaded - start it instead.", 200)):
+        cid = ask(conn, mid)["command"]["id"]
+        watchdog.claim(conn, mid)
+        conn.commit()
+        got = _result(conn, token, cid, {"status": "failed", "detail": "rc=3", "summary": summary})
+        assert got[0] == status, (summary, got)
+        if status == 400:
+            _result(conn, token, cid, {"status": "failed"})
+            continue
+        stored.append(conn.execute(
+            "SELECT summary FROM watchdog_commands WHERE id = %s", (cid,)
+        ).fetchone()["summary"])
+        conn.rollback()
+    assert stored == ["x" * 200, None, None, "The agent is not loaded - start it instead."]
+
+
+def test_failed_text_uses_the_summary_else_the_plain_line(conn):
+    mid, token = wd(conn, "MacBook")
+    cases = (
+        ("update", "Installing the release failed. MacBook still runs 0.5.0.\nmore",
+         "Installing the release failed. MacBook still runs 0.5.0."),
+        ("update", None, "Installing failed."),
+        ("restart", None, "It did not work."),
+    )
+    for command, summary, text in cases:
+        cid = ask(conn, mid, command)["command"]["id"]
+        watchdog.claim(conn, mid)
+        conn.commit()
+        body = {"status": "failed", "detail": "uv tool install rc=1"}
+        if summary is not None:
+            body["summary"] = summary
+        assert _result(conn, token, cid, body)[0] == 200
+        assert notifications(conn)[-1]["text"] == text
+
+
+def test_detail_routes_answer_the_detail_or_404(conn):
+    mid, token = wd(conn)
+    cid = ask(conn, mid)["command"]["id"]
+    watchdog.claim(conn, mid)
+    watchdog.finish(conn, mid, cid, "failed", "kickstart -k: rc=5\nno such process")
+    watchdog.report_event(conn, mid, "restarted", {"ok": False, "detail": "rc=5 out"}, None, None)
+    watchdog.report_event(conn, mid, "gave_up", {"restarts": 3}, None, None)
+    conn.commit()
+    restarted, gave_up = (r["id"] for r in conn.execute(
+        "SELECT id FROM watchdog_events WHERE type IN ('restarted', 'gave_up') ORDER BY id"
+    ).fetchall())
+    conn.rollback()
+    for token_ in (TELEGRAM_TOKEN, PANEL_TOKEN):
+        assert call(conn, "GET", f"/api/watchdog/commands/{cid}", token_) == (
+            200, {"detail": "kickstart -k: rc=5\nno such process"})
+        assert call(conn, "GET", f"/api/watchdog/events/{restarted}", token_) == (
+            200, {"detail": "rc=5 out"})
+    assert call(conn, "GET", f"/api/watchdog/events/{gave_up}", TELEGRAM_TOKEN) == (
+        200, {"detail": None})
+    for path in ("/api/watchdog/commands/999", "/api/watchdog/events/999",
+                 "/api/watchdog/commands/99999999999"):
+        assert call(conn, "GET", path, TELEGRAM_TOKEN) == (404, {"detail": "not found"}), path
+    assert call(conn, "GET", f"/api/watchdog/commands/{cid}", None)[0] == 401
+    assert call(conn, "GET", f"/api/watchdog/commands/{cid}", token)[0] == 403
+    assert call(conn, "GET", f"/api/watchdog/events/{restarted}", token)[0] == 403
+
+
+def test_final_fail_has_a_details_button_under_64_bytes(conn):
+    mid, _ = wd(conn)
+    with_detail = ask(conn, mid)["command"]["id"]
+    watchdog.claim(conn, mid)
+    watchdog.finish(conn, mid, with_detail, "failed", "kickstart -k: rc=5")
+    without = ask(conn, mid, "stop")["command"]["id"]
+    watchdog.claim(conn, mid)
+    watchdog.finish(conn, mid, without, "failed", None)
+    expired = ask(conn, mid, "start")["command"]["id"]
+    age(conn, expired, watchdog.PENDING_TTL_MINUTES + 1)
+    watchdog.expire_stale(conn)
+    watchdog.report_event(conn, mid, "restarted", {"ok": False, "detail": "rc=5"}, None, None)
+    watchdog.report_event(conn, mid, "restarted", {"ok": True, "detail": "rc=0"}, None, None)
+    watchdog.report_event(conn, mid, "restarted", {"ok": False}, None, None)
+    conn.commit()
+    event = conn.execute(
+        "SELECT id FROM watchdog_events WHERE type = 'restarted' ORDER BY id LIMIT 1"
+    ).fetchone()["id"]
+    conn.rollback()
+    details = [{"text": "Details", "data": f"wo:{with_detail}"}]
+    assert _callbacks(conn) == [
+        [], [], details,
+        [], [], [],
+        [], [],
+        [{"text": "Details", "data": f"we:{event}"}], [], [],
+    ]
+    assert all(len(c["data"].encode()) < 64 for row in _callbacks(conn) for c in row)
+    # the widest id a serial column holds still fits Telegram's 64 bytes with room
+    assert len(f"wo:{2**31 - 1}".encode()) == 13
+
+
+def test_only_the_done_step_of_a_command_is_silent(conn):
+    mid, _ = wd(conn)
+    done = ask(conn, mid)["command"]["id"]
+    watchdog.claim(conn, mid)
+    watchdog.finish(conn, mid, done, "done", None)
+    failed = ask(conn, mid, "stop")["command"]["id"]
+    watchdog.claim(conn, mid)
+    watchdog.finish(conn, mid, failed, "failed", None)
+    conn.commit()
+    rows = conn.execute("SELECT thread_step, silent FROM notifications ORDER BY id").fetchall()
+    conn.rollback()
+    assert [(r["thread_step"], r["silent"]) for r in rows] == [
+        ("first", False), ("progress", False), ("final_ok", True),
+        ("first", False), ("progress", False), ("final_fail", False),
+    ]

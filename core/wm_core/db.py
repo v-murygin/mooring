@@ -80,10 +80,14 @@ def insert_notification(
     kind: str | None = None,
     quote: str | None = None,
     chat_id: int | None = None,
+    thread_key: str | None = None,
+    thread_step: str | None = None,
 ) -> tuple[int, bool]:
     """Queue one outbox row; return `(id, created)`.
 
     `chat_id` names the one chat the notice is for; None is every linked chat.
+    Rows sharing a `thread_key` are the steps of one action (`thread_step` `first`,
+    `progress`, `final_ok`, `final_fail`), delivered as one message.
     With a `dedupe_key` that is already stored nothing is inserted and the existing
     row's id comes back with `created` False. ON CONFLICT rather than a SELECT first:
     two senders racing on one key would both see no row and both insert.
@@ -93,12 +97,14 @@ def insert_notification(
         row = cur.execute(
             "INSERT INTO notifications "
             "(session_id, title, text, facts, buttons, callbacks, silent, dedupe_key, source, kind, "
-            "quote, chat_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "quote, chat_id, thread_key, thread_step) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING "
             "RETURNING id",
             (
                 session_id, title, text, Jsonb(list(facts)), Jsonb(list(buttons)),
                 Jsonb(list(callbacks)), silent, dedupe_key, source, kind, quote, chat_id,
+                thread_key, thread_step,
             ),
         ).fetchone()
         if row is not None:

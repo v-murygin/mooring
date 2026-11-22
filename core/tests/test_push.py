@@ -221,3 +221,15 @@ def test_the_push_claim_answer_carries_the_quote(conn):
     conn.commit()
     got = outbox.push_claim(conn, T0)["notification"]
     assert (got["id"], got["text"], got["quote"]) == (nid, "", "Which one?")
+
+
+def test_push_skips_progress_steps(conn):
+    _sub(conn)
+    key = "watchdog:command:7"
+    first = _note(conn, kind="watchdog", thread_key=key, thread_step="first")
+    progress = _note(conn, kind="watchdog", thread_key=key, thread_step="progress")
+    done = _note(conn, kind="watchdog", thread_key=key, thread_step="final_ok")
+    assert outbox.push_claim(conn, T0)["notification"]["id"] == first
+    outbox.mark_pushed(conn, first, [], [], [], T0)
+    assert outbox.push_claim(conn, T0)["notification"]["id"] == done
+    assert _done(conn, progress)

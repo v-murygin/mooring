@@ -24,20 +24,34 @@ def claim(conn, now) -> dict | None:
     leased more than LEASE_SECONDS ago. `delivered_at` is the caller's to set after a
     send succeeds; `release` gives the lease back after one fails.
 
+    A row of a thread (one action's steps, one message) is offered only when no older step
+    of it is still out, and then the thread's NEWEST undelivered step is leased in its place
+    and the older ones are marked delivered and suppressed: a backlog becomes one message
+    showing the latest state. The answer's `thread_message_id` is the Telegram message the
+    thread's delivered steps ended on, or None.
+
     The Telegram settings apply here: a row of a kind set `off` is marked delivered and
     suppressed and the next row is taken; a row the settings make silent comes back with
     `silent` true, its stored flag unchanged."""
     settings = tgsettings.load(conn)
     for _ in range(SUPPRESS_LIMIT):
-        row = conn.execute(
-            "UPDATE notifications SET claimed_at = %(now)s WHERE id = ("
-            "SELECT id FROM notifications WHERE delivered_at IS NULL AND refused_at IS NULL "
-            "AND (claimed_at IS NULL OR claimed_at < %(stale)s) "
-            "ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *",
-            {"now": now, "stale": now - timedelta(seconds=LEASE_SECONDS)},
+        due = conn.execute(
+            "SELECT id, thread_key FROM notifications n "
+            "WHERE delivered_at IS NULL AND refused_at IS NULL "
+            "AND (claimed_at IS NULL OR claimed_at < %s) "
+            "AND (thread_key IS NULL OR NOT EXISTS (SELECT 1 FROM notifications o "
+            "WHERE o.thread_key = n.thread_key AND o.id < n.id "
+            "AND o.delivered_at IS NULL AND o.refused_at IS NULL)) "
+            "ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED",
+            (now - timedelta(seconds=LEASE_SECONDS),),
         ).fetchone()
-        if row is None:
+        if due is None:
             return None
+        nid = due["id"] if due["thread_key"] is None else _newest_step(conn, due["thread_key"], now)
+        row = conn.execute(
+            "UPDATE notifications SET claimed_at = %s WHERE id = %s RETURNING *", (now, nid)
+        ).fetchone()
+        row["thread_message_id"] = _thread_message_id(conn, row["thread_key"])
         decision = tgsettings.effective(row, settings, now)
         if decision == "send":
             return row
@@ -49,6 +63,34 @@ def claim(conn, now) -> dict | None:
             {"now": now, "id": row["id"]},
         )
     return None
+
+
+def _newest_step(conn, thread_key: str, now) -> int:
+    """The id of the thread's newest undelivered step; the older undelivered steps are
+    marked delivered and suppressed. Locks in id order, the order every claim takes."""
+    ids = [r["id"] for r in conn.execute(
+        "SELECT id FROM notifications WHERE thread_key = %s "
+        "AND delivered_at IS NULL AND refused_at IS NULL ORDER BY id FOR UPDATE",
+        (thread_key,),
+    ).fetchall()]
+    conn.execute(
+        "UPDATE notifications SET delivered_at = %(now)s, suppressed_at = %(now)s "
+        "WHERE id = ANY(%(ids)s)",
+        {"now": now, "ids": ids[:-1]},
+    )
+    return ids[-1]
+
+
+def _thread_message_id(conn, thread_key: str | None) -> int | None:
+    if thread_key is None:
+        return None
+    row = conn.execute(
+        "SELECT telegram_message_id FROM notifications WHERE thread_key = %s "
+        "AND delivered_at IS NOT NULL AND telegram_message_id IS NOT NULL "
+        "ORDER BY id DESC LIMIT 1",
+        (thread_key,),
+    ).fetchone()
+    return None if row is None else row["telegram_message_id"]
 
 
 def mark_delivered(conn, notification_id: int, telegram_message_id: int | None, now) -> bool:
@@ -85,8 +127,8 @@ def push_claim(conn, now) -> dict:
     """Lease the oldest row the push sender has not finished and answer it with every
     subscription. The push lane is independent of Telegram's: it reads and writes only
     `push_claimed_at` and `push_done_at`. A row that will never be pushed (older than
-    PUSH_MAX_AGE_SECONDS, suppressed, not `send` by the Telegram settings now, or no
-    subscription exists) is marked done and the next one is taken, at most SUPPRESS_LIMIT
+    PUSH_MAX_AGE_SECONDS, suppressed, a thread's `progress` step, not `send` by the Telegram
+    settings now, or no subscription exists) is marked done and the next one is taken, at most SUPPRESS_LIMIT
     times per call."""
     settings = tgsettings.load(conn)
     subscriptions = conn.execute(
@@ -114,6 +156,7 @@ def push_claim(conn, now) -> dict:
             subscriptions
             and row["created_at"] > oldest
             and row["suppressed_at"] is None
+            and row["thread_step"] != "progress"
             and tgsettings.effective(row, settings, now) == "send"
         ):
             return {"notification": row, "subscriptions": subscriptions}

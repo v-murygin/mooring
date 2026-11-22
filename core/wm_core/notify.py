@@ -6,6 +6,7 @@ Builders are pure; `write` queues one outbox row in the caller's transaction.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -90,6 +91,34 @@ def first_line(text, limit: int = REASON_CHARS) -> str:
     return ""
 
 
+# What a meaning line never shows, even when an agent or core puts it in a detail: URLs and
+# scp-style remotes, file paths, exit codes, session labels, ids, launchctl.
+_NOISE = re.compile(
+    r"\b[a-z][a-z0-9+.-]*://\S*"
+    r"|\b[\w.-]+@[\w.-]+:\S*"
+    r"|(?<![\w.])(?:~|\.{1,2})?/[^\s,;'\"()]*"
+    r"|\brc\s*[=:]?\s*-?\d+"
+    r"|\bexit (?:code|status) -?\d+"
+    r"|\bcs-[\w-]*"
+    r"|#\d+"
+    r"|\blaunchctl\b",
+    re.IGNORECASE,
+)
+
+
+def plain_line(text, limit: int = REASON_CHARS) -> str:
+    """`first_line` for text an agent or core supplies: the first line that still says
+    something once URLs, paths, exit codes, labels and ids are dropped; "" when none does."""
+    for line in str(text or "").splitlines():
+        line = _NOISE.sub(" ", line)
+        line = re.sub(r"\(\s*\)", " ", line)
+        line = re.sub(r"\s+([,.;:])", r"\1", re.sub(r"\s+", " ", line))
+        line = line.strip(" :;,-")
+        if re.search(r"\w", line):
+            return first_line(line, limit)
+    return ""
+
+
 def quote_of(text) -> str:
     """The content the owner asked for, cut at REPORT_EXCERPT_CHARS."""
     text = str(text or "").strip()
@@ -161,7 +190,7 @@ def needs_input(
         text = "Claude wants an answer in its terminal first. Open it in the panel."
     else:
         title = f"{name} is waiting for you"
-        message = first_line(detail, MEANING_CHARS)
+        message = plain_line(detail, MEANING_CHARS)
         if message.rstrip(".").lower() != STOCK_WAITING.rstrip("."):
             text = message
     return Notice(
@@ -191,7 +220,7 @@ def _failed_texts(view: SessionView, reason: str, detail: str | int | None) -> t
         return (f"{name} stopped on an error",
                 STOP_FAILURE_TEXTS.get(str(detail), STOP_FAILURE_FALLBACK))
     return (f"{name} did not start",
-            first_line(detail) if isinstance(detail, str) and first_line(detail)
+            plain_line(detail) if isinstance(detail, str) and plain_line(detail)
             else "Claude did not start.")
 
 
@@ -289,7 +318,7 @@ def command_not_done(
     elif status == "failed" and command.get("result") is None:
         text = f"{machine_name} did not answer in time."
     elif status == "failed":
-        text = first_line(command.get("detail")) or "It did not work."
+        text = plain_line(command.get("detail")) or "It did not work."
     else:
         return None
     return Notice(

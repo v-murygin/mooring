@@ -341,3 +341,14 @@ CREATE TABLE IF NOT EXISTS join_requests (
 );
 CREATE INDEX IF NOT EXISTS ix_join_requests_open ON join_requests (expires_at)
   WHERE state = 'pending';
+
+-- One message per action: the rows of one thread are the steps of one action, sent as one
+-- Telegram message edited in place. Claim takes the newest undelivered step of a thread and
+-- suppresses the older ones.
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS thread_key text;
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS thread_step text
+  CHECK (thread_step IS NULL OR thread_step IN ('first','progress','final_ok','final_fail'));
+CREATE INDEX IF NOT EXISTS idx_notifications_thread ON notifications (thread_key, id)
+  WHERE thread_key IS NOT NULL;
+-- The watchdog's one-line reason for a failed command; NULL from a watchdog that sends none.
+ALTER TABLE watchdog_commands ADD COLUMN IF NOT EXISTS summary text;

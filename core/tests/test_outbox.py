@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
+import psycopg
+import pytest
 from helpers import TELEGRAM_TOKEN, call, make_machine
 
 from wm_core import db, outbox, scheduler
@@ -257,3 +259,112 @@ def test_claim_and_push_claim_answer_carry_the_quote(conn):
     call(conn, "POST", f"/api/outbox/{nid}/delivered", TELEGRAM_TOKEN, {})
     assert call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)[1]["notification"]["quote"] is None
     assert plain
+
+
+def _step(conn, step, *, key="watchdog:command:7", kind="watchdog"):
+    nid, _ = db.insert_notification(
+        conn, step, "x", kind=kind, thread_key=key, thread_step=step
+    )
+    conn.commit()
+    return nid
+
+
+def _deliver(conn, nid, message_id):
+    status, _ = call(conn, "POST", f"/api/outbox/{nid}/delivered", TELEGRAM_TOKEN,
+                     {"telegram_message_id": message_id})
+    assert status == 200
+
+
+def test_claim_takes_the_newest_row_of_a_thread_and_suppresses_older(conn):
+    before = _queue(conn)
+    first = _step(conn, "first")
+    other = _step(conn, "first", key="watchdog:command:8")
+    progress = _step(conn, "progress")
+    done = _step(conn, "final_ok")
+    after = _queue(conn)
+    assert _claim(conn)["id"] == before
+    _deliver(conn, before, 1)
+    claimed = _claim(conn)
+    assert (claimed["id"], claimed["thread_step"]) == (done, "final_ok")
+    for nid in (first, progress):
+        row = _stored(conn, nid)
+        assert row["delivered_at"] is not None and row["suppressed_at"] == row["delivered_at"]
+        assert row["telegram_message_id"] is None
+    assert _stored(conn, done)["suppressed_at"] is None
+    assert _claim(conn)["id"] == other
+    assert _claim(conn)["id"] == after
+    assert _claim(conn) is None
+
+
+def test_a_thread_waits_while_its_row_is_out(conn):
+    first = _step(conn, "first")
+    assert _claim(conn)["id"] == first
+    progress = _step(conn, "progress")
+    # the first message is still being sent: its message id is what the next step edits
+    assert _claim(conn) is None
+    assert _stored(conn, first)["suppressed_at"] is None
+    _deliver(conn, first, 4242)
+    claimed = _claim(conn)
+    assert (claimed["id"], claimed["thread_message_id"]) == (progress, 4242)
+
+
+def test_claim_answers_the_thread_message_id(conn):
+    first = _step(conn, "first")
+    claimed = _claim(conn)
+    assert (claimed["id"], claimed["thread_message_id"]) == (first, None)
+    _deliver(conn, first, 4242)
+    progress = _step(conn, "progress")
+    claimed = _claim(conn)
+    assert (claimed["id"], claimed["thread_message_id"]) == (progress, 4242)
+    _deliver(conn, progress, 4242)
+    _step(conn, "progress")
+    failed = _step(conn, "final_fail")
+    claimed = _claim(conn)
+    # the suppressed progress row carries no message id and does not hide the delivered one
+    assert (claimed["id"], claimed["thread_message_id"]) == (failed, 4242)
+    _deliver(conn, failed, 5000)
+    assert _stored(conn, failed)["telegram_message_id"] == 5000
+    _step(conn, "first", key="watchdog:command:8")
+    assert _claim(conn)["thread_message_id"] is None
+
+
+def test_rows_without_a_thread_unchanged(conn):
+    one, two = _queue(conn), _queue(conn)
+    claimed = _claim(conn)
+    assert claimed["id"] == one
+    assert (claimed["thread_key"], claimed["thread_step"], claimed["thread_message_id"]) == (
+        None, None, None)
+    assert _claim(conn)["id"] == two
+    assert _stored(conn, one)["suppressed_at"] is None
+    assert _claim(conn) is None
+
+
+def test_off_kind_suppresses_the_whole_thread(conn):
+    _set(conn, {"kinds": {"watchdog": "off"}})
+    steps = [_step(conn, "first"), _step(conn, "progress")]
+    loud = _queue_kind(conn, "failed")
+    assert _claim(conn)["id"] == loud
+    steps.append(_step(conn, "final_ok"))
+    assert _claim(conn) is None
+    for nid in steps:
+        row = _stored(conn, nid)
+        assert row["delivered_at"] is not None and row["suppressed_at"] == row["delivered_at"]
+
+
+def test_silent_kind_makes_first_and_fail_silent(conn):
+    _set(conn, {"kinds": {"watchdog": "silent"}})
+    first = _step(conn, "first")
+    claimed = _claim(conn)
+    assert (claimed["id"], claimed["silent"]) == (first, True)
+    _deliver(conn, first, 4242)
+    failed = _step(conn, "final_fail")
+    claimed = _claim(conn)
+    assert (claimed["id"], claimed["silent"], claimed["thread_message_id"]) == (
+        failed, True, 4242)
+    assert _stored(conn, failed)["silent"] is False
+
+
+def test_a_thread_step_outside_the_four_is_refused_by_the_database(conn):
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.insert_notification(conn, "T", "x", thread_key="k", thread_step="middle")
+    conn.rollback()

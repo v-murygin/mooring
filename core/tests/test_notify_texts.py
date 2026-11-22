@@ -395,3 +395,43 @@ def test_a_written_notice_stores_its_quote(conn):
     rows = {r["id"]: r for r in conn.execute("SELECT id, text, quote FROM notifications")}
     assert (rows[nid]["text"], rows[nid]["quote"]) == ("", "Which database?")
     assert rows[plain]["quote"] is None
+
+
+DIRTY = (
+    "launchctl bootstrap gui/501 /Users/owner/Library/LaunchAgents/x.plist: rc=5 (see "
+    "https://example.com/help) for cs-42 #12 at ~/.local/state, git@github.com:o/r.git\n"
+    "second line"
+)
+
+
+def test_plain_line_drops_urls_paths_codes_labels_and_ids():
+    assert notify.plain_line("No such folder: /Users/owner/src/app.") == "No such folder"
+    assert notify.plain_line("uv tool install rc=1") == "uv tool install"
+    assert notify.plain_line("exit code 3 from the hook") == "from the hook"
+    assert notify.plain_line("/Users/owner/x\nThe disk is full.") == "The disk is full."
+    assert notify.plain_line("https://example.com/a\n~/x rc=2") == ""
+    assert notify.plain_line("Use start/stop and 50/50 odds.") == "Use start/stop and 50/50 odds."
+    assert notify.plain_line(None) == "" and len(notify.plain_line("word " * 100)) <= 160
+
+
+def test_supplied_detail_never_brings_a_code_id_url_or_path(monkeypatch):
+    built = [
+        notify.needs_input(view(), "notify", DIRTY, "e-1"),
+        notify.failed(view(), "start_failed", DIRTY, "e-1"),
+        notify.command_not_done("MacBook", _command("stop", "failed", result={"s": 1},
+                                                    detail=DIRTY)),
+        _noticed(monkeypatch, schedules._notify_missed, SCHEDULE, STUDIO, 1, "missed", DUE,
+                 NOW_SAME_DAY, "failed", DIRTY),
+    ]
+    texts = [n.text for n in built]
+    texts.append(watchdog.command_texts("MacBook", _row("update", "v0.6.0", DIRTY), "failed")[1])
+    texts.append(watchdog.event_texts("MacBook", "disk_full", None, DIRTY)[1])
+    for text in texts:
+        assert text, texts
+        for pattern in FORBIDDEN:
+            assert not re.search(pattern, text), (pattern, text)
+    # a detail that is nothing but noise falls back to the plain line
+    noise = "https://example.com/x rc=1"
+    assert notify.failed(view(), "start_failed", noise, "e-1").text == "Claude did not start."
+    assert watchdog.command_texts("MacBook", _row("stop", None, noise), "failed")[1] == (
+        "It did not work.")

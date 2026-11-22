@@ -13,6 +13,8 @@ from . import db, http, notify
 
 COMMANDS = ("start", "stop", "restart", "update")
 RESULT_STATUSES = ("done", "failed")
+# The watchdog's one-line reason for a failure; a longer one is cut.
+SUMMARY_CHARS = 200
 
 # An unclaimed command older than this is `expired`, never run. A restart pressed at noon
 # must not fire at midnight when a dead watchdog comes back.
@@ -30,6 +32,12 @@ STATUS_COMMANDS = 10
 STATUS_EVENTS = 20
 
 _SOURCE = "watchdog"
+
+# Each command is one Telegram message: its notices are the steps of one thread.
+_THREAD_STEPS = {
+    "requested": "first", "claimed": "progress", "done": "final_ok",
+    "failed": "final_fail", "expired": "final_fail",
+}
 
 
 class CommandStateError(Exception):
@@ -108,7 +116,7 @@ def command_texts(name: str, row: dict, type_: str) -> tuple[str, str]:
     elif type_ == "done":
         text = _DONE_TEXTS.get(command, "")
     elif type_ == "failed":
-        text = (notify.first_line(row.get("summary"))
+        text = (notify.plain_line(row.get("summary"))
                 or _PLAIN_FAILURE.get(command, "It did not work."))
     else:
         text = (f"Its watchdog did not pick it up within {PENDING_TTL_MINUTES} minutes - "
@@ -129,19 +137,34 @@ def event_texts(name: str, type_: str, payload: dict | None, detail: str | None)
     if type_ == "launcher_fallback":
         return (f"{name} starts its agent without Tether",
                 "Tether.app is gone from the Mac, so the agent now starts directly.")
-    return f"{name}'s watchdog: {type_.replace('_', ' ')}", notify.first_line(detail)
+    return f"{name}'s watchdog: {type_.replace('_', ' ')}", notify.plain_line(detail)
 
 
 def _record_event(conn, machine_id, actor, type_, title, text, *, command_id=None, payload=None,
-                  silent=False):
-    """Append one ledger row AND one owner notification; return the event id."""
+                  silent=False, thread=None, details=None):
+    """Append one ledger row AND one owner notification; return the event id. `thread` is the
+    command's `(thread_key, thread_step)`. `details` (`"command"` or `"event"`) adds the button
+    the bot answers with that row's raw output, read from core: `wo:<command id>` or
+    `we:<event id>`."""
     event_id = conn.execute(
         "INSERT INTO watchdog_events (machine_id, actor, type, command_id, payload) "
         "VALUES (%s, %s, %s, %s, %s) RETURNING id",
         (machine_id, actor, type_, command_id, None if payload is None else Jsonb(payload)),
     ).fetchone()["id"]
-    db.insert_notification(conn, title, text, source=_SOURCE, kind=_SOURCE, silent=silent)
+    callbacks = []
+    if details is not None:
+        data = f"wo:{command_id}" if details == "command" else f"we:{event_id}"
+        callbacks = [{"text": "Details", "data": data}]
+    thread_key, thread_step = thread or (None, None)
+    db.insert_notification(
+        conn, title, text, source=_SOURCE, kind=_SOURCE, silent=silent, callbacks=callbacks,
+        thread_key=thread_key, thread_step=thread_step,
+    )
     return event_id
+
+
+def _has_output(detail) -> bool:
+    return isinstance(detail, str) and bool(detail.strip())
 
 
 def _command_changed(conn, row, actor, type_):
@@ -156,6 +179,9 @@ def _command_changed(conn, row, actor, type_):
         text,
         command_id=row["id"],
         payload={"command": row["command"], "status": row["status"], "detail": row["detail"]},
+        thread=(f"watchdog:command:{row['id']}", _THREAD_STEPS[type_]),
+        silent=type_ == "done",
+        details="command" if type_ == "failed" and _has_output(row["detail"]) else None,
     )
 
 
@@ -240,8 +266,12 @@ def claim(conn, machine_id: int) -> dict | None:
     return serialize_command(row)
 
 
-def finish(conn, machine_id: int, command_id: int, status: str, detail: str | None) -> dict | None:
+def finish(
+    conn, machine_id: int, command_id: int, status: str, detail: str | None,
+    summary: str | None = None,
+) -> dict | None:
     """Record how a claimed command ended; None if this machine has no such command.
+    `summary` is the watchdog's one-line reason the failure notice says.
 
     Idempotent for a repeat of the SAME ending. Any other state raises CommandStateError:
     a result for a command the watchdog never claimed is about something that did not happen.
@@ -262,9 +292,9 @@ def finish(conn, machine_id: int, command_id: int, status: str, detail: str | No
             "takes a result"
         )
     row = conn.execute(
-        "UPDATE watchdog_commands SET status = %s, finished_at = now(), detail = %s "
-        "WHERE id = %s RETURNING *",
-        (status, detail, command_id),
+        "UPDATE watchdog_commands SET status = %s, finished_at = now(), detail = %s, "
+        "summary = %s WHERE id = %s RETURNING *",
+        (status, detail, summary, command_id),
     ).fetchone()
     _command_changed(conn, row, WATCHDOG_ACTOR, status)
     return serialize_command(row)
@@ -341,6 +371,7 @@ def report_event(
     ):
         raise LookupError(f"no command {command_id} on this machine")
     title, text = event_texts(_machine_name(conn, machine_id), type_, payload, detail)
+    failed_restart = type_ == "restarted" and (payload or {}).get("ok") is False
     _record_event(
         conn,
         machine_id,
@@ -350,7 +381,8 @@ def report_event(
         text,
         command_id=command_id,
         payload=payload,
-        silent=type_ == "restarted" and (payload or {}).get("ok") is not False,
+        silent=type_ == "restarted" and not failed_restart,
+        details="event" if failed_restart and _has_output((payload or {}).get("detail")) else None,
     )
 
 
@@ -406,16 +438,38 @@ def _result_route(ctx):
         raise http.HttpError(400, "status must be done or failed")
     if detail is not None and not isinstance(detail, str):
         raise http.HttpError(400, "detail must be a string")
+    summary = ctx.body.get("summary")
+    if summary is not None and not isinstance(summary, str):
+        raise http.HttpError(400, "summary must be a string")
     try:
         row = finish(
             ctx.conn, ctx.principal.machine_id, http.path_id(ctx.params["id"]), status_,
-            detail or None,
+            detail or None, (summary or "")[:SUMMARY_CHARS] or None,
         )
     except CommandStateError as exc:
         raise http.HttpError(409, str(exc)) from exc
     if row is None:
         raise http.HttpError(404, "not found")
     return 200, row
+
+
+def _command_detail_route(ctx):
+    row = ctx.conn.execute(
+        "SELECT detail FROM watchdog_commands WHERE id = %s", (http.path_id(ctx.params["id"]),)
+    ).fetchone()
+    if row is None:
+        raise http.HttpError(404, "not found")
+    return 200, {"detail": row["detail"]}
+
+
+def _event_detail_route(ctx):
+    row = ctx.conn.execute(
+        "SELECT payload FROM watchdog_events WHERE id = %s", (http.path_id(ctx.params["id"]),)
+    ).fetchone()
+    if row is None:
+        raise http.HttpError(404, "not found")
+    detail = (row["payload"] or {}).get("detail")
+    return 200, {"detail": detail if isinstance(detail, str) else None}
 
 
 def _heartbeat_route(ctx):
@@ -465,6 +519,12 @@ def _event_route(ctx):
 
 ROUTES = [
     http.Route("GET", re.compile(r"/api/machines/(?P<id>\d+)/watchdog"), "read", _status_route),
+    http.Route(
+        "GET", re.compile(r"/api/watchdog/commands/(?P<id>\d+)"), "read", _command_detail_route
+    ),
+    http.Route(
+        "GET", re.compile(r"/api/watchdog/events/(?P<id>\d+)"), "read", _event_detail_route
+    ),
     http.Route(
         "POST",
         re.compile(r"/api/machines/(?P<id>\d+)/watchdog/commands"),

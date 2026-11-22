@@ -321,7 +321,7 @@ def _missed_text(schedule: dict, machine: dict, due: datetime, now: datetime, ca
         return f"The previous run was still going at {at}."
     if cause == "removed":
         return "Its machine was removed."
-    return notify.first_line(detail) or "It could not be started."
+    return notify.plain_line(detail) or "It could not be started."
 
 
 def _notify_missed(conn, schedule: dict, machine: dict, run_id: int, status: str, due: datetime,
