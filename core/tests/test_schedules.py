@@ -282,6 +282,18 @@ def test_prompt_starting_with_dash_400(conn):
     assert create(conn, mid, prompt="fix - then test")["prompt"] == "fix - then test"
 
 
+def test_prompt_opening_with_model_or_effort_400(conn):
+    mid, _ = machine(conn)
+    detail = {"detail": "Change the model with the model chip - /model and /effort would "
+                        "change the Mac's default"}
+    for prompt in ("/model haiku", " /EFFORT low", "/model"):
+        assert call(conn, "POST", PATH, PANEL_TOKEN, sbody(mid, prompt=prompt)) == (400, detail)
+    sid = create(conn, mid)["id"]
+    assert call(conn, "PATCH", f"{PATH}/{sid}", PANEL_TOKEN, {"prompt": "/effort high"}) == (
+        400, detail)
+    assert create(conn, mid, prompt="/models")["prompt"] == "/models"
+
+
 # --- the scheduler step -----------------------------------------------------------------------
 
 

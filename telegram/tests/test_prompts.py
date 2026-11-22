@@ -317,3 +317,19 @@ def test_a_live_row_without_settings_is_posted_and_cores_reason_said(live, fake_
     replies.handle_reply(live, prompt_reply("cs-42 · resume with a message"))
     assert posts(fake_core) == [("/api/sessions/42/resume", {"message": "go on"})]
     assert replies_of(tg) == [("The session is still running", None, 7)]
+
+
+def test_a_resume_with_model_or_effort_is_refused_without_a_post(live, fake_core, tg):
+    world(fake_core, worlds.session(42, 1, state="ended"))
+    replies.handle_reply(live, prompt_reply("cs-42 · resume with a message", "/model haiku"))
+    bot.handle_update(live, press("rr:42", owners_text=" /EFFORT low"))
+    assert posts(fake_core) == []
+    assert tg.calls[0][1]["text"] == replies.USE_MODEL_CHIP
+    assert tg.calls[1] == ("answer_callback", {"callback_id": "cb1",
+                                               "text": replies.USE_MODEL_CHIP})
+
+
+def test_a_new_session_draft_with_model_or_effort_is_refused(live, fake_core, tg):
+    replies.handle_reply(live, prompt_reply("New session · send the prompt", "/model opus"))
+    assert fake_core.calls == []
+    assert replies_of(tg) == [(replies.USE_MODEL_CHIP, None, 7)]

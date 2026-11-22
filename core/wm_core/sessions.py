@@ -329,6 +329,7 @@ def create(conn, body: dict, actor: str, now: datetime, *,
     effort = _choice(body, "effort", EFFORTS, required=True)
     mode = _choice(body, "permission_mode", PERMISSION_MODES, required=True)
     prompt = _optional_text(body, "prompt")
+    http.refuse_model_command(prompt)
     title = _optional_text(body, "title")
     switch_to = _account(body)
     resume_from = _resume_from(body)
@@ -404,6 +405,7 @@ def resume(conn, session_id: int, body: dict, actor: str, now: datetime) -> dict
     effort = _choice(body, "effort", EFFORTS, required=False)
     mode = _choice(body, "permission_mode", PERMISSION_MODES, required=False)
     message = _optional_text(body, "message")
+    http.refuse_model_command(message)
     switch_to = _account(body)
     row = _locked_row(conn, session_id)
     if row["state"] != "ended":

@@ -362,3 +362,15 @@ def test_model_and_effort_are_never_typed(ctx, core, panel, tg):
     assert panel.calls == []
     chip = "Change the model with the model chip in the panel - it restarts the session safely"
     assert answers(tg) == [chip] * 4
+
+
+def test_an_ended_session_is_not_offered_a_resume_with_model_or_effort(ctx, core, panel, tg):
+    # The offer's button would resume with that text as claude's first prompt: `/model` saves
+    # the Mac's default there too.
+    core.lookup(555, session_id=42, state="ended")
+    for text in ("/model haiku", "/effort", "\u00a0/MODEL\u2003x"):
+        handle_reply(ctx, reply(text=text))
+    chip = "Change the model with the model chip in the panel - it restarts the session safely"
+    assert answers(tg) == [chip] * 3
+    assert all(kw["reply_markup"] is None for kw in tg.sent())
+    assert panel.calls == []

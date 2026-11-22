@@ -209,6 +209,26 @@ def test_create_validates_effort_mode_switch_to_and_resume_from(conn):
     assert count(conn, "sessions") == 11
 
 
+MODEL_COMMAND_400 = ("Change the model with the model chip - /model and /effort would change "
+                     "the Mac's default")
+
+
+def test_create_and_resume_refuse_a_prompt_that_opens_with_model_or_effort(conn):
+    mid, _ = machine(conn)
+    for text in ("/model haiku", " /EFFORT x", "/model", "\u00a0/Model\u2003haiku"):
+        status, out = call(conn, "POST", "/api/sessions", PANEL_TOKEN, body(mid, prompt=text))
+        assert (status, out) == (400, {"detail": MODEL_COMMAND_400}), text
+    assert count(conn, "sessions") == 0
+    for text in ("/models", "use /model later"):
+        start(conn, mid, prompt=text)
+    ended = add_session(conn, mid, state="ended")
+    path = f"/api/sessions/{ended}/resume"
+    for text in ("/model haiku", " /EFFORT x", "/effort"):
+        assert call(conn, "POST", path, PANEL_TOKEN, {"message": text}) == (
+            400, {"detail": MODEL_COMMAND_400}), text
+    assert call(conn, "POST", path, PANEL_TOKEN, {"message": "/models"})[0] == 201
+
+
 def test_resume_from_is_the_claude_session_id_and_no_new_uuid_is_minted(conn):
     mid, _ = machine(conn)
     earlier = str(uuid.uuid4())

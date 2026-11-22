@@ -139,6 +139,22 @@ def test_validate_normalizes_and_refuses(tmp_path):
         refused(argv_mod.validate, args, config)
 
 
+def test_a_prompt_or_message_that_opens_with_model_or_effort_is_refused(tmp_path):
+    # Typed or given as the positional prompt, `/model` and `/effort` save the Mac's default.
+    config = _config(tmp_path)
+    resume = {"session_id": 5, "generation": 2, "cwd": str(tmp_path), "model": "sonnet",
+              "effort": "max", "permission_mode": "plan", "claude_session_id": str(uuid4())}
+    for text in ("/model haiku", " /EFFORT x", "/model", "\u00a0/Model\u2003haiku\u00a0",
+                 "/effort\nlow"):
+        assert refused(argv_mod.validate, _start(tmp_path, prompt=text), config) == \
+            "prompt must not start with /model or /effort"
+        assert refused(argv_mod.validate, {**resume, "message": text}, config) == \
+            "message must not start with /model or /effort"
+    for text in ("/models", "use /model later", "/effortless go", "/review /model"):
+        assert argv_mod.validate(_start(tmp_path, prompt=text), config)["prompt"] == text
+    assert argv_mod.validate(_start(tmp_path, title="/model"), config)["title"] == "/model"
+
+
 def test_validate_takes_a_resume_message_and_a_local_start(tmp_path):
     config = _config(tmp_path)
     resume = {"session_id": 5, "generation": 2, "cwd": str(tmp_path), "model": "sonnet",

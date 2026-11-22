@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import select
 import socket
 import uuid
@@ -64,6 +65,20 @@ def _has_nul(value) -> bool:
     if isinstance(value, list):
         return any(_has_nul(v) for v in value)
     return False
+
+
+# `/model` and `/effort` as the first word of a prompt: Claude Code runs them and saves the Mac's
+# default model or effort (spike S2). Every prompt and resume message goes through this check.
+_SAVES_DEFAULT = re.compile(r"/(model|effort)(\s|$)", re.IGNORECASE)
+MODEL_COMMAND = ("Change the model with the model chip - /model and /effort would change the "
+                 "Mac's default")
+
+
+def refuse_model_command(text: str | None) -> None:
+    """400 for a prompt that opens with `/model` or `/effort`, in any case, once trimmed of
+    any Unicode whitespace."""
+    if text is not None and _SAVES_DEFAULT.match(text.strip()):
+        raise HttpError(400, MODEL_COMMAND)
 
 
 def refuse_nul(body: dict) -> None:

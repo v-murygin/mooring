@@ -276,6 +276,9 @@ def _machines(ctx) -> list[dict]:
 
 def handle_draft(ctx, message) -> None:
     """A plain owner message: open the card for it."""
+    if ui.saves_default(message.get("text") or ""):
+        ctx.tg.send_message(ctx.chat_id, ui.USE_MODEL_CHIP, reply_to=message["message_id"])
+        return
     try:
         machines = _machines(ctx)
     except (CoreDown, CoreRefused):

@@ -87,6 +87,7 @@ def _prompt(value) -> str:
     if value.startswith("-"):
         # the agent hands the prompt to claude as one argv item, where a dash reads as a flag
         _bad("prompt must not start with -")
+    http.refuse_model_command(value)
     return value
 
 

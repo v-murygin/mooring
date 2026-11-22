@@ -131,7 +131,9 @@ def _resume(ctx, message: dict, s: int) -> None:
                             reply_to=message["message_id"])
 
     session, why = _session(ctx, s, "not resumed")
-    if session is None:
+    if ui.saves_default(message["text"]):
+        answer(replies.USE_MODEL_CHIP)
+    elif session is None:
         answer(esc(why))
     elif _needs_a_model(session):
         answer(*_model_first(s))
@@ -174,6 +176,9 @@ def handle(ctx, callback: dict, route) -> None:
         return
     if not ui.once("rr", ctx.chat_id, pressed["message_id"]):
         ctx.tg.answer_callback(callback["id"], ALREADY_SENT)
+        return
+    if ui.saves_default(text):
+        ctx.tg.answer_callback(callback["id"], replies.USE_MODEL_CHIP)
         return
     session, why = _session(ctx, s, "not resumed")
     if session is None:

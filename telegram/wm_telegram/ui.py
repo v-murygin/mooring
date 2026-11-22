@@ -12,6 +12,7 @@ here retries or edits on a timer.
 
 import http.client
 import logging
+import re
 import time
 import urllib.error
 from datetime import UTC, datetime
@@ -24,6 +25,18 @@ log = logging.getLogger("wm-telegram")
 # Telegram refuses a toast above 200 characters.
 TOAST_CHARS = 200
 CORE_DOWN = "Core is unreachable"
+# `/model` and `/effort` as the first word of any text the bot would hand to Claude, typed or as
+# a first prompt: either saves the Mac's default model or effort (spike S2). `\s` and `strip`
+# cover any Unicode whitespace. The one place the rule lives; `replies` re-exports it.
+SAVES_DEFAULT = re.compile(r"/(model|effort)(\s|$)", re.IGNORECASE)
+USE_MODEL_CHIP = ("Change the model with the model chip in the panel - it restarts the session "
+                  "safely")
+
+
+def saves_default(text: str) -> bool:
+    return SAVES_DEFAULT.match(text.strip()) is not None
+
+
 _GONE = ("message to edit not found", "message can't be edited")
 _TG_ERRORS = (urllib.error.URLError, OSError, ValueError, http.client.HTTPException)
 

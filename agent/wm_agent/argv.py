@@ -8,6 +8,7 @@ would be read as an option or run that subcommand, so such text is refused.
 """
 import json
 import os
+import re
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
@@ -79,6 +80,19 @@ def check_text(text: str | None) -> None:
         raise Refused("starts with -")
     if text.strip() in CLAUDE_SUBCOMMANDS:
         raise Refused("is a claude subcommand")
+
+
+# `/model` and `/effort` as the first word of a prompt: Claude Code runs them and saves the Mac's
+# default model or effort (spike S2). The platform never sends either; the model chip restarts.
+_SAVES_DEFAULT = re.compile(r"/(model|effort)(\s|$)", re.IGNORECASE)
+
+
+def check_prompt(text: str | None) -> None:
+    """`check_text` plus the `/model` and `/effort` rule, for a start, resume or fork prompt and
+    a resume message (not a title). `str.strip` and `\s` cover any Unicode whitespace."""
+    check_text(text)
+    if text is not None and _SAVES_DEFAULT.match(text.strip()):
+        raise Refused("must not start with /model or /effort")
 
 
 def _options(model: str, effort: str, permission_mode: str,
@@ -183,7 +197,7 @@ def _text(args: dict, key: str) -> str | None:
     if value is not None and not isinstance(value, str):
         raise Refused(f"{key} is not text")
     try:
-        check_text(value)
+        (check_prompt if key in ("prompt", "message") else check_text)(value)
     except Refused as refused:
         raise Refused(f"{key} {refused.reason}") from None
     return value
