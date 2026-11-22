@@ -11,29 +11,29 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		AA0000000000000000000005 /* Workflow Murygin.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Workflow Murygin.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0000000000000000000005 /* Tether.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Tether.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000006 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		AA0000000000000000000007 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		AA0000000000000000000008 /* Version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		AA000000000000000000000A /* Exceptions for "WorkflowMurygin" folder in "WorkflowMurygin" target */ = {
+		AA000000000000000000000A /* Exceptions for "Tether" folder in "Tether" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
 			);
-			target = AA000000000000000000000B /* WorkflowMurygin */;
+			target = AA000000000000000000000B /* Tether */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		AA0000000000000000000009 /* WorkflowMurygin */ = {
+		AA0000000000000000000009 /* Tether */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				AA000000000000000000000A /* Exceptions for "WorkflowMurygin" folder in "WorkflowMurygin" target */,
+				AA000000000000000000000A /* Exceptions for "Tether" folder in "Tether" target */,
 			);
-			path = WorkflowMurygin;
+			path = Tether;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -53,7 +53,7 @@
 		AA0000000000000000000002 = {
 			isa = PBXGroup;
 			children = (
-				AA0000000000000000000009 /* WorkflowMurygin */,
+				AA0000000000000000000009 /* Tether */,
 				AA0000000000000000000004 /* Config */,
 				AA0000000000000000000003 /* Products */,
 			);
@@ -62,7 +62,7 @@
 		AA0000000000000000000003 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				AA0000000000000000000005 /* Workflow Murygin.app */,
+				AA0000000000000000000005 /* Tether.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -80,9 +80,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		AA000000000000000000000B /* WorkflowMurygin */ = {
+		AA000000000000000000000B /* Tether */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = AA0000000000000000000013 /* Build configuration list for PBXNativeTarget "WorkflowMurygin" */;
+			buildConfigurationList = AA0000000000000000000013 /* Build configuration list for PBXNativeTarget "Tether" */;
 			buildPhases = (
 				AA000000000000000000000C /* Sources */,
 				AA000000000000000000000D /* Frameworks */,
@@ -93,14 +93,14 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				AA0000000000000000000009 /* WorkflowMurygin */,
+				AA0000000000000000000009 /* Tether */,
 			);
-			name = WorkflowMurygin;
+			name = Tether;
 			packageProductDependencies = (
 				AA0000000000000000000011 /* WMKit */,
 			);
-			productName = WorkflowMurygin;
-			productReference = AA0000000000000000000005 /* Workflow Murygin.app */;
+			productName = Tether;
+			productReference = AA0000000000000000000005 /* Tether.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -118,7 +118,7 @@
 					};
 				};
 			};
-			buildConfigurationList = AA0000000000000000000012 /* Build configuration list for PBXProject "WorkflowMurygin" */;
+			buildConfigurationList = AA0000000000000000000012 /* Build configuration list for PBXProject "Tether" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -135,7 +135,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				AA000000000000000000000B /* WorkflowMurygin */,
+				AA000000000000000000000B /* Tether */,
 			);
 		};
 /* End PBXProject section */
@@ -190,7 +190,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		AA0000000000000000000012 /* Build configuration list for PBXProject "WorkflowMurygin" */ = {
+		AA0000000000000000000012 /* Build configuration list for PBXProject "Tether" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				AA0000000000000000000014 /* Debug */,
@@ -199,7 +199,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		AA0000000000000000000013 /* Build configuration list for PBXNativeTarget "WorkflowMurygin" */ = {
+		AA0000000000000000000013 /* Build configuration list for PBXNativeTarget "Tether" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				AA0000000000000000000016 /* Debug */,

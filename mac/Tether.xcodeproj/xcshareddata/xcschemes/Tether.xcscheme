@@ -16,9 +16,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "AA000000000000000000000B"
-               BuildableName = "Workflow Murygin.app"
-               BlueprintName = "WorkflowMurygin"
-               ReferencedContainer = "container:WorkflowMurygin.xcodeproj">
+               BuildableName = "Tether.app"
+               BlueprintName = "Tether"
+               ReferencedContainer = "container:Tether.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -45,9 +45,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "AA000000000000000000000B"
-            BuildableName = "Workflow Murygin.app"
-            BlueprintName = "WorkflowMurygin"
-            ReferencedContainer = "container:WorkflowMurygin.xcodeproj">
+            BuildableName = "Tether.app"
+            BlueprintName = "Tether"
+            ReferencedContainer = "container:Tether.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -62,9 +62,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "AA000000000000000000000B"
-            BuildableName = "Workflow Murygin.app"
-            BlueprintName = "WorkflowMurygin"
-            ReferencedContainer = "container:WorkflowMurygin.xcodeproj">
+            BuildableName = "Tether.app"
+            BlueprintName = "Tether"
+            ReferencedContainer = "container:Tether.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

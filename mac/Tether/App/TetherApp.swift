@@ -2,7 +2,7 @@ import SwiftUI
 import WMKit
 
 @main
-struct WorkflowMuryginApp: App {
+struct TetherApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {

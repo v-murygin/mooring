@@ -1,11 +1,11 @@
 #include "Version.xcconfig"
 #include "Signing.xcconfig"
 
-PRODUCT_NAME = Workflow Murygin
-PRODUCT_MODULE_NAME = WorkflowMurygin
+PRODUCT_NAME = Tether
+PRODUCT_MODULE_NAME = Tether
 PRODUCT_BUNDLE_IDENTIFIER = com.murygin.workflow-murygin.app
 PRODUCT_BUNDLE_IDENTIFIER[config=Debug] = com.murygin.workflow-murygin.app.debug
-INFOPLIST_FILE = WorkflowMurygin/Info.plist
+INFOPLIST_FILE = Tether/Info.plist
 GENERATE_INFOPLIST_FILE = NO
 CURRENT_PROJECT_VERSION = 1
 

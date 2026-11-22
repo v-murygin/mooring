@@ -11,10 +11,10 @@ set -Eeuo pipefail
 
 TEAM_ID=S5W3985ZD8
 NOTARY_PROFILE=wm-notary
-SCHEME=WorkflowMurygin
-APP_NAME="Workflow Murygin"
-VOLUME_NAME="Workflow Murygin"
-RELEASE_REPO=v-murygin/workflow-murygin
+SCHEME=Tether
+APP_NAME="Tether"
+VOLUME_NAME="Tether"
+RELEASE_REPO=v-murygin/tether
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -124,7 +124,7 @@ trap forget_build_copies EXIT
 
 step "Archive"
 ARCHIVE="$WORK/$SCHEME.xcarchive"
-if ! xcodebuild -project mac/WorkflowMurygin.xcodeproj -scheme "$SCHEME" -configuration Release \
+if ! xcodebuild -project mac/Tether.xcodeproj -scheme "$SCHEME" -configuration Release \
         -destination 'generic/platform=macOS' -derivedDataPath "$WORK/dd" \
         -archivePath "$ARCHIVE" archive CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
         >"$WORK/archive.log" 2>&1; then
@@ -209,7 +209,7 @@ notarize "$WORK/$SCHEME.zip"
 staple "$APP"
 
 step "Disk image"
-DMG_NAME="WorkflowMurygin-$VERSION.dmg"
+DMG_NAME="Tether-$VERSION.dmg"
 DMG="$OUT/$DMG_NAME"
 mkdir "$WORK/dmg"
 ditto "$APP" "$WORK/dmg/$APP_NAME.app"
