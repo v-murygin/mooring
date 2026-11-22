@@ -565,6 +565,15 @@ bring each component to this table.
 | `SessionHeader` | `components/SessionHeader.tsx` | `ChatHeaderView.tsx` | sticky `bg-ground/80 backdrop-blur-xl` + hairline; back chevron `< 768`; the title button opens Session info; Chat / Terminal pill; `Info` button |
 | `SessionInfo` | `components/SessionInfo.tsx` | `session/[id]/info.tsx` | `ItemGroup`s: Actions (Stop session), Account, Report, Session, Dates, Timeline; `aside aria-label="Session details"` at 1280+, a Sheet titled "Session info" below |
 | `ControlStrip`, `AnswerButtons` | as now | `AgentInput.tsx`, `AgentQuestionBanner.tsx`, `PermissionFooter.tsx` | the dock: answer card (`rounded-lg border-st-blocked/40`), status row, key chips, the composer card with the morphing round primary button (`lib/composerAction.ts`) |
+| Composer slots: `ComposerChips`, `ComposerTools`, `ComposerAttachments`, `ComposerAutocomplete`, `ComposerAbove` | `components/composer/` | `AgentInput.tsx` | the parts `ControlStrip` mounts, each reading `ComposerContext` (session, socket, writer, offline, `features` = agent 0.4.0+, caret helpers, the outcome note). Action row, left to right: the mode chip and the model chip (`ModeModelChips`: `h-8 rounded-full bg-card px-2.5 caption muted`, coarse `h-11`, a Radix menu each, a spinner while it works), the `ContextGauge`, then Attach (`ComposerTools`). Above the box: the upload chips, and the autocomplete listbox inside the composer card (`role="combobox"` on the textarea, rows `role="option"`, max 8 visible). Above the dock's status row: the `TodoBar` |
+| `ContextGauge` | `components/composer/ContextGauge.tsx` | `ContextGaugeIcon` | a 16px SVG ring, the percentage as `caption num` from md; muted below 70 %, `st-warn` from 70 %, `st-bad` from 90 %, never orange; the whole sentence in `sr-only` and the title; nothing when the tokens are unknown |
+| `TodoBar` | `components/composer/TodoBar.tsx` | `AgentGoalBar` | one `min-h-9` (coarse 11) row in a `rounded-lg border bg-raised` card: `ListChecks`, "3 of 7" (`caption num`), the item in progress truncated, a chevron; opens the list inside `max-h-[40vh]`; absent when nothing is left to do |
+| `CommandPalette`, `ShortcutsSheet` | `components/CommandPalette.tsx`, `components/ShortcutsSheet.tsx` | | a `cmdk` list in the `Dialog`: a 48px input, groups Sessions and Actions, `max-h-[50dvh]`; fine pointers only; focus returns to the opener. `lib/shortcuts.ts` is the one list of keys (the `?` sheet and the tooltips read it) |
+| `ChangesView`, `DiffView` | `components/ChangesView.tsx`, `components/DiffView.tsx` | | the Changes tab: repo and branch (mono), "4 files, +120 -33", one row per file (status letter in a 20px mono cell, path with the folder muted, counts in `--st-good` / `--st-bad` text only); a tap opens the file's unified diff with the chat's diff tints; its empty and failure states are `EmptyState` and `Notice` |
+| `MermaidBlock` | `components/MermaidBlock.tsx` | | a diagram card `rounded-lg bg-surface p-3`, scrolls sideways, `role="img" aria-label="Diagram"`, with a "Show source" toggle; the libraries load on the first diagram, in their own chunk; the SVG is sanitized and never raw HTML |
+| `OfflineHelp` | `components/OfflineHelp.tsx` | | the numbered steps of `lib/offlineHelp.ts` in a warn `Well` (inline) or a `Sheet` ("What to check"), the commands as `CopyLine`s, the watchdog's Restart / Start behind the same `Confirm` words as the Watchdog section |
+| `PushSettings` | `components/PushSettings.tsx` | | Settings > "Notifications on this device": a switch row, "Send a test" while on, a "Devices" `ItemGroup` with Remove; the unsupported, install-first, denied and not-configured states are `Notice` lines |
+| `CopyMessage`, `WorktreeSwitch`, `ForkDialog` | `chat/render/CopyMessage.tsx`, `components/WorktreeSwitch.tsx`, `components/ForkDialog.tsx` | | a Copy key on a message or command (hover or focus with a mouse, a 500 ms press on touch; "Copied" with a tick, "Not copied" when the browser refuses); the "New worktree" switch row (the whole row is the switch); the fork dialog (message, model, effort, mode, worktree) |
 | `listTime`, `primaryAction`, `setAttention` | `lib/listTime.ts`, `lib/composerAction.ts`, `lib/attention.ts` | `sessionListTimestamp.ts`, `agentInputPrimaryAction.ts`, `FaviconPermissionIndicator.tsx` + `faviconGenerator.ts` | logic only |
 
 Every component keeps its doc comment: it records why the component draws what
@@ -685,6 +694,20 @@ The look of these follows sections 6-7; their behaviour does not move.
   tab is kept in `wm.session.tab`; Debug is kept in `wm.chat.debug`.
 - **`HistoryTab`** - asked for once when opened, never polled; 503 / 504 read
   as warn Notices with Try again.
+- **Browser storage.** Every key goes through `lib/storage.ts` (a blocked or
+  full storage is swallowed, so a screen never fails over a convenience) and
+  is per browser: `wm.session.tab` (chat, terminal or changes), `wm.chat.debug`,
+  `wm.seen` (unread marker: `{v, since, ids}`, 500 newest ids),
+  `wm.draft.<session id>` and `wm.draft.new` (drafts, pruned after 30 days),
+  `wm.push` (this device's push subscription: `{id, endpoint}`, to find "this
+  device" in core's list).
+- **The model and effort chips** never type `/model` or `/effort` (Claude Code
+  would save them as the Mac's default): a pick asks, then restarts the session
+  (stop, resume with the new values), only while it is idle or waiting;
+  `lib/modelRestart.ts` holds the restart because the chip unmounts when the
+  row ends.
+- **Attachments, the `/` and `@` lists, Changes and the mode chip** are hidden
+  for a session whose machine's agent is below 0.4.0 (`lib/agentVersion.ts`).
 
 ---
 

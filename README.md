@@ -2,11 +2,19 @@
 
 workflow-murygin is one panel and a Telegram bot over the Claude Code sessions on every paired Mac and account. From either front the owner starts, watches, chats with, types into, stops and resumes sessions, answers their questions, and is told when one needs input, ends or is lost.
 
+What it does:
+
+- Start, resume, stop and fork sessions (also in their own git worktree, removed automatically a day after they end when clean), and archive the finished ones.
+- Chat with a session and type into its terminal; send images and files from the phone; see its git Changes; switch its permission mode live and change its model by a confirmed restart; read its context gauge and todo bar; autocomplete `/` commands, skills and `@` files.
+- Be told in Telegram and, optionally, by web push on the phone when a session needs input, ends or is lost; see which sessions are unread; keep drafts per session; Mermaid diagrams in the chat; a Cmd+K palette and shortcuts.
+- Scheduled sessions on a recurrence, with catch-up for a sleeping Mac.
+- Offline-machine help with the exact commands to run.
+
 ```
 core/            HTTP API + scheduler, the only Postgres client
 telegram/        outbox delivery + the Telegram bot front
 panel/wm_panel/  FastAPI shim + terminal/chat relay
-panel/web/       React SPA (Sessions, Machines, New session, Settings, Health)
+panel/web/       React SPA (Sessions, Machines, Schedules, New session, Settings, Health)
 agent/           uv project: the `wm` CLI, the agent daemon, the watchdog
 db/schema.sql    the Postgres schema
 scripts/test_db.sh   throwaway Postgres container for tests

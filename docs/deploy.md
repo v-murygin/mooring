@@ -90,6 +90,9 @@ Coolify adds a preview copy (`is_preview`) of every variable it is given; delete
 | `WM_ACCESS_AUD` | the Access application AUD (section 5) | no |
 | `WM_AGENT_INSTALL` | the install line chosen at OG-1 | no |
 | `WM_PANEL_PUBLIC_URL` | `https://agents.murygin.app` (the panel's origin check) | no |
+| `WM_VAPID_PUBLIC_KEY` | the base64url public key of the web push pair (made as in [operations.md](operations.md), Web push) | no |
+| `WM_VAPID_PRIVATE_KEY` | the matching base64url private key | yes |
+| `WM_VAPID_SUBJECT` | optional; default `https://agents.murygin.app`. A URL, never a personal address: push services see it | no |
 | `WM_PANEL_PORT` | `8080` | no |
 | `WM_PANEL_INTERNAL_PORT` | `8001` | no |
 
@@ -127,3 +130,10 @@ The installable PWA meta in the panel depends on spike row 21; a long session is
 ## 7. Order
 
 The `agents` DNS record, database, deploy key, core, telegram (M1); panel and Access (M2).
+
+## 8. The 0.4.0 features
+
+- **Order.** core, then panel, then telegram. Core applies the schema when it starts, so it goes first; a 0.3.x panel against a 0.4.0 core only lacks the new screens. Then each Mac's agent: the watchdog's Update (tag `v0.4.0`) or `uv tool install --force '<WM_AGENT_INSTALL>'`. Until a Mac is updated the version gate applies to it (operations.md, Version gate).
+- **Schema.** Additive and idempotent, safe to apply twice and with production data in place: the columns `sessions.archived_at`, `sessions.forked_from`, `sessions.worktree`, `sessions.schedule_id`, `notifications.push_claimed_at` and `notifications.push_done_at`; the tables `push_subscriptions`, `schedules` and `schedule_runs`; their indexes; and a `machine_commands.type` check, swapped in one guarded step to also accept `worktree_remove`. No table or column is dropped and no row is rewritten.
+- **Web push.** Without `WM_VAPID_PUBLIC_KEY` and `WM_VAPID_PRIVATE_KEY` the panel runs as before and Settings says "Push is not configured on this panel". With them, the panel's push sender starts with the app and needs outbound HTTPS to the push services. Make the pair once, keep it in `~/.credentials/workflow-murygin/vapid.env` and in the panel's Coolify env as secret variables, and never print it in a log. The service worker `/sw.js` is served by the panel; it handles push only and caches nothing, so the sign-in through Access behaves as before.
+- **Browser API.** The new browser routes (`/_api/schedules`, `/_api/push`, attachments, changes) are under the panel's `/_api/*` behind the Access application of section 5; none is under `/api/*`.
