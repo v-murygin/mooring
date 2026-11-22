@@ -1,0 +1,85 @@
+/// What a doctor fix button does: a `wm ctl` here, or the tab that owns the action, which asks
+/// first where it always does.
+public enum DoctorFixTarget: Equatable, Sendable {
+    case ctl(CtlAction)
+    /// A Settings tab, with the action it starts once it shows.
+    case open(SettingsTab, SettingsAction?)
+}
+
+public enum DoctorRowStatus: Equatable, Sendable {
+    case failed(DoctorSeverity)
+    /// launchctl did not answer in time, so the check could not tell.
+    case unknown
+    case passed
+}
+
+/// The doctor's checks as the Diagnostics tab lists them: the failing ones first, errors
+/// before warnings before notes; then the ones nobody could tell; then the passed ones.
+public struct DoctorRows: Equatable, Sendable {
+    public static let unknownPrefix = "Unknown:"
+
+    public let problems: [DoctorCheck]
+    public let unknown: [DoctorCheck]
+    public let passed: [DoctorCheck]
+
+    public init(_ report: DoctorReport) {
+        let rank: [DoctorSeverity: Int] = [.error: 0, .warn: 1, .info: 2]
+        let failing = report.checks.enumerated().filter { !$0.element.ok }
+        problems = failing
+            .sorted { (rank[$0.element.level]!, $0.offset) < (rank[$1.element.level]!, $1.offset) }
+            .map(\.element)
+        unknown = report.checks.filter { Self.status(of: $0) == .unknown }
+        passed = report.checks.filter { Self.status(of: $0) == .passed }
+    }
+
+    public static func status(of check: DoctorCheck) -> DoctorRowStatus {
+        if !check.ok {
+            return .failed(check.level)
+        }
+        return check.detail?.hasPrefix(unknownPrefix) == true ? .unknown : .passed
+    }
+
+    public var summary: String {
+        let errors = problems.count { $0.level == .error }
+        let warnings = problems.count { $0.level == .warn }
+        var parts: [String] = []
+        if errors > 0 {
+            parts.append(errors == 1 ? "1 problem" : "\(errors) problems")
+        }
+        if warnings > 0 {
+            parts.append(warnings == 1 ? "1 warning" : "\(warnings) warnings")
+        }
+        if parts.isEmpty {
+            if problems.isEmpty, unknown.isEmpty {
+                return "All checks passed"
+            }
+            parts.append("No problems found")
+        }
+        if !unknown.isEmpty {
+            parts.append("\(unknown.count) unknown")
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    /// The action behind a check's fix; nil for one this app has no button for. `tool:cswap` is
+    /// the access check on `cswap_reads` and the install on the missing tool.
+    public static func target(forFix id: String, check: String) -> DoctorFixTarget? {
+        switch id {
+        case "start": return .ctl(.start)
+        case "restart": return .ctl(.restart)
+        case "repair": return .open(.agent, .repair)
+        case "install_watchdog": return .open(.agent, .installWatchdog)
+        case "pair": return .open(.connection, .pairAgain)
+        case "tool:cswap" where check == "cswap_reads": return .open(.tools, .checkCswap)
+        default: break
+        }
+        if id.hasPrefix("tool:") {
+            let tool = String(id.dropFirst("tool:".count))
+            return tool.isEmpty ? nil : .open(.tools, .runTool(id: tool, action: "install"))
+        }
+        if id.hasPrefix("open_settings:") {
+            return SettingsTab(rawValue: String(id.dropFirst("open_settings:".count))).map { .open($0, nil) }
+        }
+        return nil
+    }
+}

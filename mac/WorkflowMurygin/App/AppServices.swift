@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UserNotifications
 import WMKit
 
 /// Every service the app runs, built once per launch and handed to the views
@@ -17,6 +18,9 @@ final class AppServices {
     let runner: ActionRunner
     let pairFlow: PairFlow
     let loginItem: LoginItem
+    let logs: LogStore
+    let notifier: HealthNotifier
+    private let notificationResponder: NotificationResponder?
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -31,8 +35,53 @@ final class AppServices {
         runner = ActionRunner(status: status)
         pairFlow = PairFlow(status: status, runner: runner)
         loginItem = LoginItem(canChange: environment.registersLoginItem)
+        logs = Self.logStore(environment, preferences)
+        let opener = opener
+        let preferences = preferences
+        let live = if case .live = environment { true } else { false }
+        let poster: any NotificationPosting = live ? NotificationCenterPoster(center: UNUserNotificationCenter.current()) : RecordingPoster()
+        notifier = HealthNotifier(
+            status: status,
+            poster: poster,
+            onOpen: { opener.show($0) },
+            isEnabled: { preferences.notifyAgentHealth }
+        )
+        // A fixture never asks for the permission: its notices stay in the recorder.
+        if live {
+            let responder = NotificationResponder { opener.show($0) }
+            UNUserNotificationCenter.current().delegate = responder
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
+            notificationResponder = responder
+        } else {
+            notificationResponder = nil
+        }
         if environment != .notConfigured {
             status.start()
+            notifier.start()
+        }
+    }
+
+    private static func logStore(_ environment: AppEnvironment, _ preferences: Preferences) -> LogStore {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        switch environment {
+        case .live(let stateDir):
+            return LogStore(
+                stateFolder: stateDir,
+                logsFolder: home.appending(path: "Library/Logs", directoryHint: .isDirectory),
+                configFolder: home.appending(path: ".config/workflow-murygin", directoryHint: .isDirectory),
+                preferences: preferences
+            )
+        case .fixture(let fixture):
+            // A scenario keeps every log in its state folder and its config beside it.
+            return LogStore(
+                stateFolder: fixture.stateDir,
+                logsFolder: fixture.stateDir,
+                configFolder: fixture.stateDir.deletingLastPathComponent().appending(path: "config"),
+                preferences: preferences
+            )
+        case .notConfigured:
+            let temp = FileManager.default.temporaryDirectory
+            return LogStore(stateFolder: temp, logsFolder: temp, configFolder: temp, preferences: preferences)
         }
     }
 
@@ -120,5 +169,6 @@ extension View {
             .environment(services.runner)
             .environment(services.pairFlow)
             .environment(services.loginItem)
+            .environment(services.logs)
     }
 }

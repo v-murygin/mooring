@@ -12,6 +12,9 @@ public final class Preferences {
         public static let notifyAgentHealth = "notifyAgentHealth"
         public static let settingsTab = "settingsTab"
         public static let didFirstLaunch = "didFirstLaunch"
+        public static let logSource = "logSource"
+        public static let logFilter = "logFilter"
+        public static let logFollow = "logFollow"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -61,6 +64,31 @@ public final class Preferences {
         }
     }
 
+    public var logSource: LogSource {
+        get { read(\.logSource) { stored(Key.logSource, default: LogSource.agent) } }
+        set {
+            write(
+                \.logSource, Key.logSource, newValue,
+                inEffect: stored(Key.logSource, default: LogSource.agent), stored: newValue.rawValue
+            )
+        }
+    }
+
+    public var logFilter: LogFilter {
+        get { read(\.logFilter) { stored(Key.logFilter, default: LogFilter.info) } }
+        set {
+            write(
+                \.logFilter, Key.logFilter, newValue,
+                inEffect: stored(Key.logFilter, default: LogFilter.info), stored: newValue.rawValue
+            )
+        }
+    }
+
+    public var logFollow: Bool {
+        get { read(\.logFollow) { bool(Key.logFollow, default: true) } }
+        set { write(\.logFollow, Key.logFollow, newValue, inEffect: bool(Key.logFollow, default: true)) }
+    }
+
     private func read<Value>(_ keyPath: KeyPath<Preferences, Value>, _ value: () -> Value) -> Value {
         access(keyPath: keyPath)
         return value()
@@ -70,6 +98,13 @@ public final class Preferences {
     /// arrives as text.
     private func bool(_ key: String, default value: Bool) -> Bool {
         defaults.object(forKey: key) == nil ? value : defaults.bool(forKey: key)
+    }
+
+    private func stored<Value: RawRepresentable & Sendable>(_ key: String, default value: Value) -> Value
+        where Value.RawValue == String
+    {
+        guard let text = defaults.string(forKey: key) else { return value }
+        return Value(rawValue: text) ?? value
     }
 
     private func tab() -> SettingsTab {

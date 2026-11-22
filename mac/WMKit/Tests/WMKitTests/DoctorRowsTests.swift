@@ -1,0 +1,83 @@
+import Foundation
+import Testing
+import WMKit
+
+struct DoctorRowsTests {
+    static func report(_ checks: [[String: Any]]) throws -> DoctorReport {
+        let data = try ContractFiles.json(["v": 1, "ok": true, "checks": checks])
+        return try ContractDecoder.make().decode(DoctorReport.self, from: data)
+    }
+
+    static func check(_ id: String, ok: Bool, _ severity: String, detail: String? = nil) -> [String: Any] {
+        ["id": id, "ok": ok, "severity": severity, "title": id, "detail": detail ?? NSNull(), "fix": NSNull()]
+    }
+
+    @Test func failingChecksComeFirstErrorsThenWarningsThenInfo() throws {
+        let rows = DoctorRows(try Self.report([
+            Self.check("pass1", ok: true, "error"),
+            Self.check("info1", ok: false, "info"),
+            Self.check("warn1", ok: false, "warn"),
+            Self.check("error1", ok: false, "error"),
+            Self.check("pass2", ok: true, "warn"),
+            Self.check("error2", ok: false, "error"),
+        ]))
+        #expect(rows.problems.map(\.id) == ["error1", "error2", "warn1", "info1"])
+        #expect(rows.passed.map(\.id) == ["pass1", "pass2"])
+        #expect(rows.unknown.isEmpty)
+    }
+
+    @Test func aCheckLaunchdDidNotAnswerIsUnknownNotPassed() throws {
+        let rows = DoctorRows(try Self.report([
+            Self.check("agent_loaded", ok: true, "error", detail: "Unknown: launchctl did not answer in time"),
+            Self.check("paired", ok: true, "error", detail: "Machine 3"),
+        ]))
+        #expect(rows.unknown.map(\.id) == ["agent_loaded"])
+        #expect(rows.passed.map(\.id) == ["paired"])
+        #expect(DoctorRows.status(of: rows.unknown[0]) == .unknown)
+        #expect(DoctorRows.status(of: rows.passed[0]) == .passed)
+    }
+
+    @Test func theSummaryCountsProblemsByLevel() throws {
+        let failing = DoctorRows(try ContractDecoder.make().decode(
+            DoctorReport.self, from: ContractFiles.data("wm-doctor-v1.json")
+        ))
+        #expect(failing.summary == "2 problems, 1 warning")
+        let healthy = DoctorRows(try Self.report([Self.check("paired", ok: true, "error")]))
+        #expect(healthy.summary == "All checks passed")
+        let unknown = DoctorRows(try Self.report([
+            Self.check("agent_loaded", ok: true, "error", detail: "Unknown: launchctl did not answer in time"),
+        ]))
+        #expect(unknown.summary == "No problems found, 1 unknown")
+    }
+
+    @Test(arguments: [
+        ("start", "agent_loaded", DoctorFixTarget.ctl(.start)),
+        ("restart", "agent_running", .ctl(.restart)),
+        ("pair", "paired", .open(.connection, .pairAgain)),
+        ("tool:tmux", "tool_tmux", .open(.tools, .runTool(id: "tmux", action: "install"))),
+        ("open_settings:agent", "roots", .open(.agent, nil)),
+    ])
+    func eachFixGoesToItsAction(id: String, check: String, target: DoctorFixTarget) {
+        #expect(DoctorRows.target(forFix: id, check: check) == target)
+    }
+
+    /// The Agent tab owns both, and asks before installing the watchdog, as it does there.
+    @Test func repairAndInstallWatchdogGoToTheAgentTab() {
+        #expect(DoctorRows.target(forFix: "repair", check: "wm_path") == .open(.agent, .repair))
+        #expect(DoctorRows.target(forFix: "install_watchdog", check: "watchdog") == .open(.agent, .installWatchdog))
+    }
+
+    /// The agent gives both cswap rows the same fix id: the missing tool installs it, the reads
+    /// check access.
+    @Test func installCswapInstallsAndCheckCswapAccessChecks() {
+        #expect(DoctorRows.target(forFix: "tool:cswap", check: "tool_cswap")
+            == .open(.tools, .runTool(id: "cswap", action: "install")))
+        #expect(DoctorRows.target(forFix: "tool:cswap", check: "cswap_reads") == .open(.tools, .checkCswap))
+    }
+
+    @Test func anUnknownFixHasNoButton() {
+        #expect(DoctorRows.target(forFix: "teleport", check: "x") == nil)
+        #expect(DoctorRows.target(forFix: "open_settings:nowhere", check: "x") == nil)
+        #expect(DoctorRows.target(forFix: "tool:", check: "x") == nil)
+    }
+}
