@@ -65,14 +65,14 @@ describe('AppBar', () => {
     render(
       <MemoryRouter>
         <AppBar
-          title="Panel redesign spec"
+          title="Panel redesign notes"
           back={{ to: '/', label: 'Sessions' }}
           subtitle={<span>mac-studio</span>}
           actions={<button type="button">Stop</button>}
         />
       </MemoryRouter>,
     )
-    expect(screen.getByRole('heading', { level: 1, name: 'Panel redesign spec' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Panel redesign notes' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Sessions' })).toHaveAttribute('href', '/')
     expect(screen.getByText('mac-studio')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()

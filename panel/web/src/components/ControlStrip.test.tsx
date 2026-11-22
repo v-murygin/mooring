@@ -8,7 +8,7 @@ import { openSessionSocket } from '@/lib/sessionSocket'
 import { ControlStrip } from './ControlStrip'
 
 /** A fresh ControlStrip with some of its parts replaced, for the one test that
- *  needs it: every other test runs the real parts the wave-3 lanes fill. */
+ *  needs it: every other test runs the real composer parts. */
 async function stripWith(mocks: Record<string, () => Promise<unknown>>) {
   vi.resetModules()
   for (const [path, factory] of Object.entries(mocks)) vi.doMock(path, factory)
