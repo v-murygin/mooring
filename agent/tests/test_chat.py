@@ -263,7 +263,7 @@ def test_no_transcript_content_in_any_core_request_or_log(tmp_path, caplog, monk
     assert "SENTINEL-TRANSCRIPT-7f3a" not in json.dumps(core, default=str)
     assert "SENTINEL-TRANSCRIPT-7f3a" not in caplog.text
     assert "/work/project" not in caplog.text
-    # chat.py never imports the core client at all (the heartbeat/forwarder half is A9's
+    # chat.py never imports the core client at all (the heartbeat/forwarder half is
     # test_no_transcript_text_reaches_core against a real core)
     assert "wm_agent.http" not in Path(wm_agent.chat.__file__).read_text()
 

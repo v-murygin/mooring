@@ -694,9 +694,8 @@ def test_a_failed_install_is_reported_failed_and_restarts_nothing(
 
 
 def test_a_result_the_network_lost_is_posted_again_on_the_next_pass(wd, core, clock):
-    """Core never expires a claimed row - its result is the watchdog's to post - so a
-    result POST lost to a 502 during a redeploy used to leave the command `claimed`,
-    shown as running, for ever."""
+    """Core never expires a claimed row, so a result POST lost to a 502 must be posted again
+    or the command shows as running for ever."""
     path = "/api/machine/watchdog/commands/15/result"
     core.routes[path] = 502
     core.commands.append({"id": 15, "command": "restart"})

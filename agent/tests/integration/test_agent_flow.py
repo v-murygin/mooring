@@ -1,4 +1,4 @@
-"""M1 end to end: the assembled agent against a real core, Postgres and tmux, driven by a
+"""End to end: the assembled agent against a real core, Postgres and tmux, driven by a
 fake `claude` whose hooks go through `wm hook` and the fast-path script."""
 import json
 import logging
@@ -72,7 +72,7 @@ def start_session(owner, paired, work, **extra) -> int:
 
 
 def fixture(name: str) -> dict:
-    """A recorded hook payload (spike SP6), as the hook received it."""
+    """A recorded hook payload, as the hook received it."""
     return json.loads(next(FIXTURES.glob(f"{name}-*.json")).read_text())
 
 
@@ -141,7 +141,7 @@ def drain_until(outbox, predicate, what: str, timeout: float = 20) -> list[dict]
     return drained
 
 
-# --- the M1 flows ---------------------------------------------------------------------------
+# --- the flows ------------------------------------------------------------------------------
 
 def test_a_platform_session_runs_needs_input_and_ends(core_server, owner, paired, real_tmux,
                                                       agent, work, scenario, outbox,
@@ -286,13 +286,12 @@ def test_a_component_import_failure_exits_non_zero_after_the_fuse_counted_it(
     assert len(json.loads(fuse.starts_path().read_text())) == 1
 
 
-# --- the recorded spike payloads ------------------------------------------------------------
+# --- the recorded payloads ------------------------------------------------------------------
 
 # (fixture, the session's state and needs-input kind after it, the notification texts it
-# adds, whether the event reaches core). Expectations from docs/spike/results.md rows 1, 3,
-# 5, 7 and 12 and the C4 rules they fixed. A PostToolUse with no open marker never reaches
-# core: the fast path drops it before `wm hook` runs.
-SPIKE_SEQUENCES = {
+# adds, whether the event reaches core). Expectations from `docs/spike/results.md`. A
+# PostToolUse with no open marker never reaches core: the fast path drops it.
+RECORDED_SEQUENCES = {
     "bash-permission": [
         ("01", "running", None, [], True),
         ("07", "needs_input", "permission", [], True),
@@ -327,11 +326,11 @@ SPIKE_SEQUENCES = {
 }
 
 
-@pytest.mark.parametrize("name", list(SPIKE_SEQUENCES))
-def test_recorded_spike_payloads_drive_the_states_the_spike_saw(
+@pytest.mark.parametrize("name", list(RECORDED_SEQUENCES))
+def test_recorded_payloads_drive_the_recorded_states(
         name, core_server, owner, paired, real_tmux, agent, work, scenario, outbox,
         fake_claude):
-    sequence = SPIKE_SEQUENCES[name]
+    sequence = RECORDED_SEQUENCES[name]
     hooks = [{"hook": fixture(f)["hook_event_name"], "payload": fixture(f)}
              for f, *_ in sequence]
     scenario(gated(hooks, work, name))

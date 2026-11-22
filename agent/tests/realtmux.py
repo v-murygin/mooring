@@ -1,10 +1,8 @@
 """A real tmux server on a lane's own socket, and a fake `claude` to run in it.
 
-`use_real_tmux` runs on the socket `WM_TEST_TMUX_SOCKET` names, so every run (a lane,
-a reviewer, a fix agent) brings its own. It refuses to run unless the variable is set
-and names a `wm-test-*` socket, because its teardown runs `kill-server` on that socket.
-Each test gets a fresh server: tmux keeps the environment it started with, so a
-server left over from one test would run the next test's panes with the old PATH.
+`use_real_tmux` runs on the socket `WM_TEST_TMUX_SOCKET` names, and refuses unless it names a
+`wm-test-*` socket: its teardown runs `kill-server` on it. Each test gets a fresh server, since
+tmux keeps the environment it started with.
 """
 import json
 import os

@@ -2,11 +2,9 @@
 `{"t": "answer", "id", "ok": true, "data"}` or `{"t": "answer", "id", "ok": false, "reason"}`
 up, through `Channel.send_reliable`.
 
-The ops read a session's folder - the commands and skills it can call, its files, its git
-changes and one file's diff - and only inside a cwd `argv.resolve_cwd` accepts under the
-roots. Each runs on its own thread under its own timeout, so the channel thread only parses
-and hands over. Answers are file names and file content: only the op, the duration and the
-outcome are logged.
+The ops read a session's folder (commands and skills, files, git changes, one file's diff), only
+inside a cwd `argv.resolve_cwd` accepts. Each runs on its own thread under its own timeout; only
+the op, the duration and the outcome are logged.
 """
 import collections
 import json

@@ -409,7 +409,7 @@ def test_stop_escalates_to_sigterm_then_sigkill(monkeypatch):
 
 
 def test_the_stop_mark_is_set_only_once_the_pane_is_seen_dead(monkeypatch):
-    # A stop that gives up must not mark: a later crash would lose its 10-minute linger (F25 m4).
+    # A stop that gives up must not mark: a later crash would lose its 10-minute linger.
     marks = []
     monkeypatch.setattr(tmux, "mark_stopped", lambda sid, gen: marks.append((sid, gen)) or True)
     clock = Clock()
@@ -433,11 +433,11 @@ def test_stop_without_a_session_is_not_running_and_a_live_one_stops(lab):
     res = h["stop"]({"session_id": 9})
     assert res.status == "done" and res.detail == "stopped after interrupt"
     assert pane(9).dead  # the pane stays; the monitor reports the end
-    assert pane(9).stopped  # and kills it once core has the end (F25 M4)
+    assert pane(9).stopped  # and kills it once core has the end
 
 
 def test_a_model_restart_resume_and_the_zero_linger_reap_meet_in_either_order(lab):
-    # F25 m5: a stopped pane has no linger, so the reap lands on the pass after core's ack,
+    # A stopped pane has no linger, so the reap lands on the pass after core's ack,
     # the moment the panel's "restart with <model>" resumes. The session lock orders the two.
     ctx = lab.ctx_with()
     h = make_handlers(ctx)
@@ -510,7 +510,7 @@ def _option(argv: list[str], flag: str) -> str:
 
 
 def _grant(folder: Path) -> str:
-    """The `--settings` value that lets claude read `folder` unasked (spike S4b)."""
+    """The `--settings` value that lets claude read `folder` unasked."""
     return json.dumps({"permissions": {"additionalDirectories": [str(folder)]}},
                       separators=(",", ":"))
 
@@ -680,7 +680,7 @@ def test_worktree_remove_done(lab):
 
 
 def test_worktree_remove_auto_keeps_changes(lab):
-    # owner decision D3: an automatic removal refuses uncommitted work or new commits
+    # an automatic removal refuses uncommitted work or new commits
     ctx = lab.ctx_with()
     repo = _repo(lab)
     info = worktrees.create(repo, 9)
@@ -704,7 +704,7 @@ def test_worktree_remove_auto_keeps_changes(lab):
 
 
 def test_every_start_resume_and_fork_enables_the_todo_tools(lab):
-    # spike S6: 5.x models load TaskCreate / TaskUpdate only with this variable
+    # 5.x models load TaskCreate / TaskUpdate only with this variable
     ctx = lab.ctx_with()
     h = make_handlers(ctx)
     source, claude_id = str(uuid4()), str(uuid4())

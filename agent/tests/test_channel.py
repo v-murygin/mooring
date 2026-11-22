@@ -1,13 +1,6 @@
-"""The outbound channel, and the one rule it exists to obey.
-
-THE CHANNEL IS A WINDOW, NEVER A CONTROL PATH. Half of this file is about that
-sentence rather than about websockets: a dead channel that stops the daemon, a
-full queue that blocks its producer, or a pass that asks whether the socket is
-up would each be the defect, and each has a test here that fails if it appears.
-
-No real socket except in the last test: what breaks in `channel.py` is the
-QUEUEING, the FRAMING and the RECONNECT, and none of the three needs a peer -
-`Channel` takes its connector.
+"""The outbound channel: a window, never a control path. A dead channel that stops the daemon,
+a full queue that blocks its producer or a pass that waits on the socket would each fail a test
+here. No real socket except in the last test: `Channel` takes its connector.
 """
 import base64
 import collections
@@ -27,14 +20,8 @@ class _Gone(Exception):
 
 
 class _FakeSocket:
-    """A stand-in for websockets' sync ClientConnection.
-
-    Three methods, because three is all `Channel` uses, and `recv` answers the
-    way the real one does: a message when there is one, `TimeoutError` when the
-    window passed in silence, and a raise once the socket is gone. That last
-    distinction is the whole loop - silence is a tick, a closed socket is a
-    reconnect.
-    """
+    """A stand-in for websockets' sync ClientConnection: `recv` answers a message,
+    `TimeoutError` for a silent window, and a raise once the socket is gone."""
 
     def __init__(self, inbox=()):
         self.sent = []
@@ -391,13 +378,8 @@ def test_a_handler_that_raises_does_not_take_the_window_down(no_backoff):
 
 
 def test_the_channel_reconnects_after_the_socket_drops(no_backoff):
-    """A panel restart costs a reconnect and nothing else.
-
-    The connector hands out the sockets a test has queued and refuses when there
-    are none, which is a panel that is down: so the sequence below is "refused,
-    refused, ... connected, dropped, refused, ... connected again", with the
-    test deciding when each phase ends.
-    """
+    """A panel restart costs a reconnect and nothing else: the connector refuses while no
+    socket is queued, which is a panel that is down."""
     waiting = collections.deque()
     taken = []
 
@@ -470,12 +452,8 @@ def test_a_connect_that_never_succeeds_never_stops_trying(no_backoff):
 # --- the real library --------------------------------------------------------
 
 def test_the_real_socket_carries_the_token_and_the_frames():
-    """The contract with `websockets` itself, over a real loopback socket.
-
-    What it pins is what a fake cannot: the `X-WM-Machine-Token` header the
-    panel authenticates on, and `recv(timeout=...)` raising TimeoutError rather
-    than returning None, which is the entire batch timer.
-    """
+    """The contract with `websockets` over a real loopback socket: the `X-WM-Machine-Token`
+    header, and `recv(timeout=...)` raising TimeoutError (the batch timer)."""
     from websockets.sync.server import serve
 
     seen = {"token": None, "frames": []}

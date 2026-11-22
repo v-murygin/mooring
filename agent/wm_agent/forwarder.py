@@ -1,14 +1,9 @@
 """The forwarder: spool lines to core, each event exactly once across restarts.
 
-Spool files `<UTC date>.jsonl` are read in name order from the byte offset kept in
-`offsets.json` (`{file name: offset}`). The offsets move ONLY after core answered a
-2xx for the events they cover, and are replaced atomically, so a crash at any point
-either resends a batch (core dedupes by `event_id`) or sends nothing twice - it
-never loses one. Only complete lines are read: a hook that is mid-`write()` leaves a
-partial last line, which waits for its newline.
-
-A line that is not a v1 record, or that attribution skips, is passed over once and
-logged by position and reason only - a line's content is never logged.
+Spool files are read in name order from the offsets in `offsets.json`, which move ONLY after a
+2xx for the events they cover and are replaced atomically: a crash resends a batch (core dedupes
+by `event_id`) and never loses one. Only complete lines are read. A line that is not a v1 record
+is passed over, logged by position and reason only.
 """
 import json
 import logging

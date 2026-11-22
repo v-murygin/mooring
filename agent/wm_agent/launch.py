@@ -1,13 +1,8 @@
 """The first process in a session's pane: `python -I -m wm_agent.launch <spec>`.
 
-tmux's argument lexer eats a trailing `;` from any argv item and its `\\;` escape
-is lossy, so the owner's text (prompt, title), the cwd and env values never
-travel as tmux arguments. They travel in a 0600 JSON spec `{argv, cwd, env}`;
-this reads it, removes it, changes to the cwd, adds the env and execs the argv.
-The exec keeps the pid, so the pane pid tmux reports IS the `claude` pid.
-
-Stdlib only, and nothing is imported from the rest of the package, so this
-starts the same way whatever the agent's own state is.
+Owner text, the cwd and env values never travel as tmux arguments (its lexer eats a trailing `;`);
+they come in a 0600 JSON spec `{argv, cwd, env}` that this reads, removes and execs, so the pane
+pid IS the `claude` pid. Stdlib only, nothing from the rest of the package.
 """
 import json
 import os

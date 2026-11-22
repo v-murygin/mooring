@@ -1,22 +1,13 @@
 """Which session a spool record belongs to, decided here before it is forwarded.
 
-Three rules, in order:
+1. A record the agent wrote itself (`wm.ended`, `wm.startup_timeout`) keeps its ids.
+2. A `wm_session_id` in the map counts ONLY when `claude_pid` is that session's pane pid:
+   `WM_SESSION_ID` is inherited by a nested `claude -p` too.
+3. Everything else is external, keyed by `(claude_pid, claude_pid_start)`; a `SessionStart` from
+   a known key (`/clear`, `/resume`, compaction) stays on the same row.
 
-1. A record the agent wrote itself (`wm.ended`, `wm.startup_timeout`) names its
-   `session_id` and `generation`; it keeps them.
-2. A record whose `wm_session_id` names a session in the map belongs to it ONLY when
-   its `claude_pid` is that session's pane pid. `WM_SESSION_ID` is inherited by every
-   process below the pane, so a `claude -p` started from a Bash tool carries it too;
-   the pane pid is what tells the session's own `claude` from a nested one.
-3. Everything else is an external session, keyed by `(claude_pid, claude_pid_start)`:
-   the first record of a key registers it with core, later ones reuse the id. A
-   `SessionStart` from a known key (`/clear`, `/resume`, compaction) is forwarded on
-   the same row - core re-keys its `claude_session_id` - and never registers another.
-
-A `SessionStart`'s `transcript_path` cannot be trusted alone: a `claude --resume`
-run from another folder under the same git root names a file in the new folder's
-project dir that does not exist, while it appends to the original one. Later events
-carry the real path, so any record whose path differs from the stored one updates it.
+A `claude --resume` from another folder under the same git root names a transcript that does not
+exist in its `SessionStart`; later events carry the real path, so a differing path updates it.
 """
 import logging
 

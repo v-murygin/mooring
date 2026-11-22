@@ -1,10 +1,5 @@
-"""Pane capture: the file that is the record, and the ring that is the replay.
-
-No tmux server starts here: what breaks in this module is the SHAPING - a flag that
-turns the capture off, a target that prefix-matches another session, a path the
-shell never sees whole. Every string these pin was MEASURED against tmux 3.7b;
-`pane.capture_argv`'s docstring records what each measurement said.
-"""
+"""Pane capture: the file that is the record, and the ring that is the replay. No tmux server
+starts here: these pin the argv shaping (tmux 3.7b)."""
 import subprocess
 from pathlib import Path
 
@@ -75,11 +70,8 @@ def test_a_full_ring_stays_at_its_limit():
     assert len(r.snapshot()) == 16
 
 
-# There is deliberately no test for the ring's lock. The obvious one - a thread
-# appending while this one snapshots - passes with the lock AND without it: the
-# join that would have to be interrupted runs in C and never releases the GIL,
-# measured at a 1us switch interval over 2000 snapshots. A test that cannot fail
-# is not evidence, and `Ring`'s docstring records the measurement instead.
+# No test for the ring's lock: CPython's join never releases the GIL, so a racing appender
+# passes with the lock and without it.
 
 
 # -- the capture command --------------------------------------------------
@@ -94,27 +86,14 @@ def test_the_capture_command_appends_and_does_not_truncate(tmp_path):
 
 
 def test_the_capture_command_does_not_pass_dash_o():
-    """MEASURED: `-o` is a TOGGLE, not "open only if not already open".
-
-    On a pane that is already piped, `tmux pipe-pane -o` closes the pipe and
-    opens nothing - `#{pane_pipe}` goes 1 -> 0 and the log stops growing. Used
-    to make a reattach idempotent it does the exact opposite: the second call
-    would freeze the session's record mid-session. Plain `pipe-pane` is what does not
-    stack writers - tmux closes any existing pipe before running the new
-    command (measured: one `cat` process, and `uniq -d` over the log empty).
-    """
+    """`-o` is a TOGGLE: on a piped pane it closes the pipe. Plain `pipe-pane` never stacks
+    writers."""
     assert "-o" not in pane.capture_argv("cs-1", Path("/tmp/pane.log"))
 
 
 def test_the_capture_targets_this_session_exactly_and_no_other():
-    """MEASURED: a bare `-t <name>` prefix-matches.
-
-    With only `cs-12` open, `tmux pipe-pane -t cs-1` pipes cs-12's
-    pane - one session's output written into another session's log. `=` forces the exact
-    session (the trap `tmux._target` exists for), and the trailing `:` is what
-    makes it a target-PANE at all: `-t =cs-12` is refused with "can't find
-    pane", `-t =cs-12:` resolves to the session's active pane.
-    """
+    """A bare `-t cs-1` prefix-matches `cs-12`; `=` makes it exact and the trailing `:` a pane
+    target (`-t =cs-12` is refused with "can't find pane")."""
     argv = pane.capture_argv("cs-1", Path("/tmp/pane.log"))
     assert "=cs-1:" in argv
 
@@ -128,26 +107,16 @@ def test_the_path_is_quoted_for_the_shell_that_runs_the_redirect(tmp_path):
 
 
 def test_a_hash_in_the_path_is_doubled_for_tmuxs_own_expansion(tmp_path):
-    """MEASURED: tmux expands `#{...}` in the piped command BEFORE the shell
-    sees it, and the shell's quotes do not stop it.
-
-    A path holding `#{weird}` piped to `cat >> '<path>'` had the `#{weird}`
-    eaten, so the log went to a directory that does not exist - and `pipe-pane`
-    still exited 0, so nothing said a word. Doubling the `#` is what tmux reads
-    as a literal one, and the log landed where it was addressed.
-    """
+    """tmux expands `#{...}` in the piped command before the shell sees it, and `pipe-pane`
+    still exits 0; a doubled `#` is a literal one."""
     path = tmp_path / "a#{weird} dir" / "pane.log"
     command = pane.capture_argv("cs-1", path)[-1]
     assert command == "cat >> '{}'".format(str(path).replace("#", "##"))
 
 
 def test_start_capture_makes_the_directory_the_shell_cannot(run, tmp_path):
-    """MEASURED: `pipe-pane` exits 0 even when the piped command fails.
-
-    `cat >> <missing dir>/pane.log` dies inside the pipe, tmux reports nothing,
-    and `#{pane_pipe}` is left at 0. So the parent has to exist before the pipe
-    opens, and the exit code below is evidence about the TARGET only.
-    """
+    """`pipe-pane` exits 0 even when `cat >>` into a missing directory dies, so the parent
+    must exist first."""
     recorder = run(returncode=0)
     path = tmp_path / "state" / "sessions" / "7" / "pane.log"
     assert pane.start_capture("cs-7", path) is True
@@ -164,10 +133,8 @@ def test_start_capture_answers_false_for_a_session_tmux_does_not_have(run, tmp_p
 
 
 def test_a_directory_it_cannot_make_is_false_and_never_a_raise(run, tmp_path):
-    """Its callers are the two places a session is OPENED, which start the
-    record with the session. They are past the point of no return by the time they reach here - tmux has
-    the session, core has the row - so a raise would abort a start that
-    already happened, trading a missing log for a lost session."""
+    """Its callers are past the point of no return of a start: a raise would trade a missing
+    log for a lost session."""
     run(returncode=0)
     blocked = tmp_path / "not-a-directory"
     blocked.write_text("a file where the log's parent would go")
@@ -203,14 +170,8 @@ def test_pipe_state_reports_a_session_with_any_piped_pane(run):
 
 
 def test_a_pane_piped_in_a_background_window_still_counts(run):
-    """MEASURED: `pipe-pane` attaches to the pane that is active AT THAT MOMENT,
-    and the active pane moves.
-
-    Open a second window in a captured session and tmux reports the session's pane
-    as `act=01 pipe=1` and the new one as `act=11 pipe=0`. Asking only about
-    the active pane would read that as "not capturing" and re-pipe onto the
-    owner's new window - moving the record off the pane it is a record of.
-    """
+    """`pipe-pane` attaches to the pane active at that moment; a second window becomes active
+    (`act=11 pipe=0`), and re-piping onto it would move the record."""
     run(stdout="cs-1 1\ncs-1 0\ncs-1 0\n")
     assert pane.pipe_state() == {"cs-1": True}
 

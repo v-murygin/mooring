@@ -296,7 +296,7 @@ def list_files(cwd: Path) -> list[tuple[str, bool]]:
     return _walk(cwd)
 
 
-# --- worktree cleanup (owner decision D3) --------------------------------------------------
+# --- worktree cleanup ----------------------------------------------------------------------
 
 
 def _created_from(top: Path, branch: str) -> str | None:

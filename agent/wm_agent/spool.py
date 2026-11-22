@@ -3,13 +3,10 @@
 Records are lines of `<spool>/<UTC date>.jsonl`, each written by ONE `write()` on
 an `O_APPEND` descriptor, so lines from concurrent hooks never interleave.
 
-Waiting markers `<spool>/<claude_pid>.waiting.<kind>.<key>.<nonce>` (content
-`{"agent_id", "tool_name", "at"}`) are the fast hook path's state: while a claude
-has none, its `PostToolUse` events are not worth a python start. Each request gets
-its own file, so two open dialogs with the same call key are two markers, as they
-are two in core. Markers and blobs
-are written to a hidden temp file and renamed into place, so a reader never sees a
-half-written one and the fast path's `*.waiting.*` glob never matches a temp file.
+Waiting markers `<spool>/<claude_pid>.waiting.<kind>.<key>.<nonce>` are the fast hook path's
+state: while a claude has none, its `PostToolUse` events are not worth a python start. One file
+per request; markers and blobs are renamed into place, so the `*.waiting.*` glob never matches a
+half-written one.
 """
 import glob
 import json

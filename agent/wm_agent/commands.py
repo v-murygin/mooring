@@ -86,7 +86,7 @@ def make_handlers(ctx: CommandContext, *, sleep: Callable[[float], None] = time.
 
     def env(session_id: int) -> dict[str, str]:
         """The launch spec's environment. The todo tools are off on the 5.x models unless
-        `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` (spike S6); the panel's todo bar reads them."""
+        `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`; the panel's todo bar reads them."""
         return {"WM_SESSION_ID": str(session_id), "WM_SPOOL": str(ctx.spool_dir),
                 "PATH": launchd_path_env(), "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"}
 
@@ -316,8 +316,8 @@ def make_handlers(ctx: CommandContext, *, sleep: Callable[[float], None] = time.
         return _done(data={"entries": entries})
 
     def worktree_remove(args: dict) -> CommandResult:
-        """The worktree of an ended session goes; its branch stays. `auto` (owner decision
-        D3, queued by core's cleanup) removes it only when it is clean and its branch has no
+        """The worktree of an ended session goes; its branch stays. `auto` (queued by core's
+        cleanup) removes it only when it is clean and its branch has no
         commit beyond `base`, and answers `has_changes` when that is why it refused. The
         owner's removal deletes ignored files as git does, and its detail names those no
         tool makes again."""

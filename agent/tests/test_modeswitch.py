@@ -14,8 +14,8 @@ from wm_agent.session_map import Entry, SessionMap
 
 ACK = "0123456789abcdef0123456789abcdef"
 CYCLE = ["manual", "acceptEdits", "plan", "auto"]
-# Spike S1, as the screen shows them (idle and during a turn).
-S1_FOOTERS = {
+# The mode footers as the screen shows them (idle and during a turn).
+FOOTERS_SHOWN = {
     "manual": "  ⏸ manual mode on · ? for shortcuts",
     "acceptEdits": "  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt",
     "plan": "  ⏸ plan mode on (shift+tab to cycle)",
@@ -59,7 +59,7 @@ class Pane:
         self.cycle = cycle
         self.mode = start
         self.frozen = frozen
-        self.footers: dict[str, str | None] = dict(S1_FOOTERS)
+        self.footers: dict[str, str | None] = dict(FOOTERS_SHOWN)
         self.sent: list[tuple[str, str]] = []
         self.reads: list[dict] = []
 
@@ -117,7 +117,7 @@ def test_two_presses_to_plan(smap):
     assert ack == {"t": "ack", "ack": ACK, "ok": True, "mode": "plan"}
     assert pane.sent == [("cs-7", "\x1b[Z"), ("cs-7", "\x1b[Z")]
     assert sleeps == [0.3, 0.3]
-    # the footer is read as the spike measured it: plain text, dim kept
+    # the footer is read as plain text, dim kept
     assert all(kwargs == {"keep_dim": True} for kwargs in pane.reads)
 
 
@@ -226,7 +226,7 @@ def test_parse_mode_table():
                        "plan": "plan mode on", "auto": "auto mode on",
                        "bypassPermissions": "bypass permissions on",
                        "dontAsk": "don't ask on"}
-    for mode, footer in S1_FOOTERS.items():
+    for mode, footer in FOOTERS_SHOWN.items():
         assert parse_mode(_screen(footer)) == mode
     # only the last non-blank line is the footer
     assert parse_mode("we talked about plan mode on Monday\n  ? for shortcuts\n") is None

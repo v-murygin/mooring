@@ -191,7 +191,7 @@ def _marker_names(pid):
 
 def test_typed_answer_keys_remove_the_markers_the_answer_closed(svc, log, smap, fake_capture,
                                                                  fake_tmux):
-    # a Bash dialog and its permission_prompt; No (`4`) and Esc fire no hook (spike row 6)
+    # a Bash dialog and its permission_prompt; No (`4`) and Esc fire no hook
     pid = smap.get(7).pane_pid
     spool.set_marker(pid, "permission", "k1", {"at": "2026-11-20T09:00:00+00:00"})
     spool.set_marker(pid, "notify", "notify")
@@ -316,7 +316,7 @@ def test_route_text_then_enter_is_sent_literally_and_a_trailing_semicolon_surviv
 
 
 def test_the_enter_gap_is_zero():
-    assert terminal.ENTER_GAP_SECONDS == 0.0     # spike row 20: text then \r submits at 0 ms
+    assert terminal.ENTER_GAP_SECONDS == 0.0     # text then \r submits at 0 ms
 
 
 # --- attach and resize -----------------------------------------------------------------

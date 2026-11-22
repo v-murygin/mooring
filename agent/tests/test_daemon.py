@@ -510,7 +510,7 @@ def test_dead_pane_spools_one_end_event_and_is_killed_only_after_ack_plus_10_min
 
 
 def test_a_stopped_pane_is_killed_at_the_ack_with_no_linger(monkeypatch):
-    # F25 M4: the owner's stopped sessions stayed on `tmux -L wm`.
+    # an owner's stopped session must not stay on the private socket
     clock = Clock()
     kills = []
     monkeypatch.setattr(tmux, "kill_dead", lambda sid, gen: kills.append((sid, gen)) or True)
@@ -529,7 +529,7 @@ def test_a_stopped_pane_is_killed_at_the_ack_with_no_linger(monkeypatch):
                          if line["type"] == "wm.ended")
     d.monitor_panes_once()
     assert kills == [(5, 2)] and smap.get(5) is None
-    assert not paths.attachments_dir(5).exists()             # empty: gone with it (M5)
+    assert not paths.attachments_dir(5).exists()             # empty: gone with it
     assert (paths.attachments_dir(6) / "a.png").exists()     # files: the sweep's
     panes.pop(0)                                             # gone
     clock.t += 599
@@ -584,7 +584,7 @@ def test_the_pane_monitor_adds_a_live_pane_missing_from_the_map():
                                                      PaneInfo(9, False, None, None, 999, 2)])
     d.monitor_panes_once()
     assert smap.get(7) == Entry(7, 3, 701, "unknown", NOW, False, True, None, None)
-    assert smap.get(9) == a6                                 # an entry A6 already put stays
+    assert smap.get(9) == a6                                 # an entry already put stays
 
 
 def test_the_pane_monitor_does_nothing_when_tmux_is_unreadable():

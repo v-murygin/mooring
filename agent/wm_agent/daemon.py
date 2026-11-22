@@ -373,7 +373,7 @@ class Daemon:
                     continue
                 end.acked_at = self._mono()
             # A crash's last screen stays a while; an owner's stop leaves nothing to read,
-            # so its pane goes at the ack (F25 M4).
+            # so its pane goes at the ack.
             linger = 0.0 if (session_id, generation) in stopped else self._t.ack_linger
             if self._mono() - end.acked_at < linger:
                 continue
@@ -406,12 +406,10 @@ class Daemon:
         return record["event_id"]
 
     def _reap(self, session_id: int, generation: int | None, end: _End) -> None:
-        """Kill the dead pane once core has its end; repeated each pass until the pane
-        is gone. The map entry goes only while it is still this generation: a resume
-        that landed first owns the entry now. With the entry gone, so is the session's
-        attachments folder when nothing was uploaded to it (F25 M5); a folder with files
-        is the hourly sweep's. The lock keeps a start or resume, which makes the folder,
-        out until then."""
+        """Kill the dead pane once core has its end; repeated each pass until the pane is gone.
+        The map entry goes only while it is still this generation (a resume may own it now),
+        and with it an empty attachments folder; a folder with files is the hourly sweep's.
+        The lock keeps a start or resume, which makes the folder, out until then."""
         smap = self._c.session_map
         with smap.lock_for(session_id):
             tmux.kill_dead(session_id, generation)

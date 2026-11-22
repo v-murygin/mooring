@@ -1,15 +1,9 @@
 """Tails a session's Claude Code transcript and its subagent transcripts for the chat view.
 
-Each file has a byte-offset cursor and a pending partial-line buffer: only complete lines leave,
-no byte before the cursor is read twice, and a file shorter than its cursor starts again at 0.
-Lines are shrunk before they leave (oversized tool results cut, base64 images replaced by a
-placeholder) while `start` and `end` stay the line's true byte offsets in the file.
-
-A `Tailer` reads only files its `readable` predicate accepts (the caller's confinement
-rule), and at most PASS_MAX_BYTES across all its files in one `replay` or `poll`: what a
-call leaves unread, a later `poll` reads from that file's cursor.
-
-Transcript text is never logged here; at most a path, a count or an exception class.
+Per file: a byte-offset cursor and a partial-line buffer, so only complete lines leave and none
+twice; a file shorter than its cursor starts again at 0. Lines are shrunk (oversized tool results
+cut, base64 images replaced) while `start` and `end` stay true file offsets. Transcript text is
+never logged.
 """
 import errno
 import json
@@ -254,13 +248,8 @@ Batch = list[tuple[dict, list[Entry]]]
 class Tailer:
     """Follows one session: its newest main file and that file's subagents.
 
-    Every file is checked with `readable` before it is first read (the main file, an
-    older main `since` names, each subagent file and its meta file); a file it refuses
-    is never opened. One call reads at most PASS_MAX_BYTES across all files: `replay`
-    spends it on the older mains `since` names, then the main file, then the subagent
-    files newest first, and `poll` on the files being drained, the main file, then the
-    subagent files in turn. A file the budget did not reach keeps its cursor, so a later
-    `poll` reads it from there and nothing is lost or read twice."""
+    A file `readable` refuses is never opened. One call reads at most PASS_MAX_BYTES across all
+    files; a file the budget did not reach keeps its cursor for a later `poll`."""
 
     def __init__(self, resolve_main: Callable[[], Path | None],
                  readable: Callable[[Path], bool]):

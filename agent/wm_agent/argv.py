@@ -83,7 +83,7 @@ def check_text(text: str | None) -> None:
 
 
 # `/model` and `/effort` as the first word of a prompt: Claude Code runs them and saves the Mac's
-# default model or effort (spike S2). The platform never sends either; the model chip restarts.
+# default model or effort. The platform never sends either; the model chip restarts.
 _SAVES_DEFAULT = re.compile(r"/(model|effort)(\s|$)", re.IGNORECASE)
 
 
@@ -107,7 +107,7 @@ def _options(model: str, effort: str, permission_mode: str,
 def _add_dirs(add_dirs: Sequence[str]) -> list[str]:
     """`--settings {"permissions": {"additionalDirectories": [...]}}`, not `--add-dir`: since
     Claude Code 2.1.330 an `--add-dir` folder that no trusted folder holds stops the start at
-    an "Adding a new directory" dialog (spike S4b); the settings key asks nothing."""
+    an "Adding a new directory" dialog; the settings key asks nothing."""
     if not add_dirs:
         return []
     granted = {"permissions": {"additionalDirectories": [str(folder) for folder in add_dirs]}}
@@ -149,9 +149,9 @@ def resume_argv(*, message: str | None, claude_session_id: str, model: str, effo
 def fork_argv(*, prompt: str | None, source_id: str, claude_session_id: str, title: str | None,
               model: str, effort: str, permission_mode: str,
               add_dirs: Sequence[str] = ()) -> list[str]:
-    """`claude [prompt] --resume <source> --fork-session --session-id <new> ...` (order as
-    spike S5 ran it): a copy of the source conversation under the new id; the source's
-    file is not touched, so it may be running."""
+    """`claude [prompt] --resume <source> --fork-session --session-id <new> ...`: a copy of
+    the source conversation under the new id; the source's file is not touched, so it may be
+    running."""
     named = ["-n", title] if title else []
     return _positional(prompt, ["--resume", source_id, "--fork-session",
                                 "--session-id", claude_session_id, *named,

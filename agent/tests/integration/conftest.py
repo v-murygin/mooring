@@ -1,16 +1,9 @@
-"""The M1 integration harness: a real core on a real Postgres, a real tmux on a private
-socket, the assembled agent in a thread, and a fake `claude` that fires hooks through
-`wm hook` and the fast-path script.
+"""The integration harness: a real core on a real Postgres, a real tmux on a private socket, the
+assembled agent in a thread, and a fake `claude` that fires hooks through `wm hook`.
 
-Knobs, so a reviewer or V1 runs this on their own resources:
-- `WM_TEST_DSN` (default `postgresql://postgres:test@127.0.0.1:56129/postgres`);
-  unreachable is an ERROR, never a skip;
-- `WM_IT_CORE_PORT` (default 58129), the core subprocess's port;
-- `WM_IT_TMUX_SOCKET` (required, no default), the tmux socket (`wm-test-*` only), so
-  no run lands on another lane's server.
-
-Core runs with CORE's interpreter (`<repo>/core/.venv/bin/python`), never this one:
-the agent's venv has no psycopg. Every SQL here goes through that interpreter too.
+Knobs: `WM_TEST_DSN` (default port 56129; unreachable is an ERROR, never a skip),
+`WM_IT_CORE_PORT` (default 58129) and `WM_IT_TMUX_SOCKET` (required, `wm-test-*` only).
+Core and every SQL here run with core's interpreter: the agent's venv has no psycopg.
 """
 import json
 import os

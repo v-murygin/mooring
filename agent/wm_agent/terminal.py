@@ -1,26 +1,10 @@
 """The terminal window onto platform sessions: keys and resizes down, pane bytes up.
 
-THE SESSION MAP IS THE GATE. A down frame names a core session id as a decimal
-string; it acts only on a session in this agent's map whose origin is `platform`,
-`local` or `unknown` (TYPABLE_ORIGINS), so a viewer can type into exactly the
-sessions this agent runs and into nothing else on this Mac. Anything else is dropped, and an acked frame is answered
-`not_mapped`.
-
-Keys frames carry optional guards, checked in this order before anything is typed:
-- `guard: "prompt"` while a spool waiting marker is open for the pane: Enter would
-  confirm the dialog's default, so nothing is typed (`dialog_open`). The marker is
-  written by `wm hook` before the dialog is drawn.
-- `expect`: the label the answer keys were mapped from must be on the pane's screen,
-  or the keys could answer differently from the button pressed (`dialog_changed`).
-  The screen is read with `capture-pane -p -e`, dim runs dropped (a dim suggestion in
-  the input box is not input) and other escapes stripped; it stays in memory.
-Once an answer's keys (a frame with `expect`) are typed, the agent removes the markers
-that answer closed (`spool.answered_markers`, read before typing), as core's consume
-removed its own: No and Esc fire no hook (spike row 6), so nothing else would reopen
-the guard.
-An acked frame is acked after the last `send_keys` returns, with its result.
-
-Pane bytes are read from each session's pane log (`pane.log_path`), never logged.
+A down frame acts only on a session in this agent's map with a TYPABLE_ORIGINS origin; anything
+else is dropped (an acked frame answers `not_mapped`). Keys guards, in order: `guard: "prompt"`
+types nothing while a spool waiting marker is open (`dialog_open`); `expect` must be on the
+pane's screen (`dialog_changed`). After an answer's keys are typed, the markers it closed are
+removed here, since No and Esc fire no hook. Pane bytes come from the pane log, never logged.
 """
 import logging
 import re
@@ -36,7 +20,7 @@ from wm_agent.session_map import SessionMap
 
 log = logging.getLogger("wm.terminal")
 
-# Spike row 20: text then `\r` as two sends submits at 0 ms.
+# Text then `\r` as two sends submits at 0 ms.
 ENTER_GAP_SECONDS = 0.0
 STREAM_PERIOD_SECONDS = 0.1
 # How often a pass re-checks that every pane is piped to its log (`list-panes` is a
@@ -108,9 +92,9 @@ def visible_text(screen: str) -> str:
 
 
 def read_screen(tmux_mod, session_id: int, *, keep_dim: bool = False) -> str | None:
-    """A session pane's screen as text, or None when tmux did not answer. Read in memory
-    only. Dim runs are dropped (a dim suggestion in the input box is not input) unless
-    `keep_dim`, which reads the plain `capture-pane -p` text the spike measured footers on."""
+    """A session pane's screen as text, in memory only, or None when tmux did not answer.
+    Dim runs are dropped (a dim suggestion in the input box is not input) unless
+    `keep_dim`, which reads the plain `capture-pane -p` text the mode footer is matched on."""
     flags = ("-p",) if keep_dim else ("-p", "-e")
     argv = tmux_mod.tmux_argv("capture-pane", *flags, "-t", tmux.target(session_id))
     result = subprocess.run(argv, check=False, capture_output=True, text=True,

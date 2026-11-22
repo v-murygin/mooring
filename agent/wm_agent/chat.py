@@ -1,27 +1,12 @@
 """The chat window onto a session's transcript, and the machine's past conversations.
 
-`on_frame` runs on the channel thread and only queues: `chat-attach`, `chat-detach` and
-`history-list` are handled by `run`'s loop, so no transcript is read and no history is
-scanned on the channel thread. Up frames go through `Channel.send_reliable`, which never
-drops: a frame it refuses stays pending and is the first thing the next pass sends, and
-the attachment reads nothing more until it has gone. A refused send ends the pass.
-One pass sends at most FRAMES_PER_PASS frames per attachment and reports progress after
-each one, and the tailer reads a bounded amount per pass, so a session with hundreds of
-subagent files is sent over many passes and the alive rule never sees a stalled loop.
+`on_frame` runs on the channel thread and only queues; `run`'s loop reads transcripts and history.
+Up frames go through `Channel.send_reliable`: a refused frame stays pending and is sent first next
+pass. A pass sends at most FRAMES_PER_PASS frames per attachment, with progress after each.
 
-An attachment is made only for a `claude_session_id` shaped as a UUID whose main file
-lies, after `realpath`, under `<config dir>/projects` and ends in `.jsonl`; anything
-else drops it with one log line naming the session id. Its tailer then reads only what
-`_readable` accepts - the main file, older main files, subagent files and their meta
-files alike. Nothing here logs a transcript line, a title or a cwd, and nothing here
-calls core.
-
-  down: {"t": "chat-attach", "session", "viewer", "since", "cwd", "claude_session_id"}
-        {"t": "chat-detach", "session", "viewer"}
-        {"t": "history-list", "viewer"}
-  up:   {"t": "chat", "session", "viewer", "file": <descriptor>,
-         "entries": [{"start", "end", "line"}]}
-        {"t": "history", "viewer", "items": [{claude_session_id, cwd, title, last_at}]}
+An attachment needs a UUID `claude_session_id` whose main file lies, after `realpath`, under
+`<config dir>/projects`; its tailer reads only what `_readable` accepts. Nothing here logs
+transcript content or calls core.
 """
 from __future__ import annotations
 

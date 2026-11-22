@@ -1,17 +1,10 @@
-"""Attachments from the panel (spec P5): `upload-begin`, `upload-chunk`, `upload-end` down,
-one ack up - `{"ok": true, "path"}` under the end's `ack`, or a refusal
-(`not_mapped`, `too_large`, `bad_name`, `quota`, `bad_sequence`, `io`) under the transfer's
-own `id` for a begin or a chunk, under the end's `ack` for an end.
+"""Attachments from the panel: `upload-begin`, `upload-chunk`, `upload-end` down, one ack up
+(`{"ok": true, "path"}` under the end's `ack`, or a refusal reason).
 
-Files land only in `<state>/attachments/cs-<id>` of a session in this agent's map with a
-typable origin: the folder 0700, each file 0600, every open `O_NOFOLLOW` and relative to a
-folder opened `O_NOFOLLOW`, so a symlink planted anywhere on the path refuses the upload.
-Chunks append to `.part-<id>`; the end checks the size and renames it to
-`<8 random hex>-<sanitized name>`. A transfer idle for IDLE_SECONDS, or open when the
-channel reconnects, is deleted. The hourly sweep deletes files older than KEEP_DAYS and the
-empty folders of sessions no longer in the map.
-
-The bytes and the names are never logged; only sizes and outcomes are.
+Files land only in `<state>/attachments/cs-<id>` of a mapped session with a typable origin:
+folder 0700, files 0600, every open `O_NOFOLLOW` relative to a folder opened `O_NOFOLLOW`, so a
+planted symlink refuses the upload. Chunks append to `.part-<id>`, renamed at the end. Stale
+transfers and files older than KEEP_DAYS are deleted. Bytes and names are never logged.
 """
 import base64
 import binascii

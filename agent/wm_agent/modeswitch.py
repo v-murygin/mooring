@@ -1,16 +1,10 @@
-"""The live permission-mode switch (spec P2): `{"t": "mode", "session", "target", "ack"}`
-down, `{"t": "ack", "ack", "ok", "mode"[, "reason"]}` up.
+"""The live permission-mode switch: `{"t": "mode", "session", "target", "ack"}` down,
+`{"t": "ack", "ack", "ok", "mode"[, "reason"]}` up.
 
-Claude Code has no command that sets the mode; Shift+Tab cycles it and the footer says
-where it is (spike S1). So the switch reads the footer, presses Shift+Tab, waits
-PRESS_WAIT_SECONDS and reads it again, at most MAX_PRESSES times, and the ack carries the
-mode on screen at the end whatever the outcome.
-
-Gated like `keys`: only a session in this agent's map with a typable origin; never while a
-spool waiting marker is open for the pane (Shift+Tab would act on the dialog); never to a
-mode in `config.forbidden_modes`. The presses run on a thread of their own, one switch per
-session at a time, so the channel thread only checks the frame. The screen stays in
-memory; only the outcome is logged.
+Claude Code has no command that sets the mode: Shift+Tab cycles it and the footer says where it
+is. So the switch reads the footer, presses Shift+Tab, waits PRESS_WAIT_SECONDS and reads again,
+at most MAX_PRESSES times. Gated like `keys`, never while a spool waiting marker is open (Shift+Tab
+would act on the dialog) and never to a forbidden mode; one switch per session at a time.
 """
 import logging
 import re
@@ -28,7 +22,7 @@ log = logging.getLogger("wm.modeswitch")
 SHIFT_TAB = "\x1b[Z"
 PRESS_WAIT_SECONDS = 0.3
 MAX_PRESSES = 6
-# Spike S1: the left part of the footer (the last non-blank line) per mode.
+# The left part of the footer (the last non-blank line) per mode, Claude Code 2.1.330.
 FOOTERS: dict[str, str] = {
     "manual": "manual mode on",
     "acceptEdits": "accept edits on",

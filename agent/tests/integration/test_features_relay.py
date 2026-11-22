@@ -1,14 +1,10 @@
-"""0.4.0 waves 0-1 end to end: a real core on Postgres, the real panel (both listeners, behind
-a test Access key) with its relay and shim, and the assembled agent on a private tmux socket
-whose channel goes to that panel, driving the fake `claude`.
+"""Features end to end: a real core on Postgres, the real panel (behind a test Access key) and
+the assembled agent on a private tmux socket, driving the fake `claude`. These pin the
+`query`/`answer`, `mode` and `upload-*` frames, the `fork_from` / `worktree` start args, the
+automatic `worktree_remove` and its `has_changes` answer, and the version gate.
 
-What crosses a lane boundary is what these pin: the `query`/`answer`, `mode` and `upload-*`
-frames between the relay and the agent, the `fork_from` / `worktree` start args and results
-between core and the agent, the D3 `worktree_remove` args and its `has_changes` answer, and
-the version gate.
-
-Knobs (beside `tests/integration/conftest.py`'s): `WM_IT_PANEL_PORT` (default 58150) and
-`WM_IT_PANEL_INTERNAL_PORT` (default 58151), the panel's two listeners.
+Knobs beside the conftest's: `WM_IT_PANEL_PORT` (default 58150), `WM_IT_PANEL_INTERNAL_PORT`
+(default 58151).
 """
 import json
 import os
@@ -190,7 +186,7 @@ def running(owner, sid: int) -> dict:
 
 
 def _grant(folder: Path) -> str:
-    """The `--settings` value that lets claude read `folder` unasked (spike S4b)."""
+    """The `--settings` value that lets claude read `folder` unasked."""
     return json.dumps({"permissions": {"additionalDirectories": [str(folder)]}},
                       separators=(",", ":"))
 
@@ -318,7 +314,7 @@ def test_upload_lands_0600_and_returns_path(panel, features, paired, owner, work
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
     assert [p.name for p in folder.iterdir()] == [path.name]           # no part file left
 
-    # The folder claude was started with (spike S4b), so it reads the file unasked.
+    # The folder claude was started with, so it reads the file unasked.
     argv = fake_start(fake_claude, pane_pid)["argv"]
     assert argv[-2:] == ["--settings", _grant(folder)] and "--add-dir" not in argv
 
@@ -360,7 +356,7 @@ def test_mode_switch_cycles_fake_footer_to_plan(panel, features, paired, owner, 
         ws.send(json.dumps({"t": "mode", "target": "plan", "ack": "b-1"}))
         ack = frames_until(ws, lambda f: f["t"] == "ack")
         assert ack == {"t": "ack", "ack": "b-1", "ok": True, "mode": "plan"}
-        # Two presses along the S1 cycle, never the early one.
+        # Two presses along the mode cycle, never the early one.
         assert fake_modes(fake_claude, pane_pid) == ["manual", "acceptEdits", "plan"]
 
         ws.send(json.dumps({"t": "mode", "target": "plan", "ack": "b-2"}))
@@ -451,7 +447,7 @@ def test_automatic_cleanup_keeps_a_changed_worktree_and_removes_a_clean_one(
     (worktrees.path_for(work, dirty) / "draft.txt").write_text("unsaved work\n")
     for sid, row in rows.items():
         ended(owner, sid, row["pane_pid"])
-    # D3: ended a day ago; core's scheduler offers both on its next tick (every 15 s).
+    # ended a day ago; core's scheduler offers both on its next tick (every 15 s)
     sql("UPDATE sessions SET ended_at = now() - interval '25 hours' WHERE id = ANY(%s)",
         [[clean, dirty]])
 

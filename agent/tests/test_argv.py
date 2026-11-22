@@ -177,8 +177,8 @@ GRANT = '{"permissions":{"additionalDirectories":["/state/attachments/cs-5"]}}'
 
 
 def test_fork_argv_keeps_new_id_with_fork_session():
-    # spike S5: claude [prompt] --resume <src> --fork-session --session-id <new> [-n title]
-    # --model --effort --permission-mode, then the folder grant (S4b)
+    # claude [prompt] --resume <src> --fork-session --session-id <new> [-n title]
+    # --model --effort --permission-mode, then the folder grant
     argv = argv_mod.fork_argv(prompt="try b", source_id=SID, claude_session_id=NEW,
                               title="T (fork)", model="opus", effort="medium",
                               permission_mode="manual", add_dirs=[DIR])
@@ -192,7 +192,7 @@ def test_fork_argv_keeps_new_id_with_fork_session():
 
 
 def test_every_argv_grants_the_folder_by_settings_not_add_dir():
-    # spike S4b: since 2.1.330 `--add-dir` outside a trusted folder opens a dialog
+    # Claude Code 2.1.330: `--add-dir` outside a trusted folder opens a dialog
     common = {"model": "opus", "effort": "high", "permission_mode": "bypassPermissions",
               "add_dirs": [DIR]}
     built = [
@@ -214,7 +214,7 @@ def test_every_argv_grants_the_folder_by_settings_not_add_dir():
 
 
 def test_local_argv_keeps_the_owners_own_settings():
-    # of two `--settings` claude keeps the last (spike S4b): the owner's one wins
+    # of two `--settings` claude keeps the last: the owner's one wins
     for typed in (["--settings", "/home/s.json"], ["--settings=/home/s.json"]):
         assert argv_mod.local_argv(typed, [DIR]) == ["claude", *typed]
     # a `--settings` after `--` is prompt text, not an option

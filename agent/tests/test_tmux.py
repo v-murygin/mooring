@@ -1,10 +1,5 @@
-"""The tmux surface: the argv each call produces, and one pass against a real tmux.
-
-Almost every test is about the argv a call would produce, because that is where
-this module's failures live: a prompt in the wrong position, a target that
-prefix-matches another session, a shell string where a list belongs. The real
-tmux test runs on the lane's own socket (`real_tmux`).
-"""
+"""The tmux surface: the argv each call produces, and one pass against a real tmux on the
+lane's own socket (`real_tmux`)."""
 import subprocess
 import time
 
@@ -109,10 +104,8 @@ def test_kill_session_also_targets_an_exact_name(run):
 # -- the keyboard: what a panel `keys` frame becomes ------------------------
 
 def test_keys_are_sent_literally_and_never_as_tmux_key_names(run):
-    """THE regression this surface exists for. Without `-l`, tmux looks each
-    argument up as a KEY NAME: the three characters `C-c` a viewer typed become
-    one 0x03 and interrupt the agent (measured on 3.7b). `--` is the other half
-    - a viewer may type text that starts with a hyphen."""
+    """Without `-l`, tmux reads each argument as a KEY NAME, so typed `C-c` would arrive as
+    0x03. `--` lets the text start with a hyphen."""
     recorder = run()
     assert tmux.send_keys("cs-1", "hello") is True
     assert recorder.calls[0][0] == [

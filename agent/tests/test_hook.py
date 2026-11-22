@@ -366,7 +366,7 @@ def _bash(command: str) -> dict:
 def test_markers_follow_core_clearing_rules(fake_claude_parent):
     p = f"{FAKE_PID}.waiting"
     pr_bash = fixture("07")
-    # the spike recorded this subagent's PreToolUse and PostToolUse (47, 48) but no dialog
+    # the recording has this subagent's PreToolUse and PostToolUse (47, 48) but no dialog
     _, pr_bash_sub = _pre_for(fixture("48"))
     pre_ask, pr_plan = fixture("10"), fixture("17")
     perm, ask, plan = (f"{p}.permission.{_key(pr_bash)}", f"{p}.question.{_key(pre_ask)}",
@@ -380,7 +380,7 @@ def test_markers_follow_core_clearing_rules(fake_claude_parent):
         ("Notification", fixture("18"), [notify, perm]),
         ("PostToolUse", fixture("21"), []),
         # AskUserQuestion: PreToolUse opens it, its PermissionRequest adds nothing, and the
-        # PostToolUse whose input adds `answers` still clears it (spike row 3)
+        # PostToolUse whose input adds `answers` still clears it
         ("PreToolUse", pre_ask, [ask]),
         ("PermissionRequest", fixture("11"), [ask]),
         ("Notification", fixture("18"), [notify, ask]),
@@ -396,7 +396,7 @@ def test_markers_follow_core_clearing_rules(fake_claude_parent):
         ("PostToolUse", fixture("48"), [perm]),
         ("PostToolUse", fixture("21"), []),
         # another call of the same tool (auto-allowed, no dialog) clears neither waiting one
-        # (spike row 3: a Bash input is identical, so another key is another call)
+        # (a Bash input is identical, so another key is another call)
         ("PermissionRequest", first, [f"{p}.permission.{_key(first)}"]),
         ("PermissionRequest", second, sorted([f"{p}.permission.{_key(first)}",
                                               f"{p}.permission.{_key(second)}"])),

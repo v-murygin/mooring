@@ -154,11 +154,11 @@ def test_subagent_files_are_found_with_their_descriptor(tmp_path):
     assert describe(bare) == {"subagent": "def", "tool_use_id": None, "agent_type": None}
     assert file_key(describe(main)) == f"main:{SID}"
     assert file_key(describe(sub)) == "subagent:abc"
-    # the layout the spike recorded
-    spike = FIXTURES / "full-session.jsonl"
-    spike_sub = FIXTURES / "full-session" / "subagents" / "agent-aa07fe221f11cd0c4.jsonl"
-    assert discover(spike) == {"main:full-session": spike, "subagent:aa07fe221f11cd0c4": spike_sub}
-    assert describe(spike_sub) == {"subagent": "aa07fe221f11cd0c4",
+    # the recorded layout
+    rec = FIXTURES / "full-session.jsonl"
+    rec_sub = FIXTURES / "full-session" / "subagents" / "agent-aa07fe221f11cd0c4.jsonl"
+    assert discover(rec) == {"main:full-session": rec, "subagent:aa07fe221f11cd0c4": rec_sub}
+    assert describe(rec_sub) == {"subagent": "aa07fe221f11cd0c4",
                                    "tool_use_id": "toolu_013bMowjhoFXkgagxaYfqknx",
                                    "agent_type": "general-purpose"}
 
@@ -407,7 +407,7 @@ def test_poll_reads_a_meta_file_only_with_new_lines_and_until_it_names_the_call(
     assert not [r for r in reads if r[0] == meta]                   # kept once complete
 
 
-def test_every_spike_fixture_line_survives_shrink():
+def test_every_recorded_fixture_line_survives_shrink():
     files = sorted(FIXTURES.rglob("*.jsonl"))
     assert len(files) >= 8
     count = 0

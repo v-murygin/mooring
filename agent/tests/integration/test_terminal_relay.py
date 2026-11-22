@@ -1,15 +1,10 @@
-"""M2 end to end: Telegram's input route through the real panel launcher, its relay, the
-agent's real channel and terminal service, into a real tmux pane running `cat`.
+"""End to end: Telegram's input route through the real panel launcher, its relay, the agent's
+real channel and terminal service, into a real tmux pane running `cat`. Only core is faked: a
+stdlib HTTP server answering `whoami` and `GET /api/sessions/<id>`. The panel runs with its own
+interpreter, as the image runs it.
 
-Nothing is faked between those pieces. Only core is: a stdlib HTTP server in this process
-that answers the two lookups the panel makes (`whoami` for the agent socket, and
-`GET /api/sessions/<id>` for the route). The panel runs as a subprocess with its own
-interpreter (`<repo>/panel/.venv/bin/python -m wm_panel.main`, as the image runs it), so
-both of its listeners come from the real launcher.
-
-Knobs, so a reviewer or V1 runs this on their own resources:
-- `WM_IT_PANEL_PORT` (default 58150) and `WM_IT_PANEL_INTERNAL_PORT` (default 58151);
-- `WM_IT_TMUX_SOCKET` (read by `tests/integration/conftest.py`; `wm-test-*` only).
+Knobs: `WM_IT_PANEL_PORT` (default 58150), `WM_IT_PANEL_INTERNAL_PORT` (default 58151) and the
+conftest's `WM_IT_TMUX_SOCKET`.
 """
 import json
 import os
@@ -294,7 +289,7 @@ def test_a_deny_answer_then_route_text_is_sent(panel, agent_side):
     entered(PLATFORM, "4. No")
     assert post_input(panel, PLATFORM, {"text": "early"}) == (409, {"reason": "dialog_open"})
 
-    # No fires no hook (spike row 6): the agent closes the markers once the keys are typed
+    # No fires no hook: the agent closes the markers once the keys are typed
     assert post_input(panel, PLATFORM, {"keys": "4", "expect": "No"}) == (200, {"sent": True})
     assert list(spool.default_dir().glob(f"{agent_side.cat_pid}.waiting.*")) == []
     assert post_input(panel, PLATFORM, {"text": "use rg instead"}) == (200, {"sent": True})

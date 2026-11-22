@@ -1,13 +1,10 @@
 """A session's own git worktree: `<repo>/.claude/worktrees/cs-<id>` on a new branch
 `wm/cs-<id>`, made at a `start` with `worktree: true` and removed by `worktree_remove`.
 
-Worktrees never nest: removing one deletes every worktree inside it, uncommitted work
-included (measured on git 2.54), so a worktree made from inside another goes into the main
-working tree, beside it. Removal never forces and keeps the branch, but git still deletes
-IGNORED files: an automatic removal refuses while any is there that a build cannot make again
-(a `.env`, notes), and the owner's removal names them.
-
-Reasons carry paths and git's own message, never file contents.
+Worktrees never nest: removing one deletes every worktree inside it, uncommitted work included
+(git 2.54). Removal never forces and keeps the branch, but git still deletes IGNORED files, so an
+automatic removal refuses while one a build cannot make again is there. Reasons never carry file
+contents.
 """
 import logging
 import os
@@ -185,7 +182,7 @@ def ignored_work(path: Path) -> list[str]:
 
 def check_unchanged(path: Path, branch: str, base: str | None) -> None:
     """Refuse (`has_changes`) unless the worktree is clean, holds no ignored work and `branch`
-    holds no commit beyond `base`: what an automatic removal (owner decision D3) needs."""
+    holds no commit beyond `base`: what an automatic removal needs."""
     if base is not None and (not isinstance(base, str) or not _SHA.fullmatch(base)):
         raise WorktreeRefused("base is not a commit id")
     try:

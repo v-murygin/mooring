@@ -1,22 +1,10 @@
 """`wm watchdog` - keeps the agent alive, and carries the owner's hands to it.
 
-Why a second process: an agent can hang with launchd reporting it loaded and nothing
-able to revive it remotely, because every control reaches the agent through the
-agent's own channel. This process shares nothing with the agent except the machine - its
-own launchd job, its own loop, its own heartbeat - so it is still answering when the
-agent is not.
-
-Every 10 seconds, one pass:
-
-- owner commands (start / stop / restart / update), claimed from core;
-- liveness: launchd's view of the job, the age of `agent.alive` (touched by every agent
-  pass) and the heartbeat age core reports in the answer to this process's own beat - and
-  a `launchctl kickstart -k` when they say the agent is hung, at most RESTART_BUDGET
-  times an hour;
-- its own heartbeat to core.
-
-Every core route this calls may answer 404 on a core deployed before them, and that is
-tolerated: the local half of the job does not depend on core at all.
+A second process with its own launchd job, loop and heartbeat, so it still answers when the
+agent hangs. Every 10 seconds: claim owner commands (start / stop / restart / update) from core,
+judge liveness (launchd's view, the age of `agent.alive`, the agent's heartbeat age core reports)
+and `launchctl kickstart -k` a hung agent at most RESTART_BUDGET times an hour, then beat. A 404
+from core is tolerated: the local half never depends on core.
 """
 import json
 import logging
@@ -54,19 +42,13 @@ PROCESS_GONE_SECONDS = 60
 # After any restart, the time the new agent gets to make its first pass and
 # land its first beat before its staleness is believed again.
 RESTART_GRACE_SECONDS = 120
-# How long core must have answered this process's health read, every pass in
-# a row, before a staleness rule is believed. The agent's loop is mostly core calls,
-# each up to several attempts against a core that drops packets, so during an outage a
-# healthy loop comes round every ~9 minutes; and just after one, it may still be inside
-# calls it started during it. As long as the alive file's own threshold, so a loop that
-# had begun its slowest call when the core came back has had the time to finish it.
+# How long core must have answered the health read, every pass in a row, before a staleness rule
+# is believed: during a core outage a healthy agent loop comes round only every ~9 minutes.
 CORE_SETTLE_SECONDS = ALIVE_STALE_SECONDS
 RESTART_BUDGET = 3
 RESTART_WINDOW_SECONDS = 3600
 
-# One core call may take this long, and is tried once: the next pass is ten seconds
-# away, and a pass that waited out several attempts on a black-holed core would watch
-# the agent that much less often.
+# One core call may take this long, and is tried once: the next pass is ten seconds away.
 REQUEST_TIMEOUT_SECONDS = 10
 COMMAND_TIMEOUT_SECONDS = 30
 INSTALL_TIMEOUT_SECONDS = 900
@@ -202,15 +184,9 @@ class Watchdog:
     def restart_reason(self, agent: dict, health: dict | None, now: float) -> str | None:
         """Why the agent should be restarted now, or None.
 
-        Never a job the owner stopped (disabled, or not loaded at all), never one the
-        crash-loop fuse stopped: that fuse is a human's to clear, and a kick would only
-        make the agent read it and exit again.
-
-        NEITHER STALENESS IS BELIEVED UNTIL CORE HAS ANSWERED FOR CORE_SETTLE_SECONDS
-        (see there): a stale alive file would be a healthy agent waiting on the network,
-        and a stale remote beat the age an outage or a powered-off Mac left behind - and
-        a restart buys a new agent the same wait. An agent with no process is judged
-        regardless - that is launchd's fact, not the network's.
+        Never a job the owner stopped, never one the crash-loop fuse stopped (a human's to
+        clear). Neither staleness is believed until core has answered for CORE_SETTLE_SECONDS;
+        a job with no process is judged regardless.
         """
         settled = self._core_settled(health, now)
         if not agent["loaded"] or not agent["enabled"] or agent["crashloop"]:
@@ -231,23 +207,16 @@ class Watchdog:
             self._stale_checks = 0
         if self._stale_checks >= 2:
             return f"agent.alive is {age}s old"
-        # Only from a core that has answered for the settle window, and never from a
-        # missing age: a heartbeat that never existed is not a stale one. The age is the
-        # one core put in the answer to this process's last beat (this machine's
-        # `last_seen_at`); `/api/health` carries no per-machine age, so a core that does
-        # not answer with it leaves this rule inactive.
+            # only from a settled core, and never from a missing age; `/api/health` has no
+            # per-machine age, so the age comes from the answer to this process's own beat
         remote = self._agent_age
         if settled and isinstance(remote, (int, float)) and remote > REMOTE_STALE_SECONDS:
             return f"heartbeat is {int(remote)}s old on core"
         return None
 
     def _core_settled(self, health: dict | None, now: float) -> bool:
-        """Has core answered the health read on every pass for CORE_SETTLE_SECONDS?
-        `/api/health` is public, so None here is the network or a 5xx, never a refused
-        credential.
-
-        Always true on a Mac with no credentials: there the agent makes no call that
-        could be slow, and the alive file is the only witness."""
+        """Has core answered the health read on every pass for CORE_SETTLE_SECONDS? Always true
+        on a Mac with no credentials, where the alive file is the only witness."""
         if self.client is None:
             return True
         if health is None:
@@ -422,13 +391,10 @@ class Watchdog:
     def post_results(self) -> None:
         """Post every command result core has not taken yet.
 
-        Core never expires a `claimed` row - the result is the watchdog's to post - so a
-        result POST lost to a 502 or a timeout would leave the command shown as running
-        for ever. Each result is written to `watchdog.results.json` first and taken off
-        it only once core has answered, and every pass retries what is left; the file
-        outlives the re-exec that follows an Update. A repeat is safe: core returns the
-        row unchanged for the same result posted twice. A refusal (a 4xx) is core's final
-        word about that command and is dropped."""
+        Core never expires a `claimed` row, so each result is written to
+        `watchdog.results.json` first and dropped only once core answers (a 4xx is final); the
+        file outlives the re-exec after an Update, and a repeat is safe.
+        """
         unposted = self._unposted()
         if not unposted:
             return
@@ -464,9 +430,7 @@ class Watchdog:
             return
         command_id, name = command["id"], command.get("command")
         log.info("owner command #%s: %s", command_id, name)
-        # A claimed command always gets a result: one that raised and posted nothing
-        # would sit `claimed` for ever, and the panel would show it running long after
-        # the watchdog had moved on.
+            # a claimed command always gets a result, or it would sit `claimed` for ever
         try:
             if name == "update":
                 args = command.get("args")

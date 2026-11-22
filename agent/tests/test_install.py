@@ -103,7 +103,7 @@ def core(monkeypatch):
 
 @pytest.fixture
 def ready(agent_env, launchctl, clock, core, monkeypatch, tmp_path):
-    """Paired credentials, a `wm` on PATH and A2's template replaced by a temp file."""
+    """Paired credentials, a `wm` on PATH and the hook template replaced by a temp file."""
     save_credentials(Credentials("https://core.test", 7, "machine-token-value"))
     wm = agent_env.bin_dir / "wm"
     wm.write_text("#!/bin/sh\nexit 0\n")

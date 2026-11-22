@@ -1,24 +1,11 @@
-"""A stand-in for `claude` that fires hooks the way the installed global hook receives
-them, from a scenario file, so the agent, the spool and core meet a real process tree.
+"""A stand-in for `claude` that fires hooks from a scenario, installed as an executable named
+`claude` so a hook's `claude_ancestor` resolves to it. Stdlib only.
 
-The conftest installs it as an executable named `claude` (`#!<python>`), so a hook's
-`claude_ancestor` resolves to this process: an interpreter running a script named
-`claude`. Stdlib only.
-
-Scenario: `$WM_FAKE_SCENARIO` names a JSON list of steps, read once at start (unset: no
-steps). Each step is one of
-- `{"hook": <event>, "payload": {...}}` - the payload goes to the hook on stdin with
-  `session_id` (the `--session-id` or `--resume` argv value), `cwd` and
-  `transcript_path` set by this process; `PostToolUse` and `PostToolUseFailure` go
-  through the fast-path script, every other event through `wm hook <event>`;
-- `{"wait_for": <path>}`, `{"sleep": <seconds>}`, `{"exit": <code>}`;
-- `{"transcript": [<line>, ...]}` - lines appended to the transcript file;
-- `{"footer": true}` - the TUI's mode footer (spike S1): the screen's last line names the
-  mode `--permission-mode` started in, and each Shift+Tab read from the tty moves it one
-  step along the S1 cycle (with `bypassPermissions` when the argv allows it), redrawn at
-  once. It never returns, so it is the last step.
-After the last step it sleeps until it is killed. Every finished step is one JSON line
-in `$WM_FAKE_CLAUDE_LOG` (when set): `{pid, step, kind, ...}`.
+`$WM_FAKE_SCENARIO` names a JSON list of steps: `{"hook": <event>, "payload": {...}}` (with
+`session_id`, `cwd` and `transcript_path` filled in; PostToolUse events go through the fast-path
+script), `{"wait_for": <path>}`, `{"sleep": <s>}`, `{"exit": <code>}`, `{"transcript": [...]}`,
+and a last `{"footer": true}` that draws the mode footer and cycles it on Shift+Tab. Each
+finished step is a JSON line in `$WM_FAKE_CLAUDE_LOG`.
 """
 import json
 import os
@@ -31,7 +18,7 @@ from pathlib import Path
 
 FAST_EVENTS = ("PostToolUse", "PostToolUseFailure")
 HOOK_TIMEOUT_SECONDS = 10
-# Spike S1: the footer's words per mode, and the order Shift+Tab cycles them in.
+# The footer's words per mode, and the order Shift+Tab cycles them in.
 FOOTERS = {"manual": "manual mode on", "acceptEdits": "accept edits on",
            "plan": "plan mode on", "auto": "auto mode on",
            "bypassPermissions": "bypass permissions on", "dontAsk": "don't ask on"}
@@ -94,7 +81,7 @@ def _draw(mode: str) -> None:
 
 
 def _footer(argv: list[str], index: int) -> None:
-    """The S1 footer on the tty, cycled by Shift+Tab, until killed."""
+    """The mode footer on the tty, cycled by Shift+Tab, until killed."""
     cycle = CYCLE_WITH_BYPASS if "--allow-dangerously-skip-permissions" in argv else CYCLE
     flag = "--permission-mode"
     mode = argv[argv.index(flag) + 1] if flag in argv[:-1] else "manual"

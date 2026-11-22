@@ -1,18 +1,9 @@
 """Pane capture: the live bytes of a tmux session, on their way to two places.
 
-THE FILE IS THE RECORD: `tmux pipe-pane` writes the pane's bytes as they are
-produced, into the session's own log under the state dir, whether or not anybody
-is watching. THE RING IS THE REPLAY: a bounded tail in memory, handed to a
-viewer that attaches mid-session. Losing the ring costs a scrollback; losing the
-file costs the session's diagnosis.
-
-A file and not a FIFO: a FIFO with no reader blocks its writer, and the writer is
-inside tmux's own output path, so observation could stop the work. A file has no
-reader requirement, and its one problem - growth - is solved by `truncate_if_large`
-(safe because tmux's `cat >>` holds the fd O_APPEND).
-
-Same discipline as `tmux.py`: argv lists, no shell, the private socket, and every
-string below measured against tmux 3.7b rather than read off the man page.
+The FILE is the record: `tmux pipe-pane` appends the pane's bytes to the session's log whether or
+not anybody watches. The RING is the replay: a bounded tail in memory for a viewer that attaches
+mid-session. A file and not a FIFO: a FIFO with no reader blocks its writer, which sits inside
+tmux's output path.
 """
 import collections
 import os
@@ -28,65 +19,29 @@ from wm_agent.tmux import tmux_argv
 # to see the moment it attaches.
 RING_BYTES = 262144
 
-# The log's ceiling and what survives a rotation. A single `swift build` floods,
-# and this agent runs unattended for weeks - unbounded, one flooding session would
-# fill the disk that every other session's folder is on. Sized so the kept
-# tail is still a long read: the last 2 MiB of a pane is far more than the diagnosis
-# needs.
+# The log's ceiling and what survives a rotation: one flooding session must not fill the disk.
 LOG_MAX_BYTES = 8 * 1024 * 1024
 LOG_KEEP_BYTES = 2 * 1024 * 1024
 
 
 def log_path(session_id):
-    """`<state dir>/panes/cs-<id>.log` - one log per claude session.
-
-    Per session id: a session's pane is one stream for its whole life, and two
-    sessions writing one file would show both terminals the same interleaved
-    bytes.
-    """
+    """`<state dir>/panes/cs-<id>.log` - one log per claude session."""
     return state_dir() / "panes" / f"cs-{session_id}.log"
 
 
 def _shell_word(path):
-    """The path as ONE word to the shell tmux runs, and a literal to tmux.
-
-    Two readers, two escapes, in this order and only this order. `shlex.quote`
-    is the shell layer (tmux pipes through a shell - that is how `>>` works at
-    all - so a space or a `$` in the path would otherwise split or expand), and
-    doubling `#` is tmux's own layer: it expands `#{...}` in the piped command
-    BEFORE the shell ever sees it, and the shell's quotes do not stop it.
-    Measured - a path holding `#{weird}` had it eaten, so `cat` wrote into a
-    directory that did not exist, and `pipe-pane` still exited 0. Quoting first
-    is what makes the pair safe: shlex's own output contains no `#`.
-    """
+    """The path as ONE word to the shell tmux runs, and a literal to tmux: `shlex.quote` for the
+    shell, then `#` doubled, because tmux expands `#{...}` in the piped command before the shell
+    sees it (and `pipe-pane` still exits 0). shlex's output contains no `#`."""
     return shlex.quote(str(path)).replace("#", "##")
 
 
 def capture_argv(session, path):
-    """`tmux pipe-pane` for this session's pane, appending to `path`.
+    """`tmux pipe-pane` for this session's pane, appending to `path` (tmux 3.7b).
 
-    MEASURED on tmux 3.7b (2026-08-16), because two of these read the opposite
-    way in the man page:
-
-    - NO `-o`. It reads as "only open a new pipe if no previous pipe exists",
-      which sounds exactly like the idempotence a re-attaching agent wants. It
-      is a TOGGLE: on a pane that is already piped, `pipe-pane -o` CLOSES the
-      pipe and opens nothing - `#{pane_pipe}` goes 1 -> 0 and the log stops
-      growing. Reached for as a safety it would freeze a running session's record
-      at the moment the agent re-checked it.
-    - PLAIN `pipe-pane` is the one that does not stack two writers, which is
-      the property `-o` was reached for. tmux closes any existing pipe before
-      running the new command, so a second call leaves exactly one `cat` and
-      no duplicated bytes (measured: one writer process, `uniq -d` empty).
-    - `>>`, not `>`: this file is the session's record, and `>` would erase it on
-      every reattach.
-    - `=<session>:`, not `<session>`. `-t` here takes a target-PANE, and a bare
-      name PREFIX-matches: with only `cs-12` open, `pipe-pane -t cs-1`
-      pipes cs-12's pane, writing one session's output into another session's log.
-      The `=` forces the exact session (the trap `tmux._target` exists for),
-      and the trailing `:` is what makes it a pane target at all - `=cs-12`
-      on its own is refused with "can't find pane", while `=cs-12:`
-      resolves to the session's active pane.
+    No `-o`: it is a TOGGLE that closes an existing pipe. Plain `pipe-pane` replaces any pipe, so
+    a second call never stacks two writers. `>>`, so a reattach never erases the record.
+    `=<session>:`, so `cs-1` never prefix-matches `cs-12`'s pane.
     """
     return tmux_argv("pipe-pane", "-t", f"={session}:",
                      f"cat >> {_shell_word(path)}")
@@ -95,27 +50,10 @@ def capture_argv(session, path):
 def start_capture(session, path):
     """Point this session's pane at `path`; answer whether tmux took the target.
 
-    The parent directory is created HERE because nothing else will: the
-    redirection belongs to the shell inside the pipe, and `cat >>` into a
-    missing directory dies there while `pipe-pane` still exits 0 (measured).
-    So the answer below is evidence about the TARGET and nothing more - whether
-    bytes are actually flowing is `#{pane_pipe}`, which `pipe_state` reads and
-    which is what makes the next pass retry a start that failed quietly.
-
-    False rather than a raise for a session tmux does not have: that is an
-    ordinary race - the session ended between the projection and this call -
-    and capture is observation. Nothing about a session may fail because its log
-    did not start.
-
-    THIS FUNCTION DOES NOT RAISE, and that is structural rather than tidy. Its
-    callers are the places a session is opened, which start the record with the
-    session so that a session whose claude dies in its first two seconds still has
-    one. They are past
-    the point of no return when they reach here: tmux has the session and
-    core has the row. A mkdir that failed (a full disk, a state/ the owner
-    chmod'ed) raising out of here would abort a start that had already
-    happened, which trades a missing log for a lost session - exactly the wrong
-    way round. False, and the next pass retries it.
+    The parent directory is created here: `cat >>` into a missing directory dies while
+    `pipe-pane` still exits 0, so the answer says nothing about bytes flowing (`pipe_state` reads
+    that, and the next pass retries). NEVER RAISES: its callers are past the point of no return
+    of a start, and a missing log must not cost the session.
     """
     path = Path(path)
     try:
@@ -127,27 +65,11 @@ def start_capture(session, path):
 
 
 def pipe_state():
-    """Which sessions tmux has, and whether each already has a pane capturing.
+    """Which sessions tmux has, and whether each already has ANY pane capturing.
 
-    One `list-panes -a` answers both, and both are needed: a session this map
-    does not name is one tmux does not have (nothing to capture, and a
-    `pipe-pane` at it would fail every heartbeat), while a `False` is a session
-    whose bytes are going nowhere.
-
-    ANY pane counts, not the session's active one, and the difference is
-    whether the record stays put. `pipe-pane` attaches to the pane that is
-    active AT THAT MOMENT; open a second window in a captured session and tmux
-    reports the session's pane as `act=01 pipe=1` and the new one as `act=11
-    pipe=0` (measured). Asking about the active pane would read that as "not
-    capturing" and re-pipe onto the owner's new window - moving the record off
-    the pane it is a record of, and leaving that pane writing nowhere.
-
-    None means tmux did not answer, which is not "there are no sessions" - the
-    distinction `tmux.TmuxUnreadable` exists for. An empty map would say
-    every projected session is gone; "none are piped" would re-pipe them all on
-    a tmux that is already unwell. A no-server exit lands here too and wants
-    the same treatment: there is nothing to capture on a server that is not
-    running, so a pass that does nothing is the correct pass.
+    Any pane, not the active one: a second window the owner opens becomes active, and asking
+    about it would re-pipe the record onto that window. None means tmux did not answer (or has no
+    server), which is not "no sessions".
     """
     proc = subprocess.run(
         tmux_argv("list-panes", "-a", "-F", "#{session_name} #{pane_pipe}"),
@@ -156,9 +78,7 @@ def pipe_state():
         return None
     state = {}
     for line in proc.stdout.splitlines():
-        # rpartition, not split: the flag is the last field, and a session name
-        # is not guaranteed to be one word - ours are (`cs-<session_id>`), the
-        # owner's own sessions on this Mac are not.
+        # rpartition: the flag is the last field, and the owner's session names may hold spaces
         name, _, piped = line.rpartition(" ")
         if name:
             state[name] = state.get(name, False) or piped == "1"
@@ -168,23 +88,9 @@ def pipe_state():
 def truncate_if_large(path, limit=LOG_MAX_BYTES, keep=LOG_KEEP_BYTES):
     """Drop the head of an oversized log, keeping its tail. Did it rotate?
 
-    This is what makes a file viable where a FIFO is not (see the module
-    docstring): growth is the file's only problem, and rewriting it under the
-    live writer is safe because tmux's `cat >>` holds the fd O_APPEND - the next
-    write lands at the file's new end rather than at the offset it held before
-    (measured: after the file was emptied, the same `cat` kept appending from
-    zero).
-
-    THE HEAD IS WHAT GOES, for the same reason the ring keeps its tail: the
-    last screens are what a reader wants from a pane. Bytes appended between
-    the read and the rewrite are lost with it - a few frames of scrollback, at
-    the one moment the log rotates - and the alternative, holding the pane
-    still, is not available to a process that does not own the writer.
-
-    Every OSError is a False: a log that is not there yet (the pane has said
-    nothing, so `cat` has not created it), a file being written under us, a
-    permission the owner changed. None of them is worth failing a pass over,
-    and the next pass measures again.
+    Safe under the live writer because tmux's `cat >>` holds the fd O_APPEND. Bytes appended
+    between the read and the rewrite are lost. Every OSError is a False; the next pass measures
+    again.
     """
     path = Path(path)
     try:
@@ -204,30 +110,9 @@ def truncate_if_large(path, limit=LOG_MAX_BYTES, keep=LOG_KEEP_BYTES):
 class Ring:
     """The last `limit` bytes of a pane, in order.
 
-    A deque of the chunks as they arrived, NOT a growing bytearray with a slice
-    per append. The appends are what this sees - one per frame of whatever the
-    pane is printing - and `buf = (buf + chunk)[-limit:]` copies the entire
-    buffer on every one of them, so a build that floods would spend its output
-    rate copying 256 KiB per frame. Here an append costs the chunk, and only a
-    chunk that has fallen out of the window is ever touched again.
-
-    LOCKED, because this is the one object in the agent that TWO threads touch:
-    the pane pump appends to it as it reads the log, and the channel thread
-    reads it whole when a viewer attaches.
-
-    WHAT WAS MEASURED, since the obvious justification turns out to be wrong.
-    `b"".join(deque)` iterates, and a deque mutated during iteration raises
-    RuntimeError - but it does not happen here: on CPython 3.14 the join builds
-    its sequence in C without executing bytecode, so the GIL is never released
-    mid-join and the writer cannot run inside it. 2000 snapshots against a
-    thread appending as fast as it could, at a 1us switch interval, raised
-    nothing. So the lock is not fixing a fault anybody has seen.
-
-    It stays because what that measurement establishes is a property of the
-    INTERPRETER rather than of this class - a free-threaded build has no such
-    guarantee, and neither would a second appender if the agent ever grew one.
-    The cost is a lock held across a join over at most `limit` bytes, ten times
-    a second, and none at all in the CLI, which has no threads.
+    A deque of chunks, so an append costs the chunk and not a copy of the buffer. Locked: the
+    pane pump appends while the channel thread reads it whole. CPython's join never releases the
+    GIL mid-join, but a free-threaded build has no such guarantee.
     """
 
     def __init__(self, limit=RING_BYTES):
@@ -244,9 +129,7 @@ class Ring:
 
     def _append_locked(self, chunk):
         if len(chunk) >= self.limit:
-            # One write bigger than the whole window: everything before it is
-            # already out of the window, so drop it all rather than trimming
-            # chunk by chunk down to nothing.
+            # one write bigger than the whole window: drop everything before it
             self._buf.clear()
             self._size = 0
             chunk = chunk[-self.limit:]
