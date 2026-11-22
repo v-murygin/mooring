@@ -91,6 +91,8 @@ Observed: with `--add-dir`, every mode and the resume: `PreToolUse` Read, no `Pe
 
 Side observation (auto start only): after the turn's `Stop` the TUI drew a dialog with no hook and no Notification: `Teach auto mode about your environment?` / `Auto mode works better when it knows your environment. Takes about a minute.` / `❯ 1. Yes` `2. Not now` `3. Don't show again` / `Enter to confirm · Esc to cancel` (not answered; session killed). The spike ran without the user settings file, which may already hold the answer on a real Mac.
 
+Superseded by S4b (0.4.1): the row ran with the attachments folder under a trusted folder, so it never met the trust dialog.
+
 Decision: `--add-dir <state>/attachments/cs-<id>` goes on every start, resume and fork argv (F5 as specced); no `<cwd>/.claude/wm-attachments/` fallback. Concern for F7 (parked, label bug): a dialog that no hook announces (the auto-mode one above) is not a spool marker, so `guard: "prompt"` cannot see it; a typed message's `\r` would answer it.
 
 ### S5: PASS - fork keeps the new id; works while the source runs
@@ -144,14 +146,53 @@ Observed:
 
 Decision: default kept (P14 as specced, F5). The "has changes" check for D3 can use `git -C <path> status --porcelain` (empty) and `git rev-list --count <base>..wm/cs-<id>` (0); the refusal text above is what "Failed: <git's message>" shows.
 
+### S4b (0.4.1, 2026-11-22): `--add-dir` outside a trusted folder opens a trust dialog; `--settings` additionalDirectories asks nothing
+
+Why: the 0.4.0 drill (F25 FAIL-1) met this on every start, resume, fork and scheduled run, with `--add-dir ~/.local/state/workflow-murygin/attachments/cs-<id>`:
+
+```
+ Adding a new directory:
+ <the folder>
+ This session hasn't worked here before. Is this a directory you created or one you trust?
+ Claude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents load and can run commands, and so can the git settings of its repository. Your answer holds for this
+ session. Starting Claude Code in this directory and trusting it there lasts, and covers its whole repository or everything below it.
+ Security guide
+ ❯ No, exit
+   Yes, add it
+ Enter to confirm · Esc to cancel
+```
+
+Esc ends claude with status 1: `To go on without it, start again with the same flags but without --add-dir <the folder>. Add --resume to pick up an earlier conversation.`
+
+Setup: `claude` 2.1.330, one MacBook, a private tmux socket, a scratch git repo with one commit under `~/Development/scratch`, every session `--setting-sources project,local --strict-mcp-config`, model haiku, an 8x8 PNG in the folder, the prompt `Use the Read tool on <folder>/red.png and reply with its main colour in one word.`
+
+Cause: the CLI asks for an `--add-dir` folder (startup check `foldersToTrustForFlag`) unless that folder is trusted itself or through a parent in `~/.claude.json` `projects`, or lies inside the session's cwd. `~/Development` was trusted on the spike Mac, so `--add-dir` folders under it (this run's first five, and very likely F0's S4) never asked; `~/.local/state/...` has no trusted parent. The answer is not stored, and each session has its own folder, so it asks every time.
+
+Observed:
+
+| run | folder / flag | dialog | Read |
+|---|---|---|---|
+| `--add-dir` (manual, auto, with `-n` and `--session-id`, a dot folder, `tui: fullscreen`) | under a trusted parent | none | unasked |
+| `--add-dir` | in a temp folder, no trusted parent | the dialog above | - |
+| (ii) `--settings '{"permissions":{"additionalDirectories":["<folder>"]}}'`, no `--add-dir`: start (manual), resume (`--resume <id>`), fork (`--resume <id> --fork-session --session-id <new> -n ...`, auto) | same untrusted folder | none | unasked (`Read 1 file`, then `Red`) |
+| control: neither flag, manual | same folder | none | asks (`Read file ... Do you want to proceed? 1. Yes 2. No`) |
+| (i) the file in `<cwd>/.claude/wm-attachments/cs-<id>/`, no flag | inside the cwd | none | unasked; `git status --short` shows `?? .claude/` until excluded |
+| (ii) with a `.claude/settings.local.json` holding `permissions.allow ["Bash(touch probe.txt)"]` | untrusted folder | none | the touch ran unasked: the flag's `permissions` merges with another source's, it does not replace it |
+| two `--settings` (`A` then `B`) | untrusted folder | none | only the LAST one applies: the grant first and another `--settings` after it asked again |
+| the argv the 0.4.1 code builds (`start_argv` with the grant) | untrusted folder | none | unasked |
+
+(iii) `claude --help` lists no other flag that adds a readable folder. The CLI skips the check when `CLAUDE_CODE_SANDBOXED` is set, but that is undocumented and changes more than this; not used.
+
+Decision (0.4.1): option (ii). Every start, resume and fork passes `--settings '{"permissions":{"additionalDirectories":["<state>/attachments/cs-<id>"]}}'` instead of `--add-dir`; the folder, its modes, the size caps and the sweep stay as they were, and so does the path the upload returns. Not (i): it would write the owner's uploads into every project folder (and into a non-git folder in plain sight), a sweep could not reach the folders of sessions the agent no longer knows, and each repo would need an exclude line. A `wm run` session whose owner typed `--settings` gets no grant (two `--settings` keep only the last): its first Read of an attachment asks. Drill line: start, resume, fork and a scheduled run reach the prompt with no dialog.
+
 ## Facts for builders (summary)
 
 - `FOOTERS`: the S1 table; read the last non-blank line of `terminal.visible_text`.
 - `CYCLE`: `[manual, acceptEdits, plan, auto]`; with `--allow-dangerously-skip-permissions`: `[manual, acceptEdits, plan, bypassPermissions, auto]`; `dontAsk` is start-only.
 - Model / effort commands: `/model <alias>` works but asks to confirm mid-conversation and saves the Mac's default; `/effort` saves too - no chips (S2).
 - `PASTE_MESSAGES = False` (S3).
-- `--add-dir` on start, resume and fork argv (S4).
-- Fork argv: `claude [prompt] --resume <src> --fork-session --session-id <new> [-n <title>] --model ... --effort ... --permission-mode ... --add-dir ...` (S5).
+- The attachments folder is granted by `--settings '{"permissions":{"additionalDirectories":[...]}}'` on start, resume and fork argv, never `--add-dir` (S4b; S4 is superseded).
+- Fork argv: `claude [prompt] --resume <src> --fork-session --session-id <new> [-n <title>] --model ... --effort ... --permission-mode ... --settings <grant>` (S5, S4b).
 - Todos: `TaskCreate` / `TaskUpdate` shapes (S6), fixture `spike-todos.jsonl`; off by default on 5.x models.
 - Mode timing: no entry on Shift+Tab; `user.permissionMode` on the next prompt, `permission-mode` at the next flush (S7).
 - Context windows: 1M for all four allowlisted models (S8).
