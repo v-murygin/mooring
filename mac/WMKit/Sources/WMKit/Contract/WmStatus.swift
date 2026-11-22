@@ -1,0 +1,105 @@
+import Foundation
+
+/// `wm status --json`: local facts and launchd's view of both jobs.
+public struct WmStatus: Decodable, Sendable, Equatable {
+    public let wmVersion: String
+    public let paired: Bool
+    public let server: String?
+    public let machineId: Int?
+    public let jobs: Jobs
+    public let fuse: Fuse
+    public let aliveAgeSeconds: Int?
+    /// `status.json` as written; nil when missing, or when it is not a document this app reads.
+    public let agent: AgentStatus?
+    public let agentAgeSeconds: Int?
+    /// `watchdog.json` as written; nil the same way.
+    public let watchdog: WatchdogStatus?
+    public let watchdogAgeSeconds: Int?
+    public let restartNeeded: Bool
+    public let power: PowerFacts?
+    /// Who holds the control lock, while someone does.
+    public let busy: LockHolder?
+
+    public struct Jobs: Decodable, Sendable, Equatable {
+        public let agent: JobState
+        public let watchdog: JobState
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case wmVersion, paired, server, machineId, jobs, fuse, aliveAgeSeconds, agent, agentAgeSeconds
+        case watchdog, watchdogAgeSeconds, restartNeeded, power, busy
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        wmVersion = try container.decode(String.self, forKey: .wmVersion)
+        paired = try container.decode(Bool.self, forKey: .paired)
+        server = try container.decodeIfPresent(String.self, forKey: .server)
+        machineId = try container.decodeIfPresent(Int.self, forKey: .machineId)
+        jobs = try container.decode(Jobs.self, forKey: .jobs)
+        fuse = try container.decode(Fuse.self, forKey: .fuse)
+        aliveAgeSeconds = try container.decodeIfPresent(Int.self, forKey: .aliveAgeSeconds)
+        // The two state files are written by other processes, possibly a newer agent; one
+        // the app cannot read must not hide the launchd facts around it.
+        agent = try? container.decodeIfPresent(AgentStatus.self, forKey: .agent)
+        agentAgeSeconds = try container.decodeIfPresent(Int.self, forKey: .agentAgeSeconds)
+        watchdog = try? container.decodeIfPresent(WatchdogStatus.self, forKey: .watchdog)
+        watchdogAgeSeconds = try container.decodeIfPresent(Int.self, forKey: .watchdogAgeSeconds)
+        restartNeeded = try container.decode(Bool.self, forKey: .restartNeeded)
+        power = try container.decodeIfPresent(PowerFacts.self, forKey: .power)
+        busy = try container.decodeIfPresent(LockHolder.self, forKey: .busy)
+    }
+}
+
+/// One LaunchAgent as launchd and the plist on disk describe it.
+public struct JobState: Decodable, Sendable, Equatable {
+    public let label: String
+    public let plist: Bool
+    /// The plist on disk is what the current wm would write; nil when there is no plist or
+    /// no wm to compare with.
+    public let plistCurrent: Bool?
+    public let loaded: Bool
+    public let running: Bool
+    public let pid: Int?
+    /// False after the owner stopped it.
+    public let enabled: Bool
+}
+
+/// `agent.crashloop`: the agent stopped itself after repeated crashes.
+public struct Fuse: Decodable, Sendable, Equatable {
+    public let tripped: Bool
+    public let since: Date?
+    public let note: String?
+}
+
+public struct PowerFacts: Decodable, Sendable, Equatable {
+    /// `ac` or `battery`.
+    public let source: String?
+    public let batteryPercent: Int?
+    public let isLaptop: Bool?
+    public let systemSleepMinutes: SleepMinutes?
+    public let displaySleepMinutes: SleepMinutes?
+    /// Other processes that keep the Mac awake.
+    public let holders: [Holder]?
+    /// The owner turned sleep off for the whole Mac.
+    public let sleepDisabled: Bool?
+
+    /// Minutes per power source; 0 is never.
+    public struct SleepMinutes: Decodable, Sendable, Equatable {
+        public let ac: Int?
+        public let battery: Int?
+    }
+
+    public struct Holder: Decodable, Sendable, Equatable {
+        public let pid: Int?
+        public let name: String?
+        public let assertion: String?
+    }
+}
+
+/// The content of `control.lock` while a `wm` action holds it.
+public struct LockHolder: Decodable, Sendable, Equatable {
+    public let action: String?
+    public let pid: Int?
+    public let since: Date?
+}

@@ -1,0 +1,80 @@
+import Foundation
+import Testing
+import WMKit
+
+@MainActor
+struct ConfigStoreTests {
+    private let state = TempFolder()
+
+    private func stores(_ fake: FakeWm) -> (StatusStore, ConfigStore) {
+        let client = WmClient(
+            wm: fake.url, home: URL(fileURLWithPath: "/Users/owner", isDirectory: true),
+            user: "owner", sshAuthSock: nil
+        )
+        let status = StatusStore(stateDir: state.url, client: client, isAlive: { _ in true })
+        return (status, ConfigStore(status: status))
+    }
+
+    private func configWm(setAnswer: String, setExit: Int32 = 0) throws -> FakeWm {
+        let fake = try FakeWm("""
+            case "$1 $2" in
+              "config set") cat "$DIR/set.json"; exit \(setExit) ;;
+              "config get") cat "$DIR/get.json" ;;
+              "status --json") cat "$DIR/status.json" ;;
+              *) echo 'usage: wm <command>' >&2; exit 2 ;;
+            esac
+            """)
+        try fake.answer(setAnswer, as: "set.json")
+        try fake.answer(ContractFiles.text("wm-config-v1.json"), as: "get.json")
+        try fake.answer(ContractFiles.text("wm-status-v1.json"), as: "status.json")
+        return fake
+    }
+
+    @Test func setSendsOneKeyWithJson() async throws {
+        let fake = try configWm(setAnswer: ContractFiles.text("wm-config-set-v1.json"))
+        let (status, config) = stores(fake)
+
+        let roots = ["/Users/owner/Development", "/Users/owner/Documents/code"]
+        let answer = await config.set("roots", to: roots)
+        _ = await config.set("keep_awake.when", to: "off")
+
+        #expect(answer?.applies == .known(.restart))
+        #expect(config.lastSet?.key == "roots")
+        #expect(config.problem == nil)
+        #expect(config.config?.config.rootsEffective == ["/Users/owner"])
+        #expect(status.wm != nil)
+        let sets = fake.calls().filter { $0.hasPrefix("config|set|") }
+        #expect(sets == [
+            #"config|set|roots|["/Users/owner/Development","/Users/owner/Documents/code"]|--json|"#,
+            #"config|set|keep_awake.when|"off"|--json|"#,
+        ])
+        #expect(fake.calls().prefix(3) == [sets[0], "config|get|--json|", "status|--json|"])
+    }
+
+    @Test func aBadValueFailureIsShownVerbatim() async throws {
+        let failure = #"""
+            {"v": 1, "ok": false,
+             "error": {"code": "bad_value", "message": "roots: Desktop is not an absolute path"}}
+            """#
+        let fake = try configWm(setAnswer: failure, setExit: 1)
+        let (_, config) = stores(fake)
+
+        let answer = await config.set("roots", to: ["Desktop"])
+
+        #expect(answer == nil)
+        #expect(config.problem == "roots: Desktop is not an absolute path")
+        #expect(config.saving == nil)
+        #expect(fake.calls() == [#"config|set|roots|["Desktop"]|--json|"#])
+    }
+
+    @Test func loadReadsTheConfig() async throws {
+        let fake = try configWm(setAnswer: "{}")
+        let (_, config) = stores(fake)
+
+        await config.load()
+
+        #expect(config.config?.exists == false)
+        let defaults = KeepAwakeSettings(when: .sessions, power: .ac, display: .allow)
+        #expect(config.config?.config.keepAwake == defaults)
+    }
+}

@@ -10,6 +10,10 @@ final class AppServices {
     let preferences: Preferences
     let router: SettingsRouter
     let opener: SettingsOpener
+    let status: StatusStore
+    let config: ConfigStore
+    let doctor: DoctorStore
+    let tools: ToolsStore
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -17,6 +21,47 @@ final class AppServices {
         preferences = Preferences(defaults: defaults)
         router = SettingsRouter(tab: preferences.settingsTab)
         opener = SettingsOpener(router: router)
+        status = Self.statusStore(environment)
+        config = ConfigStore(status: status)
+        doctor = DoctorStore(status: status)
+        tools = ToolsStore(status: status)
+        if environment != .notConfigured {
+            status.start()
+        }
+    }
+
+    private static func statusStore(_ environment: AppEnvironment) -> StatusStore {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        switch environment {
+        case .live(let stateDir):
+            let sshAuthSock = ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"]
+            let locate = {
+                WmLocator.locate(home: home).map {
+                    WmClient(wm: $0, home: home, user: NSUserName(), sshAuthSock: sshAuthSock)
+                }
+            }
+            return StatusStore(
+                stateDir: stateDir, client: locate(), isAlive: StatusStore.processIsAlive, relocate: locate
+            )
+        case .fixture(let fixture):
+            // The fake wm also answers the shell command, so a fixture runs nothing real.
+            let locate = {
+                FileManager.default.isExecutableFile(atPath: fixture.wm.path)
+                    ? WmClient(
+                        wm: fixture.wm, home: home, user: NSUserName(), sshAuthSock: nil, shell: fixture.wm
+                    )
+                    : nil
+            }
+            let frozen = FixtureClock.read(stateDir: fixture.stateDir)
+            return StatusStore(
+                stateDir: fixture.stateDir, client: locate(), now: { frozen ?? Date() },
+                isAlive: { _ in true }, relocate: locate
+            )
+        case .notConfigured:
+            return StatusStore(
+                stateDir: FileManager.default.temporaryDirectory, client: nil, isAlive: { _ in false }
+            )
+        }
     }
 
     /// The menu bar item's binding. Only the system writes false through it, when the owner
@@ -62,5 +107,9 @@ extension View {
         environment(services.preferences)
             .environment(services.router)
             .environment(services.opener)
+            .environment(services.status)
+            .environment(services.config)
+            .environment(services.doctor)
+            .environment(services.tools)
     }
 }
