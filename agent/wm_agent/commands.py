@@ -51,8 +51,8 @@ def _failed(detail: str, data: dict | None = None) -> CommandResult:
 
 def attachments_folder(session_id: int) -> Path:
     """`paths.attachments_dir`, made 0700 (and its parent) before claude starts, so the
-    `--add-dir` it is named in exists. A link there is refused: uploads must not land
-    through one."""
+    folder its `--settings` grant names exists. A link there is refused: uploads must not
+    land through one."""
     folder = paths.attachments_dir(session_id)
     for path in (folder.parent, folder):
         if path.is_symlink():

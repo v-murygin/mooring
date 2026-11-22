@@ -189,6 +189,12 @@ def running(owner, sid: int) -> dict:
                     and s["pane_pid"] and s, 20, f"session {sid} running")
 
 
+def _grant(folder: Path) -> str:
+    """The `--settings` value that lets claude read `folder` unasked (spike S4b)."""
+    return json.dumps({"permissions": {"additionalDirectories": [str(folder)]}},
+                      separators=(",", ":"))
+
+
 def fake_start(fake_claude, pid: int) -> dict:
     def found():
         for raw in fake_claude.log.read_text().splitlines():
@@ -312,8 +318,9 @@ def test_upload_lands_0600_and_returns_path(panel, features, paired, owner, work
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
     assert [p.name for p in folder.iterdir()] == [path.name]           # no part file left
 
-    # The folder claude was started with (spike S4), so it reads the file unasked.
-    assert fake_start(fake_claude, pane_pid)["argv"][-2:] == ["--add-dir", str(folder)]
+    # The folder claude was started with (spike S4b), so it reads the file unasked.
+    argv = fake_start(fake_claude, pane_pid)["argv"]
+    assert argv[-2:] == ["--settings", _grant(folder)] and "--add-dir" not in argv
 
     status, body = panel.call("POST", f"sessions/{sid}/attachments", b"x",
                               {"Content-Type": "image/png", "X-WM-Filename": "a.png"})
@@ -391,7 +398,7 @@ def test_fork_start_argv_reaches_fake_claude(panel, features, paired, owner, wor
     assert argv[at:at + 5] == ["--resume", source_uuid, "--fork-session",
                                "--session-id", new_uuid]
     assert argv[0] == "carry on"
-    assert argv[-2:] == ["--add-dir", str(paths.attachments_dir(fork))]
+    assert argv[-2:] == ["--settings", _grant(paths.attachments_dir(fork))]
     # The source runs on, untouched.
     assert session_of(owner, source)["state"] == "running"
 

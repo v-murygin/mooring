@@ -6,6 +6,7 @@ never parsed by a shell or by tmux (see `wm_agent.launch`). What remains is
 `claude`'s own parser: a prompt that starts with `-` or IS a subcommand name
 would be read as an option or run that subcommand, so such text is refused.
 """
+import json
 import os
 import uuid
 from collections.abc import Sequence
@@ -30,6 +31,8 @@ CLAUDE_SUBCOMMANDS = ("agents", "attach", "auth", "config", "daemon", "doctor", 
 DASH_DASH_ENDS_OPTIONS = False
 
 TITLE_MAX = 120
+
+SETTINGS_FLAG = "--settings"
 
 # One argv item may not hold a NUL or a lone surrogate (`execvp` refuses both), and the
 # whole argv must fit `ARG_MAX` (1 MiB on macOS, environment included), so owner text is
@@ -80,8 +83,7 @@ def check_text(text: str | None) -> None:
 
 def _options(model: str, effort: str, permission_mode: str,
              add_dirs: Sequence[str] = ()) -> list[str]:
-    """The model, effort and mode, then one `--add-dir <d>` per folder. `--add-dir` takes
-    several values, so it comes last: an item after it would be read as one more folder."""
+    """The model, effort and mode, then the folders Claude may read (`_add_dirs`)."""
     options = ["--model", model, "--effort", effort, "--permission-mode", permission_mode]
     if permission_mode == "bypassPermissions":
         options.append("--allow-dangerously-skip-permissions")
@@ -89,7 +91,17 @@ def _options(model: str, effort: str, permission_mode: str,
 
 
 def _add_dirs(add_dirs: Sequence[str]) -> list[str]:
-    return [item for folder in add_dirs for item in ("--add-dir", str(folder))]
+    """`--settings {"permissions": {"additionalDirectories": [...]}}`, not `--add-dir`: since
+    Claude Code 2.1.330 an `--add-dir` folder that no trusted folder holds stops the start at
+    an "Adding a new directory" dialog (spike S4b); the settings key asks nothing."""
+    if not add_dirs:
+        return []
+    granted = {"permissions": {"additionalDirectories": [str(folder) for folder in add_dirs]}}
+    return [SETTINGS_FLAG, json.dumps(granted, separators=(",", ":"))]
+
+
+def _names_settings(args: Sequence[str]) -> bool:
+    return any(arg == SETTINGS_FLAG or arg.startswith(SETTINGS_FLAG + "=") for arg in args)
 
 
 def _positional(text: str | None, rest: list[str]) -> list[str]:
@@ -134,9 +146,13 @@ def fork_argv(*, prompt: str | None, source_id: str, claude_session_id: str, tit
 
 def local_argv(extra_args: Sequence[str], add_dirs: Sequence[str] = ()) -> list[str]:
     """`wm run`'s argv: the owner typed these args at the Mac. The folders go at the end,
-    or before a `--` the owner typed, after which every item is a prompt."""
+    or before a `--` the owner typed, after which every item is a prompt. Of two
+    `--settings` claude keeps only the last, so when the owner typed one the folders are
+    left out: a Read of an attachment then asks, the owner's settings stay whole."""
     extra = list(extra_args)
     cut = extra.index("--") if "--" in extra else len(extra)
+    if _names_settings(extra[:cut]):
+        add_dirs = ()
     return ["claude", *extra[:cut], *_add_dirs(add_dirs), *extra[cut:]]
 
 

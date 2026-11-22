@@ -1,4 +1,5 @@
 """The argv a session starts with, and the validation of a start or resume command."""
+import json
 import os
 from pathlib import Path
 from uuid import uuid4
@@ -156,22 +157,26 @@ NEW = "5d6a2f60-3c1e-4b8a-9d7e-1f2a3b4c5d6e"
 DIR = "/state/attachments/cs-5"
 
 
+GRANT = '{"permissions":{"additionalDirectories":["/state/attachments/cs-5"]}}'
+
+
 def test_fork_argv_keeps_new_id_with_fork_session():
     # spike S5: claude [prompt] --resume <src> --fork-session --session-id <new> [-n title]
-    # --model --effort --permission-mode --add-dir
+    # --model --effort --permission-mode, then the folder grant (S4b)
     argv = argv_mod.fork_argv(prompt="try b", source_id=SID, claude_session_id=NEW,
                               title="T (fork)", model="opus", effort="medium",
                               permission_mode="manual", add_dirs=[DIR])
     assert argv == ["claude", "try b", "--resume", SID, "--fork-session", "--session-id", NEW,
                     "-n", "T (fork)", "--model", "opus", "--effort", "medium",
-                    "--permission-mode", "manual", "--add-dir", DIR]
+                    "--permission-mode", "manual", "--settings", GRANT]
     bare = argv_mod.fork_argv(prompt=None, source_id=SID, claude_session_id=NEW, title=None,
                               model="opus", effort="low", permission_mode="bypassPermissions")
     assert bare[:6] == ["claude", "--resume", SID, "--fork-session", "--session-id", NEW]
     assert bare[-1] == "--allow-dangerously-skip-permissions" and "-n" not in bare
 
 
-def test_every_argv_carries_add_dir():
+def test_every_argv_grants_the_folder_by_settings_not_add_dir():
+    # spike S4b: since 2.1.330 `--add-dir` outside a trusted folder opens a dialog
     common = {"model": "opus", "effort": "high", "permission_mode": "bypassPermissions",
               "add_dirs": [DIR]}
     built = [
@@ -182,13 +187,23 @@ def test_every_argv_carries_add_dir():
         argv_mod.local_argv(["--continue"], [DIR]),
     ]
     for argv in built:
-        # `--add-dir` takes several values, so nothing follows its folder
-        assert argv[-2:] == ["--add-dir", DIR] and argv.count("--add-dir") == 1
+        assert argv[-2:] == ["--settings", GRANT] and argv.count("--settings") == 1
+        assert "--add-dir" not in argv
+        assert json.loads(argv[-1]) == {"permissions": {"additionalDirectories": [DIR]}}
     assert argv_mod.local_argv(["--model", "opus", "--", "-x"], [DIR]) == \
-        ["claude", "--model", "opus", "--add-dir", DIR, "--", "-x"]
-    assert "--add-dir" not in argv_mod.start_argv(prompt="p", title=None, claude_session_id=SID,
-                                                  model="opus", effort="low",
-                                                  permission_mode="plan")
+        ["claude", "--model", "opus", "--settings", GRANT, "--", "-x"]
+    assert "--settings" not in argv_mod.start_argv(prompt="p", title=None,
+                                                   claude_session_id=SID, model="opus",
+                                                   effort="low", permission_mode="plan")
+
+
+def test_local_argv_keeps_the_owners_own_settings():
+    # of two `--settings` claude keeps the last (spike S4b): the owner's one wins
+    for typed in (["--settings", "/home/s.json"], ["--settings=/home/s.json"]):
+        assert argv_mod.local_argv(typed, [DIR]) == ["claude", *typed]
+    # a `--settings` after `--` is prompt text, not an option
+    assert argv_mod.local_argv(["--", "--settings"], [DIR]) == \
+        ["claude", "--settings", GRANT, "--", "--settings"]
 
 
 def test_validate_fork_from_uuid(tmp_path):

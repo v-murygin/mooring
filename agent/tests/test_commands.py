@@ -184,8 +184,8 @@ def test_a_local_start_runs_the_owner_args(lab):
             "claude_session_id": str(uuid4()), "prompt": None, "extra_args": ["--continue"]}
     res = make_handlers(ctx)["start"](args)
     assert res.status == "done"
-    assert lab.claude_records()[0]["argv"] == ["claude", "--continue", "--add-dir",
-                                               str(paths.attachments_dir(12))]
+    assert lab.claude_records()[0]["argv"] == ["claude", "--continue", "--settings",
+                                               _grant(paths.attachments_dir(12))]
     assert ctx.session_map.get(12).origin == "local" and not ctx.session_map.get(12).prompted
 
 
@@ -447,6 +447,12 @@ def _option(argv: list[str], flag: str) -> str:
     return argv[argv.index(flag) + 1]
 
 
+def _grant(folder: Path) -> str:
+    """The `--settings` value that lets claude read `folder` unasked (spike S4b)."""
+    return json.dumps({"permissions": {"additionalDirectories": [str(folder)]}},
+                      separators=(",", ":"))
+
+
 def test_attachments_dir_created_0700_before_start(lab, monkeypatch):
     ctx = lab.ctx_with()
     seen = []
@@ -461,16 +467,18 @@ def test_attachments_dir_created_0700_before_start(lab, monkeypatch):
     h = make_handlers(ctx)
     claude_id = str(uuid4())
     assert h["start"](lab.start_args(session_id=9, claude_session_id=claude_id)).status == "done"
-    folder = str(paths.attachments_dir(9))
-    assert seen[0][:2] == (True, 0o700) and seen[0][2][-2:] == ["--add-dir", folder]
+    grant = _grant(paths.attachments_dir(9))
+    assert seen[0][:2] == (True, 0o700) and seen[0][2][-2:] == ["--settings", grant]
     assert stat.S_IMODE(paths.attachments_dir(9).parent.stat().st_mode) == 0o700
-    assert _option(lab.claude_records()[0]["argv"], "--add-dir") == folder
+    assert _option(lab.claude_records()[0]["argv"], "--settings") == grant
+    assert "--add-dir" not in lab.claude_records()[0]["argv"]
 
     os.kill(pane(9).pane_pid, signal.SIGTERM)
     wait_for(lambda: pane(9) and pane(9).dead)
     _transcript(lab.work, claude_id)
     assert h["resume"](resume_args(claude_id, cwd=str(lab.work))).status == "done"
-    assert _option(lab.claude_records(2)[1]["argv"], "--add-dir") == folder
+    assert _option(lab.claude_records(2)[1]["argv"], "--settings") == grant
+    assert "--add-dir" not in lab.claude_records(2)[1]["argv"]
 
 
 def test_attachments_folder_through_a_link_refuses_the_start(lab):
@@ -506,7 +514,7 @@ def test_start_fork_of_running_conversation_starts(lab):
     argv = lab.claude_records(2)[1]["argv"]
     assert argv == ["claude", "try b", "--resume", source, "--fork-session", "--session-id",
                     new, "-n", "T (fork)", "--model", "opus", "--effort", "high",
-                    "--permission-mode", "auto", "--add-dir", str(paths.attachments_dir(9))]
+                    "--permission-mode", "auto", "--settings", _grant(paths.attachments_dir(9))]
     assert ctx.session_map.get(9).claude_session_id == new
 
 
