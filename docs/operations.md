@@ -16,30 +16,30 @@ How to run the agent on a Mac and what to do when it misbehaves. The apps, domai
 3. Pair, once per machine. The code is single-use:
 
    ```bash
-   wm pair <code> --server https://agents.murygin.app
+   tether pair <code> --server https://agents.murygin.app
    ```
 
    The credentials land in `~/.config/workflow-murygin/credentials.json`.
 4. Install the hooks and the LaunchAgents:
 
    ```bash
-   wm install [--watchdog] [--alias]
+   tether install [--watchdog] [--alias]
    ```
 
-   `wm install` needs `wm` on PATH and a paired machine. It writes:
+   `tether install` needs `tether` on PATH and a paired machine. It writes:
    - the fast-path hook script `~/.local/state/workflow-murygin/bin/wm-hook-fast`;
    - the hook entries in `~/.claude/settings.json` (thirteen: `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `PermissionDenied`, `PostToolUse`, `PostToolUseFailure`, `Elicitation`, `ElicitationResult`, `Notification`, `Stop`, `StopFailure`, `SessionEnd`, and `PreToolUse` for `AskUserQuestion`), merged without touching any hook of yours or any key outside `hooks`; before the first write it saves the old file as `settings.json.wm-backup-<UTC time>` next to it;
    - the agent LaunchAgent `com.murygin.workflow-murygin.agent` in `~/Library/LaunchAgents/`, loaded in the `gui/<uid>` domain;
    - with `--watchdog`, a second LaunchAgent `com.murygin.workflow-murygin.watchdog`, and a note to core that this machine has a watchdog (the panel then shows the Watchdog section for it);
-   - with `--alias`, the line `alias claude='wm run'` in `~/.zshrc`.
+   - with `--alias`, the line `alias claude='tether run'` in `~/.zshrc`.
 
-   Re-running `wm install` is safe: our hook entries are replaced in place, and a job you stopped from the panel stays stopped.
+   Re-running `tether install` is safe: our hook entries are replaced in place, and a job you stopped from the panel stays stopped.
 
 ## cswap, first use at the console
 
-If the Mac uses cswap for several accounts, check once that the agent can read them: Settings > Accounts > Check cswap Access in the Mac app, or `wm tools prepare cswap` in a Terminal at the Mac. The app shows how many accounts this login session reads and when the agent last read them; the command prints the count and the active account. On the MacBook no Keychain prompt appeared: a Keychain item made by `/usr/bin/security` is read without a prompt both from the app and from a LaunchAgent. Over SSH the check refuses ("Run this from the Mac's own screen").
+If the Mac uses cswap for several accounts, check once that the agent can read them: Settings > Accounts > Check cswap Access in the Mac app, or `tether tools prepare cswap` in a Terminal at the Mac. The app shows how many accounts this login session reads and when the agent last read them; the command prints the count and the active account. On the MacBook no Keychain prompt appeared: a Keychain item made by `/usr/bin/security` is read without a prompt both from the app and from a LaunchAgent. Over SSH the check refuses ("Run this from the Mac's own screen").
 
-Only when the check fails, or `wm doctor` reports "The agent reads cswap" as failing, do this once while sitting at the Mac. A Keychain access prompt appears only on the console, never over SSH or from a background job, so a call from the launchd context would block unanswered.
+Only when the check fails, or `tether doctor` reports "The agent reads cswap" as failing, do this once while sitting at the Mac. A Keychain access prompt appears only on the console, never over SSH or from a background job, so a call from the launchd context would block unanswered.
 
 ```bash
 cswap list --json
@@ -50,48 +50,82 @@ Run `cswap list --json` from a Terminal started from the login session, answer t
 
 ## Update
 
-Machines > the machine's Watchdog section > Tag, then Update. The tag is a release tag in the form `vX.Y.Z` (anything else is refused). The watchdog runs `uv tool install` from the same source the agent was installed from, restarts the agent, reports the result and re-executes itself as the new code. Update needs the watchdog: a machine installed without `--watchdog` is updated by running `uv tool install` again by hand and then `wm install`. At the Mac, agent 0.5.0 and later also update with `wm ctl update <tag>` (no watchdog or server needed: it installs the tag from the same source and restarts the agent, and the watchdog when it runs); the Mac app offers this as Update Agent when the agent is older than the app.
+Machines > the machine's Watchdog section > Tag, then Update. The tag is a release tag in the form `vX.Y.Z` (anything else is refused). The watchdog runs `uv tool install` from the same source the agent was installed from, restarts the agent, reports the result and re-executes itself as the new code. Update needs the watchdog: a machine installed without `--watchdog` is updated by running `uv tool install` again by hand and then `tether install`. At the Mac, agent 0.5.0 and later also update with `tether ctl update <tag>` (no watchdog or server needed: it installs the tag from the same source and restarts the agent, and the watchdog when it runs); the Mac app offers this as Update Agent when the agent is older than the app.
 
 ## The watchdog
 
 The Watchdog section of a machine shows its last beat, version and last command, and has:
 
 - **Start** - enables the agent job and starts it, and removes `agent.crashloop` if the fuse had stopped it.
-- **Stop** - disables the job and boots it out; the agent stays stopped until Start (also across `wm install`).
+- **Stop** - disables the job and boots it out; the agent stays stopped until Start (also across `tether install`).
 - **Restart** - removes `agent.crashloop` if the fuse had stopped the agent, then `launchctl kickstart -k` of the agent. Refused when the job is not loaded (use Start).
 - **Update** - see above.
 
 Independently of the panel, the watchdog restarts an agent whose alive file has gone stale or whose heartbeat core reports as too old, within a restart budget; when the budget is spent it gives up and says so.
 
+## Moving from 0.5.0
+
+The agent of 0.5.0 is the `workflow-murygin` uv tool; from 0.6.0 it is the `tether` tool, and `~/.local/bin/wm` stays as a second name for the same program.
+
+1. Update from the panel: the machine's Watchdog section > Tag `v0.6.0` > Update. The watchdog installs the `tether` tool and points `~/.local/bin/wm` into it. It installs from the source in the old tool's uv receipt, which still names the old repository URL and works only through GitHub's redirect (core's `WM_AGENT_INSTALL` is what the panel's Add machine dialog shows for a new install; it must name `git+ssh://git@github.com/v-murygin/tether.git@<tag>#subdirectory=agent`).
+2. Remove the old tool folder by hand:
+
+   ```bash
+   rm -rf "$(uv tool dir)/workflow-murygin"
+   ```
+
+   Never run `uv tool uninstall workflow-murygin`: it deletes `~/.local/bin/wm` although that link now points into `tether`. The LaunchAgents, the hooks of every running claude and the fast hook then fail, the last one silently.
+3. Point the new tool's receipt at the new repository, so a later Update does not depend on the redirect. Check it:
+
+   ```bash
+   grep requirements "$(uv tool dir)/tether/uv-receipt.toml"
+   ```
+
+   The line must name `v-murygin/tether`. If it still names the old URL, install once from the new one (same version, no restart needed):
+
+   ```bash
+   uv tool install --force 'git+ssh://git@github.com/v-murygin/tether.git@v0.6.0#subdirectory=agent'
+   ```
+4. Quit Workflow Murygin (the agent keeps running). Install Tether.app (Mac app below), then move `/Applications/Workflow Murygin.app` to the Trash. Two copies with one bundle id leave LaunchServices to pick either.
+5. In the app, Settings > Agent > Repair install > Repair once, which renders the LaunchAgents on `~/.local/bin/tether`.
+
+## Going back to 0.5.0
+
+After a Repair the LaunchAgents run `~/.local/bin/tether`, which points into the `tether` tool's environment. Install the 0.5.0 agent again and let its own install render the LaunchAgents on `wm`:
+
+```bash
+uv tool install --force '<0.5.0 install line>' && ~/.local/bin/wm install --watchdog
+```
+
 ## Mac app
 
-Workflow Murygin (`mac/`) is a menu bar app for the Mac it runs on. It shows whether this Mac's agent runs and reaches the server, starts, stops and restarts it (also with the network down), keeps the Mac awake while sessions run, checks and installs the agent's tools, and puts the manual steps of this page behind buttons. It reads only the agent's files `status.json` and `watchdog.json` and runs `wm` subcommands with `--json`: it never talks to the server, never opens `credentials.json`, holds no secret and runs no sudo. It needs agent 0.5.0 or later; with an older agent it says so and offers the update.
+Tether for Mac (`mac/`) is a menu bar app for the Mac it runs on. It shows whether this Mac's agent runs and reaches the server, starts, stops and restarts it (also with the network down), keeps the Mac awake while sessions run, checks and installs the agent's tools, and puts the manual steps of this page behind buttons. It reads only the agent's files `status.json` and `watchdog.json` and runs `tether` subcommands with `--json`: it never talks to the server, never opens `credentials.json`, holds no secret and runs no sudo. It needs agent 0.5.0 or later; with an older agent it says so and points to the panel's Watchdog section, where the update is done.
 
-**What quitting does.** Nothing to the agent. The agent and the watchdog are the LaunchAgents `wm install` loaded, and the app is never their parent: Quit ("The agent keeps running"), a crash or deleting the app leaves them running, and the panel and Telegram keep working. Only a confirmed Stop Agent stops the agent.
+**What quitting does.** Nothing to the agent. The agent and the watchdog are the LaunchAgents `tether install` loaded, and the app is never their parent: Quit ("The agent keeps running"), a crash or deleting the app leaves them running, and the panel and Telegram keep working. Only a confirmed Stop Agent stops the agent.
 
 **Install.** Each release from 0.5.0 on carries a notarized disk image and its checksum. The repo is private: download with an authenticated `gh` (or a browser signed in to GitHub). In Terminal:
 
 ```bash
-d=$(mktemp -d) && gh release download v0.5.0 -R v-murygin/workflow-murygin -p 'WorkflowMurygin-*.dmg*' -D "$d" \
-  && cd "$d" && shasum -a 256 -c WorkflowMurygin-0.5.0.dmg.sha256 && open WorkflowMurygin-0.5.0.dmg
+d=$(mktemp -d) && gh release download v0.6.0 -R v-murygin/tether -p 'Tether-*.dmg*' -D "$d" \
+  && cd "$d" && shasum -a 256 -c Tether-0.6.0.dmg.sha256 && open Tether-0.6.0.dmg
 ```
 
-`shasum` must print `WorkflowMurygin-0.5.0.dmg: OK`; on anything else stop and download again. Drag Workflow Murygin onto Applications in the window that opens (replace the old copy on an update), eject the disk image and open the app. The app and the disk image are signed with the Developer ID, notarized and stapled, so Gatekeeper opens a `gh` download without a warning, offline too. A browser download is quarantined; macOS may ask once to confirm opening an app downloaded from the Internet. `spctl -a -vv -t exec "/Applications/Workflow Murygin.app"` prints `source=Notarized Developer ID`. Settings > General > About > How to update the app shows these lines for the version to install.
+`shasum` must print `Tether-0.6.0.dmg: OK`; on anything else stop and download again. Drag Tether onto Applications in the window that opens (replace the old copy on an update), eject the disk image and open the app. The app and the disk image are signed with the Developer ID, notarized and stapled, so Gatekeeper opens a `gh` download without a warning, offline too. A browser download is quarantined; macOS may ask once to confirm opening an app downloaded from the Internet. `spctl -a -vv -t exec /Applications/Tether.app` prints `source=Notarized Developer ID`. Settings > General > About > How to update the app shows these lines for the version to install.
 
 First open on a Mac that already runs the agent:
 
-1. Update the agent to the app's version first: the watchdog's Update with the tag, or Update Agent in the app.
+1. Update the agent to the app's version first: the watchdog's Update with the tag, or Update Agent in the app. An agent older than the app with no JSON commands has no Update Agent button: update it from the panel's Watchdog section.
 2. Allow notifications when macOS asks (General > Notify me about agent problems).
 3. The app registers itself to open at login; General > Open at login says "Needs your approval" with Open Login Items when macOS wants a click there.
-4. Settings > Agent > Repair install > Repair, once: `wm install --watchdog`, which rewrites the hooks in `~/.claude/settings.json` (backup first), the fast hook and the LaunchAgents. Safe to run again.
+4. Settings > Agent > Repair install > Repair, once: `tether install --watchdog`, which rewrites the hooks in `~/.claude/settings.json` (backup first), the fast hook and the LaunchAgents. Safe to run again.
 
 On a Mac with no agent yet, Settings > General > Set up this Mac walks the steps of Install on a Mac above in order: the tools, the install line from the panel's Add machine dialog, the pairing, the LaunchAgents.
 
-**Login Items.** System Settings > General > Login Items & Extensions lists the app under Open at Login, and the agent and the watchdog as two "wm" items under Allow in the Background (macOS names a LaunchAgent after its program, `~/.local/bin/wm`). Keep both on. Every reinstall of `wm` (an update, Repair install) makes macOS post "Background Items Added" again; that is expected. A Stop disables the job in launchd, not in Login Items: `launchctl print-disabled gui/$(id -u) | grep workflow-murygin` shows `=> disabled` until the next Start.
+**Login Items.** System Settings > General > Login Items & Extensions lists the app under Open at Login, and the agent and the watchdog as two "tether" items under Allow in the Background (macOS names a LaunchAgent after its program, `~/.local/bin/tether`; before the first Repair on 0.6.0 they still show as two "wm" items). Keep both on. Every reinstall of `tether` (an update, Repair install) makes macOS post "Background Items Added" again; that is expected. A Stop disables the job in launchd, not in Login Items: `launchctl print-disabled gui/$(id -u) | grep com.murygin.workflow-murygin` shows `=> disabled` until the next Start.
 
-**The menu.** The icon shows the worst state: a problem, stopped, not connected to the server, a session waits for you, sessions running, or running. The menu has a banner with one button when something needs you (Set Up This Mac; Clear and Start after the crash-loop fuse; Start Agent or Restart Agent when the agent is not running; Pair Again when the server refused this Mac's token; Update Agent or How to Update when the versions differ; "N problems found" from `wm doctor`), then the machine and its state, the server and panel link lines, up to five live sessions (each with Open in Panel and Attach in Terminal, which opens Terminal on `tmux -L wm attach -t cs-<id>`), the cswap accounts with what is left of their 5 h and 7 d windows, the keep-awake line, and Open Panel, Start Agent, Stop Agent, Restart Agent, Settings and Quit. Stop asks first; Restart asks while sessions run. Start, Stop and Restart are `wm ctl`, local launchctl calls, so they work with the Mac offline and without the watchdog.
+**The menu.** The icon shows the worst state: a problem, stopped, not connected to the server, a session waits for you, sessions running, or running. The menu has a banner with one button when something needs you (Set Up This Mac; Clear and Start after the crash-loop fuse; Start Agent or Restart Agent when the agent is not running; Pair Again when the server refused this Mac's token; Update Agent or How to Update when the versions differ; "N problems found" from `tether doctor`), then the machine and its state, the server and panel link lines, up to five live sessions (each with Open in Panel and Attach in Terminal, which opens Terminal on `tmux -L wm attach -t cs-<id>`), the cswap accounts with what is left of their 5 h and 7 d windows, the keep-awake line, and Open Panel, Start Agent, Stop Agent, Restart Agent, Settings and Quit. Stop asks first; Restart asks while sessions run. Start, Stop and Restart are `tether ctl`, local launchctl calls, so they work with the Mac offline and without the watchdog.
 
-**Settings.** General (setup, the icons, open at login, notifications, versions), Agent (Run the agent, Restart, the crash-loop fuse with Clear and Start, the watchdog, versions, Repair install, Folders the panel can use), Connection (server, heartbeat, panel link, pairing), Accounts (cswap; see the section above), Power, Tools, Diagnostics (the `wm doctor` checks with a fix button per failure, the logs, Copy Diagnostics). The app's own settings are in `defaults read com.murygin.workflow-murygin.app`.
+**Settings.** General (setup, the icons, open at login, notifications, versions), Agent (Run the agent, Restart, the crash-loop fuse with Clear and Start, the watchdog, versions, Repair install, Folders the panel can use), Connection (server, heartbeat, panel link, pairing), Accounts (cswap; see the section above), Power, Tools, Diagnostics (the `tether doctor` checks with a fix button per failure, the logs, Copy Diagnostics). The app's own settings are in `defaults read com.murygin.workflow-murygin.app`.
 
 **Notifications.** While it runs, the app notifies once per episode when the agent has not run for 2 minutes, the crash-loop fuse trips, the server has been unreachable for 5 minutes, the server refuses this Mac, the watchdog gave up or has not run for 3 minutes, and once when the agent is back. The same notice at most every 30 minutes, at most 6 an hour, none in the first 3 minutes after the app starts or the Mac wakes, and none for a state you caused from the app.
 
@@ -102,7 +136,7 @@ On a Mac with no agent yet, Settings > General > Set up this Mac walks the steps
 
    ```bash
    defaults write com.murygin.workflow-murygin.app showInMenuBar -bool true
-   open -a "Workflow Murygin"
+   open -a Tether
    ```
 
 **Keep awake.** Settings > Power. The setting lives in `config.toml` `[keep_awake]`, and the agent applies it within 5 s, so it works with the app closed:
@@ -111,7 +145,7 @@ On a Mac with no agent yet, Settings > General > Set up this Mac walks the steps
 - Power, on a laptop: Only on power adapter (the default) or On battery too.
 - Display: Let the display sleep (the default) or Keep the display on. A dark display stops nothing.
 
-The agent holds the Mac awake with a child `caffeinate -i -w <agent pid>` (`-d` added for Keep the display on), which exits with the agent, also on a crash. `pmset -g assertions` lists it. Without the app: `wm config set keep_awake.when off|sessions|always`, `keep_awake.power ac|any`, `keep_awake.display allow|on`. The Power tab also shows this Mac's own sleep settings from `pmset` and what else holds it awake; change those in System Settings > Battery (or Energy).
+The agent holds the Mac awake with a child `caffeinate -i -w <agent pid>` (`-d` added for Keep the display on), which exits with the agent, also on a crash. `pmset -g assertions` lists it. Without the app: `tether config set keep_awake.when off|sessions|always`, `keep_awake.power ac|any`, `keep_awake.display allow|on`. The Power tab also shows this Mac's own sleep settings from `pmset` and what else holds it awake; change those in System Settings > Battery (or Energy).
 
 **Lid closed.** Keep awake cannot stop a closed MacBook from sleeping: macOS forces that sleep. A closed MacBook keeps running in closed-display mode (on power with an external display); the only other way is a system-wide setting that needs an administrator password. The Power tab shows it as two copy lines, the setting and its undo; the app never runs either:
 
@@ -122,9 +156,9 @@ sudo pmset disablesleep 0
 
 A closed MacBook in a bag or on a soft surface can overheat, and on battery it runs until the battery is empty: undo it when you no longer need it.
 
-**Tools.** Settings > Tools lists what the agent uses (`wm tools`): Claude Code, tmux, uv and git (required), cswap and gh (optional), plus Claude Code's hooks and `wm` itself, each with its version, path, how it was installed and its actions. Install and Update first show the vendor's exact command and run it as you, without administrator rights; the output streams into a sheet with Stop and never leaves the Mac. One action runs at a time. Homebrew, the Claude Code sign-in and the gh sign-in are only copy lines (Copy, Open Site). Without the app: `wm tools`, `wm tools run <tool> <action>`.
+**Tools.** Settings > Tools lists what the agent uses (`tether tools`): Claude Code, tmux, uv and git (required), cswap and gh (optional), plus Claude Code's hooks and `tether` itself, each with its version, path, how it was installed and its actions. Install and Update first show the vendor's exact command and run it as you, without administrator rights; the output streams into a sheet with Stop and never leaves the Mac. One action runs at a time. Homebrew, the Claude Code sign-in and the gh sign-in are only copy lines (Copy, Open Site). Without the app: `tether tools`, `tether tools run <tool> <action>`.
 
-**Pairing link.** After Machines > Add machine shows the code, a desktop Mac browser also offers "Open in Workflow Murygin". It opens Settings > Connection with the Pair sheet filled in ("Pair this Mac with agents.murygin.app?"); nothing pairs until you click Pair. Only a link to `https://agents.murygin.app` with an 8-character pairing code is accepted; anything else is refused with its reason and fills nothing. On a Mac that is already paired the app first warns that the new code pairs it as the machine you just created (the old entry stays in the panel until you remove it there). By hand: Settings > Connection > Pair (`wm pair <code> --server <url>`); the app then restarts the agent or installs the LaunchAgents.
+**Pairing link.** After Machines > Add machine shows the code, a desktop Mac browser also offers "Open in Tether". It opens Settings > Connection with the Pair sheet filled in ("Pair this Mac with agents.murygin.app?"); nothing pairs until you click Pair. Only a link to `https://agents.murygin.app` with an 8-character pairing code is accepted; anything else is refused with its reason and fills nothing. On a Mac that is already paired the app first warns that the new code pairs it as the machine you just created (the old entry stays in the panel until you remove it there). By hand: Settings > Connection > Pair (`tether pair <code> --server <url>`); the app then restarts the agent or installs the LaunchAgents.
 
 ## Remove machine
 
@@ -141,7 +175,7 @@ Machines > Remove > Remove machine. Core drops the machine's token; its sessions
 | `~/.local/state/workflow-murygin/agent.log` | the agent log (rotating); never holds prompts, pane bytes or transcript text |
 | `~/.local/state/workflow-murygin/attachments/cs-<id>/` | files sent from the panel to one session (see Attachments) |
 | `~/.local/state/workflow-murygin/agent.crashloop` | present when the crash-loop fuse stopped the agent |
-| `~/.local/state/workflow-murygin/status.json` | the agent's own state, rewritten every few seconds; read by `wm status` and the Mac app |
+| `~/.local/state/workflow-murygin/status.json` | the agent's own state, rewritten every few seconds; read by `tether status` and the Mac app |
 | `~/.local/state/workflow-murygin/watchdog.json` | the watchdog's last pass and action; read the same way |
 | `~/.local/state/workflow-murygin/bin/wm-hook-fast` | the fast-path hook script |
 | `~/Library/LaunchAgents/com.murygin.workflow-murygin.*.plist` | the two LaunchAgents |
@@ -151,22 +185,22 @@ The tmux server of the platform sessions runs on its own socket `wm`. When claud
 ## Inside a session
 
 - Attach to a platform session in a terminal: `tmux -L wm attach -t cs-<id>` (the id is the session id the panel shows). Detach with the tmux prefix and `d`; do not exit the pane.
-- `wm run [claude arguments]` - start claude through the agent so it is tracked as a platform session of this Mac and attached in your terminal. When the agent is not running or the Mac is not paired it starts the real `claude` directly and says so. With `--alias` the plain `claude` command does this. Every argument goes to claude, except a first `-h` or `--help`: that prints `wm run`'s own usage and starts nothing (so with the alias, `claude --help` does too; `command claude --help` is claude's own help).
-- `wm ask <text>` - from inside a session, ask the owner a question: it arrives as a needs-input message (up to 4000 characters).
-- `wm report --status done|failed --summary-file <file> [--attach <json file>...]` - from inside a session, file the session's one report (summary and JSON attachments; each file up to 64 KB, the whole report under 800 KB).
-- `wm meta key=value...` - from inside a session, attach short labels to it (keys `[a-z][a-z0-9_]{0,31}`, values up to 200 characters).
+- `tether run [claude arguments]` - start claude through the agent so it is tracked as a platform session of this Mac and attached in your terminal. When the agent is not running or the Mac is not paired it starts the real `claude` directly and says so. With `--alias` the plain `claude` command does this. Every argument goes to claude, except a first `-h` or `--help`: that prints `tether run`'s own usage and starts nothing (so with the alias, `claude --help` does too; `command claude --help` is claude's own help).
+- `tether ask <text>` - from inside a session, ask the owner a question: it arrives as a needs-input message (up to 4000 characters).
+- `tether report --status done|failed --summary-file <file> [--attach <json file>...]` - from inside a session, file the session's one report (summary and JSON attachments; each file up to 64 KB, the whole report under 800 KB).
+- `tether meta key=value...` - from inside a session, attach short labels to it (keys `[a-z][a-z0-9_]{0,31}`, values up to 200 characters).
 
-`wm ask`, `wm report` and `wm meta` find their session by walking up to the nearest claude process and fail with a message when run outside one. Each one, and `wm` itself, prints its usage for `-h` or `--help` and does nothing else.
+`tether ask`, `tether report` and `tether meta` find their session by walking up to the nearest claude process and fail with a message when run outside one. Each one, and `tether` itself, prints its usage for `-h` or `--help` and does nothing else.
 
 ## Chat and History
 
-A session's page has a Chat tab and, for live sessions started through the platform or `wm run`, a Terminal tab and the controls; an ended session shows Chat only. On a phone the Chat tab opens first; the last tab chosen is remembered in the browser. A session started outside the platform (plain `claude` without `wm run`) is read-only: Chat only, no controls; use `wm run` or Resume in platform to type into it.
+A session's page has a Chat tab and, for live sessions started through the platform or `tether run`, a Terminal tab and the controls; an ended session shows Chat only. On a phone the Chat tab opens first; the last tab chosen is remembered in the browser. A session started outside the platform (plain `claude` without `tether run`) is read-only: Chat only, no controls; use `tether run` or Resume in platform to type into it.
 
 Each machine card has a History tab: the machine's recent conversations (title, folder, last activity), read live from the Mac and never stored on the server. Continue opens the New session form with the machine and folder fixed and the conversation to resume.
 
 ## The session page: composer, chips and live facts
 
-These need an agent of 0.4.0 or later on the session's Mac (see Version gate) and a live platform or `wm run` session; an external session shows only what the transcript carries (the gauge and the todo bar).
+These need an agent of 0.4.0 or later on the session's Mac (see Version gate) and a live platform or `tether run` session; an external session shows only what the transcript carries (the gauge and the todo bar).
 
 - **Mode chip** (writer only). Picking a mode sends Shift+Tab presses to the pane (at most six) and shows the mode read back off the screen. It says why when it cannot: the mode is not in this session's cycle (it was started without it), a dialog is open, the screen could not be read, or the Mac did not confirm. A mode the Mac's `forbidden_modes` config lists is never reachable from the panel.
 - **Model and effort chip.** The platform never types `/model` or `/effort`: Claude Code would save either as the Mac's own default. A pick asks first and then restarts the session: stop, wait for it to end, resume the same conversation with the new model or effort. Offered only while the session is idle or waiting for you, so no turn is cut. Its progress and outcome show under the session header; a refused resume shows core's words. Until a reply on the new model arrives the chip says "next reply".
@@ -184,9 +218,9 @@ These need an agent of 0.4.0 or later on the session's Mac (see Version gate) an
 The paperclip in the composer, a pasted image or a file dropped on it sends files from the phone or browser to the session's Mac; the agent's absolute path to each lands in the message box, and Claude reads it with its Read tool.
 
 - Allowed: images (PNG, JPEG, GIF, WebP) and `.pdf .txt .md .log .json .csv .yaml .yml .diff .patch`. At most 10 files per message; an image is at most 5 MB after the browser shrinks it (long edge over 2000 px becomes 2000 px, re-encoded as JPEG at 0.85, a PNG with transparency kept as PNG while it fits); any other file at most 10 MB; the panel refuses a request over 20 MB. An iPhone HEIC the browser cannot read is refused ("pick Most Compatible or a screenshot").
-- Writer only, a live platform or `wm run` session, agent 0.4.0 or later. The chip says "Mac offline", "Too large", "Not this kind of file" or "Upload failed - try again" (with Retry).
+- Writer only, a live platform or `tether run` session, agent 0.4.0 or later. The chip says "Mac offline", "Too large", "Not this kind of file" or "Upload failed - try again" (with Retry).
 - The bytes go panel to agent in chunks and are never stored by core or Postgres and never logged. They land in `~/.local/state/workflow-murygin/attachments/cs-<id>/` (folder 0700, files 0600, named `<8 hex>-<sanitized name>`), only for a session this agent runs. The folder is at most 100 MB per session.
-- Every start, resume and fork grants that folder with `--settings '{"permissions":{"additionalDirectories":[...]}}'`, so Claude reads an attachment without a permission prompt and the start asks nothing. (0.4.0 passed `--add-dir`, which Claude Code 2.1.330 answers with an "Adding a new directory" trust dialog on every start; see spike S4b.) A session started before 0.4.0, or a `wm run` session whose own arguments carry `--settings`, lacks the grant: its first Read of an attachment asks, and shows as needs input.
+- Every start, resume and fork grants that folder with `--settings '{"permissions":{"additionalDirectories":[...]}}'`, so Claude reads an attachment without a permission prompt and the start asks nothing. (0.4.0 passed `--add-dir`, which Claude Code 2.1.330 answers with an "Adding a new directory" trust dialog on every start; see spike S4b.) A session started before 0.4.0, or a `tether run` session whose own arguments carry `--settings`, lacks the grant: its first Read of an attachment asks, and shows as needs input.
 - The agent deletes files older than 7 days, and the empty folders of sessions it no longer runs, every hour; a folder nothing was uploaded to goes as soon as its session's pane is closed. An upload idle for 60 s, or open when the channel reconnects, is deleted.
 
 ## Changes
@@ -230,7 +264,7 @@ key = ec.generate_private_key(ec.SECP256R1())
 public = key.public_key().public_bytes(serialization.Encoding.X962,
                                        serialization.PublicFormat.UncompressedPoint)
 private = key.private_numbers().private_value.to_bytes(32, "big")
-path = os.path.expanduser("~/.credentials/workflow-murygin.env")
+path = os.path.expanduser("~/.credentials/tether.env")
 with open(path, "a", opener=lambda p, f: os.open(p, f, 0o600)) as out:
     out.write(f"WM_VAPID_PUBLIC_KEY={b64(public)}\nWM_VAPID_PRIVATE_KEY={b64(private)}\n")
 EOF
@@ -268,7 +302,7 @@ A schedule starts a session on a machine at a set time or on a recurrence, with 
 
 **Where.** Telegram: `/schedules` and the Schedules button on Home list them; a card shows the settings, the next run and the last five runs, with Pause or Resume, Run now and Delete (each of the last two confirms once) and Open in panel. A session's card has a Schedule button with four presets (every day 09:00, weekdays 09:00, Mondays 09:00, every hour) and a link to the panel for anything else; a preset needs a session that has a first prompt. Settings has a level for "Scheduled runs" (started and skipped, written silent) and "Scheduled run missed", neither of which is locked on.
 
-The panel: Schedules in the sidebar footer, in Settings > System (the way in on a phone) and in the Cmd+K palette. The list shows each schedule's rule, machine and folder, its next run or Paused / Finished / Waiting to start, a lamp for the last run and an Enabled switch. New schedule (`/schedules/new`) is the form with What, Where, How, When and "If it cannot run" groups and a live preview from the rule as you type it ("Next (New York time): ..."); its Account row offers "Keep the current account" (no switch: the run takes whatever account the Mac is on then) or a switch to one named account. Session info > "Repeat on a schedule" (a platform or `wm run` session with a first prompt) opens the form prefilled from that session: machine, folder (a worktree session's repository, with New worktree on), model, effort, mode, prompt and name. A schedule's page (`/schedules/<id>`) has Run now, Pause or Resume and Delete (Run now and Delete confirm), its Runs (time, status, the session it started with that session's state, and why a run waited, was skipped or was missed) and the same form to edit it; Save sends only what you changed. Every time on these screens, and on the Telegram card, is on the schedule's own clock, whatever the browser's or the phone's zone is; a zone other than New York is named in the rule's words ("Every day at 09:00 (Berlin)").
+The panel: Schedules in the sidebar footer, in Settings > System (the way in on a phone) and in the Cmd+K palette. The list shows each schedule's rule, machine and folder, its next run or Paused / Finished / Waiting to start, a lamp for the last run and an Enabled switch. New schedule (`/schedules/new`) is the form with What, Where, How, When and "If it cannot run" groups and a live preview from the rule as you type it ("Next (New York time): ..."); its Account row offers "Keep the current account" (no switch: the run takes whatever account the Mac is on then) or a switch to one named account. Session info > "Repeat on a schedule" (a platform or `tether run` session with a first prompt) opens the form prefilled from that session: machine, folder (a worktree session's repository, with New worktree on), model, effort, mode, prompt and name. A schedule's page (`/schedules/<id>`) has Run now, Pause or Resume and Delete (Run now and Delete confirm), its Runs (time, status, the session it started with that session's state, and why a run waited, was skipped or was missed) and the same form to edit it; Save sends only what you changed. Every time on these screens, and on the Telegram card, is on the schedule's own clock, whatever the browser's or the phone's zone is; a zone other than New York is named in the rule's words ("Every day at 09:00 (Berlin)").
 
 ## Offline machine help
 
@@ -288,7 +322,7 @@ The bot serves the owner's chat only; anything from another chat or user is drop
 
 - *Home* - counts of sessions needing input, running and idle (by display state, so a session on an offline machine counts as "state unknown"), a line per machine, and a fixed button grid: Needs input, Running, All sessions, History, New session, Machines, Settings, Refresh, and Schedules (n), the count of enabled schedules, on its own row (plain Schedules when core could not list them). A zero count still shows "(0)".
 - *Sessions list* - the filters Input, Running, Idle, Active, Ended (its footer has an Archived list), a row of machines to narrow it, pages of eight; a row opens the session card.
-- *Session card* - state, machine, account, model, folder, last report, and for a worktree session its branch, or "Worktree kept - has changes" / "Worktree kept" / "Worktree removed". Buttons follow the state: Type and Stop on a live session, the answer buttons of an open dialog, Reply for an `ask`, Resume and Resume with message on an ended one (an external or `wm run` session without a model of its own asks for one first), Archive or Unarchive on an ended one, Schedule on a platform or `wm run` one, Open in panel, Refresh, Back, Machine, Home. Stop asks first; a session started outside the platform is read-only.
+- *Session card* - state, machine, account, model, folder, last report, and for a worktree session its branch, or "Worktree kept - has changes" / "Worktree kept" / "Worktree removed". Buttons follow the state: Type and Stop on a live session, the answer buttons of an open dialog, Reply for an `ask`, Resume and Resume with message on an ended one (an external or `tether run` session without a model of its own asks for one first), Archive or Unarchive on an ended one, Schedule on a platform or `tether run` one, Open in panel, Refresh, Back, Machine, Home. Stop asks first; a session started outside the platform is read-only.
 - *Schedules* - see Schedules above.
 - *Machines* - the list and a card per machine: agent and cswap versions, accounts with Switch buttons (each asks before switching), its sessions, and, when it has a watchdog, Restart, Stop, Start (each asks first) and Update (asks for the tag). A second Restart pressed from the same card later posts again; a double tap of one Confirm posts once.
 - *History* - the machine's recent conversations, read live from the Mac through the panel; Continue starts one as a new platform session (once per card), a conversation already running offers its card, one that ended offers Resume.
@@ -310,21 +344,21 @@ A test (`telegram/tests/test_buttons_reachable.py`) renders every screen over wo
 
 ## Troubleshooting
 
-**At the Mac.** With the Mac app, most of what follows is a button: the menu's banner names the problem with its fix, and Settings > Diagnostics runs the `wm doctor` checks with a fix button per failure (Run Again checks again), shows the logs and has Copy Diagnostics (versions, `wm status`, `wm doctor`, `wm tools` and the last log lines, account emails left out, shown before it is copied). Without the app, in Terminal:
+**At the Mac.** With the Mac app, most of what follows is a button: the menu's banner names the problem with its fix, and Settings > Diagnostics runs the `tether doctor` checks with a fix button per failure (Run Again checks again), shows the logs and has Copy Diagnostics (versions, `tether status`, `tether doctor`, `tether tools` and the last log lines, account emails left out, shown before it is copied). Without the app, in Terminal:
 
 | Command | What | In the app |
 |---|---|---|
-| `wm status` | the agent's job and process, the server and panel link, the watchdog, power | the menu, Settings > Agent and Connection |
-| `wm doctor` | every check, with the fix for each failure | Settings > Diagnostics |
-| `wm ctl start` | enable and start the agent; also clears the crash-loop fuse | Start Agent, Clear and Start |
-| `wm ctl stop` | disable and stop the agent until the next Start | Stop Agent |
-| `wm ctl restart` | restart the agent (clears the fuse; refused when the job is not loaded) | Restart Agent |
-| `wm ctl update <tag>` | install the release tag and restart the agent | Update Agent |
-| `wm install --watchdog` | rewrite the hooks, the fast hook and the LaunchAgents | Settings > Agent > Repair install > Repair; Repair Install in Diagnostics |
+| `tether status` | the agent's job and process, the server and panel link, the watchdog, power | the menu, Settings > Agent and Connection |
+| `tether doctor` | every check, with the fix for each failure | Settings > Diagnostics |
+| `tether ctl start` | enable and start the agent; also clears the crash-loop fuse | Start Agent, Clear and Start |
+| `tether ctl stop` | disable and stop the agent until the next Start | Stop Agent |
+| `tether ctl restart` | restart the agent (clears the fuse; refused when the job is not loaded) | Restart Agent |
+| `tether ctl update <tag>` | install the release tag and restart the agent | Update Agent |
+| `tether install --watchdog` | rewrite the hooks, the fast hook and the LaunchAgents | Settings > Agent > Repair install > Repair; Repair Install in Diagnostics |
 
-`wm ctl start|stop|restart` run launchctl on this Mac only, so they work with the network down and without the watchdog (`wm ctl update` needs the network to fetch the release). `wm status`, `wm doctor` and `wm ctl` also answer in JSON with `--json`. "Another wm action is running: <action> since <time>" (exit 4) means another `wm ctl` or `wm install` holds the agent, from the app, the watchdog or a Terminal: wait until it finishes, then run yours again.
+`tether ctl start|stop|restart` run launchctl on this Mac only, so they work with the network down and without the watchdog (`tether ctl update` needs the network to fetch the release). `tether status`, `tether doctor` and `tether ctl` also answer in JSON with `--json`. "Another tether action is running: <action> since <time>" (exit 4) means another `tether ctl` or `tether install` holds the agent, from the app, the watchdog or a Terminal: wait until it finishes, then run yours again.
 
-**Machine offline.** The panel calls a machine offline when its last heartbeat is older than 60 s. On the Mac, `wm doctor` (or the Mac app's menu) says which step fails; by hand:
+**Machine offline.** The panel calls a machine offline when its last heartbeat is older than 60 s. On the Mac, `tether doctor` (or the Mac app's menu) says which step fails; by hand:
 
 ```bash
 launchctl print gui/$(id -u)/com.murygin.workflow-murygin.agent
@@ -332,13 +366,13 @@ ls -l ~/.local/state/workflow-murygin/agent.alive
 tail -n 50 ~/.local/state/workflow-murygin/agent.log
 ```
 
-If the job is not loaded, run `wm install` (or Start from the Watchdog section, or Repair install in the app). If the alive file is older than a minute while the job is loaded, the agent is stuck: Restart from the panel or the app, or `wm ctl restart` (`launchctl kickstart -k gui/$(id -u)/com.murygin.workflow-murygin.agent` on an agent before 0.5.0). If `agent.crashloop` exists, read it (the app shows its first line), fix the cause, then Start (the app's Clear and Start). A Mac that is asleep, shut down or showing the FileVault login screen runs no LaunchAgent (they are per-user, in the GUI domain): log in once after a reboot of an unattended Mac. Silence never marks a session failed; its state is shown as unknown while the machine is offline.
+If the job is not loaded, run `tether install` (or Start from the Watchdog section, or Repair install in the app). If the alive file is older than a minute while the job is loaded, the agent is stuck: Restart from the panel or the app, or `tether ctl restart` (`launchctl kickstart -k gui/$(id -u)/com.murygin.workflow-murygin.agent` on an agent before 0.5.0). If `agent.crashloop` exists, read it (the app shows its first line), fix the cause, then Start (the app's Clear and Start). A Mac that is asleep, shut down or showing the FileVault login screen runs no LaunchAgent (they are per-user, in the GUI domain): log in once after a reboot of an unattended Mac. Silence never marks a session failed; its state is shown as unknown while the machine is offline.
 
 **"The machine did not answer in 15 s" or HTTP 504 "machine unreachable" on a folder browse.** The request reached core but the agent did not pick it up in time: the machine is asleep, offline or its agent is stuck. Check as above, then try again. The same 504 on the History tab reads "Machine did not answer - try again"; 503 reads "Machine offline".
 
 **"Panel is typing - not sent" (Telegram).** A reply was not typed into the session because the panel's terminal holds the writer claim (someone is typing there). Finish or release it in the panel, or wait for the claim to lapse after 60 s idle, then reply again.
 
-**A folder the agent cannot read.** macOS protects Desktop, Documents, Downloads, iCloud Drive and external disks (`wm doctor`: "No root is in a protected folder"). A first read there either asks on the Mac's screen, and the agent waits until someone answers, or fails at once with "Operation not permitted" for a location only Full Disk Access opens. Prefer roots outside them, such as `~/Development`. When one is needed, answer the prompt at the Mac, or look in System Settings > Privacy & Security > Files and Folders (and Full Disk Access) for the entry macOS made for the agent and turn it on.
+**A folder the agent cannot read.** macOS protects Desktop, Documents, Downloads, iCloud Drive and external disks (`tether doctor`: "No root is in a protected folder"). A first read there either asks on the Mac's screen, and the agent waits until someone answers, or fails at once with "Operation not permitted" for a location only Full Disk Access opens. Prefer roots outside them, such as `~/Development`. When one is needed, answer the prompt at the Mac, or look in System Settings > Privacy & Security > Files and Folders (and Full Disk Access) for the entry macOS made for the agent and turn it on.
 
 **The Mac app shows no icon.** Open it again from Applications or Spotlight: it opens Settings at General (see The way back under Mac app).
 

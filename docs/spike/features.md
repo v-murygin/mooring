@@ -148,7 +148,7 @@ Decision: default kept. The "has changes" check of the automatic cleanup can use
 
 ### S4b (0.4.1, 2026-11-22): `--add-dir` outside a trusted folder opens a trust dialog; `--settings` additionalDirectories asks nothing
 
-Why: a live 0.4.0 run met this on every start, resume, fork and scheduled run, with `--add-dir ~/.local/state/workflow-murygin/attachments/cs-<id>`:
+Why: a live 0.4.0 run met this on every start, resume, fork and scheduled run, with `--add-dir <state folder>/attachments/cs-<id>`:
 
 ```
  Adding a new directory:

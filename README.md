@@ -1,6 +1,6 @@
-# workflow-murygin
+# Tether
 
-workflow-murygin is one panel and a Telegram bot over the Claude Code sessions on every paired Mac and account. From either front the owner starts, watches, chats with, types into, stops and resumes sessions, answers their questions, and is told when one needs input, ends or is lost.
+Tether is one panel and a Telegram bot over the Claude Code sessions on every paired Mac and account. From either front the owner starts, watches, chats with, types into, stops and resumes sessions, answers their questions, and is told when one needs input, ends or is lost.
 
 What it does:
 
@@ -9,14 +9,14 @@ What it does:
 - Be told in Telegram and, optionally, by web push on the phone when a session needs input, ends or is lost; see which sessions are unread; keep drafts per session; Mermaid diagrams in the chat; a Cmd+K palette and shortcuts.
 - Scheduled sessions on a recurrence, with catch-up for a sleeping Mac.
 - Offline-machine help with the exact commands to run.
-- A Mac menu bar app per machine: the agent's health and connection at a glance, Start, Stop and Restart without the panel, keep-awake while sessions run, tool checks and installs, and pairing from a panel link.
+- Tether for Mac, a menu bar app per machine (the web front is Tether Panel): the agent's health and connection at a glance, Start, Stop and Restart without the panel, keep-awake while sessions run, tool checks and installs, and pairing from a panel link.
 
 ```
 core/            HTTP API + scheduler, the only Postgres client
 telegram/        outbox delivery + the Telegram bot front
 panel/wm_panel/  FastAPI shim + terminal/chat relay
 panel/web/       React SPA (Sessions, Machines, Schedules, New session, Settings, Health)
-agent/           uv project: the `wm` CLI, the agent daemon, the watchdog
+agent/           uv project: the `tether` CLI (also installed as `wm`), the agent daemon, the watchdog
 mac/             the Mac menu bar app (Xcode project + the WMKit Swift package)
 db/schema.sql    the Postgres schema
 scripts/test_db.sh   throwaway Postgres container for tests
