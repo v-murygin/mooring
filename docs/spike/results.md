@@ -122,7 +122,7 @@ Decision: tmux stays (default).
 
 Row 23: PASS (dialog shows, no hook before it)
 Evidence: one session started with a prompt in a folder Claude Code had never seen, in the launchd-started server.
-Observed: at 14 s and 32 s the screen shows the folder-trust dialog: "Accessing workspace: <folder>", "Quick safety check: Is this a project you created or one you trust? ...", options `❯ No, exit` (highlighted by default) and `Yes, I trust this folder`, footer "Enter to confirm · Esc to cancel". No hook fired before it (42 s, all lanes' spool searched). Accept bytes (via `send-keys -l`): `\x1b[B` then `\r`; `SessionStart` `source` `startup` 0.15 s after the `\r`, then the prompt ran (`UserPromptSubmit`, reply, `Stop`). Accepting writes `projects["<folder>"].hasTrustDialogAccepted = true` into `~/.claude.json`.
+Observed: at 14 s and 32 s the screen shows the folder-trust dialog: "Accessing workspace: <folder>", "Quick safety check: Is this a project you created or one you trust? ...", options `❯ No, exit` (highlighted by default) and `Yes, I trust this folder`, footer "Enter to confirm · Esc to cancel". No hook fired before it (42 s, every spool searched). Accept bytes (via `send-keys -l`): `\x1b[B` then `\r`; `SessionStart` `source` `startup` 0.15 s after the `\r`, then the prompt ran (`UserPromptSubmit`, reply, `Stop`). Accepting writes `projects["<folder>"].hasTrustDialogAccepted = true` into `~/.claude.json`.
 Decision: default kept ("dialog and no hook before it": the agent's 20 s startup check spools `wm.startup_timeout`); the "dialog after a hook" branch does not apply.
 
 ## Fixture index
