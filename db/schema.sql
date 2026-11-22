@@ -1,4 +1,4 @@
--- workflow-murygin core schema.
+-- Tether core schema.
 -- Idempotent: every statement is CREATE ... IF NOT EXISTS. Once a database is deployed, a later
 -- column is `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` appended at the end of this file,
 -- never an edit to a CREATE body, because the CREATE never re-runs against a deployed database.

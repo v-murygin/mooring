@@ -74,7 +74,7 @@ def test_down_once_per_outage_and_back_silent(conn):
     [down] = _alerts(conn)
     assert down["title"] == "Studio is not responding"
     assert down["text"] == (
-        "No heartbeat from its workflow-murygin agent for over 15 minutes. "
+        "No heartbeat from its Tether agent for over 15 minutes. "
         "Its sessions show as unknown until it is back."
     )
     assert down["source"] == "scheduler"
@@ -97,6 +97,15 @@ def test_down_once_per_outage_and_back_silent(conn):
     assert back["silent"] is True
     assert back["source"] == "scheduler"
     assert back["dedupe_key"] == f"machine-back:{m}:{start}"
+
+
+def test_old_notification_rows_keep_their_text(conn):
+    old = "No heartbeat from its workflow-murygin agent for over 15 minutes. "
+    db.insert_notification(conn, "Studio is not responding", old, dedupe_key="legacy-row")
+    conn.commit()
+    _tick(conn, NOW, _watched())
+    row = conn.execute("SELECT text FROM notifications WHERE dedupe_key = 'legacy-row'").fetchone()
+    assert row["text"] == old
 
 
 def test_machine_down_and_back_rows_carry_their_kind(conn):

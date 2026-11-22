@@ -1,1 +1,1 @@
-"""wm_core: the workflow-murygin core API and scheduler."""
+"""wm_core: the Tether core API and scheduler."""

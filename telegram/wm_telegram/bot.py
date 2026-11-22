@@ -45,7 +45,7 @@ COMMANDS = (
 )
 
 HELP = (
-    "<b>workflow-murygin</b>\n"
+    "<b>Tether</b>\n"
     "/home - counts and shortcuts\n"
     "/inbox - sessions that need input\n"
     "/sessions - active sessions\n"

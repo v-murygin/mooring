@@ -1,1 +1,1 @@
-"""wm_telegram: the workflow-murygin Telegram bot."""
+"""wm_telegram: the Tether Telegram bot."""

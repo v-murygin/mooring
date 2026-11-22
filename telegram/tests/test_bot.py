@@ -129,7 +129,7 @@ def test_start_opens_home_and_help_answers_the_help_text(ctx, tg, handlers):
     bot.handle_update(ctx, message("/help"))
     assert [(kw["text"], kw["parse_mode"]) for kw in tg.sent()] == [(bot.HELP, "HTML")]
     assert bot.HELP == (
-        "<b>workflow-murygin</b>\n"
+        "<b>Tether</b>\n"
         "/home - counts and shortcuts\n"
         "/inbox - sessions that need input\n"
         "/sessions - active sessions\n"

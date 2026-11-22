@@ -11,7 +11,7 @@ from . import nav, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
-TITLE = "<b>workflow-murygin</b>"
+TITLE = "<b>Tether</b>"
 NO_MACHINES = "No machines paired - add one in the panel"
 
 
