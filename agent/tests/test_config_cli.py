@@ -1,0 +1,277 @@
+"""`wm config get|set`: one key at a time, checked, written 0600 and atomically, a hand edit
+backed up first."""
+import json
+import stat
+import tomllib
+
+import pytest
+
+from tests import contract
+from wm_agent import config_cli
+from wm_agent.config import ROOTS_PROTECTED_NOTE, dump_toml, load_config
+from wm_agent.paths import config_dir, config_path
+
+KEEP_AWAKE_KEYS = ("keep_awake.when", "keep_awake.power", "keep_awake.display")
+
+
+def run(capsys, *argv):
+    code = config_cli.main(list(argv))
+    out = capsys.readouterr().out
+    return code, (json.loads(out) if "--json" in argv else out)
+
+
+def write_config(text):
+    config_dir().mkdir(parents=True, exist_ok=True)
+    config_path().write_text(text)
+
+
+def folder(agent_env, name):
+    path = agent_env.home / name
+    path.mkdir(parents=True)
+    return path
+
+
+def test_get_without_a_file_gives_defaults_and_the_home_root(agent_env, capsys):
+    code, answer = run(capsys, "get", "--json")
+    assert code == 0
+    assert answer == {"v": 1, "ok": True, "path": str(config_path()), "exists": False,
+                      "config": {"roots": [], "roots_effective": [str(agent_env.home)],
+                                 "models": ["opus", "fable", "sonnet", "haiku"],
+                                 "forbidden_modes": [],
+                                 "keep_awake": {"when": "sessions", "power": "ac",
+                                                "display": "allow"}}}
+    assert not config_path().exists()
+
+
+def test_get_reads_the_file(agent_env, capsys):
+    write_config('roots = ["~/code"]\nmodels = ["opus"]\n\n[keep_awake]\nwhen = "always"\n')
+    code, answer = run(capsys, "get", "--json")
+    assert code == 0 and answer["exists"] is True
+    assert answer["config"] == {"roots": [str(agent_env.home / "code")],
+                                "roots_effective": [str(agent_env.home / "code")],
+                                "models": ["opus"], "forbidden_modes": [],
+                                "keep_awake": {"when": "always", "power": "ac",
+                                               "display": "allow"}}
+
+
+def test_get_in_human_form(agent_env, capsys):
+    code, out = run(capsys, "get")
+    assert code == 0
+    assert str(config_path()) in out and str(agent_env.home) in out and "sessions" in out
+
+
+def test_set_roots_applies_restart(agent_env, capsys):
+    dev = folder(agent_env, "Development")
+    code, answer = run(capsys, "set", "roots", '["~/Development"]', "--json")
+    assert code == 0
+    assert answer == {"v": 1, "ok": True, "key": "roots", "value": [str(dev)],
+                      "applies": "restart", "warnings": []}
+    assert tomllib.loads(config_path().read_text()) == {"roots": [str(dev)]}
+    assert load_config().roots == (dev,)
+
+
+def test_set_roots_to_none_means_the_home_folder(agent_env, capsys):
+    write_config('roots = ["/tmp"]\n')
+    code, answer = run(capsys, "set", "roots", "[]", "--json")
+    assert code == 0 and answer["value"] == []
+    assert load_config().roots == (agent_env.home,)
+
+
+def _unreadable(agent_env):
+    path = folder(agent_env, "locked")
+    path.chmod(0)
+    return [str(path)], f"{path} is not readable"
+
+
+@pytest.mark.parametrize("case", ["relative", "not a folder", "a file", "unreadable", "root",
+                                  "21 roots", "not a list"])
+def test_set_roots_bad_values(agent_env, capsys, case):
+    good = folder(agent_env, "good")
+    (agent_env.home / "file.txt").write_text("x")
+    value, reason = {
+        "relative": (["code"], "code is not an absolute path"),
+        "not a folder": ([str(agent_env.home / "nope")],
+                         f"{agent_env.home / 'nope'} is not a folder"),
+        "a file": (["~/file.txt"], "~/file.txt is not a folder"),
+        "unreadable": None,
+        "root": ([str(good), "/"], "/ cannot be a root"),
+        "21 roots": ([str(good)] * 21, "more than 20 roots"),
+        "not a list": ("~/good", "must be a list of absolute paths"),
+    }[case] or _unreadable(agent_env)
+    write_config('roots = ["/tmp"]\n')
+    before = config_path().read_text()
+    try:
+        code, answer = run(capsys, "set", "roots", json.dumps(value), "--json")
+    finally:
+        for child in agent_env.home.iterdir():
+            child.chmod(0o755)
+    assert code == 1
+    assert answer == {"v": 1, "ok": False,
+                      "error": {"code": "bad_value", "message": f"roots: {reason}"}}
+    assert config_path().read_text() == before
+
+
+def test_twenty_roots_are_allowed(agent_env, capsys):
+    good = folder(agent_env, "good")
+    code, answer = run(capsys, "set", "roots", json.dumps([str(good)] * 20), "--json")
+    assert code == 0 and len(answer["value"]) == 20
+
+
+@pytest.mark.parametrize(("key", "value", "reason"), [
+    ("keep_awake.when", "off", None), ("keep_awake.when", "always", None),
+    ("keep_awake.when", "sometimes", "must be off, sessions or always"),
+    ("keep_awake.power", "any", None), ("keep_awake.power", "battery", "must be ac or any"),
+    ("keep_awake.display", "on", None), ("keep_awake.display", True, "must be allow or on"),
+])
+def test_set_keep_awake_keys_apply_live(agent_env, capsys, key, value, reason):
+    code, answer = run(capsys, "set", key, json.dumps(value), "--json")
+    if reason is None:
+        assert code == 0
+        assert answer == {"v": 1, "ok": True, "key": key, "value": value, "applies": "live",
+                          "warnings": []}
+        assert getattr(load_config().keep_awake, key.split(".")[1]) == value
+    else:
+        assert code == 1
+        assert answer["error"] == {"code": "bad_value", "message": f"{key}: {reason}"}
+        assert not config_path().exists()
+
+
+def test_a_value_that_is_not_json_is_a_bad_value(agent_env, capsys):
+    code, answer = run(capsys, "set", "keep_awake.when", "off", "--json")
+    assert code == 1
+    assert answer["error"] == {"code": "bad_value",
+                               "message": "keep_awake.when: must be off, sessions or always"}
+
+
+def test_setting_one_key_keeps_the_others(agent_env, capsys):
+    dev = folder(agent_env, "dev")
+    write_config(dump_toml({"roots": [str(dev)], "models": ["opus"],
+                            "keep_awake": {"when": "always"}}))
+    assert run(capsys, "set", "keep_awake.display", '"on"', "--json")[0] == 0
+    assert tomllib.loads(config_path().read_text()) == {
+        "roots": [str(dev)], "models": ["opus"],
+        "keep_awake": {"when": "always", "display": "on"}}
+
+
+def test_unknown_key_is_bad_key(agent_env, capsys):
+    code, answer = run(capsys, "set", "models", '["opus"]', "--json")
+    assert code == 1
+    assert answer["error"] == {
+        "code": "bad_key",
+        "message": "Unknown setting models; known: roots, keep_awake.when, keep_awake.power, "
+                   "keep_awake.display"}
+    assert not config_path().exists()
+
+
+@pytest.mark.parametrize(("text", "key"), [
+    ('roots = []\nextra = 1\n', "extra"),
+    ('[keep_awake]\nwhen = "off"\nlinger = 5\n', "keep_awake.linger"),
+])
+def test_file_with_an_unmanaged_key_is_refused(agent_env, capsys, text, key):
+    write_config(text)
+    code, answer = run(capsys, "set", "keep_awake.when", '"always"', "--json")
+    assert code == 1
+    assert answer["error"] == {
+        "code": "config_unknown_key",
+        "message": f"config.toml has a key wm does not manage: {key}; edit the file by hand"}
+    assert config_path().read_text() == text
+    assert sorted(p.name for p in config_dir().iterdir()) == ["config.toml"]
+
+
+def test_unreadable_toml_changes_nothing(agent_env, capsys):
+    write_config("roots = [\n")
+    code, answer = run(capsys, "set", "keep_awake.when", '"off"', "--json")
+    assert code == 1 and answer["error"]["code"] == "config_unreadable"
+    message = answer["error"]["message"]
+    assert message.startswith("config.toml is not valid TOML (")
+    assert message.endswith("); nothing was changed")
+    assert config_path().read_text() == "roots = [\n"
+    assert sorted(p.name for p in config_dir().iterdir()) == ["config.toml"]
+    code, answer = run(capsys, "get", "--json")
+    assert code == 1 and answer["error"]["code"] == "config_unreadable"
+
+
+def test_hand_edited_file_is_backed_up_before_the_write(agent_env, capsys, monkeypatch):
+    monkeypatch.setattr(config_cli.time, "time", lambda: 1_795_000_000.0)
+    hand = '# my roots\nroots = ["/tmp"]\n'
+    write_config(hand)
+    assert run(capsys, "set", "keep_awake.when", '"off"', "--json")[0] == 0
+    backup = config_dir() / "config.toml.wm-backup-20261118T110640Z"
+    assert backup.read_text() == hand
+    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+    assert config_path().read_text() == 'roots = ["/tmp"]\n\n[keep_awake]\nwhen = "off"\n'
+
+    monkeypatch.setattr(config_cli.time, "time", lambda: 1_795_000_100.0)
+    assert run(capsys, "set", "keep_awake.power", '"any"', "--json")[0] == 0
+    assert sorted(p.name for p in config_dir().iterdir()) == [
+        "config.toml", "config.toml.wm-backup-20261118T110640Z"]     # its own text: no backup
+
+
+def test_written_file_0600_in_a_0700_dir_and_round_trips(agent_env, capsys):
+    weird = folder(agent_env, 'a "quoted" \\ dir\tx')
+    assert run(capsys, "set", "roots", json.dumps([str(weird)]), "--json")[0] == 0
+    assert run(capsys, "set", "keep_awake.when", '"always"', "--json")[0] == 0
+    assert stat.S_IMODE(config_path().stat().st_mode) == 0o600
+    assert stat.S_IMODE(config_dir().stat().st_mode) == 0o700
+    text = config_path().read_text()
+    assert tomllib.loads(text) == {"roots": [str(weird)], "keep_awake": {"when": "always"}}
+    assert dump_toml(tomllib.loads(text)) == text
+    assert sorted(p.name for p in config_dir().iterdir()) == ["config.toml"]
+    assert load_config().roots == (weird,)
+
+
+def test_dump_toml_round_trips_every_managed_shape():
+    data = {"roots": ["/a b", "/ü/\u007f/\x01", 'q"\\'], "models": [], "forbidden_modes": ["x"],
+            "keep_awake": {"when": "off", "power": "any", "display": "on"}}
+    text = dump_toml(data)
+    assert tomllib.loads(text) == data
+    assert dump_toml({}) == ""
+
+
+def test_protected_folder_warning(agent_env, capsys):
+    code_dir = folder(agent_env, "Documents/code")
+    plain = folder(agent_env, "Development")
+    code, answer = run(capsys, "set", "roots", json.dumps([str(plain), str(code_dir)]), "--json")
+    assert code == 0 and answer["warnings"] == [ROOTS_PROTECTED_NOTE]
+    assert ROOTS_PROTECTED_NOTE == (
+        "Folders inside Desktop, Documents, Downloads, iCloud Drive or external disks are "
+        "protected by macOS. The agent may be refused or may trigger a permission prompt there; "
+        "prefer folders outside them, such as ~/Development.")
+    code, answer = run(capsys, "set", "roots", json.dumps([str(plain)]), "--json")
+    assert answer["warnings"] == []
+    icloud = folder(agent_env, "Library/Mobile Documents/com~apple~CloudDocs/x")
+    assert run(capsys, "set", "roots", json.dumps([str(icloud)]), "--json")[1]["warnings"] == [
+        ROOTS_PROTECTED_NOTE]
+
+
+def test_set_in_human_form(agent_env, capsys):
+    folder(agent_env, "Documents")
+    code, out = run(capsys, "set", "roots", '["~/Documents"]')
+    assert code == 0 and "Restart the agent" in out and ROOTS_PROTECTED_NOTE in out
+    assert config_cli.main(["set", "keep_awake.when", '"nope"']) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "keep_awake.when: must be off, sessions or always" in captured.err
+
+
+@pytest.mark.parametrize("argv", [[], ["get", "roots"], ["set", "roots"], ["wipe"]])
+def test_usage_errors_exit_2(argv):
+    with pytest.raises(SystemExit) as raised:
+        config_cli.main(argv)
+    assert raised.value.code == 2
+
+
+def test_answers_match_the_contract(agent_env, capsys):
+    contract.assert_shape(run(capsys, "get", "--json")[1], contract.load("wm-config-v1.json"))
+    folder(agent_env, "Documents/code")
+    answer = run(capsys, "set", "roots", '["~/Documents/code"]', "--json")[1]
+    contract.assert_shape(answer, contract.load("wm-config-set-v1.json"))
+    fixture = contract.load("wm-config-set-v1.json")
+    for key in KEEP_AWAKE_KEYS:
+        value = {"keep_awake.when": "off", "keep_awake.power": "any",
+                 "keep_awake.display": "on"}[key]
+        answer = run(capsys, "set", key, json.dumps(value), "--json")[1]
+        assert answer.keys() == fixture.keys()
+        assert answer["value"] == value and answer["applies"] == "live"
+    contract.assert_shape(run(capsys, "set", "roots", "1", "--json")[1],
+                          contract.load("wm-failure-v1.json"))

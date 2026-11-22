@@ -65,3 +65,13 @@ def real_tmux(agent_env, monkeypatch):
         yield socket
     finally:
         subprocess.run(["tmux", "-L", socket, "kill-server"], check=False, capture_output=True)
+
+
+@pytest.fixture(autouse=True)
+def fake_caffeinate(agent_env, monkeypatch) -> Path:
+    """The agent's keep-awake child is the fake: no test holds a real power assertion."""
+    from wm_agent import keepawake
+
+    path = fakes.install_caffeinate(agent_env.bin_dir, agent_env.fake_log)
+    monkeypatch.setattr(keepawake, "CAFFEINATE", str(path))
+    return path

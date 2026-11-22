@@ -45,3 +45,33 @@ def calls(log: Path, name: str | None = None) -> list[list[str]]:
     records = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
     return [r["argv"] for r in records if name is None or r["name"] == name]
 
+
+_CAFFEINATE = '''#!{python}
+import json, os, sys, time
+log = os.environ.get("WM_FAKE_LOG")
+if log:
+    with open(log, "a") as handle:
+        handle.write(json.dumps({{"name": "caffeinate", "argv": sys.argv[1:],
+                                  "cwd": os.getcwd()}}) + "\\n")
+pid = int(sys.argv[sys.argv.index("-w") + 1])
+while True:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        sys.exit(0)
+    except PermissionError:
+        pass
+    time.sleep(0.1)
+'''
+
+
+def install_caffeinate(bin_dir: Path, log: Path) -> Path:
+    """A `caffeinate` that logs its argv like the other fakes, holds no assertion, and lives
+    until it is signalled or the `-w` pid exits."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.touch()
+    path = bin_dir / "caffeinate"
+    path.write_text(_CAFFEINATE.format(python=sys.executable))
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return path

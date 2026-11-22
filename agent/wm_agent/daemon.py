@@ -18,8 +18,9 @@ from typing import Protocol
 
 from wm_agent import cli, hook, paths, procs, spool, tmux
 from wm_agent.channel import BACKOFF_CAP_SECONDS, backoff_delays
-from wm_agent.config import AgentConfig
+from wm_agent.config import AgentConfig, load_keep_awake
 from wm_agent.http import CoreClient, CoreUnreachable
+from wm_agent.keepawake import KeepAwake
 from wm_agent.localstatus import LocalStatus, http_failure
 from wm_agent.session_map import Entry, SessionMap
 from wm_agent.tmux import PaneInfo
@@ -39,6 +40,13 @@ _SWITCHING = ("start", "resume")
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def _mtime_ns(path) -> int | None:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
 
 
 @dataclass(frozen=True)
@@ -104,6 +112,7 @@ class Components:
     # `Timings.attachments_sweep` seconds with the wall clock.
     attachments_sweep: Callable[[float], object] | None = None
     status: LocalStatus | None = None
+    keep_awake: KeepAwake | None = None
 
 
 @dataclass
@@ -153,6 +162,10 @@ class Daemon:
         # pane monitor
         self._ends: dict[tuple[int, int | None], _End] = {}
         self._swept_at: float | None = None
+        # keep-awake: the `[keep_awake]` table, read again when config.toml's mtime changes
+        self._keep_awake = components.config.keep_awake
+        self._config_stamp = _mtime_ns(paths.config_path())
+        self._keep_awake_error: str | None = None
 
     # --- progress and the alive rule ------------------------------------------------------
 
@@ -171,6 +184,7 @@ class Daemon:
             else:
                 log.info("every thread is making progress again")
             self._stuck = stuck
+        self._tick_keep_awake()
         if self._c.status is not None:
             self._c.status.write(stuck)
         if stuck:
@@ -183,6 +197,24 @@ class Daemon:
             log.warning("could not touch the alive file (%s)", type(error).__name__)
             return False
         return True
+
+    def _tick_keep_awake(self) -> None:
+        awake, status = self._c.keep_awake, self._c.status
+        if awake is None or status is None:
+            return
+        try:
+            stamp = _mtime_ns(paths.config_path())
+            if stamp != self._config_stamp:
+                self._config_stamp = stamp
+                self._keep_awake = load_keep_awake()
+            status.note_keep_awake(awake.tick(status.sessions_live(), self._keep_awake))
+        except Exception as error:  # noqa: BLE001 - keep-awake must not end the alive loop
+            text = type(error).__name__
+            if text != self._keep_awake_error:
+                log.warning("keep awake tick raised %s", text)
+                self._keep_awake_error = text
+            return
+        self._keep_awake_error = None
 
     # --- claim loop -----------------------------------------------------------------------
 
@@ -529,5 +561,7 @@ class Daemon:
         stop.wait()
         if c.status is not None:
             c.status.remove()
+        if c.keep_awake is not None:
+            c.keep_awake.stop()
         for thread in threads:
             thread.join(5)

@@ -113,7 +113,8 @@ def make_daemon(*, client=None, forwarder=None, external=None, panes=list,
                 handlers=None, session_map=None, startup_check=lambda now: None,
                 accounts=lambda: {"active": 1, "accounts": [], "auto_running": False},
                 folders=list, cswap_version=lambda: "claude-swap 0.29.0",
-                extra_threads=(), monotonic=None, now=lambda: NOW, timings=None, status=None):
+                extra_threads=(), monotonic=None, now=lambda: NOW, timings=None, status=None,
+                keep_awake=None):
     components = Components(
         client=client or FakeClient(), handlers=handlers or {}, panes=panes,
         session_map=session_map if session_map is not None else SessionMap(),
@@ -121,7 +122,7 @@ def make_daemon(*, client=None, forwarder=None, external=None, panes=list,
         startup_check=startup_check, accounts=accounts, folders=folders,
         cswap_version=cswap_version,
         config=AgentConfig(roots=(Path("~/work"),), models=("opus",), forbidden_modes=()),
-        extra_threads=extra_threads, status=status)
+        extra_threads=extra_threads, status=status, keep_awake=keep_awake)
     return Daemon(components, now=now, timings=timings or Timings(), monotonic=monotonic or time.monotonic)
 
 
@@ -686,3 +687,125 @@ def test_timings_defaults():
                              "forwarder": 90.0, "external": 30.0}
     assert timedelta(seconds=Timings().ack_linger) == timedelta(minutes=10)
     assert timedelta(seconds=Timings().whoami) == timedelta(minutes=10)
+
+
+# --- keep-awake ----------------------------------------------------------------------------
+
+class RecordingKeepAwake:
+    def __init__(self, fail=None):
+        self.ticks = []
+        self.stopped = 0
+        self.fail = fail
+
+    def tick(self, live, config):
+        self.ticks.append((live, config))
+        if self.fail is not None:
+            raise self.fail
+        return {"when": config.when, "power": config.power, "display": config.display,
+                "active": live > 0, "since": None, "pid": None, "reason": f"{live}"}
+
+    def stop(self):
+        self.stopped += 1
+
+
+def _status():
+    return LocalStatus(Credentials("https://x", 3, "t"),
+                       AgentConfig(roots=(), models=(), forbidden_modes=()))
+
+
+def test_alive_loop_ticks_keep_awake_and_the_status_carries_it(agent_env):
+    from tests.test_keepawake import FakeSpawn, Power
+    from wm_agent.keepawake import KeepAwake
+
+    status = _status()
+    spawn = FakeSpawn()
+    d = make_daemon(status=status,
+                    keep_awake=KeepAwake(agent_pid=os.getpid(), spawn=spawn, battery=Power()))
+    fresh(d)
+    assert d.alive_once() is True
+    written = json.loads(paths.status_path().read_text())["keep_awake"]
+    assert written["active"] is False and written["reason"] == "off: no live session"
+    assert spawn.procs == []
+    status.note_panes([PaneInfo(42, False, None, None, 777, 1)], lambda pid: True)
+    assert d.alive_once() is True
+    assert spawn.last.argv[1:] == ["-i", "-w", str(os.getpid())]
+    written = json.loads(paths.status_path().read_text())["keep_awake"]
+    assert written["active"] is True and written["pid"] == spawn.last.pid
+    assert written["reason"] == "1 live session, on power"
+    status.remove()
+
+
+def test_config_reread_only_on_mtime_change(agent_env, monkeypatch):
+    from wm_agent import daemon as daemon_module
+    from wm_agent.config import KeepAwakeConfig, load_keep_awake
+
+    loads = []
+
+    def counting():
+        loads.append(1)
+        return load_keep_awake()
+
+    monkeypatch.setattr(daemon_module, "load_keep_awake", counting)
+    awake = RecordingKeepAwake()
+    status = _status()
+    d = make_daemon(status=status, keep_awake=awake)
+    for _ in range(3):
+        d.alive_once()
+    assert loads == [] and {c for _, c in awake.ticks} == {KeepAwakeConfig()}
+    paths.config_dir().mkdir(parents=True)
+    paths.config_path().write_text('[keep_awake]\nwhen = "always"\n')
+    os.utime(paths.config_path(), (1_000_000, 1_000_000))
+    for _ in range(3):
+        d.alive_once()
+    assert len(loads) == 1 and awake.ticks[-1][1] == KeepAwakeConfig(when="always")
+    paths.config_path().write_text('[keep_awake]\nwhen = "off"\n')
+    os.utime(paths.config_path(), (1_000_005, 1_000_005))
+    d.alive_once()
+    d.alive_once()
+    assert len(loads) == 2 and awake.ticks[-1][1] == KeepAwakeConfig(when="off")
+    paths.config_path().unlink()
+    d.alive_once()
+    assert len(loads) == 3 and awake.ticks[-1][1] == KeepAwakeConfig()
+    status.remove()
+
+
+def test_the_config_loaded_at_start_is_used_until_the_file_changes(agent_env):
+    from wm_agent.config import KeepAwakeConfig
+
+    awake = RecordingKeepAwake()
+    status = _status()
+    components = make_daemon()._c
+    components.config = AgentConfig(roots=(), models=(), forbidden_modes=(),
+                                    keep_awake=KeepAwakeConfig(when="off"))
+    components.status, components.keep_awake = status, awake
+    d = Daemon(components)
+    d.alive_once()
+    assert awake.ticks == [(0, KeepAwakeConfig(when="off"))]
+    status.remove()
+
+
+def test_a_raising_keep_awake_tick_logs_once_and_alive_goes_on(agent_env, caplog):
+    status = _status()
+    d = make_daemon(status=status, keep_awake=RecordingKeepAwake(fail=RuntimeError("x")))
+    fresh(d)
+    with caplog.at_level(logging.WARNING, logger="wm.daemon"):
+        assert d.alive_once() is True
+        assert d.alive_once() is True
+    assert len([r for r in caplog.records if "keep awake" in r.message]) == 1
+    assert paths.status_path().exists()
+    status.remove()
+
+
+def test_run_stops_keep_awake_on_the_way_out(agent_env):
+    awake = RecordingKeepAwake()
+    status = _status()
+    d = make_daemon(status=status, keep_awake=awake,
+                    timings=Timings(heartbeat=0.05, panes=0.05, alive=0.05))
+    stop = threading.Event()
+    runner = threading.Thread(target=d.run, args=(stop,))
+    runner.start()
+    assert wait_until(lambda: awake.ticks)
+    stop.set()
+    runner.join(10)
+    assert not runner.is_alive() and awake.stopped == 1
+    assert not paths.status_path().exists()

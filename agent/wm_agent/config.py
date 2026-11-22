@@ -1,13 +1,24 @@
 """The agent's credentials and its operator-editable configuration."""
 import json
+import logging
 import os
+import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
 from wm_agent.paths import config_dir, config_path, credentials_path
 
+log = logging.getLogger("wm.config")
+
 DEFAULT_MODELS = ("opus", "fable", "sonnet", "haiku")
+# Each `[keep_awake]` key and the values it takes.
+KEEP_AWAKE_CHOICES = {"when": ("off", "sessions", "always"), "power": ("ac", "any"),
+                      "display": ("allow", "on")}
+ROOTS_PROTECTED_NOTE = (
+    "Folders inside Desktop, Documents, Downloads, iCloud Drive or external disks are protected "
+    "by macOS. The agent may be refused or may trigger a permission prompt there; prefer folders "
+    "outside them, such as ~/Development.")
 
 
 @dataclass(frozen=True)
@@ -18,10 +29,18 @@ class Credentials:
 
 
 @dataclass(frozen=True)
+class KeepAwakeConfig:
+    when: str = "sessions"
+    power: str = "ac"
+    display: str = "allow"
+
+
+@dataclass(frozen=True)
 class AgentConfig:
     roots: tuple[Path, ...]
     models: tuple[str, ...]
     forbidden_modes: tuple[str, ...]
+    keep_awake: KeepAwakeConfig = KeepAwakeConfig()
 
 
 def load_credentials() -> Credentials | None:
@@ -67,6 +86,30 @@ def _strings(data: dict, key: str, default: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(value)
 
 
+def choices_text(choices: tuple[str, ...]) -> str:
+    """`off, sessions or always`."""
+    return ", ".join(choices[:-1]) + " or " + choices[-1]
+
+
+def keep_awake_from(data: dict) -> KeepAwakeConfig:
+    """The `[keep_awake]` table; a bad value is logged and its key keeps the default, so a
+    hand edit never stops the agent."""
+    table = data.get("keep_awake", {})
+    if not isinstance(table, dict):
+        log.warning("config.toml: keep_awake is not a table; keep awake uses its defaults")
+        return KeepAwakeConfig()
+    values = {}
+    for key, choices in KEEP_AWAKE_CHOICES.items():
+        if key not in table:
+            continue
+        if isinstance(table[key], str) and table[key] in choices:
+            values[key] = table[key]
+        else:
+            log.warning("config.toml: keep_awake.%s must be %s; using %s", key,
+                        choices_text(choices), getattr(KeepAwakeConfig(), key))
+    return KeepAwakeConfig(**values)
+
+
 def load_config() -> AgentConfig:
     """`config.toml` with defaults for anything missing; a wrong type names its key."""
     try:
@@ -78,4 +121,63 @@ def load_config() -> AgentConfig:
         roots=tuple(Path(root).expanduser() for root in roots) or (Path("~").expanduser(),),
         models=_strings(data, "models", DEFAULT_MODELS),
         forbidden_modes=_strings(data, "forbidden_modes", ()),
+        keep_awake=keep_awake_from(data),
     )
+
+
+def load_keep_awake() -> KeepAwakeConfig:
+    """The `[keep_awake]` table as the file holds it now; a file that does not read or parse
+    gives the defaults."""
+    try:
+        data = tomllib.loads(config_path().read_text())
+    except FileNotFoundError:
+        data = {}
+    except (OSError, ValueError) as error:
+        log.warning("config.toml does not read (%s); keep awake uses its defaults",
+                    type(error).__name__)
+        return KeepAwakeConfig()
+    return keep_awake_from(data)
+
+
+def is_protected(path: Path) -> bool:
+    """A folder macOS guards with a privacy prompt: inside Desktop, Documents, Downloads,
+    iCloud Drive or an external disk."""
+    home = Path.home()
+    guarded = (home / "Desktop", home / "Documents", home / "Downloads",
+               home / "Library" / "Mobile Documents", Path("/Volumes"))
+    return any(path == folder or folder in path.parents for folder in guarded)
+
+
+def _toml_value(value) -> str:
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_value(item) for item in value) + "]"
+    if not isinstance(value, str):
+        raise TypeError(f"no TOML form for {type(value).__name__}")
+    # A JSON string is a TOML basic string, except that TOML also escapes DEL.
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def dump_toml(data: dict) -> str:
+    """Strings and lists of strings at the top, then one table per dict, in the dict's order."""
+    lines = [f"{key} = {_toml_value(value)}" for key, value in data.items()
+             if not isinstance(value, dict)]
+    for name, table in data.items():
+        if isinstance(table, dict):
+            lines += [*([""] if lines else []), f"[{name}]",
+                      *(f"{key} = {_toml_value(value)}" for key, value in table.items())]
+    return "".join(line + "\n" for line in lines)
+
+
+def write_private(path: Path, text: str) -> None:
+    """Directory 0700, file 0600, through a temp file of this write's own and `os.replace`."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(temp, path)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise

@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import logging
 import logging.handlers
+import os
 import signal
 import sys
 import threading
@@ -124,6 +125,7 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
     from wm_agent.external import ExternalTracker
     from wm_agent.forwarder import Forwarder
     from wm_agent.http import CoreClient
+    from wm_agent.keepawake import KeepAwake
     from wm_agent.localstatus import LocalStatus
     from wm_agent.modeswitch import ModeSwitch
     from wm_agent.queries import Queries
@@ -169,6 +171,7 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
          ExtraThread("chat", CHAT_BOUND_SECONDS, chat.run)],
         attachments.sweep,
         status,
+        KeepAwake(agent_pid=os.getpid()),
     )
     return Daemon(components, timings=timings or Timings())
 

@@ -19,10 +19,11 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+import psutil
 import pytest
 
 from tests import realtmux
-from wm_agent import assemble, install, pairing, paths
+from wm_agent import assemble, install, keepawake, pairing, paths
 from wm_agent.config import DEFAULT_MODELS, AgentConfig, Credentials, load_credentials
 from wm_agent.daemon import Timings
 
@@ -324,9 +325,19 @@ class AgentHandle:
             alive = [t.name for t in threading.enumerate()
                      if t.name in DAEMON_THREADS or t.name.startswith("wm-command-")]
             if not alive:
-                return
+                break
             assert time.monotonic() < deadline, f"agent threads still alive: {alive}"
             time.sleep(0.05)
+        left = [child.pid for child in psutil.Process().children()
+                if keepawake.CAFFEINATE in _cmdline(child)]
+        assert not left, f"keep-awake children outlived the agent: {left}"
+
+
+def _cmdline(process: psutil.Process) -> list[str]:
+    try:
+        return process.cmdline()
+    except psutil.Error:
+        return []
 
 
 @pytest.fixture
@@ -334,6 +345,7 @@ def agent(paired, real_tmux, core_server, fake_claude, work):
     """A factory: build the agent with the test timings and run it in a thread."""
     running: list[AgentHandle] = []
     config = AgentConfig(roots=(work,), models=DEFAULT_MODELS, forbidden_modes=())
+    assert keepawake.CAFFEINATE != "/usr/bin/caffeinate", "the agent must get the fake caffeinate"
 
     def start() -> AgentHandle:
         daemon = assemble.build(config, paired.creds, timings=IT_TIMINGS)
