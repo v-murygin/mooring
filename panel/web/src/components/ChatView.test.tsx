@@ -361,8 +361,8 @@ describe('ChatView', () => {
     const { container, unmount } = render(<ChatView socket={socket} origin="external" onTitle={() => {}} />)
     const note = [...container.querySelectorAll('p')].find((p) => p.textContent?.startsWith('Started outside'))
     expect(note?.textContent).toBe(
-      'Started outside the platform - read-only. Use wm run or Resume in platform to type here.')
-    expect(note?.querySelector('code')?.textContent).toBe('wm run')
+      'Started outside the platform - read-only. Use tether run or Resume in platform to type here.')
+    expect(note?.querySelector('code')?.textContent).toBe('tether run')
     unmount()
 
     const platform = fakeSocket()

@@ -495,7 +495,7 @@ async def delete_push_subscription(subscription_id: int):
     return await _proxy("DELETE", f"/api/push/subscriptions/{subscription_id}")
 
 
-TEST_PUSH = {"title": "workflow-murygin", "text": "Push notifications work on this device.",
+TEST_PUSH = {"title": "Tether", "text": "Push notifications work on this device.",
              "kind": "test", "session_id": None, "url": "/settings"}
 
 

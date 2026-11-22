@@ -34,7 +34,7 @@ def test_browser_paths_are_refused_until_access_is_configured(web_dir):
 
 
 def test_the_manifest_is_served_as_a_web_manifest(monkeypatch, web_dir):
-    (web_dir / "manifest.webmanifest").write_text('{"name": "workflow-murygin"}')
+    (web_dir / "manifest.webmanifest").write_text('{"name": "Tether Panel"}')
     # Behind Access: with no assertion (the verifier is not configured) it is refused.
     refused = TestClient(main.create_app(web_dir)).get("/manifest.webmanifest")
     assert refused.status_code == 403
@@ -42,7 +42,7 @@ def test_the_manifest_is_served_as_a_web_manifest(monkeypatch, web_dir):
     r = TestClient(main.create_app(web_dir)).get("/manifest.webmanifest")
     assert r.status_code == 200
     assert r.headers["content-type"].split(";")[0] == "application/manifest+json"
-    assert r.json() == {"name": "workflow-murygin"}
+    assert r.json() == {"name": "Tether Panel"}
 
 
 def test_sw_js_served_no_cache(monkeypatch, web_dir):

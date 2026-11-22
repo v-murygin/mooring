@@ -1,4 +1,4 @@
-"""The workflow-murygin panel: SPA, browser API shim and sockets."""
+"""The Tether Panel: SPA, browser API shim and sockets."""
 import asyncio
 import contextlib
 import logging

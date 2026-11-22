@@ -86,7 +86,7 @@ describe('NewSession', () => {
   })
 
   it('recent folder rows do not overflow: the button text is the full path', async () => {
-    const long = '/Users/someone/Development/projects/personal/some-very-long-parent/another-long-folder/workflow-murygin'
+    const long = '/Users/someone/Development/projects/personal/some-very-long-parent/another-long-folder/some-project'
     const fetchMock = vi.fn().mockImplementation(async (url: string) =>
       url === '/_api/machines'
         ? reply({ machines: [{ ...machines[1], recent_folders: [long] }] })

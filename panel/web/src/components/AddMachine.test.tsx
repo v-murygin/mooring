@@ -51,8 +51,8 @@ describe('AddMachine', () => {
     expect(await screen.findByText('ABCD-1234')).toBeInTheDocument()
     expect(screen.getByText(
       "uv tool install 'git+ssh://git@github.com/o/r.git@v0.1.0#subdirectory=agent'")).toBeInTheDocument()
-    expect(screen.getByText(`wm pair ABCD-1234 --server ${window.location.origin}`)).toBeInTheDocument()
-    expect(screen.getByText('wm install --watchdog')).toBeInTheDocument()
+    expect(screen.getByText(`tether pair ABCD-1234 --server ${window.location.origin}`)).toBeInTheDocument()
+    expect(screen.getByText('tether install --watchdog')).toBeInTheDocument()
     expect(onAdded).toHaveBeenCalledOnce()
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
     expect(JSON.parse(post[1].body)).toEqual({ name: 'studio' })
@@ -62,7 +62,7 @@ describe('AddMachine', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add machine' }))
     expect(screen.getByLabelText(/Name/)).toHaveValue('')
     expect(screen.queryByText('ABCD-1234')).toBeNull()
-    expect(screen.queryByText(/wm pair/)).toBeNull()
+    expect(screen.queryByText(/tether pair/)).toBeNull()
   })
 
   it('a refusal shows core detail and no code', async () => {
@@ -77,33 +77,38 @@ describe('AddMachine', () => {
     expect(await screen.findByText('name already taken')).toBeInTheDocument()
   })
 
-  it('a Mac browser shows Open in Workflow Murygin with the pair link', async () => {
+  it('a Mac browser shows Open in Tether with the pair link', async () => {
     await createCode(MAC_UA, 0)
-    const link = screen.getByRole('link', { name: 'Open in Workflow Murygin' })
-    expect(link.getAttribute('href')).toMatch(/^wm-murygin:\/\/pair\?/)
+    const link = screen.getByRole('link', { name: 'Open in Tether' })
     expect(link).toHaveAccessibleDescription(/Opens the Mac app with the code filled in/)
     expect(screen.getByText('Opens the Mac app with the code filled in. Needs the app on this Mac.'))
       .toBeInTheDocument()
   })
 
+  it('the pair link still uses wm-murygin', async () => {
+    await createCode(MAC_UA, 0)
+    const link = screen.getByRole('link', { name: 'Open in Tether' })
+    expect(link.getAttribute('href')).toMatch(/^wm-murygin:\/\/pair\?/)
+  })
+
   it('the link carries the shown code and this origin', async () => {
     await createCode(MAC_UA, 0)
-    const href = screen.getByRole('link', { name: 'Open in Workflow Murygin' }).getAttribute('href')!
+    const href = screen.getByRole('link', { name: 'Open in Tether' }).getAttribute('href')!
     const url = new URL(href)
     expect(url.searchParams.get('code')).toBe('ABCD2345')
     expect(url.searchParams.get('server')).toBe(window.location.origin)
   })
 
-  it('a phone shows no Open in Workflow Murygin', async () => {
+  it('a phone shows no Open in Tether', async () => {
     await createCode('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', 5)
-    expect(screen.queryByRole('link', { name: 'Open in Workflow Murygin' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Open in Tether' })).toBeNull()
     expect(screen.queryByText(/Opens the Mac app/)).toBeNull()
   })
 
   it('the three copy lines stay', async () => {
     await createCode(MAC_UA, 0)
-    expect(screen.getByText(`wm pair ABCD2345 --server ${window.location.origin}`)).toBeInTheDocument()
-    expect(screen.getByText('wm install --watchdog')).toBeInTheDocument()
+    expect(screen.getByText(`tether pair ABCD2345 --server ${window.location.origin}`)).toBeInTheDocument()
+    expect(screen.getByText('tether install --watchdog')).toBeInTheDocument()
     expect(screen.getByText("uv tool install 'x'")).toBeInTheDocument()
   })
 })

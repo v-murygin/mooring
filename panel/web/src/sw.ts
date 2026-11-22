@@ -39,7 +39,7 @@ export type WorkerScope = {
   fetch(input: string, init?: RequestInit): Promise<Response>
 }
 
-const FALLBACK_TITLE = 'workflow-murygin'
+const FALLBACK_TITLE = 'Tether'
 const ICON = '/assets/icons/icon-192.png'
 const BODY_CHARS = 200
 

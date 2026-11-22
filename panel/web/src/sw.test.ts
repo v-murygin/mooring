@@ -63,7 +63,7 @@ describe('service worker', () => {
     expect(calls[0][1].tag).toBeUndefined()
     expect(calls[0][1].renotify).toBeUndefined()
     expect(calls[0][1].data).toEqual({ url: '/machines' })
-    expect(calls[1][0]).toBe('workflow-murygin')
+    expect(calls[1][0]).toBe('Tether')
     expect(calls[1][1].data).toEqual({ url: '/' })
   })
 

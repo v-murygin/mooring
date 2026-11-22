@@ -1,6 +1,6 @@
 {
-  "name": "workflow-murygin",
-  "short_name": "Agents",
+  "name": "Tether Panel",
+  "short_name": "Tether",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

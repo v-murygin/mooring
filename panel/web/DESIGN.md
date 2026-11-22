@@ -476,10 +476,10 @@ Icon files live in `public/assets/icons/` (the panel server serves only
 
 - Rasterise on macOS with `sips -s format png -z <n> <n> <file>.svg --out <file>.png`.
 
-**PWA**: `manifest.webmanifest` - name `workflow-murygin`, short name `Agents`,
+**PWA**: `manifest.webmanifest` - name `Tether Panel`, short name `Tether`,
 standalone, `start_url` and `scope` `/`, background and theme `#000000`, icons
 192 + 512 (`any`) and 512 (`maskable`). `index.html` carries
-`viewport-fit=cover`, `apple-mobile-web-app-title` "Agents", the icon links and
+`viewport-fit=cover`, `apple-mobile-web-app-title` "Tether", the icon links and
 status bar style `black-translucent`. `theme-color` is `--ground` in both
 themes (`#ffffff` / `#000000`), in `THEME_COLOR` and in the inline script.
 

@@ -252,7 +252,7 @@ export function ChatView({ socket, origin, onTitle }: {
         <div className="mx-auto flex w-full max-w-[800px] shrink-0 flex-col gap-2 px-4 pb-2">
           {origin === 'external' && (
             <Notice tone="idle">
-              Started outside the platform - read-only. Use <code className="machine" translate="no">wm run</code> or Resume in platform to type here.
+              Started outside the platform - read-only. Use <code className="machine" translate="no">tether run</code> or Resume in platform to type here.
             </Notice>
           )}
           {connection === 'closed' && (
