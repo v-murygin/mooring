@@ -681,3 +681,16 @@ def test_a_plain_install_gives_the_watchdog_plist_the_same_shape_without_loading
     assert [call for call in launchctl.calls()
             if watchdog_service in call or str(install.plist_path(install.WATCHDOG_LABEL))
             in call] == []
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_a_broken_settings_file_leaves_the_launcher_choice_alone(ready, agent_env, capsys,
+                                                                 saved):
+    path = _app(launcher.SYSTEM_APPLICATIONS)
+    launcher.save_choice(off=saved)
+    ready["settings"].parent.mkdir(parents=True, exist_ok=True)
+    ready["settings"].write_text("{not json")
+    argv = ["--launcher", str(path)] if saved else ["--no-launcher"]
+    assert install.main(argv) == 1
+    assert "nothing was changed" in capsys.readouterr().err
+    assert launcher.turned_off() is saved
