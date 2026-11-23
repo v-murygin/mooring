@@ -30,9 +30,6 @@ LEGACY: tuple[tuple[str, re.Pattern], ...] = (
     ("*", _rx(r"\.local/state/workflow-<NAME>")),
     ("*", _rx(r"workflow-<NAME>-(agent|watchdog)\.(out|err)\.log")),
     ("*", _rx(r"wm-<NAME>")),
-    ("docs/operations.md", _rx(
-        r"uv tool uninstall workflow-<NAME>|\(uv tool dir\)/workflow-<NAME>"
-        r"|Workflow <NAME>\.app")),
 )
 
 NAME_RX = re.compile(f"{NAME}|{FIRST_NAME}", re.IGNORECASE)
