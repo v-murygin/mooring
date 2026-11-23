@@ -1,6 +1,7 @@
 """`wm tools`: find the tools the agent runs, and install or update them from a fixed catalog.
 
-Discovery installs nothing and makes no network call. A run holds `control.lock`, runs one
+Discovery installs nothing and makes no network call; only `latest` asks the internet, one
+HTTPS GET per tool, and writes what it learned to a cache that discovery reads. A run holds `control.lock`, runs one
 catalog command with no terminal and no way to ask for a password, streams its output as JSON
 Lines, and keeps that output out of every log."""
 import argparse
@@ -258,8 +259,9 @@ def _actions(tool: Tool, rows: Mapping[str, dict]) -> list[dict]:
         entry, why = _choose(tool.id, action_id, rows)
         if entry is None and action_id == "update" and rows[tool.id].get("update") == "available":
             # A newer version exists but this Mac cannot update it: show the reason.
-            entry = next((e for e in CATALOG if e.tool == tool.id and e.action == "update"), None)
-            why = _why_not_offered([entry], rows[tool.id]) if entry else ""
+            entries = [e for e in CATALOG if e.tool == tool.id and e.action == "update"]
+            entry = entries[0] if entries else None
+            why = _why_not_offered(entries, rows[tool.id]) if entries else ""
         if entry is not None:
             out.append({"id": action_id, "label": label, "kind": entry.kind,
                         "runnable": not why, "display": entry.display,
@@ -366,31 +368,45 @@ def _version_from(source: Source, body: bytes) -> str:
     return value.strip()
 
 
+def _failed_entry(row: dict, detail: str) -> dict:
+    message = cliout.message("latest_failed", tool=row["name"], detail=detail)
+    return {"version": None, "error": {"code": "latest_failed", "message": message}}
+
+
 def _latest_entry(row: dict, source: Source, fetcher) -> dict:
     try:
         body = fetcher(source.url, user_agent=f"tether/{agent_version()}",
                        timeout=LATEST_TIMEOUT_SECONDS, limit=LATEST_LIMIT_BYTES)
         return {"version": _version_from(source, body), "error": None}
     except (OSError, http.client.HTTPException, TimeoutError) as error:
-        detail = "no answer"
         log.info("latest %s: %s", row["id"], error)
+        return _failed_entry(row, "no answer")
     except (ValueError, KeyError, TypeError):
-        detail = "unexpected answer"
-    message = cliout.message("latest_failed", tool=row["name"], detail=detail)
-    return {"version": None, "error": {"code": "latest_failed", "message": message}}
+        return _failed_entry(row, "unexpected answer")
 
 
 def check_latest(rows: list[dict], *, now: Callable[[], float] = time.time) -> dict:
-    """Ask every checkable tool's source in parallel, write the cache and return it. One
-    source failing leaves the others' answers."""
+    """Ask every checkable tool's source in parallel, each given LATEST_TIMEOUT_SECONDS in
+    all, write the cache and return it. One source failing leaves the others' answers; a cache
+    that cannot be written is logged and the answer still returned."""
     fetcher = _http_get
     jobs = {row["id"]: (row, source) for row in rows if (source := source_for(row))}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(jobs))) as pool:
-        futures = {tool_id: pool.submit(_latest_entry, row, source, fetcher)
-                   for tool_id, (row, source) in jobs.items()}
-        entries = {tool_id: future.result() for tool_id, future in futures.items()}
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(jobs)))
+    futures = {tool_id: pool.submit(_latest_entry, row, source, fetcher)
+               for tool_id, (row, source) in jobs.items()}
+    deadline = time.monotonic() + LATEST_TIMEOUT_SECONDS
+    entries = {}
+    for tool_id, future in futures.items():
+        try:
+            entries[tool_id] = future.result(timeout=max(0.0, deadline - time.monotonic()))
+        except concurrent.futures.TimeoutError:
+            entries[tool_id] = _failed_entry(jobs[tool_id][0], "no answer")
+    pool.shutdown(wait=False, cancel_futures=True)
     cache = {"v": 1, "checked_at": statefile.utc(now()), "tools": entries}
-    statefile.write_json(paths.tools_latest_path(), cache)
+    try:
+        statefile.write_json(paths.tools_latest_path(), cache)
+    except OSError as error:
+        log.warning("tools latest: cannot write the cache: %s", error)
     return cache
 
 

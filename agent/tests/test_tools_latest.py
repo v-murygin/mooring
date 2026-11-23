@@ -3,6 +3,7 @@ import os
 import re
 import stat
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -380,3 +381,36 @@ def test_latest_prints_plain_lines(agent_env, monkeypatch, capsys):
     assert "Update available: 0.29.0 -> 1.2.0" in out
     assert "Update available: 2.102.0 -> 2.105.0" in out
     assert "Newest version unknown: Could not check uv: unexpected answer" in out
+
+
+def test_a_source_that_outlasts_the_limit_is_no_answer(monkeypatch):
+    monkeypatch.setattr(tools, "LATEST_TIMEOUT_SECONDS", 0.3)
+    release = threading.Event()
+    answers = {brew_url("tmux"): lambda _: release.wait(5) and brew_json("3.8"),
+               brew_url("gh"): brew_json("2.105.0")}
+    started = time.monotonic()
+    try:
+        cache, _ = check([row("tmux", "brew"), row("gh", "brew")], answers, monkeypatch)
+        took = time.monotonic() - started
+    finally:
+        release.set()
+    assert took < 2
+    assert cache["tools"]["tmux"]["error"]["message"] == "Could not check tmux: no answer"
+    assert cache["tools"]["gh"] == {"version": "2.105.0", "error": None}
+
+
+def test_an_unwritable_cache_still_answers(agent_env, monkeypatch, capsys, caplog):
+    a_brew_mac(agent_env, monkeypatch)
+    monkeypatch.setattr(tools, "_http_get", fakes.LatestFetcher(ALL_ANSWERS))
+    agent_env.state_dir.mkdir(parents=True)
+    agent_env.state_dir.chmod(0o500)
+    try:
+        with caplog.at_level("WARNING", logger="wm.tools"):
+            assert tools.main(["latest", "--json"]) == 0
+    finally:
+        agent_env.state_dir.chmod(0o700)
+    answer = json.loads(capsys.readouterr().out)
+    assert by_id(answer["tools"])["gh"]["update"] == "available"
+    assert not paths.tools_latest_path().exists()
+    assert [r.getMessage() for r in caplog.records if r.name == "wm.tools"][-1].startswith(
+        "tools latest: cannot write the cache")
