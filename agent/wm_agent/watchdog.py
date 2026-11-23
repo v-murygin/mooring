@@ -524,6 +524,9 @@ class Watchdog:
         sys.stdout.flush()
         sys.stderr.flush()
         wm = shutil.which("tether") or shutil.which("wm") or str(Path(sys.argv[0]).resolve())
+        if self.launcher_pid is not None:
+            # The new image is still the launcher's child; it reads the pid as a fresh start does.
+            os.environ[launcher.PID_ENV] = str(self.launcher_pid)
         os.execv(wm, [wm, "watchdog"])
 
     @contextmanager

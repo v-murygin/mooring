@@ -849,6 +849,21 @@ def test_reexec_prefers_tether_then_wm(wd, execs, monkeypatch, tmp_path):
                      (str(clis["wm"]), [str(clis["wm"]), "watchdog"])]
 
 
+def test_a_reexec_through_the_launcher_hands_its_pid_to_the_new_watchdog(wd, monkeypatch):
+    # set, then removed, so that the test's environment is restored afterwards
+    monkeypatch.setenv(launcher.PID_ENV, "0")
+    monkeypatch.delenv(launcher.PID_ENV)
+    seen = []
+    monkeypatch.setattr(watchdog.os, "execv",
+                        lambda path, argv: seen.append(os.environ.get(launcher.PID_ENV)))
+    wd.reexec()
+    wd.launcher_pid = 4320
+    wd.reexec()
+    assert seen == [None, "4320"]
+    new = watchdog.Watchdog(None, LABEL, paths.state_dir(), launcher_pid=launcher.take_pid())
+    assert new.launcher_pid == 4320
+
+
 def test_reexec_without_wm_on_the_path_uses_argv0(wd, execs, monkeypatch):
     monkeypatch.setattr(watchdog.shutil, "which", lambda name: None)
     wd.reexec()

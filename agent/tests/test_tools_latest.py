@@ -417,8 +417,9 @@ def test_an_unwritable_cache_still_answers(agent_env, monkeypatch, capsys, caplo
     answer = json.loads(capsys.readouterr().out)
     assert by_id(answer["tools"])["gh"]["update"] == "available"
     assert not paths.tools_latest_path().exists()
-    assert [r.getMessage() for r in caplog.records if r.name == "wm.tools"][-1].startswith(
-        "tools latest: cannot write the cache")
+    assert [r.getMessage() for r in caplog.records if r.name == "wm.tools"][-1] == (
+        "tools latest: cannot write the cache (PermissionError)")
+    assert str(agent_env.state_dir) not in caplog.text
 
 
 def test_a_slow_drip_answer_stops_at_the_deadline(monkeypatch):

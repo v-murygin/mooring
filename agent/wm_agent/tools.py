@@ -416,7 +416,7 @@ def check_latest(rows: list[dict], *, now: Callable[[], float] = time.time) -> d
     try:
         statefile.write_json(paths.tools_latest_path(), cache)
     except OSError as error:
-        log.warning("tools latest: cannot write the cache: %s", error)
+        log.warning("tools latest: cannot write the cache (%s)", type(error).__name__)
     return cache
 
 
