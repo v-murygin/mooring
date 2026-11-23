@@ -27,6 +27,8 @@ final class AppServices {
     let menu: MenuCommands
     let logs: LogStore
     let notifier: HealthNotifier
+    /// A fixture's checks answer from its scenario, never from a real signature.
+    let codeChecker: any CodeChecking
     private let notificationResponder: NotificationResponder?
 
     init(environment: AppEnvironment) {
@@ -55,6 +57,7 @@ final class AppServices {
             router: router, switcher: accountSwitcher
         )
         logs = Self.logStore(environment, preferences)
+        codeChecker = environment.scenarioDir.map(ScenarioCodeChecker.init(scenario:)) ?? SecCodeChecker()
         let opener = opener
         let preferences = preferences
         let live = if case .live = environment { true } else { false }

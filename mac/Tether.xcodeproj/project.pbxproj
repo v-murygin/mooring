@@ -8,7 +8,22 @@
 
 /* Begin PBXBuildFile section */
 		AA000000000000000000000F /* WMKit in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000011 /* WMKit */; };
+		AA0000000000000000000018 /* agent-launcher in Embed Agent Launcher */ = {isa = PBXBuildFile; productRef = AA0000000000000000000019 /* agent-launcher */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		AA000000000000000000001A /* Embed Agent Launcher */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 6;
+			files = (
+				AA0000000000000000000018 /* agent-launcher in Embed Agent Launcher */,
+			);
+			name = "Embed Agent Launcher";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		AA0000000000000000000005 /* Tether.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Tether.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -87,6 +102,7 @@
 				AA000000000000000000000C /* Sources */,
 				AA000000000000000000000D /* Frameworks */,
 				AA000000000000000000000E /* Resources */,
+				AA000000000000000000001A /* Embed Agent Launcher */,
 			);
 			buildRules = (
 			);
@@ -98,6 +114,7 @@
 			name = Tether;
 			packageProductDependencies = (
 				AA0000000000000000000011 /* WMKit */,
+				AA0000000000000000000019 /* agent-launcher */,
 			);
 			productName = Tether;
 			productReference = AA0000000000000000000005 /* Tether.app */;
@@ -221,6 +238,10 @@
 		AA0000000000000000000011 /* WMKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = WMKit;
+		};
+		AA0000000000000000000019 /* agent-launcher */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = "agent-launcher";
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

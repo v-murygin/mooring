@@ -15,6 +15,9 @@ SCHEME=Tether
 APP_NAME="Tether"
 VOLUME_NAME="Tether"
 RELEASE_REPO=v-murygin/tether
+LAUNCHER_ID=com.murygin.workflow-murygin.app.agent-launcher
+# Developer ID Application of the team only: an Apple Development build of the same team fails it.
+LAUNCHER_REQUIREMENT="anchor apple generic and identifier \"$LAUNCHER_ID\" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$TEAM_ID\""
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -170,6 +173,25 @@ PLIST_BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents
 [ "$PLIST_VERSION" = "$VERSION" ] || die "the app says version $PLIST_VERSION, not $VERSION"
 [ "$PLIST_BUILD" = "$BUILD_NUMBER" ] || die "the app says build $PLIST_BUILD, not $BUILD_NUMBER"
 echo "signed by team $SIGNED_TEAM, Developer ID, hardened runtime, version $PLIST_VERSION ($PLIST_BUILD)"
+
+step "Launcher signature"
+LAUNCHER="$APP/Contents/MacOS/agent-launcher"
+[ -x "$LAUNCHER" ] || die "the app has no launcher at $LAUNCHER"
+LAUNCHER_SIGNATURE=$(codesign -dv --verbose=2 "$LAUNCHER" 2>&1)
+grep -qx "Identifier=$LAUNCHER_ID" <<<"$LAUNCHER_SIGNATURE" \
+    || die "the launcher is not signed with the identifier $LAUNCHER_ID"
+grep -qx "TeamIdentifier=$TEAM_ID" <<<"$LAUNCHER_SIGNATURE" \
+    || die "the launcher is not signed by team $TEAM_ID"
+grep -q '^CodeDirectory .*flags=.*runtime' <<<"$LAUNCHER_SIGNATURE" \
+    || die "the launcher is signed without the hardened runtime"
+grep -q '^Timestamp=' <<<"$LAUNCHER_SIGNATURE" \
+    || die "the launcher signature has no secure timestamp"
+LAUNCHER_ENTITLEMENTS=$(codesign -d --entitlements - --xml "$LAUNCHER" 2>/dev/null)
+[[ $LAUNCHER_ENTITLEMENTS != *"<key>"* ]] \
+    || die "the launcher is signed with entitlements; it must have none"
+codesign --verify --strict -R="$LAUNCHER_REQUIREMENT" "$LAUNCHER" \
+    || die "the launcher does not satisfy: $LAUNCHER_REQUIREMENT"
+echo "launcher $LAUNCHER_ID: team $TEAM_ID, Developer ID requirement satisfied"
 
 if [ "$MODE" = preflight ]; then
     echo "Preflight passed. Nothing was notarized or uploaded."
