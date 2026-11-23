@@ -44,7 +44,9 @@ struct ToolsStoreTests {
         // The contract's scan names a holder, so the buttons already wait.
         #expect(tools.locked(by: runner))
 
-        let run = Task { await runner.run(.toolsRun(tool: "uv", action: "update"), title: "Update uv") }
+        let run = Task {
+            await runner.run(.toolsRun(tool: "uv", action: "update"), key: .tool(id: "uv", action: "update"), title: "Update uv")
+        }
         #expect(await eventually { runner.isBusy })
 
         #expect(tools.locked(by: runner))
@@ -144,7 +146,9 @@ struct ToolsStoreTests {
 
         #expect(tools.lock(by: runner) == .accessCheck)
         #expect(runner.actionsLocked)
-        let refused = await runner.run(.toolsRun(tool: "uv", action: "update"), title: "Update uv")
+        let refused = await runner.run(
+            .toolsRun(tool: "uv", action: "update"), key: .tool(id: "uv", action: "update"), title: "Update uv"
+        )
         #expect(refused.message == "The cswap access check is running")
         await check.value
         #expect(!tools.locked(by: runner))

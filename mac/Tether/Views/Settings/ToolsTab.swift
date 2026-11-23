@@ -45,9 +45,6 @@ struct ToolsTab: View {
             tools.rescanWhileWaiting(busy)
         }
         .onDisappear { tools.rescanWhileWaiting(false) }
-        .onChange(of: runner.endedAt) {
-            Task { await rescanAfterRun() }
-        }
         .onChange(of: router.pendingAction, initial: true) { takeRoutedAction() }
         .onChange(of: tools.report) { takeRoutedAction() }
         .onChange(of: tools.locked(by: runner)) { takeRoutedAction() }
@@ -102,6 +99,11 @@ struct ToolsTab: View {
             }
             if tool.id == "cswap" {
                 CswapCheckStatus()
+                    .padding(.leading, 32)
+            }
+            // The tool's newest run, though its actions change once it ran: Install becomes Update.
+            if let key = runner.latestKey(tool: tool.id) {
+                RunProgressRow(key: key)
                     .padding(.leading, 32)
             }
         }
@@ -210,7 +212,10 @@ struct ToolsTab: View {
     private func press(_ tool: ToolRow, _ action: ToolAction) {
         switch tools.step(for: tool, action: action, runner: runner) {
         case .confirm(let request):
-            pendingRun = ConfirmedRun(confirm: request.confirm, command: request.command, title: request.title)
+            pendingRun = ConfirmedRun(
+                confirm: request.confirm, command: request.command, key: .tool(id: tool.id, action: action.id),
+                title: request.title
+            )
         case .copy(let text):
             copy(text, key: tool.id + action.id)
         case .check:
@@ -296,15 +301,6 @@ struct ToolsTab: View {
     }
 
     // MARK: Runs
-
-    /// The tool a run changed is found again, and the hooks are read again after a repair.
-    private func rescanAfterRun() async {
-        guard let shown = runner.shown, runner.endedAt != nil else { return }
-        switch shown.command {
-        case .toolsRun: await tools.load()
-        default: break
-        }
-    }
 
     /// A link from Diagnostics or the setup card names the tool action to start. A run still asks first;
     /// while another action holds the agent the link waits instead of being dropped.

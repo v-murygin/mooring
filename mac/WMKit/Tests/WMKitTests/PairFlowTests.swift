@@ -143,7 +143,7 @@ struct PairFlowTests {
             #expect(!domain.values.contains { "\($0)".contains("ABCD2345") })
         }
         #expect(flow.code.isEmpty)
-        #expect(runner.shown == nil)
+        #expect(runner.progress(for: .connection) == nil)
     }
 
     @Test func aPairingTheServerRefusesKeepsTheSheetWithItsMessage() async throws {
@@ -174,7 +174,8 @@ struct PairFlowTests {
 
         #expect(result.ok)
         #expect(fake.calls().contains("ctl|restart|--json|"))
-        #expect(runner.shown?.title == "Restart the agent")
+        #expect(runner.progress(for: .connection)?.title == "Restart the agent")
+        #expect(runner.progress(for: .connection)?.end == .done)
     }
 
     @Test func aPairingOnItsWayLocksEveryOtherAction() async throws {
@@ -195,7 +196,7 @@ struct PairFlowTests {
         #expect(runner.actionsLocked)
         #expect(flow.pairing)
         #expect(!flow.canPair)
-        let refused = await runner.run(.install(watchdog: true), title: "Install")
+        let refused = await runner.run(.install(watchdog: true), key: .agent(.repair), title: "Repair the install")
         #expect(refused.message == "This Mac is pairing")
         #expect(fake.calls().filter { $0.hasPrefix("install|") }.isEmpty)
 

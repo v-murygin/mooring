@@ -1,14 +1,7 @@
 import Foundation
 import Observation
 
-/// The action the runner is busy with.
-public struct RunningAction: Equatable, Sendable {
-    public let title: String
-    public let command: WmCommand
-    public let startedAt: Date
-}
-
-/// How a run ended, as the output sheet's result line says it.
+/// How a run ended, as its result line says it.
 public struct RunResult: Equatable, Sendable {
     public let ok: Bool
     /// The exit code of wm or of the command it ran; nil when nothing ran to an end.
@@ -16,12 +9,15 @@ public struct RunResult: Equatable, Sendable {
     public let message: String?
     /// Nothing ran: another action held the agent, or the agent cannot take the command.
     public let refused: Bool
+    /// It ended because the owner pressed Stop.
+    public let stopped: Bool
 
-    public init(ok: Bool, exit: Int?, message: String?, refused: Bool = false) {
+    public init(ok: Bool, exit: Int?, message: String?, refused: Bool = false, stopped: Bool = false) {
         self.ok = ok
         self.exit = exit
         self.message = message
         self.refused = refused
+        self.stopped = stopped
     }
 
     /// It went through, but a step's outcome is unknown: launchctl did not answer in time.
@@ -36,35 +32,50 @@ public struct RunResult: Equatable, Sendable {
 }
 
 /// Runs the owner's actions on wm one at a time - installs, updates, tool runs - and keeps
-/// their output for the output sheet.
+/// each row's last run, its output and its end, until that row runs again.
 @MainActor
 @Observable
 public final class ActionRunner {
-    public static let keptLines = 200
     /// How wm's step log says launchctl left a step unknown.
     static let noAnswer = "launchctl did not answer in time"
     /// wm's exit code while another wm action holds the control lock.
     public static let busyExit: Int32 = 4
+    /// The error code of wm's done line for a run the owner stopped.
+    static let stoppedCode = "cancelled"
 
-    public private(set) var running: RunningAction?
-    /// The action the output and the result belong to, kept with the result.
-    public private(set) var shown: RunningAction?
-    public private(set) var endedAt: Date?
-    /// The last lines of output, oldest first.
-    public private(set) var lines: [String] = []
-    /// The last run's end, kept until the owner dismisses it.
-    public private(set) var result: RunResult?
+    /// The row whose run is on its way.
+    public private(set) var running: RunKey?
+    private var runs: [RunKey: RunProgress] = [:]
+    /// The rows in the order their last run started, oldest first.
+    private var order: [RunKey] = []
 
     @ObservationIgnored private let status: StatusStore
     @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let afterRun: @MainActor (WmCommand, RunResult) async -> Void
     @ObservationIgnored private var client: WmClient?
 
-    public init(status: StatusStore, now: @escaping () -> Date = Date.init) {
+    /// `afterRun` gets every run that reached wm, once the fresh status after it is read.
+    public init(
+        status: StatusStore,
+        now: @escaping () -> Date = Date.init,
+        afterRun: @escaping @MainActor (WmCommand, RunResult) async -> Void = { _, _ in }
+    ) {
         self.status = status
         self.now = now
+        self.afterRun = afterRun
     }
 
     public var isBusy: Bool { running != nil }
+
+    /// The last run started from `key`'s row, on its way or ended.
+    public func progress(for key: RunKey) -> RunProgress? {
+        runs[key]
+    }
+
+    /// The row of the tool's newest run, whichever of its actions it was.
+    public func latestKey(tool id: String) -> RunKey? {
+        order.last { if case .tool(id, _) = $0 { true } else { false } }
+    }
 
     /// Every other action on the agent waits: a run is on its way, a `wm ctl`, the cswap access
     /// check or a pairing.
@@ -72,107 +83,106 @@ public final class ActionRunner {
 
     /// What holds the agent now, in words; nil while nothing does.
     public var lockReason: String? {
-        if let running { return BusyReason.of(running.command) }
+        if let running, let command = runs[running]?.command { return BusyReason.of(command) }
         if let ctl = status.ctlRunning { return BusyReason.of(ctl) }
         if status.accessChecking { return BusyReason.cswapCheck }
         if status.pairRunning { return BusyReason.pairing }
         return nil
     }
 
-    /// Runs `command` to its end, then a fresh `wm status`. While another run or a `wm ctl` is on
-    /// its way the run is refused: the refusal becomes the shown result, unless this runner's own
-    /// run is on screen, which it leaves alone.
+    /// Runs `command` to its end in `key`'s row, then a fresh `wm status`. While another run or a
+    /// `wm ctl` is on its way the run is refused, and the refusal shows in `key`'s row, unless
+    /// that row's own run is the one on its way, which it leaves alone.
     @discardableResult
-    public func run(_ command: WmCommand, title: String) async -> RunResult {
+    public func run(_ command: WmCommand, key: RunKey, title: String) async -> RunResult {
         if let reason = lockReason {
-            return isBusy
+            return running == key
                 ? RunResult(ok: false, exit: nil, message: reason, refused: true)
-                : refuse(command, title: title, reason)
+                : refuse(command, key: key, title: title, reason)
         }
         if let refusal = VersionCheck.refusal(command, availability: status.availability) {
-            return refuse(command, title: title, refusal)
+            return refuse(command, key: key, title: title, refusal)
         }
         guard let client = status.wmClient() else {
-            return refuse(command, title: title, WmOutcome.notFound.problem)
+            return refuse(command, key: key, title: title, WmOutcome.notFound.problem)
         }
-        lines = []
-        result = nil
-        endedAt = nil
-        shown = RunningAction(title: title, command: command, startedAt: now())
+        begin(RunProgress(title: title, command: command, startedAt: now()), key: key)
         self.client = client
-        running = shown
+        running = key
         status.noteOwnerAction()
         let outcome = command.streams
-            ? await stream(command, client)
-            : await once(command, client)
+            ? await stream(command, key: key, client)
+            : await once(command, key: key, client)
         running = nil
         self.client = nil
-        endedAt = now()
-        result = outcome
+        runs[key]?.finish(outcome, at: now())
         await status.refreshAfterAction()
+        await afterRun(command, outcome)
         return outcome
     }
 
     /// Only a streamed command can be stopped; one JSON answer, such as `wm ctl update`, runs to
     /// its end so the agent is never left half installed.
-    public var canStop: Bool { running?.command.streams == true }
+    public var canStop: Bool {
+        guard let running else { return false }
+        return runs[running]?.command.streams == true
+    }
 
     /// Stops the run on its way: SIGTERM through the client, SIGKILL after the grace time.
     public func stop() {
-        guard canStop, let running, let client else { return }
-        let key = running.command.joinKey
-        Task { await client.cancel(joinKey: key) }
+        guard canStop, let running, let command = runs[running]?.command, let client else { return }
+        let joinKey = command.joinKey
+        Task { await client.cancel(joinKey: joinKey) }
     }
 
-    private func refuse(_ command: WmCommand, title: String, _ message: String?) -> RunResult {
+    private func begin(_ progress: RunProgress, key: RunKey) {
+        runs[key] = progress
+        order.removeAll { $0 == key }
+        order.append(key)
+    }
+
+    private func refuse(_ command: WmCommand, key: RunKey, title: String, _ message: String?) -> RunResult {
         let refusal = RunResult(ok: false, exit: nil, message: message, refused: true)
-        lines = []
-        shown = RunningAction(title: title, command: command, startedAt: now())
-        endedAt = shown?.startedAt
-        result = refusal
+        var progress = RunProgress(title: title, command: command, startedAt: now())
+        progress.finish(refusal, at: progress.startedAt)
+        begin(progress, key: key)
         return refusal
     }
 
-    /// Forgets the last run once the owner has read it.
-    public func dismiss() {
-        guard !isBusy else { return }
-        result = nil
-        lines = []
-        shown = nil
-        endedAt = nil
-    }
-
-    private func stream(_ command: WmCommand, _ client: WmClient) async -> RunResult {
+    private func stream(_ command: WmCommand, key: RunKey, _ client: WmClient) async -> RunResult {
         var done: ToolRunDone?
         var end: WmOutcome = .cancelled
         for await item in client.stream(command) {
             switch item {
-            case .event(.start(_, _, let display, _)): append("$ " + display)
-            case .event(.line(let text)): append(text)
+            case .event(.start(_, _, let display, _)): runs[key]?.started(display: display)
+            case .event(.line(let text)): runs[key]?.append(text)
             case .event(.done(let event)): done = event
-            case .text(let text): append(text)
+            case .text(let text): runs[key]?.append(text)
             case .end(let outcome): end = outcome
             }
         }
         if let done {
-            return RunResult(ok: done.ok, exit: done.exit, message: done.error?.message)
+            return RunResult(
+                ok: done.ok, exit: done.exit, message: done.error?.message,
+                stopped: done.error?.code == Self.stoppedCode
+            )
         }
         guard case .answer(_, let exit) = end else {
-            return RunResult(ok: false, exit: nil, message: end.problem)
+            return RunResult(ok: false, exit: nil, message: end.problem, stopped: end == .cancelled)
         }
         // wm prints who holds the control lock as its last line when it answers busy.
-        let busy = exit == Self.busyExit ? lines.last : nil
+        let busy = exit == Self.busyExit ? runs[key]?.lines.last : nil
         return RunResult(ok: exit == 0, exit: Int(exit), message: busy)
     }
 
-    private func once(_ command: WmCommand, _ client: WmClient) async -> RunResult {
+    private func once(_ command: WmCommand, key: RunKey, _ client: WmClient) async -> RunResult {
         let outcome = await client.run(command)
         let exit: Int? = if case .answer(_, let code) = outcome { Int(code) } else { nil }
         switch outcome.reply(StepLog.self) {
         case .ok(let answer):
             let steps = answer.detail.map { $0.split(separator: "\n", omittingEmptySubsequences: false) } ?? []
             if answer.detail?.isEmpty == false {
-                steps.forEach { append(String($0)) }
+                steps.forEach { runs[key]?.append(String($0)) }
             }
             let unknown = steps.first { $0.contains(Self.noAnswer) }.map(String.init)
             return RunResult(ok: true, exit: exit, message: unknown)
@@ -184,12 +194,5 @@ public final class ActionRunner {
     /// The step log an answer carries, as `wm ctl` writes it.
     private struct StepLog: Decodable, Sendable {
         let detail: String?
-    }
-
-    private func append(_ line: String) {
-        lines.append(line)
-        if lines.count > Self.keptLines {
-            lines.removeFirst(lines.count - Self.keptLines)
-        }
     }
 }

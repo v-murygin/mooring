@@ -19,6 +19,48 @@ struct AppEnvironmentTests {
         #expect(environment.defaultsSuiteName == nil)
     }
 
+    @Test func aReleaseBuildIgnoresTheBundlePath() {
+        let suite = ThrowawayDefaults()
+        suite.defaults.set("/tmp/wm-test/scenario/state", forKey: AppEnvironment.Argument.stateDir)
+        suite.defaults.set("/tmp/wm-test/scenario/bin/wm", forKey: AppEnvironment.Argument.wmPath)
+        suite.defaults.set("/Applications/Tether.app", forKey: AppEnvironment.Argument.bundlePath)
+
+        let environment = AppEnvironment.resolve(defaults: suite.defaults, home: home, allowOverrides: false)
+
+        #expect(environment.bundleURL == Bundle.main.bundleURL)
+        #expect(environment.scenarioDir == nil)
+    }
+
+    @Test func fixtureModeExposesTheScenarioFolder() {
+        let suite = ThrowawayDefaults()
+        suite.defaults.set("/tmp/wm-test/scenario/state", forKey: AppEnvironment.Argument.stateDir)
+        suite.defaults.set("/tmp/wm-test/scenario/bin/wm", forKey: AppEnvironment.Argument.wmPath)
+
+        let environment = AppEnvironment.resolve(defaults: suite.defaults, home: home, allowOverrides: true)
+
+        #expect(environment.scenarioDir == URL(fileURLWithPath: "/tmp/wm-test/scenario", isDirectory: true))
+        #expect(environment.bundleURL == Bundle.main.bundleURL)
+    }
+
+    @Test func fixtureModeTakesTheBundlePath() {
+        let suite = ThrowawayDefaults()
+        suite.defaults.set("/tmp/wm-test/scenario/state", forKey: AppEnvironment.Argument.stateDir)
+        suite.defaults.set("/tmp/wm-test/scenario/bin/wm", forKey: AppEnvironment.Argument.wmPath)
+        suite.defaults.set("~/Applications/Tether.app", forKey: AppEnvironment.Argument.bundlePath)
+
+        let environment = AppEnvironment.resolve(defaults: suite.defaults, home: home, allowOverrides: true)
+
+        let expanded = ("~/Applications/Tether.app" as NSString).expandingTildeInPath
+        #expect(environment.bundleURL == URL(fileURLWithPath: expanded, isDirectory: true))
+    }
+
+    @Test func notConfiguredHasNoScenarioAndTheRealBundle() {
+        let environment = AppEnvironment.notConfigured
+
+        #expect(environment.scenarioDir == nil)
+        #expect(environment.bundleURL == Bundle.main.bundleURL)
+    }
+
     @Test func aDebugBuildWithBothOverridesIsFixtureMode() {
         let suite = ThrowawayDefaults()
         suite.defaults.set("/tmp/wm-test/state", forKey: AppEnvironment.Argument.stateDir)

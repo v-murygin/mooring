@@ -156,10 +156,11 @@ public final class PairFlow {
         }
     }
 
-    /// The install, start or restart that makes the agent use the new pairing, in the output sheet.
+    /// The install, start or restart that makes the agent use the new pairing, shown in the
+    /// Connection tab.
     public func runFollowUp() async -> RunResult {
         let command = followUp
-        return await runner.run(command, title: PairFollowUp.title(command))
+        return await runner.run(command, key: .connection, title: PairFollowUp.title(command))
     }
 
     /// Looks for wm again every few seconds while it is missing.

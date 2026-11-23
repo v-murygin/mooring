@@ -14,15 +14,19 @@ public enum AppEnvironment: Equatable, Sendable {
         /// Opens the menu bar menu after launch, so it can be captured.
         public let openMenu: Bool
         public let appearance: Appearance?
+        /// The bundle the app takes for its own instead of the real one.
+        public let bundle: URL?
 
         public init(
-            stateDir: URL, wm: URL, openSettings: SettingsTab?, openMenu: Bool, appearance: Appearance?
+            stateDir: URL, wm: URL, openSettings: SettingsTab?, openMenu: Bool, appearance: Appearance?,
+            bundle: URL? = nil
         ) {
             self.stateDir = stateDir
             self.wm = wm
             self.openSettings = openSettings
             self.openMenu = openMenu
             self.appearance = appearance
+            self.bundle = bundle
         }
     }
 
@@ -39,6 +43,7 @@ public enum AppEnvironment: Equatable, Sendable {
         public static let openSettings = "wmOpenSettings"
         public static let openMenu = "wmOpenMenu"
         public static let appearance = "wmAppearance"
+        public static let bundlePath = "wmBundlePath"
     }
 
     public static func resolve(defaults: UserDefaults, home: URL, allowOverrides: Bool) -> AppEnvironment {
@@ -55,12 +60,24 @@ public enum AppEnvironment: Equatable, Sendable {
             wm: wm,
             openSettings: defaults.string(forKey: Argument.openSettings).flatMap(SettingsTab.init),
             openMenu: defaults.bool(forKey: Argument.openMenu),
-            appearance: defaults.string(forKey: Argument.appearance).flatMap(Appearance.init)
+            appearance: defaults.string(forKey: Argument.appearance).flatMap(Appearance.init),
+            bundle: path(defaults, Argument.bundlePath, isDirectory: true)
         ))
     }
 
     public static func liveStateDir(home: URL) -> URL {
         home.appending(path: ".local/state/workflow-murygin", directoryHint: .isDirectory)
+    }
+
+    /// The fixture scenario: the folder above the fake wm's `bin/`.
+    public var scenarioDir: URL? {
+        guard case .fixture(let fixture) = self else { return nil }
+        return fixture.wm.deletingLastPathComponent().deletingLastPathComponent()
+    }
+
+    /// The app bundle the app takes for its own.
+    public var bundleURL: URL {
+        if case .fixture(let fixture) = self, let bundle = fixture.bundle { bundle } else { Bundle.main.bundleURL }
     }
 
     public var registersLoginItem: Bool {

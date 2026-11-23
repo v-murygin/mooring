@@ -78,6 +78,9 @@ struct GeneralTab: View {
                         stepButton(state.step)
                     }
                 }
+                if state.step == .launchAgents {
+                    RunProgressRow(key: .agent(.installWatchdog))
+                }
             }
         }
     }
@@ -151,6 +154,7 @@ struct GeneralTab: View {
                 pendingRun = ConfirmedRun(
                     confirm: .installLaunchAgents(cli: status.cliName),
                     command: .install(watchdog: true),
+                    key: .agent(.installWatchdog),
                     title: "Install the LaunchAgents"
                 )
             }

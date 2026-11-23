@@ -33,7 +33,11 @@ final class AppServices {
         config = ConfigStore(status: status)
         doctor = DoctorStore(status: status)
         tools = ToolsStore(status: status)
-        runner = ActionRunner(status: status)
+        // The output shows in its row, not over the window, so these follow a run whichever tab is open.
+        runner = ActionRunner(status: status, afterRun: { [doctor, tools] command, result in
+            if AgentActions.rerunsDoctor(after: command, result: result) { await doctor.run() }
+            if case .toolsRun = command { await tools.load() }
+        })
         pairFlow = PairFlow(status: status, runner: runner)
         loginItem = LoginItem(canChange: environment.registersLoginItem)
         menu = MenuCommands(

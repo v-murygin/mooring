@@ -5,7 +5,7 @@ import Observation
 public struct ToolRunRequest: Equatable, Sendable {
     public let confirm: CommandConfirm
     public let command: WmCommand
-    /// The title of the output sheet.
+    /// The title of the run.
     public let title: String
 }
 

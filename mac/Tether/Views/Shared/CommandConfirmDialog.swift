@@ -56,18 +56,18 @@ struct CommandConfirmDialog: View {
     }
 }
 
-/// A command waiting for the owner's confirmation, and the title its output sheet gets.
+/// A command waiting for the owner's confirmation, the row its progress shows in, and its title.
 struct ConfirmedRun: Identifiable, Equatable {
     let confirm: CommandConfirm
     let command: WmCommand
+    let key: RunKey
     let title: String
 
     var id: String { confirm.id }
 }
 
 extension View {
-    /// Shows the confirm dialog for `pending`; a confirmed run starts once the dialog has
-    /// closed, so the output sheet never opens over it.
+    /// Shows the confirm dialog for `pending`; a confirmed run starts once the dialog has closed.
     func confirmsRun(_ pending: Binding<ConfirmedRun?>) -> some View {
         modifier(ConfirmRunModifier(pending: pending))
     }
@@ -87,6 +87,6 @@ private struct ConfirmRunModifier: ViewModifier {
     private func start() {
         guard let run = approved else { return }
         approved = nil
-        Task { await runner.run(run.command, title: run.title) }
+        Task { await runner.run(run.command, key: run.key, title: run.title) }
     }
 }

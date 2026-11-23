@@ -6,7 +6,6 @@ struct AgentTab: View {
     @Environment(StatusStore.self) private var status
     @Environment(ActionRunner.self) private var runner
     @Environment(SettingsRouter.self) private var router
-    @Environment(DoctorStore.self) private var doctor
 
     @State private var asking: AgentConfirm?
     @State private var ctlResult: CtlResult?
@@ -62,6 +61,7 @@ struct AgentTab: View {
                     onStart: { Task { await ctl(.start, from: .watchdog) } }
                 ) {
                     ctlLine(.watchdog)
+                    RunProgressRow(key: .agent(.installWatchdog))
                 }
                 versionSection
                 repairSection
@@ -84,13 +84,6 @@ struct AgentTab: View {
         }
         .onChange(of: router.pendingAction, initial: true) { _, action in
             take(action)
-        }
-        .onChange(of: runner.endedAt) { _, ended in
-            // The output sheet is modal on this window, so the tab that started a run sees it end.
-            guard ended != nil, let command = runner.shown?.command,
-                  AgentActions.rerunsDoctor(after: command, result: runner.result)
-            else { return }
-            Task { await doctor.run() }
         }
         .task(id: status.watchdog?.writtenAt) {
             guard let written = status.watchdog?.writtenAt else { return }
@@ -404,6 +397,8 @@ struct AgentTab: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            // Outside the update row, so the result stays once the agent is up to date.
+            RunProgressRow(key: .agent(.updateAgent))
         }
     }
 
@@ -427,7 +422,7 @@ struct AgentTab: View {
     private func startUpdate(_ update: AgentUpdate) {
         updateProblem = nil
         let title = "Update the agent to \(update.target.tag)"
-        Task { await runner.run(.ctl(.update(tag: update.target.tag)), title: title) }
+        Task { await runner.run(.ctl(.update(tag: update.target.tag)), key: .agent(.updateAgent), title: title) }
     }
 
     // MARK: Repair and install
@@ -445,17 +440,19 @@ struct AgentTab: View {
                         + "LaunchAgents. Safe to run again."
                 )
             }
+            RunProgressRow(key: .agent(.repair))
         }
     }
 
     private func repair() {
-        Task { await runner.run(AgentActions.repair(status.wm), title: "Repair the install") }
+        Task { await runner.run(AgentActions.repair(status.wm), key: .agent(.repair), title: "Repair the install") }
     }
 
     private func installWatchdog() {
         guard let command = AgentActions.installWatchdog(status.wm) else { return }
         pendingRun = ConfirmedRun(
-            confirm: .installLaunchAgents(cli: status.cliName), command: command, title: "Install the watchdog"
+            confirm: .installLaunchAgents(cli: status.cliName), command: command, key: .agent(.installWatchdog),
+            title: "Install the watchdog"
         )
     }
 
@@ -496,7 +493,7 @@ struct AgentTab: View {
             }
         case .repair?:
             _ = router.takeAction()
-            // A locked runner refuses this run in the output sheet, so the owner sees why.
+            // A locked runner refuses this run in the Repair row, so the owner sees why.
             if status.availability == .ready { repair() }
         case .installWatchdog?:
             _ = router.takeAction()

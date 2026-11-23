@@ -6,7 +6,6 @@ struct ConnectionTab: View {
     @Environment(StatusStore.self) private var status
     @Environment(SettingsRouter.self) private var router
     @Environment(PairFlow.self) private var flow
-    @Environment(ActionRunner.self) private var runner
 
     @State private var asksPairAgain = false
     @State private var showsPairSheet = false
@@ -27,7 +26,6 @@ struct ConnectionTab: View {
         .formStyle(.grouped)
         .settingsPane()
         .onChange(of: router.pendingURL, initial: true) { takeLink() }
-        .onChange(of: runner.shown == nil) { takeLink() }
         .onChange(of: router.pendingAction, initial: true) {
             if router.pendingAction == .pairAgain {
                 _ = router.takeAction()
@@ -116,6 +114,7 @@ struct ConnectionTab: View {
                 Text("Pairing")
                 Text(pairingNote(shown))
             }
+            RunProgressRow(key: .connection)
             HStack {
                 Spacer()
                 Button("Open This Machine in the Panel") { open(shown.machineURL) }
@@ -175,10 +174,9 @@ struct ConnectionTab: View {
 
     // MARK: Pairing
 
-    /// A link fills the sheet; while this Mac is paired the warning comes first. A link waits while
-    /// the output sheet is up, since a window shows one sheet at a time.
+    /// A link fills the sheet; while this Mac is paired the warning comes first.
     private func takeLink() {
-        guard router.pendingURL != nil, runner.shown == nil, let url = router.takeURL() else { return }
+        guard router.pendingURL != nil, let url = router.takeURL() else { return }
         flow.receive(url)
         guard flow.linkRefusal == nil, !asksPairAgain, !showsPairSheet else { return }
         startPairing()

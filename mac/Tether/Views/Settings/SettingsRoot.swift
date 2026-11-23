@@ -4,7 +4,6 @@ import WMKit
 enum SettingsLayout {
     static let width: CGFloat = 560
     static let stubHeight: CGFloat = 320
-    static let outputSheetHeight: CGFloat = 400
     /// The window's title bar and toolbar of panes above a pane.
     static let chromeHeight: CGFloat = 120
 
@@ -24,12 +23,6 @@ extension View {
 
 private struct SettingsPaneSize: ViewModifier {
     @State private var contentHeight: CGFloat?
-    @Environment(ActionRunner.self) private var runner
-
-    /// A sheet hangs from the top of the pane, so a short pane grows while the output sheet shows.
-    private var floor: CGFloat {
-        runner.shown == nil ? 0 : SettingsLayout.outputSheetHeight + 20
-    }
 
     func body(content: Content) -> some View {
         content
@@ -40,9 +33,7 @@ private struct SettingsPaneSize: ViewModifier {
             }
             .frame(
                 width: SettingsLayout.width,
-                height: min(
-                    max(contentHeight ?? SettingsLayout.stubHeight, floor), SettingsLayout.maxPaneHeight
-                )
+                height: min(contentHeight ?? SettingsLayout.stubHeight, SettingsLayout.maxPaneHeight)
             )
     }
 }
@@ -78,7 +69,6 @@ struct SettingsRoot: View {
     @Environment(Preferences.self) private var preferences
     @Environment(StatusStore.self) private var status
     @Environment(ToolsStore.self) private var tools
-    @Environment(ActionRunner.self) private var runner
 
     var body: some View {
         @Bindable var router = router
@@ -88,9 +78,6 @@ struct SettingsRoot: View {
                     pane(tab)
                 }
             }
-        }
-        .sheet(isPresented: outputShown) {
-            OutputSheet(runner: runner)
         }
         .onChange(of: router.tab, initial: true) { _, tab in
             preferences.settingsTab = tab
@@ -113,13 +100,6 @@ struct SettingsRoot: View {
     private var shownTabs: [SettingsTab] {
         let found = tools.report.map { $0.tools.contains { $0.id == "cswap" && $0.found } }
         return SettingsTab.shown(cswapFound: found ?? (status.agent?.cswapVersion != nil))
-    }
-
-    private var outputShown: Binding<Bool> {
-        Binding(
-            get: { runner.shown != nil },
-            set: { if !$0 { runner.dismiss() } }
-        )
     }
 
     @ViewBuilder

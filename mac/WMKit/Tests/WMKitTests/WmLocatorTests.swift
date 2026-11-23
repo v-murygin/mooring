@@ -61,6 +61,17 @@ struct WmLocatorTests {
         #expect(WmLocator.locate(home: home) { _ in false } == nil)
     }
 
+    @Test func theCliSearchIsTheToolSearchForItsNames() {
+        let present: Set = ["/usr/local/bin/wm", "/bin/tether"]
+        let isExecutable = { (url: URL) in present.contains(url.path) }
+
+        #expect(
+            WmLocator.locate(home: home, isExecutable: isExecutable)
+                == ToolLocator.locate(names: WmLocator.names, home: home, isExecutable: isExecutable)
+        )
+        #expect(WmLocator.locate(home: home, isExecutable: isExecutable)?.path == "/bin/tether")
+    }
+
     @Test func cliNameIsWmForAWmFileAndTetherOtherwise() {
         #expect(WmLocator.cliName(for: URL(fileURLWithPath: "/Users/someone/.local/bin/wm")) == "wm")
         #expect(WmLocator.cliName(for: URL(fileURLWithPath: "/Users/someone/.local/bin/tether")) == "tether")
