@@ -175,11 +175,15 @@ The backlog is GitHub Issues on [v-murygin/tether](https://github.com/v-murygin/
 | Label | Means |
 |---|---|
 | `idea` | A feature or improvement to consider |
-| `later` | Agreed, deferred |
 | `to-think` | An open question to think through and decide before any work |
 | `bug` | Something does not work |
 | `enhancement` | A new feature or request |
 | `documentation` | Improvements or additions to the docs |
+| `now` | Priority tier: the current wave |
+| `next` | Priority tier: the wave after the current one |
+| `later` | Priority tier: agreed, deferred with no date |
+
+A triaged issue carries one tier. List a tier with `gh issue list --label now`.
 
 ## Conventions
 
