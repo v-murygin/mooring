@@ -70,7 +70,8 @@ def project_file(tmp_path, cwd, sid):
 
 
 def line(i, size=0):
-    return json.dumps({"type": "user", "uuid": f"u{i}", "pad": "x" * size}) + "\n"
+    return json.dumps({"type": "user", "uuid": f"u{i}", "timestamp": "2000-01-01T00:00:00Z",
+                       "pad": "x" * size}) + "\n"
 
 
 def append_lines(path, first, count, size=0):
@@ -144,7 +145,7 @@ def test_chat_frames_are_never_dropped_under_backpressure():
     assert _until(ch.is_open)
     results: list[bool] = []
     producer = threading.Thread(target=lambda: results.extend(
-        ch.send_reliable(json.dumps({"t": "chat", "n": i}), timeout=10) for i in range(50)))
+        ch.send_reliable(json.dumps({"t": "chat", "n": i}), timeout=10) for i in range(200)))
     producer.start()
     for _ in range(2000):
         ch.send_frame("cs-1", b"x" * 1024)       # floods the lossy terminal path
@@ -153,9 +154,9 @@ def test_chat_frames_are_never_dropped_under_backpressure():
     conn.gate.set()
     producer.join(10)
     # True means taken, not yet written: the last frames leave on the pump's next pass.
-    _until(lambda: sum('"chat"' in f for f in conn.sent) == 50)
+    _until(lambda: sum('"chat"' in f for f in conn.sent) == 200)
     chat = [json.loads(f)["n"] for f in conn.sent if json.loads(f)["t"] == "chat"]
-    assert results == [True] * 50 and chat == list(range(50))
+    assert results == [True] * 200 and chat == list(range(200))
     assert any(b"bytes dropped" in base64.b64decode(json.loads(f)["b64"])
                for f in conn.sent if json.loads(f)["t"] == "out")
     ch.stop()
@@ -203,6 +204,30 @@ def test_on_open_clears_the_reliable_queue():
     ch.stop()
 
 
+@pytest.mark.usefixtures("no_backoff")
+def test_the_reliable_queue_is_bounded_by_bytes_and_takes_one_large_frame_when_empty():
+    conn = BlockingSocket()
+    ch = channel.Channel("wss://panel.test/ws/agent", "t", connect=lambda u, t: conn)
+    ch.start()
+    assert _until(ch.is_open)
+    assert ch.send_reliable("{}", timeout=0.2)
+    assert _until(conn.waiting.is_set)          # the pump holds that frame in a blocked send
+    big = "x" * (channel.CHAT_QUEUE_MAX_BYTES // 2)
+    assert ch.send_reliable(big, timeout=0.2) and ch.send_reliable(big, timeout=0.2)
+    assert ch.send_reliable("{}", timeout=0.2) is False         # one byte over the bound
+    conn.gate.set()
+    assert _until(lambda: len(conn.sent) >= 3)
+    conn.gate.clear()
+    conn.waiting.clear()
+    assert ch.send_reliable("{}", timeout=0.2)
+    assert _until(conn.waiting.is_set)
+    huge = "x" * (channel.CHAT_QUEUE_MAX_BYTES * 2)
+    assert ch.send_reliable(huge, timeout=0.2)                   # alone in an empty queue
+    assert ch.send_reliable("{}", timeout=0.2) is False
+    conn.gate.set()
+    ch.stop()
+
+
 # --- the chat service ---------------------------------------------------------
 
 def test_reattach_after_agent_restart_with_more_than_200_new_entries_has_no_gap_and_no_duplicate(
@@ -236,7 +261,7 @@ def test_a_chat_frame_names_its_session_viewer_and_file(tmp_path):
     svc = ChatService(ch, SessionMap(), FakeExternal())
     svc.on_frame(attach_frame())
     svc.tick()
-    [frame] = ch.frames
+    [frame, _done] = ch.frames
     assert set(frame) == {"t", "session", "viewer", "file", "entries"}
     assert (frame["t"], frame["session"], frame["viewer"], frame["file"]) == (
         "chat", "7", "v1", {"main": SID})
@@ -354,7 +379,7 @@ def test_a_planted_symlink_beside_the_main_file_is_never_read(tmp_path, monkeypa
     svc.tick()
     assert "SENTINEL-SECRET-91c2" not in json.dumps(ch.frames)
     assert [f["file"] for f in ch.frames] == [
-        {"main": SID}, {"subagent": "y", "tool_use_id": None, "agent_type": None}]
+        {"main": SID}, {"subagent": "y", "tool_use_id": None, "agent_type": None}, {"main": SID}]
     assert {p.name for p in reads} <= {f"{SID}.jsonl", "agent-y.jsonl"}
     assert secret not in reads and older not in reads
 
@@ -377,8 +402,12 @@ def test_a_heavy_session_goes_out_over_many_passes_with_progress_per_frame(tmp_p
         per_pass.append(len(ch.frames) - before)
         if per_pass[-1] == 0 and len(per_pass) > 1:
             break
-    assert max(per_pass) <= wm_agent.chat.FRAMES_PER_PASS
-    assert sum(1 for n in per_pass if n) > 5             # spread over many passes
+    # The replay (the first 4 MiB) goes in the first pass, ending with its marker; what
+    # the replay did not reach follows at the live rate.
+    assert per_pass[0] <= wm_agent.chat.REPLAY_FRAMES_PER_PASS
+    assert ch.frames[per_pass[0] - 1]["entries"] == []
+    assert max(per_pass[1:]) <= wm_agent.chat.FRAMES_PER_PASS
+    assert sum(1 for n in per_pass[1:] if n) > 3         # spread over many passes
     for n in range(1, len(ch.frames) + 1):               # progress after every frame sent
         assert n in progress
     by_file = collections.defaultdict(list)
@@ -414,7 +443,7 @@ def test_chat_attach_resolves_a_cwd_with_spaces_dots_and_unicode(tmp_path):
     svc = ChatService(ch, SessionMap(), FakeExternal())
     svc.on_frame(attach_frame(cwd=cwd))
     svc.tick()
-    assert [f["file"] for f in ch.frames] == [{"main": SID}]
+    assert [f["file"] for f in ch.frames] == [{"main": SID}, {"main": SID}]
     assert [json.loads(e["line"])["uuid"] for e in entries_of(ch.frames)] == [
         "u0", "u1", "u2", "u3"]
 
@@ -428,14 +457,14 @@ def test_the_session_map_path_wins_and_a_missing_one_falls_through(tmp_path):
     svc = ChatService(ch, mapped(7, resumed), FakeExternal())
     svc.on_frame(attach_frame())
     svc.tick()
-    assert [f["file"] for f in ch.frames] == [{"main": SID2}]
+    assert [f["file"] for f in ch.frames] == [{"main": SID2}, {"main": SID2}]
 
     ch = RecordingChannel()
     gone = resumed.parent / f"{SID}-missing.jsonl"
     svc = ChatService(ch, mapped(7, gone), FakeExternal())
     svc.on_frame(attach_frame())
     svc.tick()
-    assert [f["file"] for f in ch.frames] == [{"main": SID}]
+    assert [f["file"] for f in ch.frames] == [{"main": SID}, {"main": SID}]
 
 
 def test_a_live_session_follows_its_newest_transcript_after_clear(tmp_path):
@@ -446,7 +475,7 @@ def test_a_live_session_follows_its_newest_transcript_after_clear(tmp_path):
     svc = ChatService(ch, session_map, FakeExternal())
     svc.on_frame(attach_frame())
     svc.tick()
-    assert [f["file"] for f in ch.frames] == [{"main": SID}]
+    assert [f["file"] for f in ch.frames] == [{"main": SID}, {"main": SID}]
     second = project_file(tmp_path, "/work/project", SID2)
     append_lines(second, 100, 3)
     session_map.update(7, transcript_path=str(second))
@@ -496,7 +525,7 @@ def test_a_single_entry_larger_than_the_cap_goes_alone(tmp_path):
     svc = ChatService(ch, SessionMap(), FakeExternal())
     svc.on_frame(attach_frame())
     svc.tick()
-    assert [len(f["entries"]) for f in ch.frames] == [1, 1, 1]
+    assert [len(f["entries"]) for f in ch.frames] == [1, 1, 1, 0]
 
 
 def test_tailing_stops_on_detach_and_on_connect(tmp_path):
@@ -549,3 +578,61 @@ def test_run_ticks_and_reports_progress_until_stopped(tmp_path, monkeypatch):
     stop.set()
     thread.join(2)
     assert not thread.is_alive() and ticks["tick"] >= 3
+
+
+def test_a_replay_ends_with_one_empty_main_frame_also_when_it_had_no_lines(tmp_path):
+    main = project_file(tmp_path, "/work/project", SID)
+    done = {"t": "chat", "session": "7", "viewer": "v1", "file": {"main": SID}, "entries": []}
+    ch = RecordingChannel()
+    svc = ChatService(ch, SessionMap(), FakeExternal())
+    svc.on_frame(attach_frame())                         # an empty transcript
+    svc.tick()
+    assert ch.frames == [done]
+    append_lines(main, 0, 3)
+    svc.tick()
+    assert [len(f["entries"]) for f in ch.frames] == [0, 3]     # live lines, no second marker
+    ch.frames.clear()
+    svc.on_frame(attach_frame())                         # with lines
+    svc.tick()
+    assert [len(f["entries"]) for f in ch.frames] == [3, 0] and ch.frames[-1] == done
+    ch.frames.clear()
+    since = {f"main:{SID}": main.stat().st_size}
+    svc.on_frame(attach_frame(since=since))              # a resume with nothing new
+    svc.tick()
+    assert ch.frames == [done]
+    ch.frames.clear()
+    svc.on_frame(attach_frame(sid="not-a-uuid", session="8"))   # a refused attach sends nothing
+    svc.tick()
+    assert ch.frames == []
+
+
+def test_a_replay_of_many_subagent_files_goes_in_one_pass_and_live_lines_at_the_live_rate(
+        tmp_path):
+    main = project_file(tmp_path, "/work/project", SID)
+    subdir = main.parent / SID / "subagents"
+    subdir.mkdir(parents=True)
+    with open(main, "a") as f:
+        f.writelines(json.dumps({"type": "assistant", "uuid": f"c{n}", "message": {
+            "role": "assistant", "content": [{"type": "tool_use", "id": f"toolu_{n}",
+                                              "name": "Task", "input": {}}]}}) + "\n"
+                     for n in range(120))
+    for n in range(120):
+        append_lines(subdir / f"agent-a{n:03d}.jsonl", 0, 3)
+        (subdir / f"agent-a{n:03d}.meta.json").write_text(json.dumps({"toolUseId": f"toolu_{n}"}))
+    ch = RecordingChannel()
+    svc = ChatService(ch, SessionMap(), FakeExternal())
+    svc.on_frame(attach_frame())
+    svc.tick()
+    assert len(ch.frames) == 122                          # main, 120 subagents, the marker
+    assert wm_agent.chat.FRAMES_PER_PASS < 122 <= wm_agent.chat.REPLAY_FRAMES_PER_PASS
+    assert ch.frames[-1]["entries"] == []
+    assert len({transcript.file_key(f["file"]) for f in ch.frames}) == 121
+    for n in range(120):
+        append_lines(subdir / f"agent-a{n:03d}.jsonl", 3, 1)
+    ch.frames.clear()
+    per_pass = []
+    for _ in range(40):
+        before = len(ch.frames)
+        svc.tick()
+        per_pass.append(len(ch.frames) - before)
+    assert max(per_pass) == wm_agent.chat.FRAMES_PER_PASS and len(ch.frames) == 120

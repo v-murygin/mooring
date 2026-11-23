@@ -2,6 +2,7 @@ import base64
 import itertools
 import json
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 from wm_agent import transcript
@@ -10,6 +11,8 @@ from wm_agent.transcript import FileCursor, Tailer, describe, discover, file_key
 SID = "0b8e7c52-4f0e-4b5e-9a39-2f1d6c3a7e10"
 SID2 = "5d2a9f61-0c3b-4e7a-8d14-7b9e2c6f0a31"
 FIXTURES = Path(__file__).parent / "fixtures" / "transcripts"
+# Every `jl` line's time: a subagent file written since then belongs to a replay's lines.
+OLD = "2000-01-01T00:00:00.000Z"
 
 
 def ANY(path: Path) -> bool:
@@ -17,7 +20,8 @@ def ANY(path: Path) -> bool:
 
 
 def jl(i: int) -> str:
-    return json.dumps({"type": "user", "uuid": f"u{i}", "message": {"role": "user", "content": f"m{i}"}}) + "\n"
+    return json.dumps({"type": "user", "uuid": f"u{i}", "timestamp": OLD,
+                       "message": {"role": "user", "content": f"m{i}"}}) + "\n"
 
 
 def write_lines(path: Path, first: int, count: int, mode: str = "w") -> None:
@@ -301,7 +305,7 @@ def test_replay_and_poll_are_bounded_across_files(tmp_path, monkeypatch):
             for i in range(800):
                 f.write((json.dumps({"type": "user", "uuid": f"s{n}-{i}", "pad": pad})
                          + "\n").encode())
-        os.utime(sub, (1_000_000 + n, 1_000_000 + n))  # a39 is the newest
+        os.utime(sub, (1_700_000_000 + n, 1_700_000_000 + n))  # a39 is the newest
         subs.append(sub)
     reads = spy_reads(monkeypatch)
     tailer = Tailer(lambda: main, ANY)
@@ -418,3 +422,148 @@ def test_every_recorded_fixture_line_survives_shrink():
             assert out == line                  # every fixture line is under every limit
             count += 1
     assert count > 900
+
+
+# --- which subagent files a replay sends ---------------------------------------
+
+T0 = 1_763_632_800.0                                    # 2025-11-20T10:00:00Z
+
+
+def iso(t: float) -> str:
+    return datetime.fromtimestamp(t, UTC).isoformat().replace("+00:00", "Z")
+
+
+def call_line(i: int, name: str, call: str, t: float = T0) -> str:
+    return json.dumps({"type": "assistant", "uuid": f"u{i}", "timestamp": iso(t), "message": {
+        "role": "assistant", "content": [{"type": "tool_use", "id": call, "name": name,
+                                          "input": {"description": "d"}}]}}) + "\n"
+
+
+def result_line(i: int, call: str, t: float = T0) -> str:
+    return json.dumps({"type": "user", "uuid": f"u{i}", "timestamp": iso(t), "message": {
+        "role": "user", "content": [{"type": "tool_result", "tool_use_id": call,
+                                     "content": "done"}]}}) + "\n"
+
+
+def timed_line(i: int, t: float = T0) -> str:
+    return json.dumps({"type": "user", "uuid": f"u{i}", "timestamp": iso(t),
+                       "message": {"role": "user", "content": f"m{i}"}}) + "\n"
+
+
+def subagent(main: Path, agent_id: str, call: str | None = None, mtime: float | None = None,
+             count: int = 3) -> Path:
+    subdir = main.parent / main.stem / "subagents"
+    subdir.mkdir(parents=True, exist_ok=True)
+    path = subdir / f"agent-{agent_id}.jsonl"
+    write_lines(path, 1000, count)
+    if call is not None:
+        (subdir / f"agent-{agent_id}.meta.json").write_text(json.dumps({"toolUseId": call}))
+    if mtime is not None:
+        os.utime(path, (mtime, mtime))
+    return path
+
+
+def keys(batch) -> list[str]:
+    return [file_key(d) for d, _ in batch]
+
+
+def test_replay_sends_only_the_subagents_whose_call_is_in_the_tail(tmp_path, monkeypatch):
+    main = tmp_path / f"{SID}.jsonl"
+    lines = [timed_line(i) for i in range(250)]
+    lines[10] = call_line(10, "Task", "toolu_old")          # before the last 200 lines
+    lines[100] = call_line(100, "Agent", "toolu_new")
+    lines[120] = call_line(120, "Task", "toolu_task")
+    lines[130] = call_line(130, "Bash", "toolu_bash")       # not a subagent call
+    main.write_text("".join(lines))
+    old = subagent(main, "old", "toolu_old")
+    subagent(main, "new", "toolu_new")
+    subagent(main, "task", "toolu_task")
+    bash = subagent(main, "bash", "toolu_bash")
+    reads = spy_reads(monkeypatch)
+    tailer = Tailer(lambda: main, ANY)
+    got = tailer.replay(None)
+    assert keys(got)[0] == f"main:{SID}" and len(got[0][1]) == 200
+    assert sorted(keys(got)[1:]) == ["subagent:new", "subagent:task"]
+    assert {d["tool_use_id"] for d, _ in got[1:]} == {"toolu_new", "toolu_task"}
+    for _ in range(3):
+        assert tailer.poll(1 << 20) == []                    # never sent later
+    assert not {path for path, _, _ in reads} & {old, bash}  # and never read
+
+
+def test_a_subagent_without_a_call_is_replayed_when_written_since_the_tail_began(tmp_path):
+    main = tmp_path / f"{SID}.jsonl"
+    # The first lines of a transcript carry no timestamp; the first one that does counts.
+    main.write_text(json.dumps({"type": "mode", "mode": "normal"}) + "\n"
+                    + "".join(timed_line(i, T0 + i) for i in range(5)))
+    subagent(main, "before", mtime=T0 - 60)
+    subagent(main, "at", mtime=T0)
+    subagent(main, "after", mtime=T0 + 60)
+    subagent(main, "called", call="toolu_elsewhere", mtime=T0 + 60)   # a call decides alone
+    got = Tailer(lambda: main, ANY).replay(None)
+    assert keys(got)[0] == f"main:{SID}"
+    assert sorted(keys(got)[1:]) == ["subagent:after", "subagent:at"]
+
+
+def test_no_subagent_without_a_call_is_replayed_when_the_tail_has_no_time(tmp_path):
+    main = tmp_path / f"{SID}.jsonl"
+    main.write_text(json.dumps({"type": "mode", "mode": "normal"}) + "\n")
+    subagent(main, "bare", mtime=T0)
+    assert keys(Tailer(lambda: main, ANY).replay(None)) == [f"main:{SID}"]
+    empty = tmp_path / f"{SID2}.jsonl"
+    empty.touch()
+    subagent(empty, "bare", mtime=T0)
+    assert Tailer(lambda: empty, ANY).replay(None) == []
+
+
+def test_a_left_out_subagent_streams_once_it_changes_and_a_new_one_from_its_start(tmp_path):
+    main = tmp_path / f"{SID}.jsonl"
+    main.write_text("".join(timed_line(i) for i in range(3)))
+    old = subagent(main, "old", "toolu_old", count=250)
+    tailer = Tailer(lambda: main, ANY)
+    assert keys(tailer.replay(None)) == [f"main:{SID}"]
+    assert tailer.poll(1 << 20) == []
+    write_lines(old, 2000, 1, mode="a")                     # the subagent writes again
+    [(desc, entries)] = tailer.poll(1 << 20)
+    assert desc["subagent"] == "old" and len(entries) == transcript.REPLAY_ENTRIES
+    assert uuids(entries)[-1] == "u2000" and entries[-1].end == old.stat().st_size
+    new = subagent(main, "new", "toolu_new", count=2)       # a subagent started after the attach
+    [(desc, entries)] = tailer.poll(1 << 20)
+    assert desc["subagent"] == "new" and entries[0].start == 0 and len(entries) == 2
+    write_lines(new, 3000, 1, mode="a")
+    write_lines(old, 2001, 1, mode="a")
+    got = {file_key(d): uuids(e) for d, e in tailer.poll(1 << 20)}
+    assert got == {"subagent:new": ["u3000"], "subagent:old": ["u2001"]}
+
+
+def test_a_call_the_replay_budget_did_not_reach_brings_its_subagent(tmp_path, monkeypatch):
+    monkeypatch.setattr(transcript, "REPLAY_MAX_BYTES", 4096)
+    main = tmp_path / f"{SID}.jsonl"
+    lines = [timed_line(i) for i in range(100)]
+    lines[90] = call_line(90, "Task", "toolu_late")
+    main.write_text("".join(lines))
+    assert line_ends(main)[89] > 2 * 4096                   # the call lies past the first read
+    subagent(main, "late", "toolu_late", mtime=T0 - 60)
+    tailer = Tailer(lambda: main, ANY)
+    first = tailer.replay(None)
+    assert keys(first) == [f"main:{SID}"]
+    seen = {}
+    for _ in range(10):
+        for desc, entries in tailer.poll(4096):
+            seen.setdefault(file_key(desc), []).extend(entries)
+    assert len(first[0][1]) + len(seen[f"main:{SID}"]) == 100
+    assert uuids(seen["subagent:late"]) == ["u1000", "u1001", "u1002"]
+
+
+def test_a_resume_replays_a_subagent_whose_result_it_sends(tmp_path):
+    main = tmp_path / f"{SID}.jsonl"
+    main.write_text(call_line(0, "Task", "toolu_r") + timed_line(1))
+    seen_end = line_ends(main)[-1]
+    with main.open("a") as f:
+        f.write(result_line(2, "toolu_r"))
+    subagent(main, "r", "toolu_r")
+    assert keys(Tailer(lambda: main, ANY).replay({f"main:{SID}": seen_end})) == [
+        f"main:{SID}", "subagent:r"]
+    fresh = tmp_path / f"{SID2}.jsonl"
+    fresh.write_text(timed_line(0) + result_line(1, "toolu_r"))   # its call is not shown
+    subagent(fresh, "r", "toolu_r")
+    assert keys(Tailer(lambda: fresh, ANY).replay(None)) == [f"main:{SID2}"]
