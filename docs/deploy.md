@@ -122,7 +122,7 @@ Access policies have no paths, so the split is by application; the more specific
 3. Session duration long (for example 1 month, the owner's choice).
 4. Copy the team domain and the application AUD into the panel env (`WM_ACCESS_TEAM_DOMAIN`, `WM_ACCESS_AUD`).
 
-The routes a Mac uses to join without a code (`POST /api/machines/join`, `/api/machines/join/poll`, `/api/machines/join/cancel`) are under `/api/*`, so the Bypass covers them: they carry no login, and the secret only the joining Mac holds is what they check. The owner's side (`/api/join-requests` and its approve and deny) needs the panel's bearer token and is reached only through the panel, behind Access.
+The routes a Mac uses to join without a code (`POST /api/machines/join`, `/api/machines/join/poll`, `/api/machines/join/cancel`) are under `/api/*`, so the Bypass covers them: they carry no login: creating a request is limited by caps (3 open at once, 10 an hour), and poll and cancel check the secret only the joining Mac holds. The owner's side (`GET /api/join-requests` and its approve and deny) is under `/api/*` too, so it is open to the internet as far as Access goes; core refuses any caller that does not hold the panel's bearer token, and approve and deny are the panel's alone. The owner's browser reaches them through the panel's `/_api/join-requests`, which is behind Access.
 
 Never put a browser path under `/api/*`: it is open to the internet. The panel's internal listener (port 8001) is not routed publicly at all (section 3).
 
@@ -179,10 +179,10 @@ Each submission takes about a minute. On a failure the script names the step and
 Then publish the two files (output in `mac/build/release/`):
 
 ```bash
-gh release create v0.6.0 -R v-murygin/tether --verify-tag --title "v0.6.0" \
+gh release create v0.6.0 -R v-murygin/tether --verify-tag --latest --title "v0.6.0" \
   --notes-file <notes> mac/build/release/Tether-0.6.0.dmg mac/build/release/Tether-0.6.0.dmg.sha256
 ```
 
-The release carries exactly two assets, `Tether-<version>.dmg` and `Tether-<version>.dmg.sha256`; the app's own update looks for those names. A release of an older version published later uses `--latest=false`, so the newest stays the one `gh release view` returns. The notes say what changed and how to install, and carry no secrets. The repo is private, so only an authenticated `gh` or a signed-in browser can fetch the release.
+The release carries exactly two assets, `Tether-<version>.dmg` and `Tether-<version>.dmg.sha256`; the app's own update looks for those names. The newest release is created with `--latest`; a back-port of an older version uses `--latest=false`, because the app reads the repository's Latest release. The notes say what changed and how to install, and carry no secrets. The repo is private, so only an authenticated `gh` or a signed-in browser can fetch the release.
 
 **Each Mac.** Update the agent first (the watchdog's Update to the tag), then install the app from the release ([operations.md](operations.md), Mac app) and run Settings > Agent > Repair install > Repair once, which re-renders the LaunchAgents (the watchdog's Update does not).
