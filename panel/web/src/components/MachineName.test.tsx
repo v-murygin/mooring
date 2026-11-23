@@ -36,6 +36,8 @@ describe('MachineName', () => {
     vi.stubGlobal('fetch', fetchMock)
     const { onRenamed, input } = open()
     fireEvent.change(input, { target: { value: 'air' } })
+    // Enter in a one-field form is the browser's own submit of the form; jsdom has no key
+    // to press, so the submit event is what Enter delivers.
     fireEvent.submit(input.closest('form')!)
     await waitFor(() => expect(onRenamed).toHaveBeenCalledOnce())
     const [url, init] = fetchMock.mock.calls[0]
@@ -65,7 +67,7 @@ describe('MachineName', () => {
 
   it('focus returns to Rename after Save and Cancel', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply({})))
-    const { input } = open()
+    open()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Rename' })).toHaveFocus())
 
@@ -73,7 +75,7 @@ describe('MachineName', () => {
     fireEvent.change(screen.getByLabelText('Machine name'), { target: { value: 'air' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Rename' })).toHaveFocus())
-    expect(input).toBeDefined()
+    expect(screen.queryByLabelText('Machine name')).toBeNull()
   })
 
   it("core's error shows under the field", async () => {

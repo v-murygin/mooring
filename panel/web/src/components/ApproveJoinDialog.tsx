@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from 'react'
 
+import { ApiError } from '@/api/client'
 import { approveJoin, type JoinRequest } from '@/api/joins'
 import { Field } from '@/components/Field'
 import { Button } from '@/components/ui/button'
@@ -13,9 +14,11 @@ import { errorText } from '@/lib/utils'
  *  can be changed; the code is what the owner compares against the Mac's own screen. A
  *  refusal from core (a name another machine holds, a request that ended) reads under the
  *  field. */
-export function ApproveJoinDialog({ request, onApproved, onCancel }: {
+export function ApproveJoinDialog({ request, onApproved, onEnded, onCancel }: {
   request: JoinRequest
   onApproved: () => void
+  /** core no longer has the request (it ran out or was decided): nothing left to approve. */
+  onEnded: (message: string) => void
   onCancel: () => void
 }) {
   const [name, setName] = useState(request.name)
@@ -33,7 +36,9 @@ export function ApproveJoinDialog({ request, onApproved, onCancel }: {
       await approveJoin(request.id, name.trim())
       onApproved()
     } catch (err) {
-      setRefusal(errorText(err, 'The request was not approved'))
+      const message = errorText(err, 'The request was not approved')
+      if (err instanceof ApiError && err.status === 404) return onEnded(message)
+      setRefusal(message)
       setBusy(false)
     }
   }

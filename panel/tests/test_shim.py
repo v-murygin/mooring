@@ -5,13 +5,26 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from wm_panel import config, push, relay, shim
 
 UUID = "0b6e1f5e-5d1c-4f55-9d1e-3f9a8c7b2a10"
+
+_PRIVATE = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+_JWKS = {"keys": [jwt.algorithms.RSAAlgorithm.to_jwk(_PRIVATE.public_key(), as_dict=True)
+                  | {"kid": "k1", "alg": "RS256"}]}
+
+
+def _access_token():
+    now = int(time.time())
+    claims = {"aud": ["aud"], "iss": "https://team.cloudflareaccess.com", "exp": now + 600,
+              "iat": now, "email": "owner@example.com"}
+    return jwt.encode(claims, _PRIVATE, algorithm="RS256", headers={"kid": "k1"})
 
 
 class FakeCore:
@@ -673,13 +686,27 @@ def test_join_route_refuses_a_non_uuid_id(client, core):
     assert core.calls == []
 
 
-def test_join_routes_sit_behind_access(web_dir):
-    from wm_panel import main
-    anonymous = TestClient(main.create_app(web_dir))
-    assert anonymous.get("/_api/join-requests").status_code in (401, 403)
-    for action in ("approve", "deny"):
-        r = anonymous.post(f"/_api/join-requests/{UUID}/{action}", json={"name": "x"})
-        assert r.status_code in (401, 403)
+def test_join_routes_sit_behind_access(core, monkeypatch, web_dir):
+    from wm_panel import access, main
+    app = main.create_app(web_dir)
+    monkeypatch.setattr(access, "_verifier", access._verifier)
+    access.configure("team.cloudflareaccess.com", "aud", fetch_jwks=lambda: _JWKS)
+    anonymous = TestClient(app)
+    calls = [("GET", "/_api/join-requests", None),
+             ("POST", f"/_api/join-requests/{UUID}/approve", {"name": "x"}),
+             ("POST", f"/_api/join-requests/{UUID}/deny", None)]
+    for method, path, body in calls:
+        r = anonymous.request(method, path, json=body)
+        assert r.status_code == 403 and r.json() == {"detail": "access_required"}
+    assert core.calls == []
+    # With a valid assertion and the panel's origin the same calls reach core: the routes are
+    # mounted in the real app, and what refused them above was Access.
+    headers = {"Cf-Access-Jwt-Assertion": _access_token(), "Origin": "https://agents.murygin.app"}
+    for method, path, body in calls:
+        assert anonymous.request(method, path, json=body, headers=headers).status_code == 200
+    assert [c[1] for c in core.calls] == [
+        "/api/join-requests", f"/api/join-requests/{UUID}/approve",
+        f"/api/join-requests/{UUID}/deny"]
 
 
 def test_deny_sends_no_body(client, core):

@@ -16,7 +16,7 @@ function reply(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status })
 }
 
-function stub(requests: unknown[], handler?: (url: string, init?: RequestInit) => Response | undefined) {
+function stub(requests: unknown[], handler?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined) {
   const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
     const custom = handler?.(url, init)
     if (custom) return custom
@@ -117,5 +117,44 @@ describe('JoinRequests', () => {
     stub([request()])
     render(<JoinRequests onChanged={() => {}} />)
     expect(await screen.findByText('Approve only if the Mac shows the same code.')).toBeInTheDocument()
+  })
+
+  it('an expired request closes the dialog, says so and drops the row', async () => {
+    let listed = [request()]
+    stub([], (url, init) => {
+      if (url === '/_api/join-requests' && !init?.method) return reply({ requests: listed })
+      if (init?.method === 'POST') { listed = []; return reply({ detail: 'This request has ended' }, 404) }
+    })
+    const onChanged = vi.fn()
+    render(<JoinRequests onChanged={onChanged} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Approve' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(await screen.findByText('This request has ended')).toBeInTheDocument()
+    expect(screen.queryByText('Waiting to connect')).toBeNull()
+    expect(onChanged).toHaveBeenCalled()
+  })
+
+  it('a failed list read is shown, not hidden', async () => {
+    stub([], (url) => url === '/_api/join-requests' ? reply({ detail: 'core unreachable' }, 502) : undefined)
+    render(<JoinRequests onChanged={() => {}} />)
+    expect(await screen.findByText('Could not check for Macs waiting to connect')).toBeInTheDocument()
+  })
+
+  it('Deny is busy while it runs, so a second press sends nothing', async () => {
+    let release = () => {}
+    const fetchMock = stub([request()], (_url, init) => {
+      if (init?.method !== 'POST') return undefined
+      return new Promise<Response>((resolve) => { release = () => resolve(reply({ ok: true })) })
+    })
+    render(<JoinRequests onChanged={() => {}} />)
+    const deny = await screen.findByRole('button', { name: 'Deny' })
+    fireEvent.click(deny)
+    await waitFor(() => expect(deny).toBeDisabled())
+    fireEvent.click(deny)
+    expect(fetchMock.mock.calls.filter(([, i]) => i?.method === 'POST')).toHaveLength(1)
+    release()
+    await waitFor(() => expect(deny).not.toBeDisabled())
   })
 })
