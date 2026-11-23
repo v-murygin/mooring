@@ -30,7 +30,7 @@ public final class ToolsStore {
     public private(set) var checkingLatest = false
     /// The last `wm tools latest` gave no answer.
     public private(set) var latestFailed = false
-    /// What each tool's version was when its run was confirmed, to tell a rescanned row from a stale one.
+    /// What each tool's version was when its run started, to tell a rescanned row from a stale one.
     public private(set) var versionBeforeRun: [String: String] = [:]
     private var lastReport: ToolsReport?
     private var lastProblem: String?
@@ -112,6 +112,11 @@ public final class ToolsStore {
         }
     }
 
+    /// A confirmed run of `tool` is about to start: its row's version now is the one before it.
+    public func runStarting(tool id: String) {
+        versionBeforeRun[id] = report?.tools.first { $0.id == id }?.version
+    }
+
     /// The tool's last run for its row: a finished one gives way once a check answered after it ended.
     public func progress(for tool: String, runner: ActionRunner) -> RunProgress? {
         guard let key = runner.latestKey(tool: tool), let run = runner.progress(for: key) else { return nil }
@@ -186,7 +191,6 @@ public final class ToolsStore {
         case .check:
             return .check
         case .run:
-            versionBeforeRun[tool.id] = tool.version
             let request = ToolRunRequest(
                 confirm: ToolConfirm.make(tool: tool, action: action),
                 command: .toolsRun(tool: tool.id, action: action.id),
@@ -218,20 +222,24 @@ public final class ToolsStore {
 
     /// After Open in Terminal: scans every `interval` while the Terminal run holds the lock and once
     /// more when it ends, so the row leaves "Update available". Gives up after `wait` when no run
-    /// ever took the lock.
+    /// ever took the lock, and `limit` after the lock was first seen.
     public func followTerminalRun(
-        every interval: Duration = RefreshCadence.toolsRescan, waitingFor wait: Duration = .seconds(30)
+        every interval: Duration = RefreshCadence.toolsRescan,
+        waitingFor wait: Duration = .seconds(120),
+        followingFor limit: Duration = .seconds(1800)
     ) async {
         let clock = ContinuousClock()
         let started = clock.now
-        var seenBusy = false
+        var firstBusy: ContinuousClock.Instant?
         while !Task.isCancelled {
             try? await Task.sleep(for: interval)
             guard !Task.isCancelled else { return }
             await load()
             if report?.busy != nil {
-                seenBusy = true
-            } else if seenBusy || clock.now - started >= wait {
+                let since = firstBusy ?? clock.now
+                firstBusy = since
+                if clock.now - since >= limit { return }
+            } else if firstBusy != nil || clock.now - started >= wait {
                 return
             }
         }

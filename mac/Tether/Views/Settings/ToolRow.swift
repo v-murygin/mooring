@@ -130,7 +130,7 @@ struct ToolRowView: View {
             Text(line)
                 .font(.callout)
                 .foregroundStyle(.secondary)
-        case .running(let verb, let line):
+        case .running(let verb, let line, let isOutput):
             VStack(alignment: .leading, spacing: 2) {
                 if let progress {
                     TimelineView(.periodic(from: progress.startedAt, by: 1)) { context in
@@ -144,7 +144,7 @@ struct ToolRowView: View {
                     }
                 }
                 Text(line)
-                    .font(.callout.monospaced())
+                    .font(isOutput ? .callout.monospaced() : .callout)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .help(line)

@@ -78,15 +78,17 @@ struct ConfirmedRun: Identifiable, Equatable {
 extension View {
     /// Shows the confirm dialog for `pending`; a confirmed run starts once the dialog has closed.
     func confirmsRun(
-        _ pending: Binding<ConfirmedRun?>, onAlternate: ((ConfirmedRun) -> Void)? = nil
+        _ pending: Binding<ConfirmedRun?>, onAlternate: ((ConfirmedRun) -> Void)? = nil,
+        onStart: ((ConfirmedRun) -> Void)? = nil
     ) -> some View {
-        modifier(ConfirmRunModifier(pending: pending, onAlternate: onAlternate))
+        modifier(ConfirmRunModifier(pending: pending, onAlternate: onAlternate, onStart: onStart))
     }
 }
 
 private struct ConfirmRunModifier: ViewModifier {
     @Binding var pending: ConfirmedRun?
     let onAlternate: ((ConfirmedRun) -> Void)?
+    let onStart: ((ConfirmedRun) -> Void)?
     @State private var approved: ConfirmedRun?
     @State private var alternate: ConfirmedRun?
     @Environment(ActionRunner.self) private var runner
@@ -107,6 +109,7 @@ private struct ConfirmRunModifier: ViewModifier {
         }
         guard let run = approved else { return }
         approved = nil
+        onStart?(run)
         Task { await runner.run(run.command, key: run.key, title: run.title) }
     }
 }

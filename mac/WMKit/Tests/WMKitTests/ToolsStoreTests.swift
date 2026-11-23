@@ -440,14 +440,45 @@ struct ToolsStoreTests {
         #expect(tools.progress(for: "uv", runner: runner) == nil)
     }
 
-    @Test func theVersionBeforeARunIsRememberedFromTheRowThatAskedForIt() async throws {
+    @Test func aLockThatNeverEndsIsFollowedOnlyUpToTheLimit() async throws {
+        let fake = try busyThenFreeWm(busyScans: 1_000_000)
+        let (tools, _, _) = await opened(fake)
+
+        await tools.followTerminalRun(every: .milliseconds(10), waitingFor: .seconds(5), followingFor: .milliseconds(80))
+
+        #expect(tools.report?.busy != nil)
+        #expect(fake.calls().filter { $0 == "tools|--json|" }.count < 40)
+    }
+
+    @Test func aSlowStartIsWaitedForBeyondTheShortWait() async throws {
+        let fake = try busyThenFreeWm(busyScans: 0)
+        try fake.write("""
+            case "$1" in
+              status) cat "$DIR/status.json" ;;
+              tools)
+                n=$(cat "$DIR/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$DIR/n"
+                if [ $n -ge 4 ] && [ $n -le 5 ]; then cat "$DIR/busy.json"; else cat "$DIR/free.json"; fi ;;
+              *) echo '{}' ;;
+            esac
+            """)
+        let (tools, _, _) = await opened(fake)
+
+        await tools.followTerminalRun(every: .milliseconds(10), waitingFor: .seconds(5))
+
+        // Scans 1-3 saw no lock; 4 and 5 saw it; 6 saw it gone.
+        #expect(fake.calls().filter { $0 == "tools|--json|" }.count == 6)
+    }
+
+    @Test func cancellingAConfirmRemembersNoVersionAndAStartedRunDoes() async throws {
         let fake = try updatesWm(checkedAt: "2026-11-22T11:00:00Z")
         let (tools, runner, _) = await opened(fake)
         await tools.load()
         let cswap = try #require(tools.report?.tools.first { $0.id == "cswap" })
 
         _ = tools.step(for: cswap, action: ToolFixtures.action(cswap, "update"), runner: runner)
+        #expect(tools.versionBeforeRun["cswap"] == nil)
 
+        tools.runStarting(tool: "cswap")
         #expect(tools.versionBeforeRun["cswap"] == "0.29.0")
     }
 }

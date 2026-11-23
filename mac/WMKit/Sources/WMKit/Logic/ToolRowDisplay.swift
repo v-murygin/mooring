@@ -69,8 +69,8 @@ public enum ToolRowState: Equatable, Sendable {
     /// Found, with no verdict: the agent is from before the checks, or never checked.
     case unchecked
     case notInstalled(line: String)
-    /// A run is on its way; `verb` reads "Updating" and `line` is its newest output line, else what runs.
-    case running(verb: String, line: String)
+    /// A run is on its way; `verb` reads "Updating" and `line` is its newest output line, else what runs (`isOutput` tells which).
+    case running(verb: String, line: String, isOutput: Bool)
     case finished(line: String, end: RunEnd)
 }
 
@@ -175,7 +175,7 @@ public enum ToolRowDisplay {
         let name = action == "install" ? "Install" : action == "update" ? "Update" : nil
         guard let end = progress.end else {
             let verb = name.map { $0 == "Install" ? "Installing" : "Updating" } ?? "Running"
-            return .running(verb: verb, line: progress.runningLine)
+            return .running(verb: verb, line: progress.runningLine, isOutput: progress.lastLine != nil)
         }
         let line: String
         switch end {

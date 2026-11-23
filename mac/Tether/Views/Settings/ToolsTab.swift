@@ -55,7 +55,9 @@ struct ToolsTab: View {
         }
         .formStyle(.grouped)
         .settingsPane()
-        .confirmsRun($pendingRun, onAlternate: openInTerminal)
+        .confirmsRun($pendingRun, onAlternate: openInTerminal) { run in
+            if case .tool(let id, _) = run.key { tools.runStarting(tool: id) }
+        }
         .task { await tools.refreshOnOpen() }
         .onChange(of: tools.report?.busy != nil, initial: true) { _, busy in
             tools.rescanWhileWaiting(busy)

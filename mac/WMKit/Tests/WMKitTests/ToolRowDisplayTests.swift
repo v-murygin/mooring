@@ -222,8 +222,8 @@ struct ToolRowDisplayTests {
 
         let state = ToolRowDisplay.state(try ToolFixtures.tool("cswap"), progress: run)
 
-        #expect(state == .running(verb: "Updating", line: "Resolved 4 packages"))
-        #expect(ToolRowDisplay.state(try ToolFixtures.tool("gh"), progress: progress("gh", "install")) == .running(verb: "Installing", line: "x"))
+        #expect(state == .running(verb: "Updating", line: "Resolved 4 packages", isOutput: true))
+        #expect(ToolRowDisplay.state(try ToolFixtures.tool("gh"), progress: progress("gh", "install")) == .running(verb: "Installing", line: "x", isOutput: false))
     }
 
     @Test func aFinishedRunSaysHowItEnded() throws {
