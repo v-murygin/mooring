@@ -2,6 +2,8 @@ import json
 import os
 import re
 import stat
+import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -175,8 +177,11 @@ def test_https_only_and_the_user_agent(monkeypatch):
         def __exit__(self, *_):
             return False
 
-        def read(self, count):
-            return b"3.8"[:count]
+        pending = b"3.8"
+
+        def read1(self, count):
+            chunk, self.pending = self.pending[:count], self.pending[count:]
+            return chunk
 
     def fake_open(self, request, data=None, timeout=None):
         sent.append((request, timeout))
@@ -414,3 +419,40 @@ def test_an_unwritable_cache_still_answers(agent_env, monkeypatch, capsys, caplo
     assert not paths.tools_latest_path().exists()
     assert [r.getMessage() for r in caplog.records if r.name == "wm.tools"][-1].startswith(
         "tools latest: cannot write the cache")
+
+
+def test_a_slow_drip_answer_stops_at_the_deadline(monkeypatch):
+    class Drip:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read1(self, count):
+            time.sleep(0.1)
+            return b"1"
+
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", lambda *a, **k: Drip())
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        REAL_HTTP_GET("https://example.test/v", user_agent="x", timeout=0.3, limit=1000)
+    assert time.monotonic() - started < 1.5
+
+
+def test_the_process_exits_on_time_when_a_source_stalls(tmp_path):
+    script = tmp_path / "stall.py"
+    script.write_text(
+        "import sys, time\n"
+        "from wm_agent import tools\n"
+        "tools.LATEST_TIMEOUT_SECONDS = 0.5\n"
+        "tools._http_get = lambda *a, **k: time.sleep(60)\n"
+        "row = {'id': 'tmux', 'name': 'tmux', 'found': True, 'managed_by': 'brew'}\n"
+        "cache = tools.check_latest([row])\n"
+        "print(cache['tools']['tmux']['error']['message'])\n")
+    env = {**os.environ, "WM_STATE_DIR": str(tmp_path / "state")}
+    started = time.monotonic()
+    done = subprocess.run([sys.executable, "-I", str(script)], env=env, capture_output=True,
+                          text=True, timeout=6, cwd=tmp_path, check=False)
+    assert time.monotonic() - started < 6
+    assert done.stdout.strip() == "Could not check tmux: no answer", done.stderr

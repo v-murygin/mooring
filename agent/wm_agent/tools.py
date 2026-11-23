@@ -1,9 +1,9 @@
 """`wm tools`: find the tools the agent runs, and install or update them from a fixed catalog.
 
 Discovery installs nothing and makes no network call; only `latest` asks the internet, one
-HTTPS GET per tool, and writes what it learned to a cache that discovery reads. A run holds `control.lock`, runs one
-catalog command with no terminal and no way to ask for a password, streams its output as JSON
-Lines, and keeps that output out of every log."""
+HTTPS GET per tool, and writes what it learned to a cache that discovery reads. A run holds
+`control.lock`, runs one catalog command with no terminal and no way to ask for a password,
+streams its output as JSON Lines, and keeps that output out of every log."""
 import argparse
 import concurrent.futures
 import http.client
@@ -348,10 +348,15 @@ def _http_get(url: str, *, user_agent: str, timeout: float, limit: int) -> bytes
     if not url.startswith("https://"):
         raise ValueError("not https")
     request = urllib.request.Request(url, headers={"User-Agent": user_agent})
+    deadline = time.monotonic() + timeout
+    body = b""
     with urllib.request.build_opener(_HttpsOnly).open(request, timeout=timeout) as answer:
-        body = answer.read(limit + 1)
-    if len(body) > limit:
-        raise ValueError("too large")
+        while chunk := answer.read1(min(65536, limit + 1 - len(body))):
+            body += chunk
+            if len(body) > limit:
+                raise ValueError("too large")
+            if time.monotonic() >= deadline:
+                raise TimeoutError("answer too slow")
     return body
 
 
@@ -391,17 +396,21 @@ def check_latest(rows: list[dict], *, now: Callable[[], float] = time.time) -> d
     that cannot be written is logged and the answer still returned."""
     fetcher = _http_get
     jobs = {row["id"]: (row, source) for row in rows if (source := source_for(row))}
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(jobs)))
-    futures = {tool_id: pool.submit(_latest_entry, row, source, fetcher)
+    entries: dict[str, dict] = {}
+
+    def fetch(tool_id: str, row: dict, source: Source) -> None:
+        entries[tool_id] = _latest_entry(row, source, fetcher)
+
+    # Daemon threads: one stuck in a read must not keep the process alive after the deadline.
+    workers = {tool_id: threading.Thread(target=fetch, args=(tool_id, row, source), daemon=True)
                for tool_id, (row, source) in jobs.items()}
+    for worker in workers.values():
+        worker.start()
     deadline = time.monotonic() + LATEST_TIMEOUT_SECONDS
-    entries = {}
-    for tool_id, future in futures.items():
-        try:
-            entries[tool_id] = future.result(timeout=max(0.0, deadline - time.monotonic()))
-        except concurrent.futures.TimeoutError:
-            entries[tool_id] = _failed_entry(jobs[tool_id][0], "no answer")
-    pool.shutdown(wait=False, cancel_futures=True)
+    for worker in workers.values():
+        worker.join(max(0.0, deadline - time.monotonic()))
+    entries = {tool_id: entries.get(tool_id) or _failed_entry(jobs[tool_id][0], "no answer")
+               for tool_id in jobs}
     cache = {"v": 1, "checked_at": statefile.utc(now()), "tools": entries}
     try:
         statefile.write_json(paths.tools_latest_path(), cache)
