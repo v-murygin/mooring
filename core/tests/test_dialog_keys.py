@@ -1,4 +1,4 @@
-"""The dialog key table against `docs/spike/dialog-keys.md`, the record of what each key did."""
+"""The dialog key table against `docs/reference/dialog-keys.md`, the record of what each key did."""
 
 import re
 from pathlib import Path
@@ -8,7 +8,7 @@ import pytest
 from wm_core import dialog_keys
 from wm_core.dialog_keys import free_text_keys, keys_for, permission_labels
 
-KEYS_DOC = Path(__file__).resolve().parents[2] / "docs" / "spike" / "dialog-keys.md"
+KEYS_DOC = Path(__file__).resolve().parents[2] / "docs" / "reference" / "dialog-keys.md"
 DOWN = "\x1b[B"
 KEY = re.compile(r"\\x1b(\[[A-D])?|\\r|[0-9]| ")
 

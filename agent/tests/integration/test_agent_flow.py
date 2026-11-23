@@ -289,7 +289,7 @@ def test_a_component_import_failure_exits_non_zero_after_the_fuse_counted_it(
 # --- the recorded payloads ------------------------------------------------------------------
 
 # (fixture, the session's state and needs-input kind after it, the notification texts it
-# adds, whether the event reaches core). Expectations from `docs/spike/results.md`. A
+# adds, whether the event reaches core). Expectations from `docs/reference/claude-code.md`. A
 # PostToolUse with no open marker never reaches core: the fast path drops it.
 RECORDED_SEQUENCES = {
     "bash-permission": [
