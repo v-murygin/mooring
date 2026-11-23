@@ -32,7 +32,7 @@ If the job is not loaded, run `tether install` (or Start from the Watchdog secti
 
 **A folder the agent cannot read.** macOS protects Desktop, Documents, Downloads, iCloud Drive and external disks (`tether doctor`: "No root is in a protected folder"). A first read there either asks on the Mac's screen, and the agent waits until someone answers, or fails at once with "Operation not permitted" for a location only Full Disk Access opens. Prefer roots outside them, such as `~/Development`. When one is needed, answer the prompt at the Mac, or look in System Settings > Privacy & Security > Files and Folders (and Full Disk Access) for the entry macOS made for the agent and turn it on.
 
-**The Mac app shows no icon.** Open it again from Applications or Spotlight: it opens Settings at General (see [The way back](mac-app.md#the-way-back)).
+**The Mac app shows no icon.** Open it again from Applications or Spotlight: it opens Settings at General (see The way back in [The Mac app](mac-app.md)).
 
 **A chat that stops updating.** Reload the page: the session page re-attaches and replays what it missed. If the Mac was offline, the chat catches up when it returns.
 

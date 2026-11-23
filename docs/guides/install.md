@@ -12,7 +12,6 @@ Prerequisites: macOS, [uv](https://docs.astral.sh/uv/), tmux, git and Claude Cod
    ```bash
    uv tool install '<WM_AGENT_INSTALL>'
    ```
-   ```
 
    The agent's source is the private repository `v-murygin/tether`, so the install line is the git+ssh form pinned to a release tag, and the Mac needs an SSH key that GitHub accepts for that repository. `WM_AGENT_INSTALL` has this shape:
 
