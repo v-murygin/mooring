@@ -69,6 +69,8 @@ struct ConnectionTab: View {
         .onChange(of: showsConnectSheet) { _, shown in
             if shown { router.hold() }
         }
+        // However the tab goes away, routes are never left waiting.
+        .onDisappear { router.release() }
         .sheet(isPresented: $showsConnectSheet, onDismiss: connectSheetClosed) {
             ConnectSheet(flow: join) {
                 pairsInstead = true

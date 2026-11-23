@@ -82,7 +82,6 @@ public enum JoinText {
         "Connected as \(name)"
     }
 
-    /// The code one symbol at a time, for VoiceOver.
     /// What VoiceOver says when the sheet's state changes; nil when nothing new happened.
     public static func announcement(from old: JoinState, to new: JoinState, host: String) -> String? {
         switch (old, new) {
@@ -97,6 +96,7 @@ public enum JoinText {
         }
     }
 
+    /// The code one symbol at a time, for VoiceOver.
     public static func spelled(_ fingerprint: String) -> String {
         fingerprint.split(separator: "-")
             .map { $0.map(String.init).joined(separator: " ") }

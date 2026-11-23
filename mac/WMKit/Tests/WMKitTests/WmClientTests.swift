@@ -313,12 +313,12 @@ struct WmClientTests {
         #expect(WmClient.killGrace == .seconds(5))
     }
 
-    @Test func aJoinGetsTwelveSecondsToSendItsCancelAndOtherCommandsKeepTheirGrace() {
+    @Test func aJoinGetsFifteenSecondsToSendItsCancelAndOtherCommandsKeepTheirGrace() {
         let join = WmCommand.join(server: URL(string: "https://agents.murygin.app")!, name: "MacBook")
 
-        #expect(WmClient.joinKillGrace == .seconds(12))
-        #expect(WmClient.killGrace(for: join, normal: WmClient.killGrace) == .seconds(12))
-        #expect(WmClient.killGrace(for: join, normal: .milliseconds(300)) == .seconds(12))
+        #expect(WmClient.joinKillGrace == .seconds(15))
+        #expect(WmClient.killGrace(for: join, normal: WmClient.killGrace) == .seconds(15))
+        #expect(WmClient.killGrace(for: join, normal: .milliseconds(300)) == .seconds(15))
         #expect(WmClient.killGrace(for: .status, normal: WmClient.killGrace) == .seconds(5))
         #expect(WmClient.killGrace(for: .install(watchdog: true), normal: .milliseconds(300)) == .milliseconds(300))
         #expect(WmClient.killGrace(for: .toolsRun(tool: "uv", action: "update"), normal: .seconds(5)) == .seconds(5))

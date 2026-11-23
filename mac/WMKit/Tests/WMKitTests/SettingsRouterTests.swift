@@ -77,6 +77,34 @@ struct SettingsRouterTests {
         #expect(router.takeURL() == url)
     }
 
+    @Test func aHeldLinkWinsOverARouteThatFollowsIt() {
+        let router = SettingsRouter(tab: .connection)
+        let url = URL(string: "tether://pair?server=https%3A%2F%2Fagents.murygin.app&code=ABCD2345")!
+        router.hold()
+
+        router.pendingURL = url
+        router.open(.connection)
+        router.open(.agent)
+        router.release()
+
+        #expect(router.tab == .connection)
+        #expect(router.takeURL() == url)
+    }
+
+    @Test func aSecondReleaseRunsNothingAgain() {
+        let router = SettingsRouter(tab: .connection)
+        router.hold()
+        router.open(.agent, action: .repair)
+        router.release()
+        #expect(router.takeAction() == .repair)
+        router.open(.general)
+
+        router.release()
+
+        #expect(router.tab == .general)
+        #expect(router.pendingAction == nil)
+    }
+
     @Test func aReleaseWithNothingRoutedLeavesTheTab() {
         let router = SettingsRouter(tab: .connection)
         router.hold()

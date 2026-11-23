@@ -42,12 +42,15 @@ public final class SettingsRouter {
         held = true
     }
 
-    /// Lets routes through again; the last one that waited runs now.
+    /// Lets routes through again; the last one that waited runs now, unless a link waits: the
+    /// link wins, so Connection takes it.
     public func release() {
         held = false
-        guard let deferred else { return }
-        self.deferred = nil
-        open(deferred.tab, action: deferred.action)
+        let route = pendingURL == nil ? deferred : (tab: .connection, action: nil)
+        deferred = nil
+        if let route {
+            open(route.tab, action: route.action)
+        }
     }
 
     public func takeAction() -> SettingsAction? {
