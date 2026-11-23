@@ -313,6 +313,40 @@ struct WmClientTests {
         #expect(WmClient.killGrace == .seconds(5))
     }
 
+    @Test func aJoinGetsTwelveSecondsToSendItsCancelAndOtherCommandsKeepTheirGrace() {
+        let join = WmCommand.join(server: URL(string: "https://agents.murygin.app")!, name: "MacBook")
+
+        #expect(WmClient.joinKillGrace == .seconds(12))
+        #expect(WmClient.killGrace(for: join, normal: WmClient.killGrace) == .seconds(12))
+        #expect(WmClient.killGrace(for: join, normal: .milliseconds(300)) == .seconds(12))
+        #expect(WmClient.killGrace(for: .status, normal: WmClient.killGrace) == .seconds(5))
+        #expect(WmClient.killGrace(for: .install(watchdog: true), normal: .milliseconds(300)) == .milliseconds(300))
+        #expect(WmClient.killGrace(for: .toolsRun(tool: "uv", action: "update"), normal: .seconds(5)) == .seconds(5))
+    }
+
+    @Test func aStoppedJoinOutlivesTheNormalGraceToPrintItsLastLine() async throws {
+        // Like tether during a slow create: the stop is held, then the cancel and the done line follow.
+        let fake = try FakeWm("""
+            trap 'sleep 1; echo "{\\"t\\": \\"done\\", \\"ok\\": false, \\"error\\": {\\"code\\": \\"cancelled\\", \\"message\\": \\"Stopped by you\\"}}"; exit 1' TERM
+            echo $$ > "$DIR/pid"
+            while :; do sleep 0.1; done
+            """)
+        let wm = client(fake, killGrace: .milliseconds(300))
+        let join = WmCommand.join(server: URL(string: "https://agents.murygin.app")!, name: "MacBook")
+
+        let collect = Task {
+            var items: [WmStreamItem] = []
+            for await item in wm.stream(join) { items.append(item) }
+            return items
+        }
+        #expect(await waitForFile(fake.folder.file("pid")))
+        await wm.cancel(joinKey: join.joinKey)
+        let items = await collect.value
+
+        let stopped = WmFailure(code: "cancelled", message: "Stopped by you")
+        #expect(items.contains(.join(.done(ok: false, machineID: nil, name: nil, error: stopped))))
+    }
+
     @Test func aMissingWmIsNotFound() async throws {
         let folder = TempFolder()
         let wm = WmClient(wm: folder.file("wm"), home: home, user: "owner", sshAuthSock: nil)

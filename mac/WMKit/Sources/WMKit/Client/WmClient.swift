@@ -8,6 +8,9 @@ import Synchronization
 public actor WmClient {
     /// The time between SIGTERM and SIGKILL when the app stops a command.
     public static let killGrace: Duration = .seconds(5)
+    /// `tether join` holds a stop while it creates the request (up to its 10 s time-out), then
+    /// sends the cancel; killing it sooner would leave the request in the panel until it expires.
+    public static let joinKillGrace: Duration = .seconds(12)
     public static let defaultMaxOutputBytes = 8 << 20
 
     nonisolated let wm: URL
@@ -105,7 +108,9 @@ public actor WmClient {
             Self.log(command, .notFound)
             return .notFound
         }
-        let child = ChildProcess(maxOutputBytes: maxOutputBytes, killGrace: killGrace, lines: lines)
+        let child = ChildProcess(
+            maxOutputBytes: maxOutputBytes, killGrace: Self.killGrace(for: command, normal: killGrace), lines: lines
+        )
         do {
             try child.launch(
                 wm, command.argv, environment: environment, mergeStderr: command.mergesStderr
@@ -131,6 +136,12 @@ public actor WmClient {
         let outcome = Self.outcome(command, result, timeout: limit, maxOutputBytes: maxOutputBytes)
         Self.log(command, outcome)
         return outcome
+    }
+
+    /// The time between SIGTERM and SIGKILL for `command`.
+    public static func killGrace(for command: WmCommand, normal: Duration) -> Duration {
+        if case .join = command { return joinKillGrace }
+        return normal
     }
 
     private static func outcome(
