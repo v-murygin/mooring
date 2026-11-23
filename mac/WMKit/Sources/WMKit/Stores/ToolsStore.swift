@@ -26,6 +26,8 @@ public enum ToolStep: Equatable, Sendable {
 @Observable
 public final class ToolsStore {
     public private(set) var loading = false
+    /// A `wm tools latest` is on its way.
+    public private(set) var checkingLatest = false
     private var lastReport: ToolsReport?
     private var lastProblem: String?
 
@@ -68,6 +70,74 @@ public final class ToolsStore {
         }
     }
 
+    /// How long a check of the newest versions stays good when the tab opens.
+    static let checkGoodFor: TimeInterval = 6 * 3600
+
+    /// This agent knows `wm tools latest`. An agent not read yet is taken to know it.
+    public var checksUpdates: Bool {
+        status.wm == nil || Capabilities.from(status.wm).toolUpdates
+    }
+
+    /// The tab opened: the tools are scanned, and the newest versions are looked up when the last
+    /// look is older than six hours or never happened.
+    public func refreshOnOpen() async {
+        if status.wm == nil { await status.refresh() }
+        await load()
+        if checkDue(now: status.now()) { await checkLatest() }
+    }
+
+    public func checkDue(now: Date) -> Bool {
+        guard status.wm != nil, checksUpdates, report != nil else { return false }
+        guard let checkedAt = report?.latestCheckedAt else { return true }
+        return now.timeIntervalSince(checkedAt) > Self.checkGoodFor
+    }
+
+    /// Looks up the newest versions; the answer is the scan with their verdicts.
+    public func checkLatest() async {
+        guard checksUpdates, !checkingLatest, let client = status.wmClient() else { return }
+        checkingLatest = true
+        let reply = await client.run(.toolsLatest).reply(ToolsReport.self)
+        checkingLatest = false
+        if case .ok(let report) = reply {
+            lastReport = report
+            lastProblem = nil
+        }
+    }
+
+    /// A finished tool run: the tool is scanned again, the versions are not fetched again.
+    public func rediscover(after command: WmCommand) async {
+        if case .toolsRun = command { await load() }
+    }
+
+    /// The `.command` file that runs `tool`'s `action` in Terminal through the CLI this app found;
+    /// nil when there is no CLI or an id is not a plain word.
+    public func terminalFile(in folder: URL, tool: String, action: String) throws -> URL? {
+        guard let cli = status.wmClient()?.wm else { return nil }
+        return try ToolTerminalFile.write(in: folder, cli: cli, tool: tool, action: action)
+    }
+
+    /// Check Now waits for the same things every other button waits for.
+    public func checkNowButton(runner: ActionRunner) -> ToolButton {
+        let title = ToolRowDisplay.checkNow
+        if let lock = lock(by: runner) { return ToolButton(title: title, enabled: false, help: lock.help) }
+        guard checksUpdates else {
+            return ToolButton(title: title, enabled: false, help: ToolRowDisplay.updatesUnsupported)
+        }
+        return ToolButton(title: title, enabled: !checkingLatest, help: nil)
+    }
+
+    public var updatesFooter: String {
+        ToolRowDisplay.updatesFooter(checkedAt: report?.latestCheckedAt, supported: checksUpdates)
+    }
+
+    /// The button for `action` of `tool`: disabled while a lock holds the agent, and tmux's update
+    /// while a session runs.
+    public func button(for tool: ToolRow, action: ToolAction, runner: ActionRunner) -> ToolButton {
+        ToolRowDisplay.button(
+            action, tool: tool.id, lock: lock(by: runner), sessionsLive: status.agent?.sessionsLive ?? 0
+        )
+    }
+
     /// Every button waits while a run, a `wm ctl`, the access check or another wm action holds
     /// the control lock.
     public func locked(by runner: ActionRunner) -> Bool {
@@ -90,7 +160,7 @@ public final class ToolsStore {
 
     /// What pressing `action` of `tool` does.
     public func step(for tool: ToolRow, action: ToolAction, runner: ActionRunner) -> ToolStep {
-        let button = ToolRowDisplay.button(action, lock: lock(by: runner))
+        let button = button(for: tool, action: action, runner: runner)
         guard button.enabled, let kind = action.kind.value else {
             return .refused(button.help ?? BusyReason.install)
         }

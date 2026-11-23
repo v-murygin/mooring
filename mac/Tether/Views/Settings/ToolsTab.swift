@@ -9,8 +9,11 @@ struct ToolsTab: View {
     @Environment(DoctorStore.self) private var doctor
     @Environment(ActionRunner.self) private var runner
 
+    @Environment(MenuCommands.self) private var menu
+
     @State private var pendingRun: ConfirmedRun?
     @State private var copied: String?
+    @State private var terminalFailure: String?
 
     var body: some View {
         Form {
@@ -20,10 +23,18 @@ struct ToolsTab: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            if let failure = terminalFailure {
+                Section {
+                    Label(failure, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                }
+            }
             if let report = tools.report {
-                Section("Tools") {
-                    ForEach(report.tools, id: \.id) { tool in
-                        row(tool)
+                ForEach(ToolGroups.sections(report.tools), id: \.0) { section, rows in
+                    Section(section.title) {
+                        ForEach(rows, id: \.id) { tool in
+                            row(tool)
+                        }
                     }
                 }
             } else {
@@ -31,16 +42,21 @@ struct ToolsTab: View {
                     notScanned
                 }
             }
-            Section("Agent") {
+            Section(ToolSection.thisAgent.title) {
                 ForEach(derivedRows) { derived in
                     derivedRow(derived)
+                }
+            }
+            if tools.report != nil {
+                Section {
+                    updatesFooter
                 }
             }
         }
         .formStyle(.grouped)
         .settingsPane()
-        .confirmsRun($pendingRun)
-        .task { await tools.load() }
+        .confirmsRun($pendingRun, onAlternate: openInTerminal)
+        .task { await tools.refreshOnOpen() }
         .onChange(of: tools.report?.busy != nil, initial: true) { _, busy in
             tools.rescanWhileWaiting(busy)
         }
@@ -68,86 +84,29 @@ struct ToolsTab: View {
         }
     }
 
-    private func row(_ tool: ToolRow) -> some View {
-        let lock = tools.lock(by: runner)
-        let buttons = tool.actions.filter { $0.kind.value != .copy }
-        let copies = tool.actions.filter { $0.kind.value == .copy }
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                statusIcon(ToolRowDisplay.status(tool))
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(tool.name)
-                        if let version = tool.version {
-                            Text(version)
-                                .foregroundStyle(.secondary)
-                        } else if !tool.found {
-                            Text("Not found")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    detail(tool)
-                }
-                Spacer(minLength: 12)
-                ForEach(buttons, id: \.id) { action in
-                    actionButton(tool, action, lock: lock)
-                }
-            }
-            ForEach(copies, id: \.id) { action in
-                copyLine(tool, action)
-                    .padding(.leading, 32)
-            }
-            if tool.id == "cswap" {
-                CswapCheckStatus()
-                    .padding(.leading, 32)
-            }
-            // The tool's newest run, though its actions change once it ran: Install becomes Update.
-            if let key = runner.latestKey(tool: tool.id) {
-                RunProgressRow(key: key)
-                    .padding(.leading, 32)
-            }
-        }
-        .accessibilityElement(children: .contain)
-    }
-
     @ViewBuilder
-    private func detail(_ tool: ToolRow) -> some View {
-        let parts = [tool.path, tool.managedBy.flatMap(managedByText)].compactMap { $0 }
-        if tool.found, !parts.isEmpty {
-            VStack(alignment: .leading, spacing: 1) {
-                if let path = tool.path {
-                    Text(path)
-                        .truncationMode(.middle)
-                        .lineLimit(1)
-                        .help(path)
-                }
-                if let managed = tool.managedBy.flatMap(managedByText) {
-                    Text(managed)
-                }
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-        } else if !tool.found {
-            if let reason = ToolRowDisplay.unavailableLine(tool) {
-                Text(reason)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } else if tool.required {
-                Text("Required by the agent")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
+    private func row(_ tool: ToolRow) -> some View {
+        if ToolRowDisplay.isCompact(tool) {
+            CompactToolRow(tool: tool)
+        } else {
+            ToolRowView(tool: tool, copied: $copied, press: press, copy: copy)
         }
     }
 
-    private func managedByText(_ managedBy: String) -> String? {
-        switch managedBy {
-        case "native": "Installed by Claude Code"
-        case "brew": "Managed by Homebrew"
-        case "uv": "Managed by uv"
-        case "script": "Installed by its own script"
-        case "system": "Part of macOS"
-        default: nil
+    private var updatesFooter: some View {
+        let checkNow = tools.checkNowButton(runner: runner)
+        return HStack(spacing: 8) {
+            Text(tools.updatesFooter)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 12)
+            if tools.checkingLatest {
+                ProgressView()
+                    .controlSize(.small)
+            }
+            Button(checkNow.title) { Task { await tools.checkLatest() } }
+                .disabled(!checkNow.enabled)
+                .help(checkNow.help ?? "")
         }
     }
 
@@ -197,18 +156,6 @@ struct ToolsTab: View {
 
     // MARK: Buttons
 
-    private func actionButton(_ tool: ToolRow, _ action: ToolAction, lock: ToolLock?) -> some View {
-        let button = ToolRowDisplay.button(action, lock: lock)
-        return Button(title(button, action)) { press(tool, action) }
-            .disabled(!button.enabled)
-            .help(button.help ?? "")
-    }
-
-    /// A run opens a confirm first, so its title ends in an ellipsis; the access check acts at once.
-    private func title(_ button: ToolButton, _ action: ToolAction) -> String {
-        action.kind.value == .run ? button.title + "…" : button.title
-    }
-
     private func press(_ tool: ToolRow, _ action: ToolAction) {
         switch tools.step(for: tool, action: action, runner: runner) {
         case .confirm(let request):
@@ -225,28 +172,6 @@ struct ToolsTab: View {
         }
     }
 
-    private func copyLine(_ tool: ToolRow, _ action: ToolAction) -> some View {
-        let key = tool.id + action.id
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text(action.label)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                Button(copied == key ? "Copied" : "Copy") {
-                    copy(ToolRowDisplay.copyText(action), key: key)
-                }
-                if let site = action.site.flatMap(Self.webURL) {
-                    Button("Open Site") { NSWorkspace.shared.open(site) }
-                }
-            }
-            (Text(ToolRowDisplay.copyText(action)).font(.callout.monospaced())
-                + Text(ToolRowDisplay.copyRemainder(action) ?? "").foregroundStyle(.secondary))
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .font(.callout)
-    }
-
     private func copy(_ text: String, key: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
@@ -257,40 +182,12 @@ struct ToolsTab: View {
         }
     }
 
-    private static func webURL(_ text: String) -> URL? {
-        guard let url = URL(string: text), url.scheme == "https" else { return nil }
-        return url
-    }
-
     // MARK: Icons
-
-    private func statusIcon(_ status: ToolStatus) -> some View {
-        let symbol = switch status {
-        case .found: "checkmark.circle.fill"
-        case .missingRequired: "xmark.circle.fill"
-        case .missingOptional: "minus.circle"
-        }
-        let style = switch status {
-        case .found: AnyShapeStyle(.green)
-        case .missingRequired: AnyShapeStyle(.red)
-        case .missingOptional: AnyShapeStyle(.secondary)
-        }
-        let label = switch status {
-        case .found: "Found"
-        case .missingRequired: "Not found, required"
-        case .missingOptional: "Not found, optional"
-        }
-        return Image(systemName: symbol)
-            .font(.title3)
-            .foregroundStyle(style)
-            .frame(width: 22)
-            .accessibilityLabel(label)
-    }
 
     @ViewBuilder
     private func derivedIcon(_ status: ToolStatus?) -> some View {
         if let status {
-            statusIcon(status)
+            ToolStatusIcon(status: status)
         } else {
             Image(systemName: "circle.dashed")
                 .font(.title3)
@@ -301,6 +198,13 @@ struct ToolsTab: View {
     }
 
     // MARK: Runs
+
+    /// The confirmed command, run by hand in Terminal instead; the tab shows who holds the lock
+    /// meanwhile.
+    private func openInTerminal(_ run: ConfirmedRun) {
+        guard case .tool(let id, let action) = run.key else { return }
+        terminalFailure = menu.openToolInTerminal(tool: id, action: action)
+    }
 
     /// A link from Diagnostics or the setup card names the tool action to start. A run still asks first;
     /// while another action holds the agent the link waits instead of being dropped.

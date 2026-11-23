@@ -55,4 +55,18 @@ struct ToolConfirmTests {
         #expect(confirm.intro == "This runs the official command:")
         #expect(confirm.siteLine == nil)
     }
+
+    @Test func openInTerminalIsAThirdButtonAndCancelIsTheDefault() throws {
+        let tool = try ToolFixtures.tool("uv")
+
+        let confirm = ToolConfirm.make(tool: tool, action: ToolFixtures.action(tool, "update"))
+
+        #expect(confirm.confirm == "Update")
+        #expect(confirm.alternate == "Open in Terminal")
+        #expect(confirm.defaultsToCancel)
+    }
+
+    @Test func otherConfirmsHaveNoThirdButton() {
+        #expect(CommandConfirm.installLaunchAgents(cli: "tether").alternate == nil)
+    }
 }

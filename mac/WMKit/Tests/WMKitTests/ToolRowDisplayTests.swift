@@ -166,4 +166,202 @@ struct ToolRowDisplayTests {
         #expect(line?.hasPrefix("Another install is running: tools run, since ") == true)
         #expect(ToolRowDisplay.holderLine(nil, now: now) == nil)
     }
+
+    // MARK: States
+
+    private func progress(
+        _ tool: String, _ action: String, lines: [String] = [], result: RunResult? = nil
+    ) -> RunProgress {
+        var run = RunProgress(
+            title: "x", command: .toolsRun(tool: tool, action: action), startedAt: utc("2026-11-22T05:00:00Z")
+        )
+        lines.forEach { run.append($0) }
+        if let result { run.finish(result, at: utc("2026-11-22T05:00:41Z")) }
+        return run
+    }
+
+    @Test func aToolThatIsCurrentIsUpToDate() throws {
+        #expect(ToolRowDisplay.state(try ToolFixtures.tool("claude"), progress: nil) == .upToDate)
+    }
+
+    @Test func aToolWithANewerVersionOffersTheUpdate() throws {
+        let state = ToolRowDisplay.state(try ToolFixtures.tool("cswap"), progress: nil)
+
+        #expect(state == .updateAvailable(
+            line: "Update available: 0.29.0 → 1.2.0", accessibility: "Update available, version 0.29.0 to 1.2.0"
+        ))
+    }
+
+    @Test func aFailedCheckSaysSoAndKeepsTheAgentsReasonInHelp() throws {
+        let state = ToolRowDisplay.state(try ToolFixtures.tool("uv"), progress: nil)
+
+        #expect(state == .checkFailed(help: "Could not check uv: unexpected answer"))
+    }
+
+    @Test func aToolWithNoVerdictKeepsItsOldButtons() throws {
+        let claude = try ToolFixtures.tool("claude") {
+            $0["update"] = NSNull()
+            $0["latest"] = NSNull()
+        }
+
+        #expect(ToolRowDisplay.state(claude, progress: nil) == .unchecked)
+    }
+
+    @Test func aMissingToolSaysWhyOrThatItIsRequiredOrNotInstalled() throws {
+        let gh = try ToolFixtures.tool("gh")
+        let tmux = try ToolFixtures.tool("tmux") { $0["found"] = false }
+        let brew = try ToolFixtures.tool("brew")
+
+        #expect(ToolRowDisplay.state(gh, progress: nil) == .notInstalled(line: "Needs Homebrew"))
+        #expect(ToolRowDisplay.state(tmux, progress: nil) == .notInstalled(line: "Required by the agent"))
+        #expect(ToolRowDisplay.state(brew, progress: nil) == .notInstalled(line: "Not installed"))
+    }
+
+    @Test func aRunningUpdateNamesTheVerbAndTheNewestLine() throws {
+        let run = progress("cswap", "update", lines: ["Resolved 4 packages", ""])
+
+        let state = ToolRowDisplay.state(try ToolFixtures.tool("cswap"), progress: run)
+
+        #expect(state == .running(verb: "Updating", lastLine: "Resolved 4 packages"))
+        #expect(ToolRowDisplay.state(try ToolFixtures.tool("gh"), progress: progress("gh", "install")) == .running(verb: "Installing", lastLine: nil))
+    }
+
+    @Test func aFinishedRunSaysHowItEnded() throws {
+        let cswap = try ToolFixtures.tool("cswap") { $0["version"] = "1.2.0" }
+        let done = progress("cswap", "update", result: RunResult(ok: true, exit: 0, message: nil))
+        let failed = progress("cswap", "update", result: RunResult(ok: false, exit: 1, message: nil))
+        let stopped = progress("cswap", "update", result: RunResult(ok: false, exit: nil, message: nil, stopped: true))
+        let refused = progress(
+            "cswap", "update",
+            result: RunResult(ok: false, exit: nil, message: "Another install is running", refused: true)
+        )
+        let installed = progress("cswap", "install", result: RunResult(ok: true, exit: 0, message: nil))
+
+        #expect(ToolRowDisplay.state(cswap, progress: done) == .finished(line: "Updated to 1.2.0", end: .done))
+        #expect(ToolRowDisplay.state(cswap, progress: failed) == .finished(line: "Update failed (exit 1)", end: .failed(exit: 1)))
+        #expect(ToolRowDisplay.state(cswap, progress: stopped) == .finished(line: "Stopped", end: .stopped))
+        #expect(ToolRowDisplay.state(cswap, progress: refused) == .finished(line: "Another install is running", end: .refused))
+        #expect(ToolRowDisplay.state(cswap, progress: installed) == .finished(line: "Installed 1.2.0", end: .done))
+    }
+
+    @Test func aRunThatEndedWithoutAnExitCodeKeepsItsMessage() throws {
+        let timeout = progress(
+            "uv", "update", result: RunResult(ok: false, exit: nil, message: "uv self update did not finish in 960 s and was stopped")
+        )
+
+        let state = ToolRowDisplay.state(try ToolFixtures.tool("uv"), progress: timeout)
+
+        #expect(state == .finished(
+            line: "uv self update did not finish in 960 s and was stopped", end: .failed(exit: nil)
+        ))
+    }
+
+    // MARK: The update line
+
+    @Test func theUpdateLineReadsOldArrowNewAndItsAccessibilityTextSaysTo() throws {
+        let line = try #require(ToolRowDisplay.updateLine(try ToolFixtures.tool("cswap") {
+            $0["version"] = "2.1.330"
+            $0["latest"] = ["version": "2.1.341", "checked_at": "2026-11-22T05:00:00Z", "error": NSNull()]
+        }))
+
+        #expect(line.text == "Update available: 2.1.330 → 2.1.341")
+        #expect(line.accessibility == "Update available, version 2.1.330 to 2.1.341")
+    }
+
+    @Test func thereIsNoUpdateLineWhenNothingIsAvailable() throws {
+        #expect(ToolRowDisplay.updateLine(try ToolFixtures.tool("claude")) == nil)
+        #expect(ToolRowDisplay.updateLine(try ToolFixtures.tool("uv")) == nil)
+        #expect(ToolRowDisplay.updateLine(try ToolFixtures.tool("tmux")) == nil)
+    }
+
+    @Test func availableButNotRunnableAddsTheUnavailableReason() throws {
+        let claude = try ToolFixtures.tool("claude") {
+            $0["version"] = "2.1.330"
+            $0["update"] = "available"
+            $0["latest"] = ["version": "2.1.341", "checked_at": "2026-11-22T05:00:00Z", "error": NSNull()]
+            var actions = $0["actions"] as! [[String: Any]]
+            actions[0]["runnable"] = false
+            actions[0]["unavailable"] = "it was not installed by the Claude Code installer"
+            $0["actions"] = actions
+        }
+
+        let state = ToolRowDisplay.state(claude, progress: nil)
+
+        #expect(state == .updateAvailable(
+            line: "Update available: 2.1.330 → 2.1.341 - it was not installed by the Claude Code installer",
+            accessibility: "Update available, version 2.1.330 to 2.1.341, it was not installed by the Claude Code installer"
+        ))
+    }
+
+    // MARK: Buttons
+
+    @Test func noUpdateButtonWhenCurrentUnknownOrNotRunnable() throws {
+        let current = try ToolFixtures.tool("claude")
+        let unknown = try ToolFixtures.tool("uv")
+        let blocked = try ToolFixtures.tool("cswap") {
+            var actions = $0["actions"] as! [[String: Any]]
+            actions[0]["runnable"] = false
+            $0["actions"] = actions
+        }
+
+        #expect(ToolRowDisplay.actions(current).isEmpty)
+        #expect(ToolRowDisplay.actions(unknown).isEmpty)
+        #expect(ToolRowDisplay.actions(blocked).map(\.id) == ["check"])
+    }
+
+    @Test func anAvailableUpdateKeepsItsButtonBesideTheOthers() throws {
+        #expect(ToolRowDisplay.actions(try ToolFixtures.tool("cswap")).map(\.id) == ["update", "check"])
+    }
+
+    @Test func aToolWithNoVerdictKeepsEveryNonCopyButton() throws {
+        let claude = try ToolFixtures.tool("claude") {
+            $0["update"] = NSNull()
+            $0["latest"] = NSNull()
+        }
+
+        #expect(ToolRowDisplay.actions(claude).map(\.id) == ["update"])
+    }
+
+    @Test func aMissingToolKeepsItsInstallButton() throws {
+        #expect(ToolRowDisplay.actions(try ToolFixtures.tool("gh")).map(\.id) == ["install"])
+    }
+
+    @Test func tmuxUpdateIsDisabledWhileSessionsAreLive() throws {
+        let tmux = try ToolFixtures.tool("tmux") {
+            $0["update"] = "available"
+            $0["managed_by"] = "brew"
+            $0["actions"] = [[
+                "id": "update", "label": "Update", "kind": "run", "runnable": true,
+                "display": "brew upgrade tmux", "downloads": NSNull(), "vendor": "Homebrew",
+                "site": NSNull(), "unavailable": NSNull(),
+            ]]
+        }
+        let update = ToolFixtures.action(tmux, "update")
+
+        let live = ToolRowDisplay.button(update, tool: "tmux", lock: nil, sessionsLive: 2)
+        let quiet = ToolRowDisplay.button(update, tool: "tmux", lock: nil, sessionsLive: 0)
+        let other = ToolRowDisplay.button(update, tool: "uv", lock: nil, sessionsLive: 2)
+
+        #expect(!live.enabled)
+        #expect(live.help == "Update tmux when no session runs: the running tmux server keeps its old version, and a newer client may not reach it")
+        #expect(quiet.enabled)
+        #expect(other.enabled)
+    }
+
+    // MARK: Compact rows and the footer
+
+    @Test func compactToolsSayHowTheyUpdate() throws {
+        #expect(ToolRowDisplay.compactNote(try ToolFixtures.tool("git")) == "Part of macOS - updates with Software Update")
+        let brew = try ToolFixtures.tool("brew") { $0["found"] = true }
+        #expect(ToolRowDisplay.compactNote(brew) == "Updates itself when it installs or upgrades")
+    }
+
+    @Test func theFooterSaysWhenTheVersionsWereLastChecked() {
+        let gb = Locale(identifier: "en_GB")
+        let utc = TimeZone(identifier: "UTC")!
+
+        #expect(ToolRowDisplay.updatesFooter(checkedAt: Date(timeIntervalSince1970: 1_795_344_120), supported: true, locale: gb, timeZone: utc) == "Checked for updates at 10:42")
+        #expect(ToolRowDisplay.updatesFooter(checkedAt: nil, supported: true, locale: gb, timeZone: utc) == "Not checked for updates yet")
+        #expect(ToolRowDisplay.updatesFooter(checkedAt: nil, supported: false, locale: gb, timeZone: utc) == "Update the agent to see which tools have updates")
+    }
 }

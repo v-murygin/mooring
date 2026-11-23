@@ -8,7 +8,8 @@ public enum ToolConfirm {
             command: action.display,
             downloads: action.downloads,
             site: action.site,
-            confirm: action.label
+            confirm: action.label,
+            alternate: "Open in Terminal"
         )
     }
 }

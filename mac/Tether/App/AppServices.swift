@@ -37,7 +37,7 @@ final class AppServices {
         // The output shows in its row, not over the window, so these follow a run whichever tab is open.
         runner = ActionRunner(status: status, afterRun: { [doctor, tools] command, result in
             if AgentActions.rerunsDoctor(after: command, result: result) { await doctor.run() }
-            if case .toolsRun = command { await tools.load() }
+            await tools.rediscover(after: command)
         })
         accountSwitcher = AccountSwitcher(status: status)
         pairFlow = PairFlow(status: status, runner: runner)

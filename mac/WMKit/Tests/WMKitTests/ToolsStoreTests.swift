@@ -154,4 +154,216 @@ struct ToolsStoreTests {
         #expect(!tools.locked(by: runner))
         #expect(!runner.actionsLocked)
     }
+
+    // MARK: Update checks
+
+    private let clock = utc("2026-11-22T12:00:00Z")
+
+    private func toolsAnswer(checkedAt: String?, busy: Bool = false, _ edit: (inout [String: Any]) -> Void = { _ in }) throws -> String {
+        var object = try ContractFiles.object("wm-tools-v1.json")
+        object["latest_checked_at"] = checkedAt ?? NSNull()
+        if !busy { object["busy"] = NSNull() }
+        edit(&object)
+        return String(decoding: try ContractFiles.json(object), as: UTF8.self)
+    }
+
+    /// A wm that answers status, tools, tools latest and a tool run.
+    private func updatesWm(checkedAt: String?, status: String = "wm-status-v1.json", busy: Bool = false) throws -> FakeWm {
+        let fake = try FakeWm("""
+            case "$1" in
+              status) cat "$DIR/status.json" ;;
+              tools)
+                case "$2" in
+                  latest) cat "$DIR/latest.json" ;;
+                  run) echo '{"t":"start","tool":"uv","action":"update","display":"uv self update"}'; sleep 1; echo '{"t":"done","ok":true,"exit":0,"seconds":1.0,"error":null,"tool":null}' ;;
+                  *) cat "$DIR/tools.json" ;;
+                esac ;;
+              *) echo '{}' ;;
+            esac
+            """)
+        try fake.answer(String(decoding: try ContractFiles.data(status), as: UTF8.self), as: "status.json")
+        try fake.answer(try toolsAnswer(checkedAt: checkedAt, busy: busy), as: "tools.json")
+        try fake.answer(try toolsAnswer(checkedAt: "2026-11-22T11:59:00Z", busy: busy) { object in
+            var rows = object["tools"] as! [[String: Any]]
+            rows[0]["update"] = "available"
+            object["tools"] = rows
+        }, as: "latest.json")
+        return fake
+    }
+
+    private func opened(_ fake: FakeWm) async -> (ToolsStore, ActionRunner, StatusStore) {
+        let client = WmClient(
+            wm: fake.url, home: home, user: "owner", sshAuthSock: nil, timeout: { _ in .seconds(8) }
+        )
+        let clock = clock
+        let status = StatusStore(stateDir: state.url, client: client, now: { clock }, isAlive: { _ in true })
+        await status.refresh()
+        return (ToolsStore(status: status), ActionRunner(status: status, now: { clock }), status)
+    }
+
+    private func latestCalls(_ fake: FakeWm) -> Int {
+        fake.calls().filter { $0 == "tools|latest|--json|" }.count
+    }
+
+    @Test func opensWithoutCheckingWhenTheLastCheckIsRecent() async throws {
+        let fake = try updatesWm(checkedAt: "2026-11-22T07:00:00Z")
+        let (tools, _, _) = await opened(fake)
+
+        await tools.refreshOnOpen()
+
+        #expect(latestCalls(fake) == 0)
+        #expect(!tools.checkDue(now: clock))
+    }
+
+    @Test func opensAndChecksWhenTheLastCheckIsOlderThanSixHours() async throws {
+        let fake = try updatesWm(checkedAt: "2026-11-22T05:59:00Z")
+        let (tools, _, _) = await opened(fake)
+
+        await tools.refreshOnOpen()
+
+        #expect(latestCalls(fake) == 1)
+        #expect(tools.report?.latestCheckedAt == utc("2026-11-22T11:59:00Z"))
+    }
+
+    @Test func opensAndChecksWhenNothingWasEverChecked() async throws {
+        let fake = try updatesWm(checkedAt: nil)
+        let (tools, _, _) = await opened(fake)
+
+        await tools.refreshOnOpen()
+
+        #expect(latestCalls(fake) == 1)
+    }
+
+    @Test func sixHoursExactlyIsNotOlder() async throws {
+        let fake = try updatesWm(checkedAt: "2026-11-22T06:00:00Z")
+        let (tools, _, _) = await opened(fake)
+        await tools.load()
+
+        #expect(!tools.checkDue(now: clock))
+        #expect(tools.checkDue(now: clock.addingTimeInterval(1)))
+    }
+
+    @Test func checkNowRunsToolsLatestAndShowsItsVerdicts() async throws {
+        let fake = try updatesWm(checkedAt: "2026-11-22T11:00:00Z")
+        let (tools, _, _) = await opened(fake)
+        await tools.load()
+        #expect(tools.report?.tools.first?.update == .current)
+
+        await tools.checkLatest()
+
+        #expect(latestCalls(fake) == 1)
+        #expect(tools.report?.tools.first?.update == .available)
+        #expect(!tools.checkingLatest)
+    }
+
+    @Test func aFinishedToolRunRediscoversWithoutFetchingVersions() async throws {
+        let fake = try updatesWm(checkedAt: "2026-11-22T11:00:00Z")
+        let (tools, runner, status) = await opened(fake)
+        let after = ActionRunner(status: status, now: { [clock] in clock }, afterRun: { command, _ in
+            await tools.rediscover(after: command)
+        })
+        _ = runner
+        await tools.load()
+        let before = fake.calls().filter { $0 == "tools|--json|" }.count
+
+        _ = await after.run(
+            .toolsRun(tool: "uv", action: "update"), key: .tool(id: "uv", action: "update"), title: "Update uv"
+        )
+
+        #expect(fake.calls().filter { $0 == "tools|--json|" }.count == before + 1)
+        #expect(latestCalls(fake) == 0)
+    }
+
+    @Test func whileARunHoldsTheLockEveryOtherButtonAndCheckNowAreDisabled() async throws {
+        let fake = try updatesWm(checkedAt: "2026-11-22T11:00:00Z")
+        let (tools, runner, _) = await opened(fake)
+        await tools.load()
+        let cswap = try #require(tools.report?.tools.first { $0.id == "cswap" })
+        let update = ToolFixtures.action(cswap, "update")
+        #expect(tools.checkNowButton(runner: runner).enabled)
+        #expect(tools.button(for: cswap, action: update, runner: runner).enabled)
+
+        let run = Task {
+            await runner.run(.toolsRun(tool: "uv", action: "update"), key: .tool(id: "uv", action: "update"), title: "Update uv")
+        }
+        #expect(await eventually { runner.isBusy })
+
+        let checkNow = tools.checkNowButton(runner: runner)
+        #expect(!checkNow.enabled)
+        #expect(checkNow.help == "Another install is running")
+        let button = tools.button(for: cswap, action: update, runner: runner)
+        #expect(!button.enabled)
+        #expect(button.help == "Another install is running")
+        _ = await run.value
+        #expect(tools.checkNowButton(runner: runner).enabled)
+    }
+
+    @Test func aHolderOutsideThisAppAlsoDisablesCheckNow() async throws {
+        let fake = try updatesWm(checkedAt: "2026-11-22T11:00:00Z", busy: true)
+        let (tools, runner, _) = await opened(fake)
+        await tools.load()
+
+        #expect(!tools.checkNowButton(runner: runner).enabled)
+    }
+
+    @Test func anAgentFrom05NeverChecksAndSaysToUpdateIt() async throws {
+        let fake = try updatesWm(checkedAt: nil, status: "wm-status-0.5-v1.json")
+        let (tools, runner, _) = await opened(fake)
+
+        await tools.refreshOnOpen()
+
+        #expect(latestCalls(fake) == 0)
+        #expect(tools.updatesFooter == "Update the agent to see which tools have updates")
+        #expect(!tools.checkNowButton(runner: runner).enabled)
+    }
+
+    @Test func theFooterSaysWhenItWasCheckedOrThatItWasNot() async throws {
+        let checked = try updatesWm(checkedAt: "2026-11-22T11:00:00Z")
+        let (withCheck, _, _) = await opened(checked)
+        await withCheck.load()
+        let never = try updatesWm(checkedAt: nil)
+        let (without, _, _) = await opened(never)
+        await without.load()
+
+        #expect(withCheck.updatesFooter.hasPrefix("Checked for updates at "))
+        #expect(without.updatesFooter == "Not checked for updates yet")
+    }
+
+    @Test func tmuxUpdateWaitsWhileSessionsAreLive() async throws {
+        let fake = try updatesWm(checkedAt: "2026-11-22T11:00:00Z")
+        try fake.answer(try toolsAnswer(checkedAt: "2026-11-22T11:00:00Z") { object in
+            var rows = object["tools"] as! [[String: Any]]
+            let index = rows.firstIndex { $0["id"] as? String == "tmux" }!
+            rows[index]["update"] = "available"
+            rows[index]["actions"] = [[
+                "id": "update", "label": "Update", "kind": "run", "runnable": true,
+                "display": "brew upgrade tmux", "downloads": NSNull(), "vendor": "Homebrew",
+                "site": NSNull(), "unavailable": NSNull(),
+            ]]
+            object["tools"] = rows
+        }, as: "tools.json")
+        let (tools, runner, status) = await opened(fake)
+        try ContractFiles.data("status-v1.json").write(to: state.file("status.json"))
+        status.start()
+        #expect(await eventually { status.agent?.sessionsLive == 1 })
+        await tools.load()
+        let tmux = try #require(tools.report?.tools.first { $0.id == "tmux" })
+
+        let button = tools.button(for: tmux, action: ToolFixtures.action(tmux, "update"), runner: runner)
+
+        #expect(!button.enabled)
+        #expect(button.help?.hasPrefix("Update tmux when no session runs") == true)
+        status.stop()
+    }
+
+    @Test func theTerminalFileRunsTheCliThisAppFound() async throws {
+        let fake = try updatesWm(checkedAt: nil)
+        let (tools, _, _) = await opened(fake)
+        let folder = TempFolder()
+
+        let url = try #require(try tools.terminalFile(in: folder.url, tool: "uv", action: "update"))
+
+        #expect(try String(contentsOf: url, encoding: .utf8) == "#!/bin/zsh\nexec '\(fake.url.path)' tools run uv update\n")
+        #expect(try tools.terminalFile(in: folder.url, tool: "Bad Id", action: "update") == nil)
+    }
 }

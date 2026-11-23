@@ -46,6 +46,7 @@ final class MenuCommands {
     func begin() {
         tracker = MenuTracker { [weak self] menu, open in self?.tracking(menu, open: open) }
         AttachScript.sweep(in: FileManager.default.temporaryDirectory, now: Date())
+        ToolTerminalFile.sweep(in: FileManager.default.temporaryDirectory, now: Date())
     }
 
     // MARK: State the menus read
@@ -196,6 +197,32 @@ final class MenuCommands {
             }
         } catch {
             fail("Attach failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Writes the file that runs a tool's command by hand and opens it with Terminal; a fixture
+    /// writes it and opens nothing. Answers why it could not, or nil.
+    func openToolInTerminal(tool: String, action: String) -> String? {
+        let failure = "Open in Terminal failed"
+        do {
+            guard let url = try tools.terminalFile(
+                in: FileManager.default.temporaryDirectory, tool: tool, action: action
+            ) else { return "\(failure): the command could not be written" }
+            guard case .live = environment else { return nil }
+            let workspace = NSWorkspace.shared
+            guard let terminal = workspace.urlForApplication(withBundleIdentifier: Self.terminal) else {
+                return "\(failure): Terminal was not found"
+            }
+            let logger = Self.logger
+            workspace.open(
+                [url], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration()
+            ) { _, error in
+                guard let error else { return }
+                logger.error("Open in Terminal failed: \(error.localizedDescription)")
+            }
+            return nil
+        } catch {
+            return "\(failure): \(error.localizedDescription)"
         }
     }
 

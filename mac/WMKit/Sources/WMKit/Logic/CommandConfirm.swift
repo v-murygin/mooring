@@ -12,6 +12,10 @@ public struct CommandConfirm: Equatable, Hashable, Identifiable, Sendable {
     public let site: String?
     public let footer: String
     public let confirm: String
+    /// A third button that does the same another way, such as Open in Terminal.
+    public let alternate: String?
+    /// Cancel answers Return when true, else the confirm button does.
+    public let defaultsToCancel: Bool
 
     public init(
         title: String,
@@ -20,7 +24,9 @@ public struct CommandConfirm: Equatable, Hashable, Identifiable, Sendable {
         downloads: String? = nil,
         site: String? = nil,
         footer: String = runsAsYou,
-        confirm: String
+        confirm: String,
+        alternate: String? = nil,
+        defaultsToCancel: Bool = true
     ) {
         self.title = title
         self.intro = intro
@@ -29,6 +35,8 @@ public struct CommandConfirm: Equatable, Hashable, Identifiable, Sendable {
         self.site = site
         self.footer = footer
         self.confirm = confirm
+        self.alternate = alternate
+        self.defaultsToCancel = defaultsToCancel
     }
 
     public var id: String { title + "\n" + command }

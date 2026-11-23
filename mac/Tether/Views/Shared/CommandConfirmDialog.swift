@@ -2,10 +2,12 @@ import SwiftUI
 import WMKit
 
 /// What the owner reads before the app runs a command. Cancel is the default button, on the
-/// trailing side: an install the owner may not have meant.
+/// trailing side, for an install the owner may not have meant; a confirm can ask otherwise.
 struct CommandConfirmDialog: View {
     let confirm: CommandConfirm
     let onConfirm: () -> Void
+    /// Runs the confirm's alternate button; without it the button is not shown.
+    var onAlternate: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -35,13 +37,20 @@ struct CommandConfirmDialog: View {
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             HStack {
+                if let alternate = confirm.alternate, let onAlternate {
+                    Button(alternate) {
+                        onAlternate()
+                        dismiss()
+                    }
+                }
                 Spacer()
                 Button(confirm.confirm) {
                     onConfirm()
                     dismiss()
                 }
+                .keyboardShortcut(confirm.defaultsToCancel ? nil : .defaultAction)
                 Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(confirm.defaultsToCancel ? .defaultAction : nil)
             }
             .padding(.top, 4)
         }
@@ -68,23 +77,34 @@ struct ConfirmedRun: Identifiable, Equatable {
 
 extension View {
     /// Shows the confirm dialog for `pending`; a confirmed run starts once the dialog has closed.
-    func confirmsRun(_ pending: Binding<ConfirmedRun?>) -> some View {
-        modifier(ConfirmRunModifier(pending: pending))
+    func confirmsRun(
+        _ pending: Binding<ConfirmedRun?>, onAlternate: ((ConfirmedRun) -> Void)? = nil
+    ) -> some View {
+        modifier(ConfirmRunModifier(pending: pending, onAlternate: onAlternate))
     }
 }
 
 private struct ConfirmRunModifier: ViewModifier {
     @Binding var pending: ConfirmedRun?
+    let onAlternate: ((ConfirmedRun) -> Void)?
     @State private var approved: ConfirmedRun?
+    @State private var alternate: ConfirmedRun?
     @Environment(ActionRunner.self) private var runner
 
     func body(content: Content) -> some View {
         content.sheet(item: $pending, onDismiss: start) { run in
-            CommandConfirmDialog(confirm: run.confirm) { approved = run }
+            CommandConfirmDialog(
+                confirm: run.confirm, onConfirm: { approved = run },
+                onAlternate: onAlternate.map { _ in { alternate = run } }
+            )
         }
     }
 
     private func start() {
+        if let run = alternate {
+            alternate = nil
+            onAlternate?(run)
+        }
         guard let run = approved else { return }
         approved = nil
         Task { await runner.run(run.command, key: run.key, title: run.title) }

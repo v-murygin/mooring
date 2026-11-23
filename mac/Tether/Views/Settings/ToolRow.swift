@@ -1,0 +1,266 @@
+import AppKit
+import SwiftUI
+import WMKit
+
+/// The status of a tool as a symbol: never by colour alone.
+struct ToolStatusIcon: View {
+    let status: ToolStatus
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.title3)
+            .foregroundStyle(style)
+            .frame(width: 22)
+            .accessibilityLabel(label)
+    }
+
+    private var symbol: String {
+        switch status {
+        case .found: "checkmark.circle.fill"
+        case .missingRequired: "xmark.circle.fill"
+        case .missingOptional: "minus.circle"
+        }
+    }
+
+    private var style: AnyShapeStyle {
+        switch status {
+        case .found: AnyShapeStyle(.green)
+        case .missingRequired: AnyShapeStyle(.red)
+        case .missingOptional: AnyShapeStyle(.secondary)
+        }
+    }
+
+    private var label: String {
+        switch status {
+        case .found: "Found"
+        case .missingRequired: "Not found, required"
+        case .missingOptional: "Not found, optional"
+        }
+    }
+}
+
+/// A tool of Settings > Tools with its state, its buttons and, while it runs or after, its
+/// progress in place.
+struct ToolRowView: View {
+    let tool: ToolRow
+    @Binding var copied: String?
+    let press: (ToolRow, ToolAction) -> Void
+    let copy: (String, String) -> Void
+
+    @Environment(ToolsStore.self) private var tools
+    @Environment(ActionRunner.self) private var runner
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showsOutput = false
+
+    var body: some View {
+        // The tool's newest run, though its actions change once it ran: Install becomes Update.
+        let key = runner.latestKey(tool: tool.id)
+        let progress = key.flatMap { runner.progress(for: $0) }
+        let state = ToolRowDisplay.state(tool, progress: progress)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                leading(state)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(tool.name)
+                        if let version = tool.version {
+                            Text(version)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .help(identity)
+                    secondLine(state, progress)
+                }
+                Spacer(minLength: 12)
+                trailing(state, key: key)
+            }
+            if showsOutput, let progress, !progress.isRunning {
+                ToolOutputDisclosure(lines: progress.transcript)
+                    .padding(.leading, 32)
+            }
+            ForEach(tool.actions.filter { $0.kind.value == .copy }, id: \.id) { action in
+                copyLine(action)
+                    .padding(.leading, 32)
+            }
+            if tool.id == "cswap" {
+                CswapCheckStatus()
+                    .padding(.leading, 32)
+            }
+        }
+        .onChange(of: progress?.startedAt) { showsOutput = false }
+        .accessibilityElement(children: .contain)
+    }
+
+    // MARK: Lines
+
+    @ViewBuilder
+    private func leading(_ state: ToolRowState) -> some View {
+        if case .running = state {
+            ProgressView()
+                .controlSize(.small)
+                .frame(width: 22)
+        } else {
+            ToolStatusIcon(status: ToolRowDisplay.status(tool))
+        }
+    }
+
+    @ViewBuilder
+    private func secondLine(_ state: ToolRowState, _ progress: RunProgress?) -> some View {
+        switch state {
+        case .upToDate, .unchecked:
+            if let path = tool.path {
+                Text(path)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .truncationMode(.middle)
+                    .lineLimit(1)
+                    .help(path)
+            }
+        case .updateAvailable(let line, let accessibility):
+            Text(line)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(accessibility)
+        case .checkFailed(let help):
+            Text("Could not check for updates")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .help(help ?? "")
+        case .notInstalled(let line):
+            Text(line)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        case .running(let verb, let lastLine):
+            VStack(alignment: .leading, spacing: 2) {
+                if let progress {
+                    TimelineView(.periodic(from: progress.startedAt, by: 1)) { context in
+                        let elapsed = progress.elapsed(now: context.date)
+                        Text("\(verb) - \(elapsed.formatted(.time(pattern: .minuteSecond)))")
+                            .monospacedDigit()
+                            .accessibilityLabel(
+                                "\(verb) for "
+                                    + elapsed.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
+                            )
+                    }
+                }
+                if let lastLine {
+                    Text(lastLine)
+                        .font(.callout.monospaced())
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(lastLine)
+                }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+        case .finished(let line, let end):
+            Label {
+                Text(line)
+                    .textSelection(.enabled)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                endIcon(end)
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func endIcon(_ end: RunEnd) -> some View {
+        switch end {
+        case .done:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .failed:
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+        case .stopped:
+            Image(systemName: "stop.circle.fill").foregroundStyle(.secondary)
+        case .refused:
+            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.secondary)
+        }
+    }
+
+    /// The path and who installed it, for the hover on the name.
+    private var identity: String {
+        [tool.path, tool.managedBy.flatMap(Self.managedByText)].compactMap { $0 }.joined(separator: "\n")
+    }
+
+    private static func managedByText(_ managedBy: String) -> String? {
+        switch managedBy {
+        case "native": "Installed by Claude Code"
+        case "brew": "Managed by Homebrew"
+        case "uv": "Managed by uv"
+        case "script": "Installed by its own script"
+        case "system": "Part of macOS"
+        default: nil
+        }
+    }
+
+    // MARK: Trailing
+
+    @ViewBuilder
+    private func trailing(_ state: ToolRowState, key: RunKey?) -> some View {
+        HStack(spacing: 8) {
+            switch state {
+            case .running:
+                if let key, runner.running == key, runner.canStop {
+                    Button("Stop") { runner.stop() }
+                }
+            case .finished(_, let end):
+                // A refusal ran nothing, so it has no output to show.
+                if end != .refused {
+                    Button(showsOutput ? "Hide Output" : "Show Output") {
+                        withAnimation(reduceMotion ? nil : .default) { showsOutput.toggle() }
+                    }
+                }
+                buttons
+            case .upToDate:
+                Text("Up to date")
+                    .foregroundStyle(.secondary)
+                buttons
+            case .updateAvailable, .checkFailed, .unchecked, .notInstalled:
+                buttons
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        ForEach(ToolRowDisplay.actions(tool), id: \.id) { action in
+            let button = tools.button(for: tool, action: action, runner: runner)
+            Button(action.kind.value == .run ? button.title + "…" : button.title) { press(tool, action) }
+                .disabled(!button.enabled)
+                .help(button.help ?? "")
+        }
+    }
+
+    // MARK: Copy lines
+
+    private func copyLine(_ action: ToolAction) -> some View {
+        let key = tool.id + action.id
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(action.label)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Button(copied == key ? "Copied" : "Copy") {
+                    copy(ToolRowDisplay.copyText(action), key)
+                }
+                if let site = action.site.flatMap(Self.webURL) {
+                    Button("Open Site") { NSWorkspace.shared.open(site) }
+                }
+            }
+            (Text(ToolRowDisplay.copyText(action)).font(.callout.monospaced())
+                + Text(ToolRowDisplay.copyRemainder(action) ?? "").foregroundStyle(.secondary))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.callout)
+    }
+
+    private static func webURL(_ text: String) -> URL? {
+        guard let url = URL(string: text), url.scheme == "https" else { return nil }
+        return url
+    }
+}
