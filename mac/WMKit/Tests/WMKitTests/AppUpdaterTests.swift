@@ -882,6 +882,17 @@ struct AppUpdaterTests {
         }
     }
 
+    @Test func relaunchLeavesNothingForTheQuitOnceItsSwapIsDone() async throws {
+        let rig = try Rig(world: UpdateWorld())
+        try await rig.ready("0.6.1")
+        rig.updater.relaunch()
+        try await waitUntil { rig.events.lines.last == "terminate" }
+        // terminate asks the delegate, which must answer at once: nothing is left to finish.
+        #expect(!rig.updater.finishesAtQuit)
+        await rig.updater.finishAtQuit()
+        #expect(rig.events.lines.filter { $0.hasPrefix("swap ") }.count == 1)
+    }
+
     @Test func quitWaitsAtMostTheCapThenQuitsWithoutTheSwap() async throws {
         let rig = try Rig(world: UpdateWorld(), quitCheckLimit: .milliseconds(300))
         try await rig.ready("0.6.1")

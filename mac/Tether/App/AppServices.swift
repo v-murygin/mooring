@@ -171,7 +171,11 @@ final class AppServices {
             blocker: { [runner, lid] in
                 runner.lockReason ?? (lid.working || lid.confirming ? UpdateFailureText.busy : nil)
             },
-            terminate: { if live { NSApp.terminate(nil) } }
+            // From the run loop, not from inside the main-actor job that asks: a terminate answered
+            // later runs a modal loop, and the job that would reply waits behind the asking one.
+            terminate: {
+                if live { NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0) }
+            }
         )
     }
 

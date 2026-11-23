@@ -102,6 +102,8 @@ public final class AppUpdater {
     @ObservationIgnored private var installing: Task<Void, Never>?
     /// Set once the app quits: the quit's own reply ends it, nothing asks to terminate again.
     @ObservationIgnored private var quitting = false
+    /// The new copy is in place; what is left is only the relaunch.
+    @ObservationIgnored private var swappedIn = false
     /// How long a quit waits for the staged copy's check; past it the app quits without the swap.
     @ObservationIgnored private let quitCheckLimit: Duration
 
@@ -494,10 +496,12 @@ public final class AppUpdater {
         readyAlert = nil
     }
 
-    /// Whether quitting now has a swap to finish first: one staged, or Relaunch's on its way.
+    /// Whether quitting now has a swap to finish first: one staged, or Relaunch's on its way. Once
+    /// the swap is done there is nothing left, so Relaunch's own terminate is answered at once.
     public var finishesAtQuit: Bool {
         switch state {
-        case .ready, .installing: true
+        case .ready: true
+        case .installing: !swappedIn
         default: false
         }
     }
@@ -585,6 +589,7 @@ public final class AppUpdater {
         // The old bundle now sits at the staged path.
         try? manager.removeItem(at: staged)
         self.staged = nil
+        swappedIn = true
         preferences.appUpdatePending = release.version.description
         return true
     }
