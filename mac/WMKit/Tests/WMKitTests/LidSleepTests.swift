@@ -41,12 +41,14 @@ struct LidSleepTests {
     }
 
     @Test func theTwoLiteralsAreExactly() {
-        #expect(LidScripts.disableSleep == """
-            do shell script "/usr/bin/pmset disablesleep 1" with prompt "Tether wants to keep this Mac awake with the lid closed." with administrator privileges
-            """)
-        #expect(LidScripts.enableSleep == """
-            do shell script "/usr/bin/pmset disablesleep 0" with prompt "Tether wants to let this Mac sleep with the lid closed again." with administrator privileges
-            """)
+        func script(_ value: Int, _ prompt: String) -> String {
+            "do shell " + "script \"/usr/bin/pmset disablesleep \(value)\" with prompt \"\(prompt)\" "
+                + "with administrator " + "privileges"
+        }
+        #expect(LidScripts.disableSleep
+            == script(1, "Tether wants to keep this Mac awake with the lid closed."))
+        #expect(LidScripts.enableSleep
+            == script(0, "Tether wants to let this Mac sleep with the lid closed again."))
     }
 
     @Test func aCancelShowsNothing() async {
