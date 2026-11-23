@@ -368,12 +368,15 @@ struct ToolRowDisplayTests {
         #expect(ToolRowDisplay.compactNote(brew) == "Updates itself when it installs or upgrades")
     }
 
-    @Test func theFooterSaysWhenTheVersionsWereLastChecked() {
-        let gb = Locale(identifier: "en_GB")
+    @Test func theFooterSaysWhenTheVersionsWereLastCheckedInTheAppsOneClock() {
         let utc = TimeZone(identifier: "UTC")!
+        let checked = Date(timeIntervalSince1970: 1_795_344_120)
+        let sameDay = checked.addingTimeInterval(3_600)
+        let nextDay = checked.addingTimeInterval(86_400)
 
-        #expect(ToolRowDisplay.updatesFooter(checkedAt: Date(timeIntervalSince1970: 1_795_344_120), supported: true, locale: gb, timeZone: utc) == "Checked for updates at 10:42")
-        #expect(ToolRowDisplay.updatesFooter(checkedAt: nil, supported: true, locale: gb, timeZone: utc) == "Not checked for updates yet")
-        #expect(ToolRowDisplay.updatesFooter(checkedAt: nil, supported: false, locale: gb, timeZone: utc) == "Update the agent to see which tools have updates")
+        #expect(ToolRowDisplay.updatesFooter(checkedAt: checked, supported: true, now: sameDay, timeZone: utc) == "Checked for updates at 10:42")
+        #expect(ToolRowDisplay.updatesFooter(checkedAt: checked, supported: true, now: nextDay, timeZone: utc) == "Checked for updates at Nov 22, 10:42")
+        #expect(ToolRowDisplay.updatesFooter(checkedAt: nil, supported: true, now: sameDay, timeZone: utc) == "Not checked for updates yet")
+        #expect(ToolRowDisplay.updatesFooter(checkedAt: nil, supported: false, now: sameDay, timeZone: utc) == "Update the agent to see which tools have updates")
     }
 }

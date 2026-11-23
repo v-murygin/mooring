@@ -148,7 +148,9 @@ public final class ToolsStore {
 
     public var updatesFooter: String {
         if latestFailed, checksUpdates { return ToolRowDisplay.checkFailed }
-        return ToolRowDisplay.updatesFooter(checkedAt: report?.latestCheckedAt, supported: checksUpdates)
+        return ToolRowDisplay.updatesFooter(
+            checkedAt: report?.latestCheckedAt, supported: checksUpdates, now: status.now()
+        )
     }
 
     /// The button for `action` of `tool`: disabled while a lock holds the agent, and tmux's update

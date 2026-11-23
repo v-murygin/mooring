@@ -211,15 +211,13 @@ public enum ToolRowDisplay {
             : "Part of macOS - updates with Software Update"
     }
 
-    /// The tab's footer line.
+    /// The tab's footer line; a check on another day carries its date.
     public static func updatesFooter(
-        checkedAt: Date?, supported: Bool, locale: Locale = .current, timeZone: TimeZone = .current
+        checkedAt: Date?, supported: Bool, now: Date, timeZone: TimeZone = .current
     ) -> String {
         guard supported else { return updatesUnsupported }
         guard let checkedAt else { return "Not checked for updates yet" }
-        var style = Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: timeZone)
-        style.locale = locale
-        return "Checked for updates at " + checkedAt.formatted(style)
+        return "Checked for updates at " + Ages.moment(checkedAt, now: now, timeZone: timeZone)
     }
 
     /// The line to paste into Terminal. A display such as "claude, then /login" names more

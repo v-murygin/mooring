@@ -182,6 +182,7 @@ struct PowerTab: View {
                 if state != .sleeps {
                     Button(LidText.undoButton) { Task { await lid.undo() } }
                         .disabled(!state.canUndo || lid.working)
+                        .help(state == .unknown ? LidText.unknownHelp : "")
                 }
                 if state != .awake {
                     Button(LidText.enableButton) { Task { await askToEnable() } }
