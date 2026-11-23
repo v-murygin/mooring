@@ -29,7 +29,7 @@ export function modelEffort(row: Pick<SessionRow, 'model' | 'effort'>): string {
 
 /** A native select drawn with `ui/select`'s trigger classes. Native, because a
  *  short known list needs no portal, and because Radix Select does not answer
- *  `fireEvent.change` (DESIGN.md 7.2). 16px text, or iOS zooms on focus. */
+ *  `fireEvent.change` (DESIGN.md 11.2). 16px text, or iOS zooms on focus. */
 export function NativeSelect({ className, ...props }: React.ComponentProps<'select'>) {
   return (
     <select

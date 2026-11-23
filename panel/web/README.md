@@ -1,32 +1,60 @@
-# React + TypeScript + Vite
+# panel/web
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+The panel's single-page app: React 19, TypeScript, Vite, Tailwind 3 and Radix primitives. [panel/](../README.md) serves the built files.
 
-Currently, two official plugins are available:
+## Run locally
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Node 22 and npm.
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```sh
+cd panel/web
+npm ci
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Vite serves the app on <http://localhost:5173>. The dev server has no proxy, so API calls need a backend: build the app and serve it with the panel instead (see [panel/README.md](../README.md#run-locally)), or run your own proxy.
+
+## Test
+
+```sh
+npm test                          # the whole suite
+npx vitest run src/routes/Sessions.test.tsx   # one file
+```
+
+Tests run in jsdom with Vitest and Testing Library.
+
+## Type check and lint
+
+```sh
+npx tsc -b --force
+npm run lint
+```
+
+Use `--force`: a plain `tsc -b` skips files it believes are unchanged. Lint is [Oxlint](https://oxc.rs/docs/guide/usage/linter). Prettier is not used anywhere in the repo.
+
+## Build
+
+```sh
+npm run build
+```
+
+This type checks, then writes `dist/`, including the service worker `dist/sw.js` as its own entry. The panel image runs this step.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/App.tsx` | routes; each one also has an entry in `panel/wm_panel/main.py` |
+| `src/routes/` | screens |
+| `src/components/` | shared components; `ui/` holds the shadcn primitives |
+| `src/chat/` | the session transcript and how each tool call is drawn |
+| `src/api/` | the panel API client |
+| `src/lib/` | tone mapping, offline help and other helpers |
+| `src/sw.ts` | the service worker (push and notification clicks only) |
+| `public/` | icons and the manifest |
+
+## Related docs
+
+- [DESIGN.md](DESIGN.md) - tokens, components, copy rules and what not to change
+- [THIRD_PARTY.md](THIRD_PARTY.md) - code adapted from other projects, with licenses
+- [docs/guides/panel.md](../../docs/guides/panel.md) - using the panel

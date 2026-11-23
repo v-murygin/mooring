@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 import type { SessionDetail } from '@/api/sessions'
 
-// Radix Select does not answer fireEvent in jsdom (DESIGN.md 7.2), so the
+// Radix Select does not answer fireEvent in jsdom (DESIGN.md 11.2), so the
 // account choice is a native select here, with the same props.
 vi.mock('@/components/AccountSwitch', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/components/AccountSwitch')>()),

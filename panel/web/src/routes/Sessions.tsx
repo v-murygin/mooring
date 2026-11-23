@@ -243,7 +243,7 @@ export function SessionsPane({ variant = 'page', heading = 'h1', currentId, clas
 
 /** The machine filter, drawn as Happy's switcher ("All machines v"). The
  *  control is a native select, because a short known list needs no portal and
- *  Radix Select does not answer `fireEvent.change` (DESIGN.md 7.2) - laid
+ *  Radix Select does not answer `fireEvent.change` (DESIGN.md 11.2) - laid
  *  transparent over the drawing of its current choice, so the drawing sizes
  *  and truncates like text (a select sizes itself by its options, not by the
  *  font it is drawn in). An offline machine says so in its option. 16px text

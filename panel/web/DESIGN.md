@@ -247,9 +247,9 @@ A role is chosen by **what the reader must do**, never by the word's mood.
 | `statusTone(word)` | the mapping in 2.4 for session, report and command words |
 | `statusLabel(word)` | the chip word: `needs_input` -> `needs input`, `unknown - machine offline` -> `machine offline`, everything else verbatim |
 
-`toneDot` arrives with the primitives task. `toneChip` and `toneTint` put
+`toneChip` and `toneTint` put
 status text on a `/15` tint, which 2.2 measures under 4.5:1 over a card; the
-restyled `StatusChip` / `StateChip` are a dot plus a word with no fill (7), and
+`StatusChip` / `StateChip` are a dot plus a word with no fill (7), and
 no new screen uses a filled status pill.
 
 A tint never stands alone - it always has a rail, a dot or a word with it. The
@@ -387,7 +387,7 @@ screen's stack.
 | `ease-sheet` | cubic-bezier(0.32, 0.72, 0, 1) |
 | `animate-pulse-dot` | opacity 1 -> 0.3, 1s ease-in-out, infinite, alternate (Happy `StatusDot`) - a working dot |
 | `animate-shimmer` | background-position 100% -> 0% over the first 72% of 2350ms, then a pause, linear, infinite (Happy `theme.css`) - a working title's 300%-wide gradient |
-| `animate-lamp-breathe` / `animate-lamp-ping` | the Switchboard lamp's halo; kept until the Lamp restyle replaces them |
+| `animate-lamp-breathe` / `animate-lamp-ping` | the lamp's halo |
 | `animate-sheet-in` / `animate-sheet-out` | translateY 100% <-> 0, 260ms sheet |
 | `animate-fade-in` | 120ms |
 
@@ -451,9 +451,7 @@ lucide-react only, stroke 1.75, `size-4` inline, `size-5` in bars, always
 **The mark**: a rounded-square tile with a prompt chevron `>` and a lamp at its
 lower right. The mark's lamp is the mark's own pink (`#F76EB3` in
 `icon.svg`), not a token and not a state; in the app it is never the blocked
-orange (2.6). Known gap: `components/Brand.tsx` still draws its lamp through
-`toneText.blocked`, which these tokens turn orange; the task that rebuilds the
-brand row moves it off that colour. Wordmark "workflow" in the sans face
+orange (2.6). Wordmark "Tether" in the sans face
 600 beside it in the sidebar's brand row only. In the main panel's empty
 placeholder the mark is drawn in `--subtle-foreground`.
 
@@ -538,8 +536,8 @@ phone <768                     tablet 768-1279                          desktop 
 
 "From" is the Happy file whose structure or logic a component adapts
 (`packages/happy-app/sources/...` at `b5acacff`); such a file starts with the
-`Adapted from` line and has a row in `THIRD_PARTY.md`. The rebuild's tasks
-bring each component to this table.
+`Adapted from` line and has a row in `THIRD_PARTY.md`. Every component
+in the app follows this table.
 
 | component | file | from | look |
 |---|---|---|---|
@@ -664,7 +662,7 @@ empty group is not drawn.
 9. **No Happy string** is used. Visible copy the redesigns added is limited
    to: `needs input`, `machine offline`, "Session details", "Pick a session",
    "Jump to latest", "Skip to content", "Reconnecting…", "Show all" / "Show
-   more", "Browse folders…", "Starting…" (Switchboard), and "Session info",
+   more", "Browse folders…", "Starting…", and "Session info",
    "Hide sidebar" / "Show sidebar", "Search sessions", "working", "waiting for
    you", "Interrupt", "Show past conversations", "Copy session id", "Copy
    folder path", "Open in new tab", "Agents on your Macs" (Happy-derived).
