@@ -14,28 +14,29 @@ struct PairFollowUpTests {
     }
 
     @Test func aMissingAgentPlistInstallsTheLaunchAgents() throws {
-        #expect(PairFollowUp.next(jobs: try job(plist: false, loaded: false, running: false), running: false)
-            == .install(watchdog: true))
-        #expect(PairFollowUp.next(jobs: nil, running: false) == .install(watchdog: true))
+        #expect(ConnectFollowUp.next(
+            jobs: try job(plist: false, loaded: false, running: false), running: false, launcher: .keep
+        ) == .install(watchdog: true))
+        #expect(ConnectFollowUp.next(jobs: nil, running: false, launcher: .keep) == .install(watchdog: true))
     }
 
     @Test func aRunningAgentRestarts() throws {
         let agent = try job(plist: true, loaded: true, running: true)
 
-        #expect(PairFollowUp.next(jobs: agent, running: true) == .ctl(.restart))
+        #expect(ConnectFollowUp.next(jobs: agent, running: true, launcher: .keep) == .ctl(.restart))
     }
 
     @Test func aStoppedAgentStarts() throws {
         let agent = try job(plist: true, loaded: false, running: false)
 
-        #expect(PairFollowUp.next(jobs: agent, running: false) == .ctl(.start))
+        #expect(ConnectFollowUp.next(jobs: agent, running: false, launcher: .keep) == .ctl(.start))
     }
 
     @Test func aJobLaunchdDidNotDescribeIsNotTakenForStopped() throws {
         let agent = try job(plist: true, loaded: nil, running: nil)
 
         #expect(PairFollowUp.running(agent) == true)
-        #expect(PairFollowUp.next(jobs: agent, running: PairFollowUp.running(agent)) == .ctl(.restart))
+        #expect(ConnectFollowUp.next(jobs: agent, running: PairFollowUp.running(agent), launcher: .keep) == .ctl(.restart))
         #expect(PairFollowUp.running(try job(plist: true, loaded: true, running: false)) == false)
     }
 

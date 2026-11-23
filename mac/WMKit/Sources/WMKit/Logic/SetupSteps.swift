@@ -94,3 +94,35 @@ public enum SetupSteps {
         }
     }
 }
+
+/// How the setup card's Paired step pairs this Mac: by approving it in the panel when the agent
+/// can ask to connect, else with a code from the panel.
+public enum SetupPairing: Equatable, Sendable {
+    case connect
+    case code
+
+    public static func of(_ capabilities: Capabilities) -> SetupPairing {
+        capabilities.join ? .connect : .code
+    }
+
+    public var buttonTitle: String {
+        switch self {
+        case .connect: "Connect…"
+        case .code: ConnectOffer.code.title
+        }
+    }
+
+    public var detail: String {
+        switch self {
+        case .connect: "Ask to connect it, then approve it in the panel"
+        case .code: "Pair it with a code from the panel's Add machine dialog"
+        }
+    }
+
+    public var action: SettingsAction {
+        switch self {
+        case .connect: .connect
+        case .code: .pairAgain
+        }
+    }
+}

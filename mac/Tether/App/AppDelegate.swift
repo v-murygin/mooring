@@ -53,6 +53,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DockMenu.make(services)
     }
 
+    /// A connect request on its way is withdrawn first, so the panel stops listing it.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let join = services.joinFlow
+        guard join.asking else { return .terminateNow }
+        Task {
+            await join.withdraw()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         services.environment == .notConfigured
     }

@@ -74,7 +74,7 @@ public actor WmClient {
             }
             Task {
                 let outcome = await self.execute(command, id: id) { line in
-                    continuation.yield(Self.item(line))
+                    continuation.yield(Self.item(line, of: command))
                 }
                 continuation.yield(.end(outcome))
                 continuation.finish()
@@ -155,8 +155,14 @@ public actor WmClient {
         return .answer(result.stdout, exit: result.exit)
     }
 
-    private static func item(_ line: Data) -> WmStreamItem {
-        if let event = try? ContractDecoder.make().decode(ToolRunEvent.self, from: line) {
+    /// A join line is read only as a join line: its done line would also pass for a tool run's.
+    private static func item(_ line: Data, of command: WmCommand) -> WmStreamItem {
+        let decoder = ContractDecoder.make()
+        if case .join = command {
+            if let event = try? decoder.decode(JoinEvent.self, from: line) {
+                return .join(event)
+            }
+        } else if let event = try? decoder.decode(ToolRunEvent.self, from: line) {
             return .event(event)
         }
         return .text(String(decoding: line, as: UTF8.self))

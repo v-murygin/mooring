@@ -125,7 +125,7 @@ struct GeneralTab: View {
             return "Copy the install line from the panel's Add machine dialog"
         case (.paired, .done): return status.wm?.machineId.map { "Paired as machine \($0)" } ?? "Paired"
         case (.paired, .unknown): return notChecked
-        case (.paired, _): return "Pair it with a code from the panel's Add machine dialog"
+        case (.paired, _): return pairing.detail
         case (.launchAgents, .done): return "The agent and the watchdog start at login"
         case (.launchAgents, .unknown): return notChecked
         case (.launchAgents, _): return "Starts the agent and the watchdog at login"
@@ -133,6 +133,8 @@ struct GeneralTab: View {
         case (.done, _): return "Finish the steps above"
         }
     }
+
+    private var pairing: SetupPairing { SetupPairing.of(Capabilities.from(status.wm)) }
 
     private var missingTools: [String] {
         tools.report?.tools.filter { $0.required && !$0.found }.map(\.name) ?? []
@@ -148,7 +150,7 @@ struct GeneralTab: View {
                 NSWorkspace.shared.open(AppIdentity.builtInServer.appending(path: "machines"))
             }
         case .paired:
-            Button("Pair…") { router.open(.connection, action: .pairAgain) }
+            Button(pairing.buttonTitle) { router.open(.connection, action: pairing.action) }
         case .launchAgents:
             Button("Install…") {
                 pendingRun = ConfirmedRun(

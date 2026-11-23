@@ -1,12 +1,5 @@
-/// After `wm pair` the agent must start again to use the new pairing.
+/// What the follow-up of a pairing is called and what the Pair sheet says about it.
 public enum PairFollowUp {
-    /// Installs the LaunchAgents when the agent's plist is missing, else restarts a running
-    /// agent or starts a stopped one.
-    public static func next(jobs: JobState?, running: Bool) -> WmCommand {
-        guard let jobs, jobs.plist else { return .install(watchdog: true) }
-        return running ? .ctl(.restart) : .ctl(.start)
-    }
-
     /// A job launchd did not describe is not taken for stopped: a restart of it says what is wrong.
     public static func running(_ job: JobState?) -> Bool {
         guard let job else { return false }

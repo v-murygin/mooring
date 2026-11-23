@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import SystemConfiguration
 import UserNotifications
 import WMKit
 
@@ -18,6 +19,8 @@ final class AppServices {
     let runner: ActionRunner
     let accountSwitcher: AccountSwitcher
     let pairFlow: PairFlow
+    let joinFlow: JoinFlow
+    let renameFlow: RenameFlow
     let loginItem: LoginItem
     let menu: MenuCommands
     let logs: LogStore
@@ -41,6 +44,8 @@ final class AppServices {
         })
         accountSwitcher = AccountSwitcher(status: status)
         pairFlow = PairFlow(status: status, runner: runner)
+        joinFlow = JoinFlow(status: status, runner: runner, computerName: Self.computerName(environment))
+        renameFlow = RenameFlow(status: status)
         loginItem = LoginItem(canChange: environment.registersLoginItem)
         menu = MenuCommands(
             environment: environment, status: status, runner: runner, tools: tools, opener: self.opener,
@@ -71,6 +76,12 @@ final class AppServices {
             menu.begin()
             notifier.start()
         }
+    }
+
+    /// The Computer Name from System Settings > General > Sharing; a fixture's Mac is a MacBook.
+    private static func computerName(_ environment: AppEnvironment) -> @MainActor () -> String {
+        if case .fixture = environment { return { "MacBook" } }
+        return { SCDynamicStoreCopyComputerName(nil, nil) as String? ?? "" }
     }
 
     private static func logStore(_ environment: AppEnvironment, _ preferences: Preferences) -> LogStore {
@@ -178,6 +189,8 @@ extension View {
             .environment(services.runner)
             .environment(services.accountSwitcher)
             .environment(services.pairFlow)
+            .environment(services.joinFlow)
+            .environment(services.renameFlow)
             .environment(services.loginItem)
             .environment(services.menu)
             .environment(services.logs)

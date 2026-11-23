@@ -160,6 +160,8 @@ public final class ActionRunner {
             case .event(.line(let text)): runs[key]?.append(text)
             case .event(.done(let event)): done = event
             case .text(let text): runs[key]?.append(text)
+            // A join runs in its own sheet, never as a row's run.
+            case .join: break
             case .end(let outcome): end = outcome
             }
         }

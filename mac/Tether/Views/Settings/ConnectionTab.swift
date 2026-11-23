@@ -6,10 +6,18 @@ struct ConnectionTab: View {
     @Environment(StatusStore.self) private var status
     @Environment(SettingsRouter.self) private var router
     @Environment(PairFlow.self) private var flow
+    @Environment(JoinFlow.self) private var join
+    @Environment(RenameFlow.self) private var rename
+    @Environment(ActionRunner.self) private var runner
 
     @State private var asksPairAgain = false
     @State private var showsPairSheet = false
     @State private var choosing = false
+    @State private var asksConnectAgain = false
+    @State private var showsConnectSheet = false
+    /// The Connect sheet closed for the Pair sheet.
+    @State private var pairsInstead = false
+    @State private var showsRenameSheet = false
 
     var body: some View {
         let shown = status.connectionDisplay
@@ -27,11 +35,18 @@ struct ConnectionTab: View {
         .settingsPane()
         .onChange(of: router.pendingURL, initial: true) { takeLink() }
         .onChange(of: router.pendingAction, initial: true) {
-            if router.pendingAction == .pairAgain {
+            switch router.pendingAction {
+            case .pairAgain?:
                 _ = router.takeAction()
                 startPairing()
+            case .connect?:
+                _ = router.takeAction()
+                startConnecting()
+            default:
+                break
             }
         }
+        .onChange(of: shown.machineName) { rename.readingChanged(to: shown.machineName) }
         .alert("Pair this Mac again?", isPresented: $asksPairAgain, presenting: flow.startWarning) { _ in
             Button("Cancel", role: .cancel) { flow.reset() }
             Button("Pair Again") { showsPairSheet = true }
@@ -41,6 +56,23 @@ struct ConnectionTab: View {
         }
         .sheet(isPresented: $showsPairSheet, onDismiss: pairSheetClosed) {
             PairSheet(flow: flow)
+        }
+        .alert("Connect this Mac again?", isPresented: $asksConnectAgain, presenting: join.warning) { _ in
+            Button("Cancel", role: .cancel) {}
+            Button("Connect Again") { showsConnectSheet = true }
+                .keyboardShortcut(.defaultAction)
+        } message: { warning in
+            Text(warning)
+        }
+        .sheet(isPresented: $showsConnectSheet, onDismiss: connectSheetClosed) {
+            ConnectSheet(flow: join) {
+                pairsInstead = true
+                showsConnectSheet = false
+            }
+            .environment(runner)
+        }
+        .sheet(isPresented: $showsRenameSheet) {
+            RenameSheet(flow: rename)
         }
     }
 
@@ -97,16 +129,14 @@ struct ConnectionTab: View {
                 Text(shown.server ?? (shown.paired == false ? "None" : "Not known"))
                     .textSelection(.enabled)
             }
-            if let machine = machineText(shown) {
-                LabeledContent("Machine") {
-                    Text(machine)
-                        .textSelection(.enabled)
-                }
+            if shown.paired == true {
+                nameRow(shown)
             }
             LabeledContent {
                 // While the server refuses the token, the note above holds the one Pair Again button.
                 if !shown.refused {
-                    Button(shown.paired == true ? "Pair Again…" : "Pair…") { startPairing() }
+                    let offer = ConnectOffer.evaluate(status.wm)
+                    Button(offer.title) { offer == .code ? startPairing() : startConnecting() }
                         .disabled(pairRefusal != nil)
                         .help(pairRefusal ?? "")
                 }
@@ -144,24 +174,42 @@ struct ConnectionTab: View {
         }
     }
 
+    private func nameRow(_ shown: ConnectionDisplay) -> some View {
+        let name = rename.shownName(reading: shown.machineName)
+        return LabeledContent("Name") {
+            HStack(spacing: 10) {
+                Text(name ?? "Not known")
+                    .foregroundStyle(name == nil ? .secondary : .primary)
+                    .textSelection(.enabled)
+                switch RenameOffer.evaluate(status.wm, display: shown) {
+                case .rename:
+                    Button("Rename…") {
+                        rename.begin(current: name)
+                        showsRenameSheet = true
+                    }
+                    .disabled(rename.blocker != nil)
+                    .help(rename.blocker ?? "")
+                case .inPanel(let url):
+                    Button(RenameOffer.inPanelTitle) { open(url) }
+                case .none:
+                    EmptyView()
+                }
+            }
+        }
+    }
+
     /// Why this agent cannot pair from the app: it is older or newer than the app.
     private var pairRefusal: String? {
         VersionCheck.refusal(.pair(code: "", server: ""), availability: status.availability)
     }
 
-    private func machineText(_ shown: ConnectionDisplay) -> String? {
-        switch (shown.machineName, shown.machineId) {
-        case let (name?, id?): "\(name) (machine \(id))"
-        case let (nil, id?): "Machine \(id)"
-        case let (name?, nil): name
-        case (nil, nil): nil
-        }
-    }
-
     private func pairingNote(_ shown: ConnectionDisplay) -> String {
         switch shown.paired {
         case true?: shown.machineId.map { "Paired as machine \($0)" } ?? "Paired"
-        case false?: "Not paired: use a code from the panel's Machines > Add machine"
+        case false?:
+            ConnectOffer.evaluate(status.wm) == .code
+                ? "Not paired: use a code from the panel's Machines > Add machine"
+                : "Not paired: ask to connect, then approve this Mac in the panel"
         case nil: "Not known until tether answers"
         }
     }
@@ -194,6 +242,27 @@ struct ConnectionTab: View {
             case .sheet: showsPairSheet = true
             }
         }
+    }
+
+    // MARK: Connecting
+
+    /// While this Mac is paired the warning comes first.
+    private func startConnecting() {
+        guard !asksConnectAgain, !showsConnectSheet, !showsPairSheet else { return }
+        join.reset()
+        if join.warning == nil {
+            showsConnectSheet = true
+        } else {
+            asksConnectAgain = true
+        }
+    }
+
+    /// A Mac that connected starts its agent again from the sheet itself; Pair with a Code Instead…
+    /// opens the Pair sheet straight away, past the warning the owner has already read.
+    private func connectSheetClosed() {
+        guard pairsInstead else { return }
+        pairsInstead = false
+        showsPairSheet = true
     }
 
     /// The code goes with the sheet; after a pairing that worked the agent starts again.

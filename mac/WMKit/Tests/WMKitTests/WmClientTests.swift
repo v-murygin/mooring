@@ -97,6 +97,26 @@ struct WmClientTests {
         #expect(fake.calls() == ["tools|run|claude|install|--json|"])
     }
 
+    @Test func joinLinesStreamAsJoinEventsWithTheirMachine() async throws {
+        let fake = try FakeWm(#"cat "$DIR/answer.jsonl""#)
+        try fake.answer(ContractFiles.text("wm-join-v1.jsonl"), as: "answer.jsonl")
+        let join = WmCommand.join(server: URL(string: "https://agents.murygin.app")!, name: "MacBook")
+
+        var items: [WmStreamItem] = []
+        for await item in client(fake).stream(join) {
+            items.append(item)
+        }
+
+        #expect(items.count == 5)
+        #expect(items.dropFirst(1).first == .join(.waiting(reachable: false)))
+        #expect(items.dropFirst(3).first == .join(.done(ok: true, machineID: 3, name: "MacBook", error: nil)))
+        guard case .join(.request(_, let fingerprint, _, _)) = items.first else {
+            Issue.record("expected the request line first, got \(items)")
+            return
+        }
+        #expect(fingerprint == "BRW6-K5HH")
+    }
+
     @Test func usageExitMeansPreContractAgent() async throws {
         let fake = try FakeWm("echo 'usage: wm <command> [args]' >&2\nexit 2")
         let wm = client(fake)

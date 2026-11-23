@@ -83,7 +83,9 @@ extension WmReply: Equatable where Value: Equatable {}
 /// What a streaming call yields, in order, ending with exactly one `end`.
 public enum WmStreamItem: Equatable, Sendable {
     case event(ToolRunEvent)
-    /// A line that is not a tool-run event: text for the owner.
+    /// A line of `wm join`.
+    case join(JoinEvent)
+    /// A line that is not an event: text for the owner.
     case text(String)
     case end(WmOutcome)
 }

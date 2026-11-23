@@ -58,7 +58,7 @@ struct WmCommandTests {
         }
         #expect(fake.calls() == ["join|--server|https://agents.example.com|--name|MacBook|--json|"])
         #expect(items.count == 3)
-        #expect(items.first == .text(#"{"t": "waiting", "reachable": true}"#))
+        #expect(items.first == .join(.waiting(reachable: true)))
         guard case .end(.answer(_, let exit)) = items.last else {
             Issue.record("the stream did not end with an answer: \(items)")
             return

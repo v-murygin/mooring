@@ -143,7 +143,7 @@ struct PairSheet: View {
 
 /// A disclosure triangle whose content opens under its label, so in a columns form the whole of it
 /// stays in the controls column.
-private struct ControlColumnDisclosure: DisclosureGroupStyle {
+struct ControlColumnDisclosure: DisclosureGroupStyle {
     func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {

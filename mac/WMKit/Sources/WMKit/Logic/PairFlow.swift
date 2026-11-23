@@ -89,7 +89,7 @@ public final class PairFlow {
     /// What runs after a pairing that worked.
     public var followUp: WmCommand {
         let agent = status.wm?.jobs.agent
-        return PairFollowUp.next(jobs: agent, running: PairFollowUp.running(agent))
+        return ConnectFollowUp.next(jobs: agent, running: PairFollowUp.running(agent), launcher: .keep)
     }
 
     /// How pairing opens: with the Pair-again warning while this Mac is paired, else the sheet.

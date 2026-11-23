@@ -4,6 +4,8 @@ import Observation
 public enum SettingsAction: Equatable, Sendable {
     case updateAgent
     case pairAgain
+    /// Ask to connect this Mac and approve it in the panel.
+    case connect
     case repair
     case installWatchdog
     case checkCswap
