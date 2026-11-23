@@ -44,14 +44,6 @@ class _Steps:
         return next((rc for argv, rc, _ in self.calls if argv[:len(prefix)] == prefix), None)
 
 
-def _kept_disabled(run: _Steps) -> bool:
-    """macOS keeps the job off although Start enabled it. `print-disabled` is the one reliable
-    sign: a bootstrap of a disabled job prints the same `5: Input/output error` as one of a
-    loaded job or a missing plist (measured on macOS 27.2)."""
-    _, out = run(["launchctl", "print-disabled", f"gui/{os.getuid()}"])
-    return watchdog.is_disabled(out, install.AGENT_LABEL)
-
-
 def _kick_watchdog(run: _Steps) -> str:
     """A loaded watchdog is kicked onto the new install, or it goes on running the old code."""
     service = f"gui/{os.getuid()}/{install.WATCHDOG_LABEL}"
@@ -91,8 +83,6 @@ def _act(action: str, tag: str | None) -> tuple[str | None, dict, str]:
     if failed is None:
         return None, {}, log
     argv, rc, out = failed
-    if action == "start" and _kept_disabled(steps):
-        return "background_disabled", {}, log
     verb = argv[1] + (" -k" if "-k" in argv else "")
     return "launchctl_failed", {"verb": verb, "exit": rc,
                                 "output": out.strip()[:OUTPUT_CHARS]}, log

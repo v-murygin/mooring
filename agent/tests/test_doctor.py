@@ -11,12 +11,16 @@ import pytest
 
 from tests import contract
 from tests.test_wm_status import NOW, TOKEN, Mac
-from wm_agent import config, doctor, fuse, install, paths, status_cli, tools
+from wm_agent import config, doctor, fuse, install, launcher, paths, status_cli, tools
 
-PROTECTED_NOTE = ("Folders inside Desktop, Documents, Downloads, iCloud Drive or external "
-                  "disks are protected by macOS. The agent may be refused or may trigger a "
-                  "permission prompt there; prefer folders outside them, such as "
-                  "~/Development.")
+
+def protected_note(who: str) -> str:
+    return ("Folders inside Desktop, Documents, Downloads, iCloud Drive or external disks are "
+            "protected by macOS. The agent may be refused there, or macOS asks once whether "
+            f"{who} may access the folder; prefer folders outside them, such as ~/Development.")
+
+
+PROTECTED_NOTE = protected_note("Python")
 
 
 class Doctor:
@@ -80,6 +84,8 @@ BREAKS = {
     "wm_path": lambda d: d.mac.write_plist(install.AGENT_LABEL, "/Users/owner/old/bin/wm"),
     "paired": lambda d: paths.credentials_path().unlink(),
     "agent_plist": lambda d: status_cli.plist_path(install.AGENT_LABEL).unlink(),
+    "launcher": lambda d: d.mac.use_launcher(Path(str(launcher.SYSTEM_APPLICATIONS / "Gone.app")
+                                                  + launcher.SUFFIX)),
     "agent_loaded": lambda d: _agent(d.mac, loaded=False, pid=None),
     "agent_running": lambda d: _agent(d.mac, pid=None),
     "agent_alive": lambda d: Mac.touch(paths.alive_path(), 75),
@@ -125,6 +131,7 @@ CASES = [
     ("wm_path", "wm_path", "error", ("action", "repair")),
     ("paired", "paired", "error", ("action", "pair")),
     ("agent_plist", "agent_plist", "error", ("action", "repair")),
+    ("launcher", "launcher", "error", ("action", "repair")),
     ("agent_loaded", "agent_loaded", "error", ("action", "start")),
     ("agent_running", "agent_running", "error", ("action", "restart")),
     ("agent_alive", "agent_alive", "error", ("action", "restart")),
@@ -379,9 +386,8 @@ def test_check_ids_in_the_contract_order(doc):
 
 
 def test_roots_protected_text(agent_env):
-    assert doctor.ROOTS_PROTECTED_NOTE is config.ROOTS_PROTECTED_NOTE
+    assert doctor.roots_protected_note is config.roots_protected_note
     assert doctor.is_protected is config.is_protected
-    assert config.ROOTS_PROTECTED_NOTE == PROTECTED_NOTE
     fixture = {c["id"]: c for c in contract.load("wm-doctor-v1.json")["checks"]}
     assert fixture["roots_protected"]["fix"]["text"] == PROTECTED_NOTE
     home = Path.home()
@@ -391,6 +397,35 @@ def test_roots_protected_text(agent_env):
         assert doctor.is_protected(inside), inside
     for outside in [home, home / "Development", home / "Documents2", Path("/Users/Shared")]:
         assert not doctor.is_protected(outside), outside
+
+
+def test_launcher_check_pass_and_fail_with_repair(doc, mac, monkeypatch, tmp_path):
+    assert doc.results()["launcher"]["detail"] == "Starts tether directly"
+    path = mac.install_app()
+    mac.use_launcher(path)
+    results = doc.results()
+    assert (results["launcher"]["ok"], results["launcher"]["detail"]) == (True, str(path))
+    assert results["wm_path"]["ok"] is True and results["plist_current"]["ok"] is True
+    mac.codesign_rc = 3
+    result = doc.results()["launcher"]
+    assert (result["ok"], result["fix"]["action"]) == (False, "repair")
+    assert result["detail"] == (f"Not a Tether launcher: {path} "
+                                "(signature check failed: code failed to satisfy)")
+    path.unlink()
+    result = doc.results()["launcher"]
+    assert result["detail"] == f"Not a Tether launcher: {path} (not found)"
+    assert result["fix"] == doctor.REPAIR
+    status_cli.plist_path(install.AGENT_LABEL).unlink()
+    assert doc.results()["launcher"]["ok"] is True
+
+
+def test_roots_protected_names_tether_or_python_by_shape(doc, mac):
+    _protected_root(mac)
+    assert doc.results()["roots_protected"]["fix"]["text"] == protected_note("Python")
+    mac.use_launcher(mac.install_app())
+    assert doc.results()["roots_protected"]["fix"]["text"] == protected_note("Tether")
+    status_cli.plist_path(install.AGENT_LABEL).unlink()
+    assert doc.results()["roots_protected"]["fix"]["text"] == protected_note("Python")
 
 
 def test_wm_path_asks_for_repair_while_launchd_runs_wm(doc, mac):

@@ -19,6 +19,7 @@ from wm_agent import (
     control_lock,
     fuse,
     install,
+    launcher,
     paths,
     power,
     statefile,
@@ -44,6 +45,7 @@ class Mac:
                       ("-g",): "g-sleep-disabled-0.txt"}
         self.pmset_fails = False
         self.hung: set[str] = set()      # launchctl verbs that time out
+        self.codesign_rc = 0
         self.calls: list[list[str]] = []
         self.battery = SimpleNamespace(percent=81, secsleft=3600, power_plugged=True)
         fakes.install(env.bin_dir, env.fake_log, names=("tether", "wm"))
@@ -69,6 +71,8 @@ class Mac:
                 return 1, "pmset: failed"
             return 0, (FIXTURES / self.pmset[tuple(argv[1:])]).read_bytes().decode(
                 errors="replace")
+        if argv[0] == launcher.CODESIGN:
+            return self.codesign_rc, "" if self.codesign_rc == 0 else "code failed to satisfy"
         assert argv[0] == "launchctl", argv
         verb = argv[1]
         if verb in self.hung:
@@ -98,11 +102,24 @@ class Mac:
             path.write_text("")
         os.utime(path, (NOW - age, NOW - age))
 
-    def write_plist(self, label: str, wm: str) -> None:
+    def write_plist(self, label: str, wm: str, launcher: Path | None = None) -> None:
         plist = status_cli.plist_path(label)
         plist.parent.mkdir(parents=True, exist_ok=True)
-        plist.write_bytes(install.render_plist(label, [wm, install._SUBCOMMANDS[label]],
+        plist.write_bytes(install.render_plist(label, install.job_argv(label, wm, launcher),
                                                install.launchd_path_env()))
+
+    def install_app(self, folder: Path | None = None) -> Path:
+        """An installed Tether whose launcher the fake codesign passes."""
+        path = Path(str((folder or launcher.SYSTEM_APPLICATIONS) / "Tether.app")
+                    + launcher.SUFFIX)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n")
+        path.chmod(0o755)
+        return path
+
+    def use_launcher(self, path: Path) -> None:
+        for label in self.jobs:
+            self.write_plist(label, self.wm, path)
 
     def write_status(self, age: float = 2, **changes) -> dict:
         status = contract.load("status-v1.json")
@@ -257,6 +274,51 @@ def test_status_while_plists_name_wm_is_readable(mac, capsys, monkeypatch):
         False, False)
     assert status_cli.main([]) == 0
     assert capsys.readouterr().out
+
+
+def test_jobs_carry_program_launcher_and_launcher_ok(mac):
+    jobs = mac.collect()["jobs"]
+    assert {name: (job["program"], job["launcher"], job["launcher_ok"])
+            for name, job in jobs.items()} == {"agent": ("wm", None, None),
+                                               "watchdog": ("wm", None, None)}
+    path = mac.install_app()
+    mac.use_launcher(path)
+    job = mac.collect()["jobs"]["agent"]
+    assert (job["program"], job["launcher"], job["launcher_ok"]) == ("launcher", str(path), True)
+    path.chmod(0o644)
+    assert mac.collect()["jobs"]["agent"]["launcher_ok"] is False
+    path.unlink()
+    assert mac.collect()["jobs"]["watchdog"]["launcher_ok"] is False
+    status_cli.plist_path(install.AGENT_LABEL).unlink()
+    job = mac.collect()["jobs"]["agent"]
+    assert (job["program"], job["launcher"], job["launcher_ok"]) == (None, None, None)
+
+
+def test_status_runs_no_signature_check_while_nothing_is_installed(mac):
+    mac.collect()
+    assert [call for call in mac.calls if call[0] == launcher.CODESIGN] == []
+
+
+def test_plist_current_uses_the_chooser(mac):
+    def current():
+        jobs = mac.collect()["jobs"]
+        return jobs["agent"]["plist_current"], jobs["watchdog"]["plist_current"]
+
+    assert current() == (True, True)
+    path = mac.install_app()
+    assert current() == (False, False)          # tether install would switch to the launcher
+    mac.use_launcher(path)
+    assert current() == (True, True)
+    mac.codesign_rc = 3
+    assert current() == (False, False)          # it would fall back to tether directly
+    for label in mac.jobs:
+        mac.write_plist(label, mac.wm)
+    assert current() == (True, True)
+    mac.codesign_rc = 0
+    personal = mac.install_app(mac.env.home / "Applications")
+    path.unlink()
+    mac.use_launcher(personal)
+    assert current() == (True, True)
 
 
 def test_a_loaded_job_whose_plist_is_gone_is_the_null_example(mac):

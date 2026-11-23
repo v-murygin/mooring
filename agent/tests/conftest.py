@@ -10,7 +10,7 @@ import psutil
 import pytest
 
 from tests import fakes
-from wm_agent import power, tools
+from wm_agent import launcher, power, tools
 
 
 @dataclass(frozen=True)
@@ -95,3 +95,14 @@ def no_network(monkeypatch):
         raise AssertionError(f"network refused in tests: {url}")
 
     monkeypatch.setattr(tools, "_http_get", refuse)
+
+
+@pytest.fixture(autouse=True)
+def fake_codesign(agent_env, monkeypatch, tmp_path) -> Path:
+    """Launcher checks run a fake `codesign` and look for Tether in scratch Applications folders
+    only; no test runs as a child of a launcher."""
+    fakes.install(agent_env.bin_dir, agent_env.fake_log, names=("codesign",))
+    monkeypatch.setattr(launcher, "CODESIGN", str(agent_env.bin_dir / "codesign"))
+    monkeypatch.setattr(launcher, "SYSTEM_APPLICATIONS", tmp_path / "Applications")
+    monkeypatch.delenv(launcher.PID_ENV, raising=False)
+    return agent_env.bin_dir / "codesign"

@@ -670,3 +670,13 @@ def test_write_error_logged_once_per_change(agent_env, caplog, monkeypatch):
     assert lines == ["could not write the status file: PermissionError (Permission denied)",
                      "the status file is written again",
                      "could not write the status file: OSError (No space left on device)"]
+
+
+def test_launcher_pid_from_the_env_or_null(monkeypatch):
+    assert make_status().snapshot([])["launcher_pid"] is None
+    monkeypatch.setenv("WM_LAUNCHER_PID", "4320")
+    snap = make_status().snapshot([])
+    assert (snap["pid"], snap["launcher_pid"]) == (4321, 4320)
+    contract.assert_shape(snap, contract.load("status-v1.json"))
+    monkeypatch.setenv("WM_LAUNCHER_PID", "not a pid")
+    assert make_status().snapshot([])["launcher_pid"] is None

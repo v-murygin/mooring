@@ -3,12 +3,13 @@ backed up first."""
 import json
 import stat
 import tomllib
+from pathlib import Path
 
 import pytest
 
 from tests import contract
-from wm_agent import config_cli
-from wm_agent.config import ROOTS_PROTECTED_NOTE, dump_toml, load_config
+from wm_agent import config_cli, install
+from wm_agent.config import dump_toml, load_config
 from wm_agent.paths import config_dir, config_path
 
 KEEP_AWAKE_KEYS = ("keep_awake.when", "keep_awake.power", "keep_awake.display")
@@ -261,26 +262,42 @@ def test_dump_toml_round_trips_every_managed_shape():
     assert dump_toml({}) == ""
 
 
+def protected_note(who: str) -> str:
+    return ("Folders inside Desktop, Documents, Downloads, iCloud Drive or external disks are "
+            "protected by macOS. The agent may be refused there, or macOS asks once whether "
+            f"{who} may access the folder; prefer folders outside them, such as ~/Development.")
+
+
 def test_protected_folder_warning(agent_env, capsys):
     code_dir = folder(agent_env, "Documents/code")
     plain = folder(agent_env, "Development")
     code, answer = run(capsys, "set", "roots", json.dumps([str(plain), str(code_dir)]), "--json")
-    assert code == 0 and answer["warnings"] == [ROOTS_PROTECTED_NOTE]
-    assert ROOTS_PROTECTED_NOTE == (
-        "Folders inside Desktop, Documents, Downloads, iCloud Drive or external disks are "
-        "protected by macOS. The agent may be refused or may trigger a permission prompt there; "
-        "prefer folders outside them, such as ~/Development.")
+    assert code == 0 and answer["warnings"] == [protected_note("Python")]
     code, answer = run(capsys, "set", "roots", json.dumps([str(plain)]), "--json")
     assert answer["warnings"] == []
     icloud = folder(agent_env, "Library/Mobile Documents/com~apple~CloudDocs/x")
     assert run(capsys, "set", "roots", json.dumps([str(icloud)]), "--json")[1]["warnings"] == [
-        ROOTS_PROTECTED_NOTE]
+        protected_note("Python")]
+
+
+@pytest.mark.parametrize(("launcher", "who"), [
+    ("/Applications/Tether.app/Contents/MacOS/agent-launcher", "Tether"),
+    (None, "Python"),
+])
+def test_roots_warning_names_tether_or_python_by_shape(agent_env, capsys, launcher, who):
+    argv = install.job_argv(install.AGENT_LABEL, "/x/tether", launcher and Path(launcher))
+    plist = install.plist_path(install.AGENT_LABEL)
+    plist.parent.mkdir(parents=True)
+    plist.write_bytes(install.render_plist(install.AGENT_LABEL, argv, "/usr/bin"))
+    code_dir = folder(agent_env, "Documents/code")
+    code, answer = run(capsys, "set", "roots", json.dumps([str(code_dir)]), "--json")
+    assert code == 0 and answer["warnings"] == [protected_note(who)]
 
 
 def test_set_in_human_form(agent_env, capsys):
     folder(agent_env, "Documents")
     code, out = run(capsys, "set", "roots", '["~/Documents"]')
-    assert code == 0 and "Restart the agent" in out and ROOTS_PROTECTED_NOTE in out
+    assert code == 0 and "Restart the agent" in out and protected_note("Python") in out
     assert config_cli.main(["set", "keep_awake.when", '"nope"']) == 1
     captured = capsys.readouterr()
     assert captured.out == ""

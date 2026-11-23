@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from tests import fakes
-from wm_agent import fuse, install, paths, statefile, watchdog
+from wm_agent import control_lock, fuse, install, launcher, paths, statefile, watchdog
 from wm_agent.cli import agent_version
 from wm_agent.config import Credentials, save_credentials
 from wm_agent.http import CoreUnreachable
@@ -37,6 +37,7 @@ class FakeLaunchd:
         self.timeouts: list[tuple[list[str], float | None]] = []
         self.fail: set[str] = set()      # launchctl verbs that answer non-zero
         self.uv_rc = 0
+        self.codesign_rc = 0
         self.on_call = None              # hook(argv) run before answering
 
     def __call__(self, argv, timeout=None, env=None):
@@ -44,6 +45,8 @@ class FakeLaunchd:
         self.timeouts.append((list(argv), timeout))
         if self.on_call:
             self.on_call(argv)
+        if argv[0] == launcher.CODESIGN:
+            return self.codesign_rc, "" if self.codesign_rc == 0 else "code failed to satisfy\n"
         if argv[0] == "uv":
             if argv[1:3] == ["tool", "dir"]:
                 return 0, str(self.tools) + "\n"
@@ -1052,12 +1055,6 @@ def _install_fails(launchd, core, receipt):
     core.commands.append({"id": 30, "command": "update", "args": {"tag": "v0.2.0"}})
 
 
-def _login_items(launchd, core, receipt):
-    launchd.loaded, launchd.pid, launchd.disabled = False, None, True
-    launchd.fail = {"enable"}
-    core.commands.append({"id": 30, "command": "start"})
-
-
 def _restart_unloaded(launchd, core, receipt):
     launchd.loaded, launchd.pid = False, None
     core.commands.append({"id": 30, "command": "restart"})
@@ -1090,9 +1087,6 @@ FAILURES = [
     pytest.param(_install_fails,
                  f"Installing the release failed. MacBook still runs {agent_version()}.",
                  id="install_failed"),
-    pytest.param(_login_items,
-                 "macOS blocks Tether's background items - allow them in Login Items on the Mac.",
-                 id="background_disabled"),
     pytest.param(_restart_unloaded, "The agent is not loaded - start it instead.",
                  id="not_loaded"),
     pytest.param(_launchd_silent, "launchd on MacBook did not answer.", id="launchd_unanswered"),
@@ -1160,3 +1154,167 @@ def test_a_lost_result_keeps_its_summary(wd, core, clock):
     stored = json.loads((paths.state_dir() / "watchdog.results.json").read_text())
     assert [row["id"] for row in stored] == [33]
     assert "summary" in stored[0]
+
+
+# --- the launcher -------------------------------------------------------------------------
+
+WM = "/Users/owner/.local/bin/tether"
+
+
+def _installed_app(folder: Path | None = None, name: str = "Tether.app") -> Path:
+    path = Path(str((folder or launcher.SYSTEM_APPLICATIONS) / name) + launcher.SUFFIX)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n")
+    path.chmod(0o755)
+    return path
+
+
+def _through(path: Path | None) -> None:
+    for label in (install.AGENT_LABEL, install.WATCHDOG_LABEL):
+        install.write_plist(label, WM, path)
+
+
+def _program(label: str) -> list[str]:
+    return launcher.program_arguments(install.plist_path(label))
+
+
+def _remove_app(path: Path) -> None:
+    shutil.rmtree(path.parents[2])
+
+
+def test_self_heal_rewrites_both_plists_and_reloads_the_agent(wd, launchd, clock):
+    path = _installed_app()
+    _through(path)
+    alive(2, clock)
+    wd.run_pass()
+    assert launchd.of(launcher.CODESIGN) == []
+    _remove_app(path)
+    launchd.calls.clear()
+    alive(2, clock)
+    wd.run_pass()
+    assert _program(install.AGENT_LABEL) == [WM, "agent"]
+    assert _program(install.WATCHDOG_LABEL) == [WM, "watchdog"]
+    verbs = launchd.verbs()
+    assert verbs.index("bootout") < verbs.index("bootstrap")
+    assert [c for c in launchd.calls if c[1] in ("bootout", "bootstrap")] == [
+        ["launchctl", "bootout", SERVICE],
+        ["launchctl", "bootstrap", DOMAIN, str(install.plist_path(LABEL))]]
+    assert wd._last_action == {"at": statefile.utc(clock.mono), "action": "launcher_fallback",
+                               "ok": True, "actor": "watchdog",
+                               "detail": f"{path} is gone; the jobs start tether directly"}
+    assert launchd.kicks() == []           # the reload is not followed by a restart
+    launchd.calls.clear()
+    assert wd.heal_launcher() is None
+    assert launchd.calls == []
+
+
+def test_present_launcher_does_nothing(wd, launchd, clock):
+    path = _installed_app()
+    _through(path)
+    before = {label: install.plist_path(label).read_bytes()
+              for label in (install.AGENT_LABEL, install.WATCHDOG_LABEL)}
+    for _ in range(3):
+        assert wd.heal_launcher() is None
+    assert launchd.calls == []
+    assert {label: install.plist_path(label).read_bytes() for label in before} == before
+    _through(None)
+    assert wd.heal_launcher() is None and launchd.calls == []
+
+
+def test_a_replaced_launcher_that_still_verifies_is_kept(wd, launchd):
+    path = _installed_app()
+    _through(path)
+    assert wd.heal_launcher() is None
+    _remove_app(path)
+    _installed_app()
+    assert wd.heal_launcher() is None
+    assert launchd.of(launcher.CODESIGN) == [[launcher.CODESIGN, "--verify", "--strict",
+                                              f"-R={launcher.REQUIREMENT}", str(path)]]
+    assert _program(install.AGENT_LABEL)[0] == str(path)
+
+
+def test_changed_inode_that_no_longer_verifies_heals(wd, launchd):
+    path = _installed_app()
+    _through(path)
+    assert wd.heal_launcher() is None
+    _remove_app(path)
+    _installed_app()
+    launchd.codesign_rc = 3
+    action = wd.heal_launcher()
+    assert (action["action"], action["ok"]) == ("launcher_fallback", True)
+    assert _program(install.AGENT_LABEL) == [WM, "agent"]
+
+
+def test_self_heal_when_the_app_was_renamed_falls_back_to_wm(wd, launchd):
+    path = _installed_app()
+    _through(path)
+    path.parents[2].rename(launcher.SYSTEM_APPLICATIONS / "Tether old.app")
+    assert wd.heal_launcher()["detail"] == f"{path} is gone; the jobs start tether directly"
+    assert _program(install.AGENT_LABEL) == [WM, "agent"]
+    assert _program(install.WATCHDOG_LABEL) == [WM, "watchdog"]
+
+
+def test_self_heal_moves_to_another_installed_copy(wd, launchd, agent_env):
+    path = _installed_app()
+    other = _installed_app(agent_env.home / "Applications")
+    _through(path)
+    _remove_app(path)
+    assert wd.heal_launcher()["detail"] == f"{path} is gone; the jobs start through {other}"
+    assert _program(install.WATCHDOG_LABEL) == [str(other), WM, "watchdog"]
+
+
+def test_self_heal_leaves_a_stopped_agent_stopped(wd, launchd):
+    path = _installed_app()
+    _through(path)
+    launchd.loaded, launchd.pid, launchd.disabled = False, None, True
+    _remove_app(path)
+    assert wd.heal_launcher()["ok"] is True
+    assert _program(install.AGENT_LABEL) == [WM, "agent"]
+    assert "bootstrap" not in launchd.verbs() and "bootout" not in launchd.verbs()
+
+
+def test_self_heal_rewrites_only_the_plists_that_exist(wd, launchd):
+    path = _installed_app()
+    install.write_plist(install.AGENT_LABEL, WM, path)
+    _remove_app(path)
+    wd.heal_launcher()
+    assert _program(install.AGENT_LABEL) == [WM, "agent"]
+    assert not install.plist_path(install.WATCHDOG_LABEL).exists()
+
+
+def test_a_failed_reload_is_recorded_failed(wd, launchd):
+    path = _installed_app()
+    _through(path)
+    _remove_app(path)
+    launchd.fail = {"bootstrap"}
+    action = wd.heal_launcher()
+    assert action["ok"] is False
+    assert action["detail"].startswith(f"{path} is gone; the jobs start tether directly; ")
+    assert "bootstrap: rc=5 bootstrap failed" in action["detail"]
+
+
+def test_self_heal_waits_while_a_local_action_holds_the_control_lock(wd, launchd, clock):
+    path = _installed_app()
+    _through(path)
+    _remove_app(path)
+    with control_lock.hold("install"):
+        wd.run_pass()
+    assert _program(install.AGENT_LABEL)[0] == str(path)
+    wd.run_pass()
+    assert _program(install.AGENT_LABEL) == [WM, "agent"]
+
+
+def test_watchdog_pass_exits_clean_when_orphaned(wd, launchd, core, monkeypatch, caplog):
+    monkeypatch.setenv("WM_LAUNCHER_PID", str(os.getppid() + 100_000))
+    with caplog.at_level("WARNING", logger="wm-watchdog"):
+        assert wd.run_pass() is False
+    assert "launcher gone, exiting" in caplog.text
+    assert launchd.calls == [] and core.calls == []
+    monkeypatch.setattr(watchdog.time, "sleep", lambda seconds: pytest.fail("looped again"))
+    wd.run_forever()
+
+
+def test_a_pass_under_its_own_launcher_goes_on(wd, launchd, core, monkeypatch, clock):
+    monkeypatch.setenv("WM_LAUNCHER_PID", str(os.getppid()))
+    alive(2, clock)
+    assert wd.run_pass() is True

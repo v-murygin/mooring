@@ -13,7 +13,7 @@ import pytest
 from tests import test_watchdog
 from tests.contract import assert_shape, load
 from tests.test_watchdog import DOMAIN, LABEL, SERVICE
-from wm_agent import cliout, ctl, fuse, http, install, paths, watchdog
+from wm_agent import ctl, fuse, http, install, paths, watchdog
 
 fake_tools, launchd = test_watchdog.fake_tools, test_watchdog.launchd
 receipt = test_watchdog.receipt
@@ -172,13 +172,14 @@ def _bootstrap_fails(launchd, *, keep_disabled: bool):
     return run
 
 
-def test_a_job_macos_keeps_disabled_maps_to_background_disabled(launchd, capsys, monkeypatch):
+def test_a_failed_start_is_launchctl_failed_whatever_print_disabled_says(
+        launchd, capsys, monkeypatch):
     launchd.loaded, launchd.pid, launchd.disabled = False, None, True
     monkeypatch.setattr(watchdog, "run", _bootstrap_fails(launchd, keep_disabled=True))
-    got = failed(capsys, ["start", "--json"], "background_disabled")
-    assert got["error"]["message"] == cliout.message("background_disabled")
-    assert "Bootstrap failed: 5: Input/output error" in got["detail"]
-    assert launchd.verbs()[-1] == "print-disabled"
+    got = failed(capsys, ["start", "--json"], "launchctl_failed")
+    assert got["error"]["message"] == ("launchctl bootstrap failed (exit 5): "
+                                       + BOOTSTRAP_EIO[:ctl.OUTPUT_CHARS])
+    assert "print-disabled" not in launchd.verbs()
 
 
 def test_the_bootstrap_error_alone_is_launchctl_failed(launchd, capsys, monkeypatch):

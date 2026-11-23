@@ -16,8 +16,14 @@ KEEP_AWAKE_CHOICES = {"when": ("off", "sessions", "always"), "power": ("ac", "an
                       "display": ("allow", "on")}
 ROOTS_PROTECTED_NOTE = (
     "Folders inside Desktop, Documents, Downloads, iCloud Drive or external disks are protected "
-    "by macOS. The agent may be refused or may trigger a permission prompt there; prefer folders "
-    "outside them, such as ~/Development.")
+    "by macOS. The agent may be refused there, or macOS asks once whether {who} may access the "
+    "folder; prefer folders outside them, such as ~/Development.")
+
+
+def roots_protected_note(program: str | None) -> str:
+    """The note for the identity macOS asks about: Tether when the jobs start through its
+    launcher, else Python."""
+    return ROOTS_PROTECTED_NOTE.format(who="Tether" if program == "launcher" else "Python")
 
 
 @dataclass(frozen=True)

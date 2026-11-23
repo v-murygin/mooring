@@ -877,3 +877,29 @@ def test_run_stops_keep_awake_on_the_way_out(agent_env):
     runner.join(10)
     assert not runner.is_alive() and awake.stopped == 1
     assert not paths.status_path().exists()
+
+
+def test_alive_tick_takes_the_clean_stop_when_orphaned(monkeypatch, caplog):
+    d = make_daemon()
+    path = _old_alive_file()
+    fresh(d)
+    monkeypatch.setenv("WM_LAUNCHER_PID", str(os.getppid() + 100_000))
+    stop = threading.Event()
+    with caplog.at_level(logging.WARNING, logger="wm.daemon"):
+        runner = threading.Thread(target=d.run, args=(stop,), daemon=True)
+        runner.start()
+        runner.join(5)
+    assert not runner.is_alive() and stop.is_set()
+    assert [r.message for r in caplog.records].count("launcher gone, exiting") == 1
+    assert path.stat().st_mtime == 1_000_000
+
+
+def test_no_launcher_env_never_orphaned(monkeypatch):
+    d = make_daemon()
+    _old_alive_file()
+    fresh(d)
+    monkeypatch.delenv("WM_LAUNCHER_PID", raising=False)
+    assert d.alive_once() is True
+    monkeypatch.setenv("WM_LAUNCHER_PID", str(os.getppid()))
+    assert d.alive_once() is True
+    assert not d._stop.is_set()

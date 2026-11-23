@@ -11,15 +11,15 @@ import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
 
-from wm_agent import cliout, statefile
+from wm_agent import cliout, install, launcher, statefile
 from wm_agent.config import (
     DEFAULT_MODELS,
     KEEP_AWAKE_CHOICES,
-    ROOTS_PROTECTED_NOTE,
     choices_text,
     dump_toml,
     is_protected,
     keep_awake_from,
+    roots_protected_note,
 )
 from wm_agent.paths import config_path
 
@@ -28,6 +28,11 @@ MANAGED = ("roots", "models", "forbidden_modes", "keep_awake")
 LISTS = ("roots", "models", "forbidden_modes")
 MAX_ROOTS = 20
 _NOT_JSON = object()
+
+
+def _agent_program() -> str | None:
+    """How the agent's job starts: `launcher`, `wm`, or None with no plist."""
+    return launcher.shape_of(install.plist_path(install.AGENT_LABEL))[0]
 
 
 class _Refused(Exception):
@@ -146,7 +151,8 @@ def set_key(key: str, raw: str) -> dict:
         value = _roots(value)
         data["roots"] = value
         applies = "restart"
-        warnings = [ROOTS_PROTECTED_NOTE] if any(is_protected(Path(r)) for r in value) else []
+        warnings = ([roots_protected_note(_agent_program())]
+                    if any(is_protected(Path(r)) for r in value) else [])
     else:
         name = key.split(".", 1)[1]
         choices = KEEP_AWAKE_CHOICES[name]

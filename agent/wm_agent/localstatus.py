@@ -16,7 +16,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from wm_agent import cli, paths, statefile
+from wm_agent import cli, launcher, paths, statefile
 from wm_agent.config import AgentConfig, Credentials
 from wm_agent.tmux import PaneInfo
 
@@ -94,6 +94,7 @@ class LocalStatus:
         self._path = path or paths.status_path()
         self._wall = wall
         self._pid = pid if pid is not None else os.getpid()
+        self._launcher_pid = launcher.launcher_pid()
         self._version = version or cli.agent_version()
         self._started_at = wall()
         self._machine_id = creds.machine_id
@@ -198,7 +199,7 @@ class LocalStatus:
             "written_at": _utc(self._wall()),
             "agent_version": self._version,
             "pid": self._pid,
-            "launcher_pid": None,
+            "launcher_pid": self._launcher_pid,
             "started_at": _utc(self._started_at),
             "machine_id": self._machine_id,
             "machine_name": self._machine_name,

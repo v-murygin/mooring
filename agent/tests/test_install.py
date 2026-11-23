@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from tests import fakes
-from wm_agent import control_lock, install, paths
+from wm_agent import control_lock, install, launcher, paths
 from wm_agent.config import Credentials, save_credentials
 from wm_agent.http import CoreClient
 
@@ -507,3 +507,132 @@ def test_fast_hook_renders_the_tether_path_and_keeps_its_file(ready, agent_env, 
     merged = json.loads(ready["settings"].read_text())
     assert _commands(merged, "PostToolUse") == [f"{fast} PostToolUse"]
     assert _commands(merged, "Stop") == [f"{agent_env.bin_dir / 'tether'} hook Stop"]
+
+
+# --- the launcher -------------------------------------------------------------------------
+
+def _app(folder: Path, name: str = "Tether.app") -> Path:
+    path = Path(str(folder / name) + launcher.SUFFIX)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n")
+    path.chmod(0o755)
+    return path
+
+
+def _program(label: str) -> list[str]:
+    return plistlib.loads(install.plist_path(label).read_bytes())["ProgramArguments"]
+
+
+def _no_launcher(env):
+    _app(launcher.SYSTEM_APPLICATIONS)
+    return ["--no-launcher"], None
+
+
+def _flag_good(env):
+    _app(launcher.SYSTEM_APPLICATIONS)
+    chosen = _app(env.home / "Applications", "Tether Beta.app")
+    return ["--launcher", str(chosen)], chosen
+
+
+def _plist_kept(env):
+    _app(launcher.SYSTEM_APPLICATIONS)
+    kept = _app(env.home / "Applications", "Tether Beta.app")
+    install.write_plist(install.AGENT_LABEL, "/old/tether", kept)
+    return [], kept
+
+
+def _plist_gone(env):
+    gone = Path(str(env.home / "Applications" / "Old.app") + launcher.SUFFIX)
+    install.write_plist(install.AGENT_LABEL, "/old/tether", gone)
+    return [], _app(launcher.SYSTEM_APPLICATIONS)
+
+
+def _system_default(env):
+    _app(env.home / "Applications")
+    return [], _app(launcher.SYSTEM_APPLICATIONS)
+
+
+def _personal_default(env):
+    return [], _app(env.home / "Applications")
+
+
+def _fallback(env):
+    _app(env.home / "Applications", "Tether Beta.app")
+    return [], None
+
+
+@pytest.mark.parametrize("arrange", [_no_launcher, _flag_good, _plist_kept, _plist_gone,
+                                     _system_default, _personal_default, _fallback])
+def test_chooser_order(ready, agent_env, capsys, arrange):
+    argv, chosen = arrange(agent_env)
+    assert install.main(argv) == 0
+    wanted = [ready["wm"], "agent"] if chosen is None else [str(chosen), ready["wm"], "agent"]
+    assert _program(install.AGENT_LABEL) == wanted
+
+
+@pytest.mark.parametrize(("where", "reason"), [
+    (lambda env: _app(env.home / "Desktop"), launcher.NOT_IN_APPLICATIONS),
+    (lambda env: Path(str(launcher.SYSTEM_APPLICATIONS / "Tether.app") + launcher.SUFFIX),
+     "not found"),
+    (lambda env: _app(launcher.SYSTEM_APPLICATIONS), "signature check failed"),
+])
+def test_a_bad_launcher_is_refused_and_nothing_is_written(ready, agent_env, launchctl, capsys,
+                                                          monkeypatch, where, reason):
+    path = where(agent_env)
+    monkeypatch.setenv("WM_FAKE_CODESIGN_EXIT", "3")
+    capsys.readouterr()
+    assert install.main(["--watchdog", "--launcher", str(path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == f"Not a Tether launcher: {path} ({reason})\n"
+    assert captured.out == ""
+    assert not ready["settings"].exists()
+    assert not (paths.state_dir() / "bin" / "wm-hook-fast").exists()
+    assert not (agent_env.home / "Library" / "LaunchAgents").exists()
+    assert launchctl.calls() == []
+
+
+def test_launcher_and_no_launcher_are_exclusive(ready, capsys):
+    with pytest.raises(SystemExit):
+        install.main(["--launcher", "/x", "--no-launcher"])
+    assert "not allowed with argument" in capsys.readouterr().err
+
+
+def test_both_jobs_get_the_same_shape(ready, agent_env):
+    path = _app(launcher.SYSTEM_APPLICATIONS)
+    assert install.main(["--watchdog"]) == 0
+    assert _program(install.AGENT_LABEL) == [str(path), ready["wm"], "agent"]
+    assert _program(install.WATCHDOG_LABEL) == [str(path), ready["wm"], "watchdog"]
+    assert install.main(["--watchdog", "--no-launcher"]) == 0
+    assert _program(install.AGENT_LABEL) == [ready["wm"], "agent"]
+    assert _program(install.WATCHDOG_LABEL) == [ready["wm"], "watchdog"]
+
+
+def test_argv_rendered_per_shape():
+    path = Path("/Applications/Tether.app/Contents/MacOS/agent-launcher")
+    assert install.job_argv(install.AGENT_LABEL, "/u/.local/bin/tether", None) == [
+        "/u/.local/bin/tether", "agent"]
+    assert install.job_argv(install.WATCHDOG_LABEL, "/u/.local/bin/tether", path) == [
+        str(path), "/u/.local/bin/tether", "watchdog"]
+    for label in (install.AGENT_LABEL, install.WATCHDOG_LABEL):
+        argv = install.job_argv(label, "/u/bin/tether", path)
+        loaded = plistlib.loads(install.render_plist(label, argv, "/usr/bin"))
+        assert loaded["ProgramArguments"] == argv
+        assert loaded["AssociatedBundleIdentifiers"] == [install.APP_BUNDLE_ID]
+
+
+def test_install_prints_one_line_per_job(ready, agent_env, capsys):
+    assert install.main(["--watchdog", "--no-launcher"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert [line for line in out if " starts " in line] == [
+        "agent: starts tether directly", "watchdog: starts tether directly"]
+    path = _app(launcher.SYSTEM_APPLICATIONS)
+    assert install.main([]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert [line for line in out if " starts " in line] == [f"agent: starts through {path}"]
+
+
+def test_install_checks_the_launcher_with_the_requirement(ready, agent_env):
+    path = _app(launcher.SYSTEM_APPLICATIONS)
+    assert install.main([]) == 0
+    assert fakes.calls(agent_env.fake_log, "codesign") == [
+        ["--verify", "--strict", f"-R={launcher.REQUIREMENT}", str(path)]]

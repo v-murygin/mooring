@@ -3,10 +3,22 @@
 No network call: credentials, launchd, the state files and pmset. Always exit 0; a fact that
 cannot be read is null."""
 import argparse
+import os
 import time
 from pathlib import Path
 
-from wm_agent import cli, cliout, control_lock, fuse, install, paths, power, statefile, watchdog
+from wm_agent import (
+    cli,
+    cliout,
+    control_lock,
+    fuse,
+    install,
+    launcher,
+    paths,
+    power,
+    statefile,
+    watchdog,
+)
 from wm_agent.config import load_config, load_credentials
 
 NOTE_CHARS = 500
@@ -15,22 +27,30 @@ BUDGET_SECONDS = 8.0
 _LABELS = {"agent": install.AGENT_LABEL, "watchdog": install.WATCHDOG_LABEL}
 
 
-def plist_path(label: str) -> Path:
-    return Path.home() / "Library" / "LaunchAgents" / f"{label}.plist"
+plist_path = install.plist_path
 
 
-def plist_current(label: str, wm: str | None) -> bool | None:
-    """The plist on disk is what `wm install` would write for this `wm`; None when there is
-    no plist or no `wm` to compare with."""
+def plist_current(label: str, wm: str | None, chosen: Path | None) -> bool | None:
+    """The plist on disk is what `wm install` would write for this `wm` and the launcher it
+    would choose; None when there is no plist or no `wm` to compare with."""
     try:
         on_disk = plist_path(label).read_bytes()
     except OSError:
         return None
     if wm is None:
         return None
-    wanted = install.render_plist(label, [wm, install._SUBCOMMANDS[label]],
+    wanted = install.render_plist(label, install.job_argv(label, wm, chosen),
                                   install.launchd_path_env())
     return on_disk == wanted
+
+
+def chosen_launcher(wm: str | None, run) -> Path | None:
+    """The launcher `wm install` would choose now; not looked for (no signature check) when
+    there is no plist or no `wm` to compare with."""
+    if wm is None or not any(plist_path(label).exists() for label in _LABELS.values()):
+        return None
+    return launcher.choose(flag=None, no_launcher=False, plist=plist_path(install.AGENT_LABEL),
+                           home=Path.home(), run=run)
 
 
 def within(run, seconds: float, mono=time.monotonic):
@@ -48,11 +68,14 @@ def within(run, seconds: float, mono=time.monotonic):
     return bounded
 
 
-def _job(label: str, wm: str | None, run) -> dict:
+def _job(label: str, wm: str | None, chosen: Path | None, run) -> dict:
     state = watchdog.job_state(label, run=run)
+    program, path = launcher.shape_of(plist_path(label))
     return {"label": label, "plist": plist_path(label).exists(),
-            "plist_current": plist_current(label, wm), **state,
-            "program": None, "launcher": None, "launcher_ok": None}
+            "plist_current": plist_current(label, wm, chosen), **state,
+            "program": program, "launcher": path,
+            "launcher_ok": None if path is None else (os.path.isfile(path)
+                                                      and os.access(path, os.X_OK))}
 
 
 def _fuse() -> dict:
@@ -103,7 +126,8 @@ def local_facts(*, run=watchdog.run, now=time.time) -> dict:
     wm_version = cli.agent_version()
     creds = load_credentials()
     wm = install.current_wm()
-    jobs = {name: _job(label, wm, run) for name, label in _LABELS.items()}
+    chosen = chosen_launcher(wm, run)
+    jobs = {name: _job(label, wm, chosen, run) for name, label in _LABELS.items()}
     agent = statefile.read_json(paths.status_path())
     return {
         "wm_version": wm_version,

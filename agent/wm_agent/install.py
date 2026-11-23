@@ -1,5 +1,5 @@
-"""`wm install [--watchdog] [--alias]`: the global hook in `~/.claude/settings.json`, the
-fast-path hook script, and the LaunchAgents in the GUI domain."""
+"""`wm install [--watchdog] [--alias] [--launcher <path> | --no-launcher]`: the global hook in
+`~/.claude/settings.json`, the fast-path hook script, and the LaunchAgents in the GUI domain."""
 import argparse
 import copy
 import importlib.resources
@@ -73,6 +73,29 @@ def current_wm() -> str | None:
     else `wm`."""
     found = shutil.which("tether") or shutil.which("wm")
     return None if found is None else os.path.abspath(found)
+
+
+def plist_path(label: str) -> Path:
+    return Path.home() / "Library" / "LaunchAgents" / f"{label}.plist"
+
+
+def job_argv(label: str, wm: str, launcher: Path | None) -> list[str]:
+    """ProgramArguments of one job: `tether` directly, or through the launcher."""
+    argv = [wm, _SUBCOMMANDS[label]]
+    return argv if launcher is None else [str(launcher), *argv]
+
+
+def write_plist(label: str, wm: str, launcher: Path | None) -> Path:
+    plist = plist_path(label)
+    plist.parent.mkdir(parents=True, exist_ok=True)
+    _write_atomic(plist, render_plist(label, job_argv(label, wm, launcher), launchd_path_env()),
+                  0o644)
+    return plist
+
+
+def starts_line(label: str, launcher: Path | None) -> str:
+    how = "starts tether directly" if launcher is None else f"starts through {launcher}"
+    return f"{_SUBCOMMANDS[label]}: {how}"
 
 
 def render_plist(label: str, argv: list[str], path_env: str) -> bytes:
@@ -251,15 +274,13 @@ def _is_disabled(domain: str, label: str) -> bool:
     return f'"{label}" => disabled' in listing or f'"{label}" => true' in listing
 
 
-def _load(label: str, wm: str) -> bool:
+def _load(label: str, wm: str, launcher: Path | None) -> bool:
     """Write the plist, stop the old job, and bootstrap the new one unless the owner
     disabled it. False (with launchctl's output printed) when the bootstrap fails."""
     domain = f"gui/{os.getuid()}"
     service = f"{domain}/{label}"
-    plist = Path.home() / "Library" / "LaunchAgents" / f"{label}.plist"
-    plist.parent.mkdir(parents=True, exist_ok=True)
-    _write_atomic(plist, render_plist(label, [wm, _SUBCOMMANDS[label]], launchd_path_env()),
-                  0o644)
+    plist = write_plist(label, wm, launcher)
+    print(starts_line(label, launcher))
     _launchctl("bootout", service)
     if not _wait_gone(service):
         print(f"WARNING: the old {label} job has not exited after {GONE_WAIT_SECONDS:g} s; "
@@ -309,6 +330,11 @@ def main(argv: list[str]) -> int:
                         help="also install the watchdog LaunchAgent")
     parser.add_argument("--alias", action="store_true",
                         help=f"add {ALIAS_LINE} to ~/.zshrc")
+    shape = parser.add_mutually_exclusive_group()
+    shape.add_argument("--launcher", metavar="<path>",
+                       help="start both jobs through this Tether's launcher")
+    shape.add_argument("--no-launcher", action="store_true",
+                       help="start both jobs as tether directly")
     args = parser.parse_args(argv)
     try:
         with control_lock.hold("install", wait=control_lock.CLAIM_WAIT_SECONDS):
@@ -326,6 +352,14 @@ def _install(args: argparse.Namespace) -> int:
     wm = current_wm()
     if wm is None:
         print("tether is not on PATH; install it with uv tool install first", file=sys.stderr)
+        return 1
+    from wm_agent import launcher  # it imports this module
+    try:
+        chosen = launcher.choose(flag=args.launcher, no_launcher=args.no_launcher,
+                                 plist=plist_path(AGENT_LABEL), home=Path.home())
+    except launcher.Refused as refused:
+        print(cliout.message("bad_launcher", path=refused.path, reason=refused.reason),
+              file=sys.stderr)
         return 1
 
     fast = paths.state_dir() / "bin" / "wm-hook-fast"
@@ -352,7 +386,7 @@ def _install(args: argparse.Namespace) -> int:
 
     labels = [AGENT_LABEL, WATCHDOG_LABEL] if args.watchdog else [AGENT_LABEL]
     for label in labels:
-        if not _load(label, wm):
+        if not _load(label, wm, chosen):
             return 1
 
     if args.watchdog:

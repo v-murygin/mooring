@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import NoReturn
 
-from wm_agent import control_lock, fuse, install, paths, statefile
+from wm_agent import control_lock, fuse, install, launcher, paths, statefile
 from wm_agent.cli import agent_version
 from wm_agent.config import load_credentials
 from wm_agent.http import CoreClient, CoreUnreachable
@@ -61,6 +61,8 @@ DETAIL_CHARS = 2000
 NO_SOURCE = "cannot find the install source: "
 NOT_LOADED = "the agent is not loaded - use Start"
 SUMMARY_CHARS = 160
+# How often a reload asks launchd whether the old agent is gone before it bootstraps the new one.
+GONE_POLLS = 50
 
 _ROUTE = "/api/machine/watchdog"
 _TOOL = "tether"
@@ -115,8 +117,6 @@ def failure_summary(error: str | None, *, command: str, old_version: str,
         "bad_tag": "That is not a release tag.",
         "no_install_source": "The Mac cannot tell where the agent was installed from.",
         "install_failed": f"Installing the release failed. {machine} still runs {old_version}.",
-        "background_disabled": "macOS blocks Tether's background items - allow them in Login "
-                               "Items on the Mac.",
         "not_loaded": "The agent is not loaded - start it instead.",
         "launchd_unanswered": f"launchd on {machine} did not answer.",
         "launchctl_failed": f"macOS refused to {command} the agent.",
@@ -149,6 +149,7 @@ class Watchdog:
         self._last_action: dict | None = None
         self._agent_age: float | None = None    # from the last heartbeat answer
         self._standing: dict[str, str | None] = {}
+        self._launcher_seen: tuple[int, int] | None = None   # (st_dev, st_ino)
 
     # -- launchd names ---------------------------------------------------------------
 
@@ -367,6 +368,66 @@ class Watchdog:
         self._owner_restarted()
         return rc == 0, "\n".join(lines)
 
+    def _reload_agent(self) -> tuple[bool, str]:
+        """bootout, then bootstrap from the plist on disk once launchd let the old job go."""
+        rc, out = self.run(["launchctl", "bootout", self._service()])
+        lines = [f"bootout: rc={rc} {out.strip()}"]
+        for _ in range(GONE_POLLS):
+            if self.run(["launchctl", "print", self._service()])[0] != 0:
+                break
+            time.sleep(install.GONE_POLL_SECONDS)
+        rc, out = self.run(["launchctl", "bootstrap", self._domain(), str(self._plist())])
+        lines.append(f"bootstrap: rc={rc} {out.strip()}")
+        return rc == 0, "\n".join(lines)
+
+    def heal_launcher(self) -> dict | None:
+        """When the launcher the agent plist names is gone (or was replaced by one that no longer
+        verifies), rewrite both plists with what `wm install` would choose now and reload a
+        loaded agent onto it. Returns the `last_action` it recorded, or None."""
+        plist = self._plist()
+        args = launcher.program_arguments(plist)
+        if args is None or len(args) < 3 or not args[0].endswith(launcher.SUFFIX):
+            self._launcher_seen = None
+            return None
+        gone = Path(args[0])
+        try:
+            st = gone.stat()
+            seen = (st.st_dev, st.st_ino)
+        except OSError:
+            seen = None
+        if seen is not None and (self._launcher_seen in (None, seen)
+                                 or launcher.verify(gone, run=self.run) is None):
+            self._launcher_seen = seen
+            return None
+        self._launcher_seen = None
+        chosen = launcher.choose(flag=None, no_launcher=False, plist=plist, home=Path.home(),
+                                 run=self.run)
+        if chosen == gone:
+            return None
+        detail = (f"{gone} is gone; the jobs start tether directly" if chosen is None
+                  else f"{gone} is gone; the jobs start through {chosen}")
+        ok = True
+        try:
+            for label in (self.agent_label, install.WATCHDOG_LABEL):
+                if install.plist_path(label).exists():
+                    install.write_plist(label, args[-2], chosen)
+        except OSError as error:
+            ok, detail = False, f"{detail}; the plists were not rewritten: {error}"
+        else:
+            loaded = job_state(self.agent_label, run=self.run)["loaded"]
+            if loaded:
+                ok, steps = self._reload_agent()
+                self._last_restart = self.monotonic()
+                self._stale_checks = 0
+                self._gone_since = None
+                if not ok:
+                    detail += f"; {steps}"
+            elif loaded is None:
+                ok, detail = False, f"{detail}; the agent was not reloaded: {NO_ANSWER}"
+        log.warning("%s", detail)
+        self._record("launcher_fallback", ok, detail, "watchdog")
+        return self._last_action
+
     def install_source(self) -> str:
         """The uv requirement the tool was installed from, with `{tag}` where the tag goes.
 
@@ -455,18 +516,12 @@ class Watchdog:
         finally:
             self.run = original
 
-    def _launchctl_error(self, name: str, detail: str, timed_out: bool) -> str:
+    def _launchctl_error(self, detail: str, timed_out: bool) -> str:
         """The code of a failed start, stop or restart."""
         if timed_out:
             return "launchd_unanswered"
         if NOT_LOADED in detail:
             return "not_loaded"
-        if name == "start":
-            # A bootstrap of a job macOS keeps disabled fails like any other; only
-            # `print-disabled` tells them apart.
-            _, out = self.run(["launchctl", "print-disabled", self._domain()])
-            if is_disabled(out, self.agent_label):
-                return "background_disabled"
         return "launchctl_failed"
 
     def _machine_name(self) -> str:
@@ -574,7 +629,7 @@ class Watchdog:
                 with self._noting_timeouts() as timed_out:
                     ok, detail = handler()
                 if not ok:
-                    error = self._launchctl_error(name, detail, bool(timed_out))
+                    error = self._launchctl_error(detail, bool(timed_out))
         except Exception as raised:
             log.exception("owner command #%s (%s) failed", command_id, name)
             ok, detail, error = False, f"{name} raised {raised!r}", None
@@ -626,11 +681,12 @@ class Watchdog:
         self._owner_restarted()
 
     def _claim_unless_busy(self) -> None:
-        """A command is claimed only while no local `wm` action holds the control lock; one
-        that finds it held stays queued in core for a later pass."""
+        """The launcher is healed and a command claimed only while no local `wm` action holds
+        the control lock; a command that finds it held stays queued in core for a later pass."""
         try:
             with control_lock.hold(control_lock.WATCHDOG):
                 self._note("control.lock", None)
+                self.heal_launcher()
                 self.take_command()
         except control_lock.Busy as busy:
             self._note("control.lock", f"the control lock is held by {busy.holder}; "
@@ -644,7 +700,12 @@ class Watchdog:
         else:
             self._note("watchdog.json", None)
 
-    def run_pass(self) -> None:
+    def run_pass(self) -> bool:
+        """One pass; False when this watchdog should exit instead."""
+        if launcher.orphaned():
+            # launchd has started the job again next to this process, or is about to
+            log.warning("launcher gone, exiting")
+            return False
         # A result an earlier pass could not deliver goes before the next claim.
         self.post_results()
         # Commands first, so the liveness reading below sees what they did: a Stop is
@@ -658,11 +719,13 @@ class Watchdog:
         self.watch(agent, health)
         self.beat(agent)
         self._write_status(agent)
+        return True
 
     def run_forever(self) -> None:
         while True:
             try:
-                self.run_pass()
+                if not self.run_pass():
+                    return
             except Exception:
                 log.exception("watchdog pass failed")
             time.sleep(PERIOD_SECONDS)

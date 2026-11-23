@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 
-from wm_agent import cli, hook, paths, procs, spool, tmux
+from wm_agent import cli, hook, launcher, paths, procs, spool, tmux
 from wm_agent.channel import BACKOFF_CAP_SECONDS, backoff_delays
 from wm_agent.config import AgentConfig, load_keep_awake
 from wm_agent.http import CoreClient, CoreUnreachable
@@ -176,6 +176,11 @@ class Daemon:
             self._progress[name] = self._mono()
 
     def alive_once(self) -> bool:
+        if launcher.orphaned():
+            # launchd has started the job again next to this process, or is about to
+            log.warning("launcher gone, exiting")
+            self._stop.set()
+            return False
         now = self._mono()
         with self._progress_lock:
             stuck = sorted(name for name, bound in self._bounds.items()

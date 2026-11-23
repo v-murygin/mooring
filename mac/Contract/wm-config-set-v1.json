@@ -8,6 +8,6 @@
   ],
   "applies": "restart",
   "warnings": [
-    "Folders inside Desktop, Documents, Downloads, iCloud Drive or external disks are protected by macOS. The agent may be refused or may trigger a permission prompt there; prefer folders outside them, such as ~/Development."
+    "Folders inside Desktop, Documents, Downloads, iCloud Drive or external disks are protected by macOS. The agent may be refused there, or macOS asks once whether Python may access the folder; prefer folders outside them, such as ~/Development."
   ]
 }

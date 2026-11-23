@@ -16,14 +16,14 @@ from pathlib import Path
 
 import psutil
 
-from wm_agent import cliout, install, paths, status_cli, tools, watchdog
+from wm_agent import cliout, install, launcher, paths, status_cli, tools, watchdog
 from wm_agent.config import (
-    ROOTS_PROTECTED_NOTE,
     KeepAwakeConfig,
     is_protected,
     load_config,
     load_credentials,
     load_keep_awake,
+    roots_protected_note,
 )
 from wm_agent.http import CoreClient, CoreUnreachable
 
@@ -35,8 +35,9 @@ PANEL_GRACE_SECONDS = 60
 CSWAP_READ_MAX_SECONDS = 300
 
 CHECK_IDS: tuple[str, ...] = (
-    "wm_path", "paired", "agent_plist", "agent_loaded", "agent_running", "agent_alive", "fuse",
-    "agent_status", "stuck_threads", "version_match", "plist_current", "watchdog",
+    "wm_path", "paired", "agent_plist", "launcher", "agent_loaded", "agent_running",
+    "agent_alive", "fuse", "agent_status", "stuck_threads", "version_match", "plist_current",
+    "watchdog",
     "core_health", "core_token", "panel_link", "hooks", "fast_hook", "tool_claude", "tool_tmux",
     "tool_uv", "tool_git", "tool_cswap", "cswap_reads", "roots", "roots_protected", "console",
     "keep_awake",
@@ -61,6 +62,7 @@ class DoctorContext:
     roots: tuple[Path, ...] | BaseException
     keep_awake: KeepAwakeConfig | BaseException
     managername: str | BaseException
+    launcher: str | None | BaseException
 
 
 def _value(field):
@@ -92,6 +94,13 @@ def _managername(run) -> str:
     return out.strip() if rc == 0 else ""
 
 
+def _launcher_reason(run) -> str | None:
+    """Why the launcher the agent plist names does not verify; None when it does, or when the
+    plist names none."""
+    _, path = launcher.shape_of(status_cli.plist_path(install.AGENT_LABEL))
+    return None if path is None else launcher.verify(Path(path), run=run)
+
+
 def collect_context(*, run=watchdog.run, health=public_health, tools=tools.discover,
                     now=time.time) -> DoctorContext:
     """Every reading at once, so the slowest one, not their sum, is what the app waits for."""
@@ -105,6 +114,7 @@ def collect_context(*, run=watchdog.run, health=public_health, tools=tools.disco
         "roots": lambda: load_config().roots,
         "keep_awake": load_keep_awake,
         "managername": lambda: _managername(run),
+        "launcher": lambda: _launcher_reason(run),
     }
     with ThreadPoolExecutor(max_workers=len(reads)) as pool:
         found = {name: pool.submit(_attempt, read) for name, read in reads.items()}
@@ -180,7 +190,7 @@ def _agent_file(ctx: DoctorContext) -> dict | None:
 def _wm_path(ctx):
     plist = status_cli.plist_path(install.AGENT_LABEL)
     try:
-        launched = plistlib.loads(plist.read_bytes())["ProgramArguments"][0]
+        launched = plistlib.loads(plist.read_bytes())["ProgramArguments"][-2]
     except FileNotFoundError:
         return _passed("No agent LaunchAgent to compare with")
     if ctx.wm is None:
@@ -202,6 +212,17 @@ def _agent_plist(ctx):
     if not _agent_job(ctx)["plist"]:
         return _failed(f"Missing: {plist}", REPAIR)
     return _passed(str(plist))
+
+
+def _launcher(ctx):
+    job = _agent_job(ctx)
+    if job["program"] != "launcher":
+        return _passed("Starts tether directly" if job["program"] else "No agent LaunchAgent")
+    reason = _value(ctx.launcher)
+    if reason is not None:
+        return _failed(cliout.message("bad_launcher", path=job["launcher"], reason=reason),
+                       REPAIR)
+    return _passed(job["launcher"])
 
 
 def _agent_loaded(ctx):
@@ -436,7 +457,8 @@ def _roots_protected(ctx):
     guarded = [str(root) for root in _value(ctx.roots) if is_protected(root)]
     if guarded:
         return _failed(", ".join(guarded) + " " + ("is" if len(guarded) == 1 else "are")
-                       + " in a folder macOS protects", info(ROOTS_PROTECTED_NOTE))
+                       + " in a folder macOS protects",
+                       info(roots_protected_note(_agent_job(ctx)["program"])))
     return _passed("None protected")
 
 
@@ -472,6 +494,7 @@ CHECKS: tuple[Check, ...] = (
     Check("wm_path", "error", "tether is the one launchd runs", _wm_path),
     Check("paired", "error", "This Mac is paired", _paired),
     Check("agent_plist", "error", "The agent's LaunchAgent exists", _agent_plist),
+    Check("launcher", "error", "The agent's launcher is Tether's", _launcher),
     Check("agent_loaded", "error", "The agent is loaded", _agent_loaded),
     Check("agent_running", "error", "The agent is running", _agent_running),
     Check("agent_alive", "error", "The agent's loop comes round", _agent_alive),

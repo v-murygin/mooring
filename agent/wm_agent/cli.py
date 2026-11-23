@@ -29,6 +29,7 @@ COMMANDS: dict[str, str] = {
 # Sorted, one per line.
 ADDED_COMMANDS: tuple[str, ...] = (
     "accounts switch",
+    "install --launcher",
     "join",
     "machine rename",
     "tools latest",
