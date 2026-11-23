@@ -2,11 +2,47 @@
 
 import { CalendarClock, HeartPulse, Monitor } from 'lucide-react'
 
+import { botName, getBot, listChats } from '@/api/telegram'
 import { Brand } from '@/components/Brand'
 import { Item, ItemGroup } from '@/components/ItemGroup'
+import { Loading } from '@/components/Loading'
+import { Notice } from '@/components/Notice'
 import { PageHeader, PageShell } from '@/components/PageShell'
 import { PushSettings } from '@/components/PushSettings'
+import { TelegramBot } from '@/components/TelegramBot'
+import { TelegramChats } from '@/components/TelegramChats'
 import { ThemeToggle } from '@/components/ThemeToggle'
+import { usePoll } from '@/usePoll'
+
+/** Settings > Telegram: the owner's own bot, and the chats linked to it while it is set up. */
+function TelegramSettings() {
+  const bot = usePoll(getBot)
+  const chats = usePoll(listChats)
+  const refresh = () => {
+    void bot.refresh()
+    void chats.refresh()
+  }
+  return (
+    <section aria-labelledby="settings-telegram" className="flex flex-col gap-1.5">
+      <h2 id="settings-telegram" className="px-4 text-meta font-medium text-muted-foreground text-balance">
+        Telegram
+      </h2>
+      {bot.data === null ? (
+        bot.error ? <Notice>{bot.error.message || 'Could not load the Telegram settings'}</Notice> : <Loading level="block" />
+      ) : (
+        <div className="flex flex-col gap-6">
+          <TelegramBot bot={bot.data} chatCount={chats.data?.length ?? null} onChanged={refresh} />
+          {bot.data.configured && chats.data !== null && (
+            <TelegramChats botName={botName(bot.data)} chats={chats.data} onChanged={refresh} />
+          )}
+          {bot.data.configured && chats.data === null && chats.error && (
+            <Notice>{chats.error.message || 'Could not load the linked chats'}</Notice>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
 
 export function Settings() {
   return (
@@ -29,6 +65,7 @@ export function Settings() {
           </h2>
           <PushSettings />
         </section>
+        <TelegramSettings />
         <ThemeToggle />
       </div>
     </PageShell>

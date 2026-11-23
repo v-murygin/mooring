@@ -1,6 +1,18 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
+
+const telegram = vi.hoisted(() => ({
+  getBot: vi.fn(async () => ({
+    configured: true, source: 'panel', bot_id: 1, username: 'mybot', token_readable: true, status: null,
+  })),
+  listChats: vi.fn(async () => [
+    { chat_id: 42, title: 'Ops chat', muted: false, linked_at: '2026-11-22T09:00:00Z', refusing: false },
+  ]),
+}))
+vi.mock('@/api/telegram', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/telegram')>()), ...telegram,
+}))
 
 import { Settings } from './Settings'
 
@@ -24,5 +36,14 @@ describe('Settings', () => {
   it('the header names Tether Panel', () => {
     render(<MemoryRouter><Settings /></MemoryRouter>)
     expect(screen.getByText('Tether Panel', { selector: 'p' })).toBeInTheDocument()
+  })
+
+  it('the Telegram section shows the bot and its linked chats', async () => {
+    render(<MemoryRouter><Settings /></MemoryRouter>)
+    await act(async () => {})
+    const section = screen.getByRole('region', { name: 'Telegram' })
+    expect(within(section).getByText(/Connected as/)).toHaveTextContent('Connected as @mybot')
+    const chats = within(section).getByRole('region', { name: 'Chats' })
+    expect(within(chats).getByText('Ops chat')).toBeInTheDocument()
   })
 })

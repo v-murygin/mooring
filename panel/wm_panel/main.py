@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from wm_panel import access, config, internal, push, shim, upstream, ws
+from wm_panel import access, config, internal, push, shim, telegram_shim, upstream, ws
 
 log = logging.getLogger("wm-panel")
 
@@ -40,6 +40,7 @@ def create_app(web_dir: Path = WEB_DIR) -> FastAPI:
                   lifespan=_lifespan)
     access.install(app)
     app.include_router(shim.router)
+    app.include_router(telegram_shim.router)
     app.include_router(ws.router)
 
     @app.exception_handler(upstream.UpstreamDown)
