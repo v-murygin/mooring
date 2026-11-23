@@ -8,6 +8,8 @@ struct MenuContent: View {
     @Environment(ToolsStore.self) private var tools
     @Environment(DoctorStore.self) private var doctor
     @Environment(MenuCommands.self) private var commands
+    @Environment(Preferences.self) private var preferences
+    @Environment(AccountSwitcher.self) private var switcher
 
     var body: some View {
         let state = status.menuState
@@ -26,7 +28,7 @@ struct MenuContent: View {
         MenuBannerItems(banners: banners)
 
         Section(MenuHeader.title(agent: status.agent)) {
-            Text(MenuHeader.line(
+            Text(switcher.headerLine ?? MenuHeader.line(
                 state: state, agent: agent, ctl: status.ctlRunning, now: now,
                 runState: AgentActions.runState(wm: status.wm, watchdog: status.watchdog, now: now)
             ))
@@ -41,8 +43,13 @@ struct MenuContent: View {
 
         if let agent {
             MenuSessions(agent: agent, now: now)
-            if let accounts = agent.accounts, !accounts.accounts.isEmpty {
-                MenuAccounts(accounts: accounts, now: now)
+            if let accounts = agent.accounts,
+               let plan = MenuAccountsPlan.make(
+                   accounts: accounts, shown: preferences.menuShowsAccounts,
+                   canSwitch: commands.canSwitchAccounts, now: now
+               )
+            {
+                MenuAccounts(plan: plan)
             }
             if let keepAwake = agent.keepAwake {
                 Divider()

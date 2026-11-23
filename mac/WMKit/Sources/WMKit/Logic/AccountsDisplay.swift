@@ -5,11 +5,14 @@ public struct AccountRow: Equatable, Sendable {
     public let name: String
     public let email: String?
     public let active: Bool
+    public let number: Int?
     /// Percent used of each window, for the rings.
     public let fiveHourPct: Double?
     public let sevenDayPct: Double?
-    /// "5 hours: 60 % left, resets 14:00", one per window cswap reported.
+    /// "5 hours: 40 % used, resets 14:00", one per window cswap reported.
     public let windows: [String]
+    /// "5-hour window: 40 % used, 7-day window: 72 % used", for the rings.
+    public let ringDescription: String
     public let loginExpires: String?
 }
 
@@ -21,7 +24,14 @@ public enum AccountsDisplay {
         return account.number.map { "Account \($0)" } ?? "Account"
     }
 
-    /// The reset of the window with less left: "resets 14:00", or with the date on another day.
+    /// What the rings read to VoiceOver: each window's used percent, or unknown.
+    public static func ringDescription(fiveHour: Double?, sevenDay: Double?) -> String {
+        [("5-hour window", fiveHour), ("7-day window", sevenDay)]
+            .map { name, pct in pct.map { "\(name): \(UsageRing.used(pct: $0)) % used" } ?? "\(name): unknown" }
+            .joined(separator: ", ")
+    }
+
+    /// The reset of the window with more used: "resets 14:00", or with the date on another day.
     public static func resets(_ account: Account, now: Date, timeZone: TimeZone = .current) -> String? {
         let windows = [account.usage?.fiveHour, account.usage?.sevenDay].compactMap { $0 }
             .filter { $0.pct != nil }
@@ -37,15 +47,19 @@ public enum AccountsDisplay {
             guard let pct = window?.pct else { return nil }
             let reset = window?.resetsAt
                 .map { ", resets " + Ages.moment($0, now: now, timeZone: timeZone) } ?? ""
-            return "\(name): \(UsageRing.left(pct: pct)) % left" + reset
+            return "\(name): \(UsageRing.used(pct: pct)) % used" + reset
         }
         return AccountRow(
             name: name(account),
             email: account.email,
             active: account.active,
+            number: account.number,
             fiveHourPct: account.usage?.fiveHour?.pct,
             sevenDayPct: account.usage?.sevenDay?.pct,
             windows: windows,
+            ringDescription: ringDescription(
+                fiveHour: account.usage?.fiveHour?.pct, sevenDay: account.usage?.sevenDay?.pct
+            ),
             loginExpires: account.loginExpiresAt.map {
                 "Login expires " + Ages.moment($0, now: now, timeZone: timeZone)
             }

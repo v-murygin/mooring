@@ -10,6 +10,7 @@ public final class Preferences {
         public static let showInMenuBar = "showInMenuBar"
         public static let showInDock = "showInDock"
         public static let notifyAgentHealth = "notifyAgentHealth"
+        public static let menuShowsAccounts = "menuShowsAccounts"
         public static let settingsTab = "settingsTab"
         public static let didFirstLaunch = "didFirstLaunch"
         public static let logSource = "logSource"
@@ -44,6 +45,16 @@ public final class Preferences {
             write(
                 \.notifyAgentHealth, Key.notifyAgentHealth, newValue,
                 inEffect: bool(Key.notifyAgentHealth, default: true)
+            )
+        }
+    }
+
+    public var menuShowsAccounts: Bool {
+        get { read(\.menuShowsAccounts) { bool(Key.menuShowsAccounts, default: true) } }
+        set {
+            write(
+                \.menuShowsAccounts, Key.menuShowsAccounts, newValue,
+                inEffect: bool(Key.menuShowsAccounts, default: true)
             )
         }
     }

@@ -16,6 +16,17 @@ struct PreferencesTests {
         #expect(!preferences.didFirstLaunch)
     }
 
+    @Test func theMenuShowsAccountsUnlessTheOwnerTurnsThemOff() {
+        let suite = ThrowawayDefaults()
+        #expect(Preferences(defaults: suite.defaults).menuShowsAccounts)
+
+        let preferences = Preferences(defaults: suite.defaults)
+        preferences.menuShowsAccounts = false
+
+        #expect(!Preferences(defaults: suite.defaults).menuShowsAccounts)
+        #expect(suite.defaults.object(forKey: "menuShowsAccounts") as? Bool == false)
+    }
+
     @Test func valuesRoundTrip() {
         let suite = ThrowawayDefaults()
         let first = Preferences(defaults: suite.defaults)

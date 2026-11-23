@@ -85,24 +85,24 @@ struct MenuRowsTests {
         #expect(MenuRows.name(blank) == "Account 1")
     }
 
-    @Test func anAccountSaysWhatIsLeftAndWhenTheTighterWindowResets() throws {
+    @Test func anAccountSaysHowMuchIsUsedAndWhenTheMostUsedWindowResets() throws {
         let account = try Self.account(
             alias: "work", email: nil, active: true,
-            fiveHour: (40, "2026-11-22T19:00:00Z"), sevenDay: (90, "2026-11-25T05:00:00Z")
+            fiveHour: (40, "2026-11-22T19:00:00Z"), sevenDay: (72, "2026-11-25T05:00:00Z")
         )
 
         #expect(MenuRows.detail(account, now: Self.now, timeZone: Self.newYork)
-            == "Active - 5 h: 60 % left, 7 d: 10 % left - resets Nov 25, 00:00")
+            == "Active - 5 h: 40 % used, 7 d: 72 % used - resets Nov 25, 00:00")
     }
 
-    @Test func aResetTodayIsAClockTime() throws {
+    @Test func theResetIsThatOfTheMostUsedWindow() throws {
         let account = try Self.account(
             alias: "work", email: nil,
             fiveHour: (95, "2026-11-22T19:00:00Z"), sevenDay: (30, "2026-11-25T05:00:00Z")
         )
 
         #expect(MenuRows.detail(account, now: Self.now, timeZone: Self.newYork)
-            == "5 h: 5 % left, 7 d: 70 % left - resets 14:00")
+            == "5 h: 95 % used, 7 d: 30 % used - resets 14:00")
     }
 
     @Test func anAccountWithoutUsageSaysSo() throws {

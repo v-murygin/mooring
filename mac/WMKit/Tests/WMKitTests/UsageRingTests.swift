@@ -2,24 +2,22 @@ import Testing
 import WMKit
 
 struct UsageRingTests {
-    @Test func leftIs100MinusPct() {
-        #expect(UsageRing.left(pct: 40) == 60)
-        #expect(UsageRing.left(pct: 0) == 100)
-        #expect(UsageRing.left(pct: 72.4) == 28)
-        #expect(UsageRing.left(pct: 100) == 0)
+    @Test func usedIsTheRoundedPctClampedTo0To100() {
+        #expect(UsageRing.used(pct: 40) == 40)
+        #expect(UsageRing.used(pct: 0) == 0)
+        #expect(UsageRing.used(pct: 72.4) == 72)
+        #expect(UsageRing.used(pct: 72.5) == 73)
+        #expect(UsageRing.used(pct: 100) == 100)
+        #expect(UsageRing.used(pct: 130) == 100)
+        #expect(UsageRing.used(pct: -5) == 0)
     }
 
-    @Test func leftStaysInsideZeroToHundred() {
-        #expect(UsageRing.left(pct: 130) == 0)
-        #expect(UsageRing.left(pct: -5) == 100)
-    }
-
-    @Test func yellowUnder25RedUnder10() {
-        #expect(UsageRing.tone(left: 100) == .normal)
-        #expect(UsageRing.tone(left: 25) == .normal)
-        #expect(UsageRing.tone(left: 24) == .low)
-        #expect(UsageRing.tone(left: 10) == .low)
-        #expect(UsageRing.tone(left: 9) == .critical)
-        #expect(UsageRing.tone(left: 0) == .critical)
+    @Test func yellowAt75RedAt90() {
+        #expect(UsageRing.tone(used: 0) == .normal)
+        #expect(UsageRing.tone(used: 74) == .normal)
+        #expect(UsageRing.tone(used: 75) == .low)
+        #expect(UsageRing.tone(used: 89) == .low)
+        #expect(UsageRing.tone(used: 90) == .critical)
+        #expect(UsageRing.tone(used: 100) == .critical)
     }
 }

@@ -2,36 +2,36 @@ import AppKit
 import SwiftUI
 import WMKit
 
-/// One item per cswap account: two rings of what is left, the percentages and when the
-/// tighter window resets. Choosing one opens Settings > Accounts.
+/// One item per cswap account: two rings of what is used, the percentages and when the
+/// most used window resets. The active account is checked; choosing another asks to switch.
 struct MenuAccounts: View {
-    let accounts: AccountsSnapshot
-    let now: Date
+    let plan: MenuAccountsPlan
     @Environment(MenuCommands.self) private var commands
 
     var body: some View {
         Section("Accounts") {
-            ForEach(Array(accounts.accounts.enumerated()), id: \.offset) { _, account in
-                Button {
-                    commands.showSettings(.accounts)
-                } label: {
+            ForEach(Array(plan.items.enumerated()), id: \.offset) { _, item in
+                Toggle(isOn: Binding(get: { item.checked }, set: { _ in commands.choose(item.action) })) {
                     Label {
-                        Text(MenuRows.name(account))
+                        Text(item.name)
                     } icon: {
-                        Image(nsImage: RingsImage.make(account))
+                        Image(nsImage: RingsImage.make(item.account))
                     }
                     .labelStyle(.titleAndIcon)
-                    Text(MenuRows.detail(account, now: now))
+                    Text(item.detail)
                 }
             }
-            if accounts.autoRunning {
+            if plan.showsAutoSwitch {
                 Text("Auto-switch on")
+            }
+            if let settings = plan.settingsItem {
+                Button(settings) { commands.showSettings(.accounts) }
             }
         }
     }
 }
 
-/// The account's two rings as a menu item image: what is left of the 5 hour and the 7 day
+/// The account's two rings as a menu item image: what is used of the 5 hour and the 7 day
 /// window, drawn as `UsageRings` draws them. The image draws when the menu draws, so the colors
 /// follow the menu's appearance and its highlight.
 enum RingsImage {
@@ -49,11 +49,7 @@ enum RingsImage {
             }
             return true
         }
-        image.accessibilityDescription = [("5-hour window", windows[0]), ("7-day window", windows[1])]
-            .map { name, pct in
-                pct.map { "\(name): \(UsageRing.left(pct: $0)) % left" } ?? "\(name): unknown"
-            }
-            .joined(separator: ", ")
+        image.accessibilityDescription = AccountsDisplay.ringDescription(fiveHour: windows[0], sevenDay: windows[1])
         return image
     }
 
@@ -63,15 +59,15 @@ enum RingsImage {
         track.lineWidth = lineWidth
         NSColor.quaternaryLabelColor.setStroke()
         track.stroke()
-        guard let left = pct.map(UsageRing.left(pct:)), left > 0 else { return }
+        guard let used = pct.map(UsageRing.used(pct:)), used > 0 else { return }
         let arc = NSBezierPath()
         arc.appendArc(
             withCenter: NSPoint(x: inset.midX, y: inset.midY), radius: inset.width / 2,
-            startAngle: 90, endAngle: 90 - 360 * CGFloat(left) / 100, clockwise: true
+            startAngle: 90, endAngle: 90 - 360 * CGFloat(used) / 100, clockwise: true
         )
         arc.lineWidth = lineWidth
         arc.lineCapStyle = .round
-        color(UsageRing.tone(left: left)).setStroke()
+        color(UsageRing.tone(used: used)).setStroke()
         arc.stroke()
     }
 

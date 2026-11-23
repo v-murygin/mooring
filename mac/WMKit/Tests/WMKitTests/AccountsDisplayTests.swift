@@ -43,7 +43,7 @@ struct AccountsDisplayTests {
         #expect(AccountsDisplay.resets(try account(), now: now, timeZone: berlin) == nil)
     }
 
-    @Test func eachWindowSaysWhatIsLeftAndWhenItResets() throws {
+    @Test func eachWindowSaysHowMuchIsUsedAndWhenItResets() throws {
         let row = AccountsDisplay.row(
             try account(
                 alias: "work", fiveHour: (40, "2026-11-22T07:00:00Z"), sevenDay: (72, "2026-11-25T00:00:00Z")
@@ -52,10 +52,27 @@ struct AccountsDisplayTests {
         )
 
         #expect(row.windows == [
-            "5 hours: 60 % left, resets 08:00",
-            "7 days: 28 % left, resets Nov 25, 01:00",
+            "5 hours: 40 % used, resets 08:00",
+            "7 days: 72 % used, resets Nov 25, 01:00",
         ])
         #expect(row.email == "a@example.com")
+    }
+
+    @Test func theRingsReadTheUsedPercentOfEachWindow() throws {
+        let both = try account(fiveHour: (40, "2026-11-22T07:00:00Z"), sevenDay: (72, "2026-11-25T00:00:00Z"))
+        let fiveOnly = try account(fiveHour: (40, "2026-11-22T07:00:00Z"))
+
+        #expect(AccountsDisplay.ringDescription(fiveHour: 40, sevenDay: 72)
+            == "5-hour window: 40 % used, 7-day window: 72 % used")
+        #expect(AccountsDisplay.row(both, now: now).ringDescription
+            == "5-hour window: 40 % used, 7-day window: 72 % used")
+        #expect(AccountsDisplay.row(fiveOnly, now: now).ringDescription
+            == "5-hour window: 40 % used, 7-day window: unknown")
+    }
+
+    @Test func theRowKeepsTheAccountNumberForSwitching() throws {
+        #expect(AccountsDisplay.row(try account(number: 3), now: now).number == 3)
+        #expect(AccountsDisplay.row(try account(number: nil), now: now).number == nil)
     }
 
     @Test func theAgentsLastReadIsAnAge() {

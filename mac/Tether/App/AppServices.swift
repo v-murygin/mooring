@@ -16,6 +16,7 @@ final class AppServices {
     let doctor: DoctorStore
     let tools: ToolsStore
     let runner: ActionRunner
+    let accountSwitcher: AccountSwitcher
     let pairFlow: PairFlow
     let loginItem: LoginItem
     let menu: MenuCommands
@@ -38,11 +39,12 @@ final class AppServices {
             if AgentActions.rerunsDoctor(after: command, result: result) { await doctor.run() }
             if case .toolsRun = command { await tools.load() }
         })
+        accountSwitcher = AccountSwitcher(status: status)
         pairFlow = PairFlow(status: status, runner: runner)
         loginItem = LoginItem(canChange: environment.registersLoginItem)
         menu = MenuCommands(
             environment: environment, status: status, runner: runner, tools: tools, opener: self.opener,
-            router: router
+            router: router, switcher: accountSwitcher
         )
         logs = Self.logStore(environment, preferences)
         let opener = opener
@@ -174,6 +176,7 @@ extension View {
             .environment(services.doctor)
             .environment(services.tools)
             .environment(services.runner)
+            .environment(services.accountSwitcher)
             .environment(services.pairFlow)
             .environment(services.loginItem)
             .environment(services.menu)

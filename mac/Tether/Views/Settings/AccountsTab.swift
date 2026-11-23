@@ -6,9 +6,13 @@ struct AccountsTab: View {
     @Environment(StatusStore.self) private var status
     @Environment(ActionRunner.self) private var runner
     @Environment(ToolsStore.self) private var tools
+    @Environment(Preferences.self) private var preferences
+    @Environment(MenuCommands.self) private var commands
+    @Environment(AccountSwitcher.self) private var switcher
 
     var body: some View {
         Form {
+            menu
             accounts
             details
             access
@@ -16,6 +20,22 @@ struct AccountsTab: View {
         }
         .formStyle(.grouped)
         .settingsPane()
+    }
+
+    // MARK: Menu
+
+    private var menu: some View {
+        Section {
+            Toggle("Show accounts in the menu", isOn: Binding(
+                get: { preferences.menuShowsAccounts },
+                set: { preferences.menuShowsAccounts = $0 }
+            ))
+            .controlSize(.mini)
+        } footer: {
+            Text("Accounts stay here; you can switch them here or in the panel.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
     }
 
     // MARK: Accounts
@@ -32,6 +52,7 @@ struct AccountsTab: View {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 accountRow(row)
             }
+            switchStatus
         } header: {
             Text("Accounts")
         } footer: {
@@ -49,6 +70,8 @@ struct AccountsTab: View {
                 .scaleEffect(1.5, anchor: .topLeading)
                 .frame(width: 51, height: 21, alignment: .topLeading)
                 .padding(.top, 1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(row.ringDescription)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(row.name)
@@ -72,9 +95,30 @@ struct AccountsTab: View {
                 }
             }
             Spacer(minLength: 0)
+            if canSwitch, !row.active, let number = row.number {
+                Button("Switch…") { commands.switchAccount(number: number, name: row.name) }
+                    .disabled(commands.confirming || switcher.switching != nil)
+            }
         }
         .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var canSwitch: Bool { commands.canSwitchAccounts }
+
+    /// Where a switch is on its way, or why the last one failed.
+    @ViewBuilder
+    private var switchStatus: some View {
+        if let line = switcher.headerLine {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(line)
+            }
+        } else if let failure = switcher.recentFailure {
+            Label(failure, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+                .textSelection(.enabled)
+        }
     }
 
     private var details: some View {
@@ -109,7 +153,14 @@ struct AccountsTab: View {
         }
     }
 
+    @ViewBuilder
     private var switching: some View {
+        if AccountSwitchText.keepsPanelButton(canSwitch: canSwitch) {
+            panelSwitching
+        }
+    }
+
+    private var panelSwitching: some View {
         Section {
             LabeledContent {
                 Button("Switch Accounts in the Panel") {

@@ -24,13 +24,14 @@ final class MenuCommands {
     @ObservationIgnored private let tools: ToolsStore
     @ObservationIgnored private let opener: SettingsOpener
     @ObservationIgnored private let router: SettingsRouter
+    @ObservationIgnored private let switcher: AccountSwitcher
     @ObservationIgnored private var tracker: MenuTracker?
     /// The menu that tracks now, until it is known not to be the menu bar menu.
     @ObservationIgnored private weak var tracked: NSMenu?
 
     init(
         environment: AppEnvironment, status: StatusStore, runner: ActionRunner, tools: ToolsStore,
-        opener: SettingsOpener, router: SettingsRouter
+        opener: SettingsOpener, router: SettingsRouter, switcher: AccountSwitcher
     ) {
         self.environment = environment
         self.status = status
@@ -38,6 +39,7 @@ final class MenuCommands {
         self.tools = tools
         self.opener = opener
         self.router = router
+        self.switcher = switcher
     }
 
     /// Follows the menu bar menu opening and closing, and removes old attach files.
@@ -62,10 +64,16 @@ final class MenuCommands {
 
     /// The last failed action, while it is recent.
     var recentFailure: String? {
+        if let switchFailure = switcher.recentFailure { return switchFailure }
         guard let failure, let failedAt, Date().timeIntervalSince(failedAt) < Self.failureShownFor else {
             return nil
         }
         return failure
+    }
+
+    /// Whether the agent can switch the active account and has accounts to switch between.
+    var canSwitchAccounts: Bool {
+        Capabilities.from(status.wm).accountSwitch && status.agent?.accounts?.accounts.isEmpty == false
     }
 
     /// The panel's address: the server this agent is paired with, else the built-in one. Only
@@ -95,6 +103,36 @@ final class MenuCommands {
 
     func showSettings(_ tab: SettingsTab? = nil, action: SettingsAction? = nil) {
         opener.show(tab ?? router.tab, action: action)
+    }
+
+    func choose(_ action: MenuAccountAction) {
+        switch action {
+        case .switchTo(let number, let name): switchAccount(number: number, name: name)
+        case .openSettings: showSettings(.accounts)
+        case .nothing: break
+        }
+    }
+
+    /// Asks first: the switch changes the account of every Claude Code session on this Mac.
+    func switchAccount(number: Int, name: String) {
+        guard !confirming, switcher.switching == nil else { return }
+        let question = AccountSwitchText.confirm(
+            name: name, autoRunning: status.agent?.accounts?.autoRunning == true
+        )
+        confirming = true
+        // On the next turn of the main loop, once the menu has closed.
+        DispatchQueue.main.async { [weak self] in
+            let alert = NSAlert()
+            alert.messageText = question.title
+            alert.informativeText = question.message
+            question.buttons.forEach { alert.addButton(withTitle: $0) }
+            NSApp.activate(ignoringOtherApps: true)
+            let answer = alert.runModal()
+            self?.confirming = false
+            if answer == .alertFirstButtonReturn, let switcher = self?.switcher {
+                Task { await switcher.switchTo(number: number, name: name) }
+            }
+        }
     }
 
     func startAgent() {
