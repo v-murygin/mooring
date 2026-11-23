@@ -25,6 +25,12 @@ public enum AccountSwitchText {
         "Switch failed: \(message)"
     }
 
+    public static func menuFootnote(canSwitch: Bool) -> String {
+        canSwitch
+            ? "Accounts stay here; you can switch them here or in the panel."
+            : "Accounts stay here; you can switch them in the panel."
+    }
+
     /// An agent that cannot switch leaves the switching to the panel.
     public static func keepsPanelButton(canSwitch: Bool) -> Bool {
         !canSwitch

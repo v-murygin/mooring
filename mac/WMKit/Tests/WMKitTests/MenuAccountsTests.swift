@@ -75,6 +75,13 @@ struct MenuAccountsTests {
         #expect(!AccountSwitchText.keepsPanelButton(canSwitch: true))
     }
 
+    @Test func theFootnoteOnlyPromisesSwitchingHereWhenTheAgentCanDoIt() {
+        #expect(AccountSwitchText.menuFootnote(canSwitch: true)
+            == "Accounts stay here; you can switch them here or in the panel.")
+        #expect(AccountSwitchText.menuFootnote(canSwitch: false)
+            == "Accounts stay here; you can switch them in the panel.")
+    }
+
     @Test func theConfirmTextWithoutAutoSwitch() {
         let confirm = AccountSwitchText.confirm(name: "work", autoRunning: false)
 

@@ -32,7 +32,7 @@ struct AccountsTab: View {
             ))
             .controlSize(.mini)
         } footer: {
-            Text("Accounts stay here; you can switch them here or in the panel.")
+            Text(AccountSwitchText.menuFootnote(canSwitch: canSwitch))
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
@@ -70,8 +70,7 @@ struct AccountsTab: View {
                 .scaleEffect(1.5, anchor: .topLeading)
                 .frame(width: 51, height: 21, alignment: .topLeading)
                 .padding(.top, 1)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(row.ringDescription)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(row.name)

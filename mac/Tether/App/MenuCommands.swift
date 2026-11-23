@@ -53,7 +53,7 @@ final class MenuCommands {
     /// Start, Stop and Restart wait while another action runs or its question is up, until the
     /// first reading, and without a wm that has `wm ctl`.
     var locked: Bool {
-        runner.actionsLocked || confirming || agentItems == .unavailable
+        runner.actionsLocked || confirming || switcher.switching != nil || agentItems == .unavailable
     }
 
     var agentItems: MenuAgentItems {
@@ -115,7 +115,7 @@ final class MenuCommands {
 
     /// Asks first: the switch changes the account of every Claude Code session on this Mac.
     func switchAccount(number: Int, name: String) {
-        guard !confirming, switcher.switching == nil else { return }
+        guard !confirming, !runner.actionsLocked, switcher.switching == nil else { return }
         let question = AccountSwitchText.confirm(
             name: name, autoRunning: status.agent?.accounts?.autoRunning == true
         )

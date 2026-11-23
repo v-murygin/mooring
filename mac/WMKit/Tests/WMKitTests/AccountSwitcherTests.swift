@@ -54,9 +54,55 @@ struct AccountSwitcherTests {
 
         #expect(await eventually { switcher.headerLine == "Switching to work" })
         await run.value
-        #expect(switcher.headerLine == nil)
         #expect(switcher.recentFailure == nil)
         #expect(switchCalls(fake) == ["accounts|switch|1|--json|"])
+    }
+
+    @Test func theHeaderStaysUntilTheStatusShowsTheNewActiveAccountOrTwentySecondsPass() async throws {
+        let fake = try wm("echo '{\"v\":1,\"ok\":true,\"account\":1,\"changed\":true}'")
+        let clock = Clock()
+        let (switcher, status) = try switcher(fake, clock: clock, active: 2)
+        await status.refresh()
+
+        await switcher.switchTo(number: 1, name: "work")
+
+        #expect(switcher.headerLine == "Switching to work")
+        clock.date = clock.date.addingTimeInterval(19)
+        #expect(switcher.headerLine == "Switching to work")
+        clock.date = clock.date.addingTimeInterval(2)
+        #expect(switcher.headerLine == nil)
+    }
+
+    @Test func theHeaderClearsWhenTheStatusCarriesTheNewActiveAccount() async throws {
+        let fake = try wm("echo '{\"v\":1,\"ok\":true,\"account\":1,\"changed\":true}'")
+        let (switcher, status) = try switcher(fake, active: 2)
+        await status.refresh()
+        await switcher.switchTo(number: 1, name: "work")
+        #expect(switcher.headerLine != nil)
+
+        _ = try self.switcher(fake, active: 1)
+        await status.refresh()
+
+        #expect(switcher.headerLine == nil)
+    }
+
+    @Test func aMissingWmShowsAFailureInsteadOfNothing() async throws {
+        let status = StatusStore(stateDir: state.url, client: nil, isAlive: { _ in true })
+        try ContractFiles.json(try {
+            var file = try ContractFiles.object("status-v1.json")
+            file["accounts"] = ["read_at": NSNull(), "active": 2, "auto_running": false, "accounts": [
+                ["number": 1, "email": NSNull(), "alias": "work", "active": false, "usage": NSNull(),
+                 "login_expires_at": NSNull()] as [String: Any],
+            ]]
+            return file
+        }()).write(to: state.file("status.json"))
+        await status.refresh()
+        let switcher = AccountSwitcher(status: status)
+
+        await switcher.switchTo(number: 1, name: "work")
+
+        #expect(switcher.recentFailure == "Switch failed: tether was not found")
+        #expect(switcher.headerLine == nil)
     }
 
     @Test func aFailureBecomesSwitchFailedWithTheMessageForFiveMinutes() async throws {
