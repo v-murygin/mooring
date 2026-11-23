@@ -448,6 +448,18 @@ function SessionList({ poll, view, seen, onView, onChanged, query, currentId, co
   )
 }
 
+/** The machines whose group the reader folded. A stored value that is not a list of ids
+ *  reads as none, so a bad value never takes the list down. */
+function foldedMachines(): number[] {
+  const ids = readJson<unknown>(COLLAPSED_KEY, [])
+  return Array.isArray(ids) ? ids.filter((x): x is number => typeof x === 'number') : []
+}
+
+function storeFolded(machineId: number, folded: boolean): void {
+  const ids = foldedMachines().filter((x) => x !== machineId)
+  writeJson(COLLAPSED_KEY, folded ? [...ids, machineId] : ids)
+}
+
 /** One group: "Needs you" with its count in the one orange number, or a
  *  machine under Happy's thin machine header (a hairline, the name, a
  *  hairline), then its rows on one card. */
@@ -464,23 +476,19 @@ function GroupList({ group, level: Level, currentId, compact, seen, onChanged }:
   const machineId = group.rows[0].machine_id
   const holdsCurrent = !group.needs && group.rows.some((row) => row.id === currentId)
   const [collapsed, setCollapsed] = useState(
-    () => !group.needs && !holdsCurrent && readJson<number[]>(COLLAPSED_KEY, []).includes(machineId),
+    () => !group.needs && !holdsCurrent && foldedMachines().includes(machineId),
   )
 
-  const store = (next: boolean) => {
-    const ids = readJson<number[]>(COLLAPSED_KEY, []).filter((x) => x !== machineId)
-    writeJson(COLLAPSED_KEY, next ? [...ids, machineId] : ids)
-  }
   const toggle = () => {
-    store(!collapsed)
+    storeFolded(machineId, !collapsed)
     setCollapsed(!collapsed)
   }
   // Opening a session opens the group that holds it.
   useEffect(() => {
     if (!holdsCurrent) return
     setCollapsed(false)
-    store(false)
-  }, [holdsCurrent, currentId])
+    storeFolded(machineId, false)
+  }, [holdsCurrent, currentId, machineId])
 
   return (
     <section aria-labelledby={id} className="flex flex-col gap-1.5">

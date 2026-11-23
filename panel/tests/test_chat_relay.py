@@ -120,6 +120,21 @@ def test_a_chat_frame_reaches_only_its_viewer(core, client):
         assert next_frame(a)["entries"][0]["start"] == 5
 
 
+def test_the_replay_done_frame_reaches_its_viewer_byte_for_byte(core, client):
+    # The agent ends a replay with an empty `entries` frame for the main file; the
+    # browser reads it as "loaded", so the relay must pass it on as it came.
+    row(core, "7")
+    with contextlib.ExitStack() as stack:
+        agent = connect_agent(stack, client, core, 1)
+        v, vid = open_viewer(stack, client, "7")
+        done = json.dumps({"t": "chat", "session": "7", "viewer": vid, "file": {"main": SID},
+                           "entries": []}, separators=(",", ":"))
+        agent.send_text(chat("7", vid, 1))
+        agent.send_text(done)
+        assert next_frame(v)["entries"][0]["start"] == 1
+        assert v.receive_text() == done
+
+
 def test_a_chat_frame_never_crosses_machines(core, client):
     row(core, "7", machine_id=1)
     with contextlib.ExitStack() as stack:

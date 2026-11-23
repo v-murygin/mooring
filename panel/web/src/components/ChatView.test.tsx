@@ -34,6 +34,8 @@ vi.mock('@tanstack/react-virtual', async (importOriginal) => ({
       getVirtualItems: () => items,
       getTotalSize: () => opts.count * 40,
       measureElement: () => {},
+      // Every row ever drawn is 40 high, as the real cache keeps a size per key.
+      itemSizeCache: { get: () => 40 },
     }
   },
 }))
@@ -57,14 +59,19 @@ function fakeSocket(opts: { connection?: 'open' | 'closed'; online?: boolean } =
     onConnection: (cb: (c: 'open' | 'closed') => void) => { cb(opts.connection ?? 'open'); return () => {} },
     onAgent: (cb: (online: boolean) => void) => { cb(opts.online ?? true); return () => {} },
   } as unknown as SessionSocket
-  let offset = 0
+  // Each file's lines laid end to end, as the agent sends them.
+  const offsets = new Map<string, number>()
   const push = (lines: unknown[], file: unknown = MAIN) => {
+    const f = file as { main?: string; subagent?: string }
+    const key = f.main !== undefined ? `main:${f.main}` : `subagent:${f.subagent}`
+    let offset = offsets.get(key) ?? 0
     const entries = lines.map((l) => {
       const line = JSON.stringify(l)
       const entry = { start: offset, end: offset + line.length + 1, line }
       offset = entry.end
       return entry
     })
+    offsets.set(key, offset)
     deliver({ t: 'chat', file, entries })
   }
   function receive(frame: ChatFrame) {
@@ -446,7 +453,7 @@ describe('ChatView', () => {
     const rows = container.querySelectorAll('[data-index]')
     expect(rows).toHaveLength(3)
     const earlier = rows[0].querySelector('details')!
-    expect(within(earlier.querySelector('summary')!).getByText('30 subagent runs from earlier in this session')).toBeInTheDocument()
+    expect(within(earlier.querySelector('summary')!).getByText('30 subagent runs not linked to a call')).toBeInTheDocument()
     expect(screen.queryByText('old work 0')).toBeNull()
 
     setOpen(earlier, true)
@@ -508,6 +515,46 @@ describe('ChatView', () => {
     expect(container.querySelectorAll('[data-slot="tool-card"]')).toHaveLength(0)
     expect(folds().every((d) => !d.open)).toBe(true)
     expect(collapse).toBeDisabled()
+  })
+
+  it('the unlinked runs row appearing above, or leaving, a reader scrolled up keeps their place', () => {
+    const { socket, push } = fakeSocket()
+    const { container } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    const box = screen.getByRole('region', { name: 'Conversation' })
+    const at = { height: 1000, top: 0 }
+    geometry(box, at)
+    push([user('u1', 'one'), reply('a1', 'hi'), user('u2', 'two')])
+    at.top = 200
+    fireEvent.scroll(box)
+    push([user('o1', 'old work')], { subagent: 'old1', tool_use_id: 'toolu_gone', agent_type: 'Explore' })
+    expect(at.top).toBe(240)                                // the new row's height
+    push([user('o2', 'more old work')], { subagent: 'old2', tool_use_id: 'toolu_gone2', agent_type: null })
+    expect(at.top).toBe(240)                                // the row was there already
+    push([user('u3', 'three')])
+    expect(at.top).toBe(240)
+
+    // The runs' calls arrive: once the last is loaded the row leaves the top, and the
+    // box moves back up by its height.
+    push([toolUse('t1', 'toolu_gone', 'Task', { description: 'one' })])
+    expect(container.querySelector('[data-index="0"]')!.textContent).toContain('1 subagent run not linked')
+    expect(at.top).toBe(240)
+    push([toolUse('t2', 'toolu_gone2', 'Task', { description: 'two' })])
+    expect(container.querySelector('[data-index="0"]')!.textContent).not.toContain('not linked')
+    expect(at.top).toBe(200)
+  })
+
+  it('a fold opened in a chat that fits the screen keeps following the end', () => {
+    const { socket, push } = fakeSocket()
+    const { container } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    const box = screen.getByRole('region', { name: 'Conversation' })
+    const at = { height: 200, top: 0 }
+    geometry(box, at)
+    push([user('u1', 'one'), toolUse('t1', 'toolu_a', 'Bash', { command: 'ls' })])
+    setOpen(container.querySelector('[data-index="1"] details') as HTMLDetailsElement, true)
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull()
+    at.height = 1600
+    push([user('u2', 'two')])
+    expect(at.top).toBe(1600)
   })
 
   it('opening a fold lets go of the end, so the row does not jump', () => {

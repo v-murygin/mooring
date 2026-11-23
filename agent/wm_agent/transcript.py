@@ -5,10 +5,12 @@ twice; a file shorter than its cursor starts again at 0. Lines are shrunk (overs
 cut, base64 images replaced) while `start` and `end` stay true file offsets. Transcript text is
 never logged.
 
-A replay sends only the subagent files that belong to the main lines it sends: the ones whose
-Task or Agent call is among them, or, when the meta file names no call, the ones written since
-the first of them. The others wait, unread, until they change or a later main line names their
-call.
+A replay sends only the subagent files that belong to the lines it sends: the ones whose Task
+or Agent call is among them (in the main file or in a subagent file it sends), or, when no call
+is known, the ones written since the first main line. A teammate's meta file names no call id,
+only the `name` its Agent call gave it, so its call is found by that name; a name given more
+than once pairs each run with the nearest free call that started at or before the run's first
+line. The others wait, unread, until they change or a later line names their call.
 """
 import errno
 import json
@@ -32,6 +34,11 @@ REPLAY_MAX_BYTES = 1024 * 1024
 PASS_MAX_BYTES = 4 * 1024 * 1024
 TAIL_BLOCK = 64 * 1024
 META_MAX_BYTES = 64 * 1024
+# How much of a teammate's file is read for the time of its first line.
+START_MAX_BYTES = 256 * 1024
+# A dormant subagent file's stat is checked every this many polls, not on each: a lead
+# session holds hundreds of them. A call naming one wakes it on the poll that reads the call.
+DORMANT_CHECK_POLLS = 4
 _AGENT_PREFIX = "agent-"
 # The tools whose `tool_use` starts a subagent; its id is the meta file's `toolUseId`.
 _SUBAGENT_TOOLS = frozenset({"Task", "Agent"})
@@ -109,15 +116,55 @@ def _anything(path: Path) -> bool:
     return True
 
 
+@dataclass(frozen=True)
+class Meta:
+    """What a subagent's meta file says: its call id, or for a teammate only its name."""
+    call: str | None
+    name: str | None
+    agent_type: str | None
+
+
+def read_meta(path: Path, readable: Callable[[Path], bool] = _anything) -> Meta:
+    """A subagent file's meta; read only when `readable`, empty when absent."""
+    meta_path = path.with_name(f"{_AGENT_PREFIX}{_subagent_id(path)}.meta.json")
+    meta = _meta(meta_path) if readable(meta_path) else {}
+    return Meta(_text_or_none(meta.get("toolUseId")), _text_or_none(meta.get("name")),
+                _text_or_none(meta.get("agentType")))
+
+
 def describe(path: Path, readable: Callable[[Path], bool] = _anything) -> dict:
     """The file's descriptor; a subagent's meta file is read only when `readable`."""
     agent_id = _subagent_id(path)
     if agent_id is None:
         return {"main": path.stem}
-    meta_path = path.with_name(f"{_AGENT_PREFIX}{agent_id}.meta.json")
-    meta = _meta(meta_path) if readable(meta_path) else {}
-    return {"subagent": agent_id, "tool_use_id": _text_or_none(meta.get("toolUseId")),
-            "agent_type": _text_or_none(meta.get("agentType"))}
+    meta = read_meta(path, readable)
+    return {"subagent": agent_id, "tool_use_id": meta.call, "agent_type": meta.agent_type}
+
+
+def pair_runs(calls: dict[str, float | None], runs: dict[Path, float | None]) -> dict[Path, str]:
+    """Pairs the runs of one teammate name with the Agent calls of that name. Each run,
+    earliest first, takes the latest call not yet taken that started at or before the run's
+    first line: a run is never paired with a call made after it started. A run with no
+    time, one that started at the same time as another, or one whose nearest call is tied
+    stays unpaired; only one call and one run, either without a time, pair as they are.
+    The result depends only on the two sets."""
+    if len(calls) == 1 and len(runs) == 1:
+        (call, called), (run, started) = next(iter(calls.items())), next(iter(runs.items()))
+        if called is None or started is None:
+            return {run: call}
+    free = sorted((t, call) for call, t in calls.items() if t is not None)
+    timed = sorted((t, str(path), path) for path, t in runs.items() if t is not None)
+    starts = [t for t, _, _ in timed]
+    out = {}
+    for t, _, path in timed:
+        if starts.count(t) > 1:
+            continue
+        before = [item for item in free if item[0] <= t]
+        if not before or (len(before) > 1 and before[-2][0] == before[-1][0]):
+            continue
+        out[path] = before[-1][1]
+        free.remove(before[-1])
+    return out
 
 
 def discover(main_path: Path) -> dict[str, Path]:
@@ -243,28 +290,49 @@ def shrink(line: str) -> str:
     return _dumps(entry) if changed else line
 
 
-def _blocks(line: str) -> list:
+def _parsed(line: str) -> dict:
     try:
         entry = json.loads(line)
     except (ValueError, RecursionError):
-        return []
-    message = entry.get("message") if isinstance(entry, dict) else None
+        return {}
+    return entry if isinstance(entry, dict) else {}
+
+
+def _blocks(entry: dict) -> list:
+    message = entry.get("message")
     content = message.get("content") if isinstance(message, dict) else None
     return content if isinstance(content, list) else []
 
 
-def subagent_calls(entries: list[Entry], answers: bool = False) -> set[str]:
+def _time(entry: dict) -> float | None:
+    try:
+        return datetime.fromisoformat(entry.get("timestamp")).timestamp()
+    except (ValueError, TypeError):
+        return None
+
+
+Named = dict[str, dict[str, float | None]]
+
+
+def subagent_calls(entries: list[Entry], answers: bool = False,
+                   names: Named | None = None) -> set[str]:
     """The ids of the Task and Agent calls in `entries`; with `answers`, also the id of
-    every call whose result they carry."""
+    every call whose result they carry. `names` gathers, for each `input.name` a call
+    gives a teammate, every such call's id and the time of its line."""
     ids = set()
     for entry in entries:
         if '"tool_use"' not in entry.line and not (answers and '"tool_result"' in entry.line):
             continue
-        for block in _blocks(entry.line):
+        parsed = _parsed(entry.line)
+        for block in _blocks(parsed):
             if not isinstance(block, dict):
                 continue
             if block.get("type") == "tool_use" and block.get("name") in _SUBAGENT_TOOLS:
                 call = block.get("id")
+                given = block.get("input")
+                given = given.get("name") if isinstance(given, dict) else None
+                if names is not None and isinstance(call, str) and isinstance(given, str):
+                    names.setdefault(given, {})[call] = _time(parsed)
             elif answers and block.get("type") == "tool_result":
                 call = block.get("tool_use_id")
             else:
@@ -279,11 +347,9 @@ def first_time(entries: list[Entry]) -> float | None:
     for entry in entries:
         if '"timestamp"' not in entry.line:
             continue
-        try:
-            value = json.loads(entry.line).get("timestamp")
-            return datetime.fromisoformat(value).timestamp()
-        except (ValueError, RecursionError, AttributeError, TypeError):
-            continue
+        t = _time(_parsed(entry.line))
+        if t is not None:
+            return t
     return None
 
 
@@ -310,8 +376,9 @@ class Tailer:
 
     A file `readable` refuses is never opened. One call reads at most PASS_MAX_BYTES across all
     files; a file the budget did not reach keeps its cursor for a later `poll`. A subagent
-    file `replay` left out is dormant: no cursor, only its size and mtime then and the call
-    its meta named."""
+    file `replay` left out is dormant: no cursor, only its size and mtime then. The Task and
+    Agent calls read so far, paired with the teammate files of the same name, give each
+    teammate its call id."""
 
     def __init__(self, resolve_main: Callable[[], Path | None],
                  readable: Callable[[Path], bool]):
@@ -322,7 +389,12 @@ class Tailer:
         self._draining: list[tuple[FileCursor, int]] = []   # older files, read to a set end once
         self._descriptors: dict[Path, dict] = {}
         self._turn = 0                                      # the subagent file `poll` starts at
-        self._dormant: dict[str, tuple[Path, tuple[int, int] | None, str | None]] = {}
+        self._dormant: dict[str, tuple[Path, tuple[int, int] | None]] = {}
+        self._names: Named = {}                             # a teammate name's calls
+        self._metas: dict[Path, Meta] = {}                  # kept once they name something
+        self._by_name: dict[str, set[Path]] = {}            # teammate files by name
+        self._starts: dict[Path, float] = {}                # a teammate file's first line
+        self._polls = 0                                     # since the replay
 
     def _discover(self, main: Path, known: Collection[str] = ()) -> dict[str, Path]:
         """`discover`, less what `readable` refuses; a file in `known` is not asked
@@ -332,14 +404,48 @@ class Tailer:
 
     def _describe(self, path: Path) -> dict:
         """`describe`, kept once complete: a subagent's meta can name its `tool_use_id`
-        only after its first lines, so an incomplete one is read again next time."""
+        only after its first lines, so an incomplete one is read again next time. A
+        teammate's call is paired anew each time: a call or run read later can change it."""
         known = self._descriptors.get(path)
         if known is not None:
             return known
-        descriptor = describe(path, self._readable)
-        if "main" in descriptor or descriptor["tool_use_id"] is not None:
+        agent_id = _subagent_id(path)
+        if agent_id is None:
+            descriptor = self._descriptors[path] = {"main": path.stem}
+            return descriptor
+        meta = self._metas.get(path)
+        if meta is None:
+            meta = read_meta(path, self._readable)
+            if meta.call is not None or meta.name is not None:
+                self._metas[path] = meta
+        descriptor = {"subagent": agent_id, "tool_use_id": meta.call,
+                      "agent_type": meta.agent_type}
+        if meta.call is not None:
             self._descriptors[path] = descriptor
+        elif meta.name is not None:
+            self._by_name.setdefault(meta.name, set()).add(path)
+            descriptor["tool_use_id"] = self._paired(path, meta.name)
         return descriptor
+
+    def _paired(self, path: Path, name: str) -> str | None:
+        calls = self._names.get(name)
+        if not calls:
+            return None
+        return pair_runs(calls, {run: self._start(run) for run in self._by_name[name]}).get(path)
+
+    def _start(self, path: Path) -> float | None:
+        """The time of a teammate file's first line, kept once found."""
+        known = self._starts.get(path)
+        if known is not None:
+            return known
+        try:
+            head = _read_at(path, 0, START_MAX_BYTES)
+        except OSError:
+            return None
+        start = first_time(_entries(head[:head.rfind(b"\n") + 1], 0))
+        if start is not None:
+            self._starts[path] = start
+        return start
 
     def _drain_later(self, cursor: FileCursor) -> None:
         target = _size(cursor.path) or 0
@@ -385,8 +491,8 @@ class Tailer:
 
     @staticmethod
     def _belongs(path: Path, call: str | None, calls: set[str], since: float | None) -> bool:
-        """Whether a subagent file belongs to the replayed main lines: its `call` is among
-        `calls`, or its meta names none and it was written at or after `since`."""
+        """Whether a subagent file belongs to the replayed lines: its `call` is among
+        `calls`, or no call is known for it and it was written at or after `since`."""
         if call is not None:
             return call in calls
         if since is None:
@@ -396,11 +502,14 @@ class Tailer:
         except OSError:
             return False
 
-    def _wake(self, calls: set[str]) -> None:
-        """Dormant files that changed since the replay, or whose call is in `calls`, get a
-        cursor at their last REPLAY_ENTRIES lines."""
-        for key, (path, stamp, call) in list(self._dormant.items()):
-            if (call is not None and call in calls) or _stamp(path) != stamp:
+    def _wake(self, calls: set[str], stamps: bool) -> None:
+        """Dormant files whose call is in `calls`, or, with `stamps`, that changed since the
+        replay, get a cursor at their last REPLAY_ENTRIES lines."""
+        if not calls and not stamps:
+            return
+        for key, (path, stamp) in list(self._dormant.items()):
+            if ((calls and self._describe(path)["tool_use_id"] in calls)
+                    or (stamps and _stamp(path) != stamp)):
                 del self._dormant[key]
                 self._cursors[key] = FileCursor(path, self._tail_start(path))
 
@@ -410,6 +519,9 @@ class Tailer:
         self._cursors = {}
         self._draining = []
         self._dormant = {}
+        self._names = {}
+        self._by_name = {}
+        self._polls = 0
         if main is None:
             return []
         since = since or {}
@@ -430,14 +542,27 @@ class Tailer:
         if main_key in current:
             entries, budget = self._replay_file(main_key, current[main_key], since, budget, out)
             # On a resume the viewer holds the earlier lines, so a result names a call it shows.
-            calls = subagent_calls(entries, answers=main_key in since)
+            calls = subagent_calls(entries, answers=main_key in since, names=self._names)
             shown_since = first_time(entries)
-        for key, path in self._newest_first({k: p for k, p in current.items() if k != main_key}):
-            call = self._describe(path)["tool_use_id"]
-            if key in since or self._belongs(path, call, calls, shown_since):
-                _, budget = self._replay_file(key, path, since, budget, out)
-            else:
-                self._dormant[key] = (path, _stamp(path), call)
+        waiting = self._newest_first({k: p for k, p in current.items() if k != main_key})
+        for _, path in waiting:                 # every teammate's name is known before pairing
+            self._describe(path)
+        # A replayed subagent's own Task and Agent calls bring their subagents in, until a
+        # round brings none: at most one round per file.
+        while waiting:
+            left = []
+            for key, path in waiting:
+                call = self._describe(path)["tool_use_id"]
+                if key in since or self._belongs(path, call, calls, shown_since):
+                    entries, budget = self._replay_file(key, path, since, budget, out)
+                    calls |= subagent_calls(entries, answers=key in since, names=self._names)
+                else:
+                    left.append((key, path))
+            if len(left) == len(waiting):
+                break
+            waiting = left
+        for key, path in waiting:
+            self._dormant[key] = (path, _stamp(path))
         return self._shrunk(out)
 
     def _replay_file(self, key: str, path: Path, since: dict, budget: int,
@@ -460,9 +585,13 @@ class Tailer:
                     self._drain_later(cursor)
             self._main = main
             self._dormant = {}
+            self._names = {}
+            self._by_name = {}
             self._cursors = {key: FileCursor(path) for key, path in self._discover(main).items()}
         elif self._main is not None:
             self._follow_new_files()
+        self._polls += 1
+        stamps = bool(self._dormant) and self._polls % DORMANT_CHECK_POLLS == 0
         budget = PASS_MAX_BYTES
         out: list[tuple[Path, list[Entry]]] = []
         still = []
@@ -479,10 +608,11 @@ class Tailer:
             entries, used = self._read(cursor, min(max_bytes, budget))
             budget -= used
             out.append((cursor.path, entries))
-            self._wake(subagent_calls(entries))
+            self._wake(subagent_calls(entries, names=self._names), stamps)
         elif self._dormant:
-            self._wake(set())
+            self._wake(set(), stamps)
         others = [c for key, c in self._cursors.items() if key != main_key]
+        found: set[str] = set()
         if others:
             first = self._turn % len(others)
             for i, cursor in enumerate(others[first:] + others[:first]):
@@ -493,6 +623,10 @@ class Tailer:
                 entries, used = self._read(cursor, min(max_bytes, budget))
                 budget -= used
                 out.append((cursor.path, entries))
+                found |= subagent_calls(entries, names=self._names)
+        # A call in a subagent file wakes its subagent for the next poll.
+        if self._dormant:
+            self._wake(found, False)
         return self._shrunk(out)
 
     def _follow_new_files(self) -> None:

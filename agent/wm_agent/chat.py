@@ -3,8 +3,9 @@
 `on_frame` runs on the channel thread and only queues; `run`'s loop reads transcripts and history.
 Up frames go through `Channel.send_reliable`: a refused frame stays pending and is sent first next
 pass. A pass sends at most FRAMES_PER_PASS frames per attachment, with progress after each; while
-an attach's replay is pending, REPLAY_FRAMES_PER_PASS, so the first draw arrives whole. The replay
-ends with a frame for the main file with no entries: the viewer's "replay done".
+an attach's replay is pending, REPLAY_FRAMES_PER_PASS frames up to REPLAY_BYTES_PER_PASS, so the
+first draw arrives at once and one replay holds the other attachments for at most that many
+bytes. The replay ends with a frame for the main file with no entries: the viewer's "replay done".
 
 An attachment needs a UUID `claude_session_id` whose main file lies, after `realpath`, under
 `<config dir>/projects`; its tailer reads only what `_readable` accepts. Nothing here logs
@@ -39,6 +40,9 @@ SEND_TIMEOUT_SECONDS = 5.0
 FRAMES_PER_PASS = 8
 # The replay is already read and bounded by the tailer's pass budget; this only paces sending it.
 REPLAY_FRAMES_PER_PASS = 256
+# On a slow uplink the sends block: a whole 4 MiB replay in one pass would hold every other
+# attachment's frames that long. A pass always sends at least one frame.
+REPLAY_BYTES_PER_PASS = 1024 * 1024
 HISTORY_LIMIT = 50
 HISTORY_KEYS = ("claude_session_id", "cwd", "title", "last_at")
 MAX_VIEWER_CHARS = 128
@@ -163,8 +167,8 @@ class ChatService:
     def _advance(self, key: tuple[str, str], att: _Attachment,
                  on_progress: Callable[[], None]) -> bool:
         """Send what is pending, else poll and send: at most FRAMES_PER_PASS frames
-        (REPLAY_FRAMES_PER_PASS while the replay is pending), the rest next pass. False when a
-        send was refused."""
+        (REPLAY_FRAMES_PER_PASS up to REPLAY_BYTES_PER_PASS while the replay is pending), the
+        rest next pass. False when a send was refused."""
         if not att.pending:
             att.replaying = False
             path = self._resolve(att)
@@ -174,15 +178,16 @@ class ChatService:
             att.path = path
             att.pending.extend(_frames(att.session, att.viewer,
                                        att.tailer.poll(CHAT_FRAME_MAX_BYTES)))
+        sent = 0
         for _ in range(REPLAY_FRAMES_PER_PASS if att.replaying else FRAMES_PER_PASS):
-            if not att.pending:
+            if not att.pending or (att.replaying and sent >= REPLAY_BYTES_PER_PASS):
                 break
             with self._lock:
                 if self._attachments.get(key) is not att:
                     return True
             if not self._channel.send_reliable(att.pending[0], SEND_TIMEOUT_SECONDS):
                 return False
-            att.pending.popleft()
+            sent += len(att.pending.popleft())
             on_progress()
         return True
 

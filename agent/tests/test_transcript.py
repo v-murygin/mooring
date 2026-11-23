@@ -433,10 +433,12 @@ def iso(t: float) -> str:
     return datetime.fromtimestamp(t, UTC).isoformat().replace("+00:00", "Z")
 
 
-def call_line(i: int, name: str, call: str, t: float = T0) -> str:
+def call_line(i: int, name: str, call: str, t: float = T0, agent: str | None = None) -> str:
+    """A tool call; `agent` is the `input.name` an Agent call gives a teammate."""
+    given = {"description": "d"} if agent is None else {"description": "d", "name": agent}
     return json.dumps({"type": "assistant", "uuid": f"u{i}", "timestamp": iso(t), "message": {
         "role": "assistant", "content": [{"type": "tool_use", "id": call, "name": name,
-                                          "input": {"description": "d"}}]}}) + "\n"
+                                          "input": given}]}}) + "\n"
 
 
 def result_line(i: int, call: str, t: float = T0) -> str:
@@ -463,8 +465,39 @@ def subagent(main: Path, agent_id: str, call: str | None = None, mtime: float | 
     return path
 
 
+def teammate(main: Path, agent_id: str, name: str, mtime: float | None = None,
+             start: float | None = None) -> Path:
+    """A teammate's file: its meta names no `toolUseId`, only the name its Agent call gave.
+    `start` is the time of its first line."""
+    path = subagent(main, agent_id, mtime=mtime)
+    if start is not None:
+        path.write_text("".join(timed_line(1000 + i, start + i) for i in range(3)))
+    path.with_name(f"agent-{agent_id}.meta.json").write_text(json.dumps(
+        {"agentType": name, "name": name, "taskKind": "in_process_teammate",
+         "teamName": "team"}))
+    if mtime is not None:
+        os.utime(path, (mtime, mtime))
+    return path
+
+
+def append(path: Path, *lines: str, mtime: float | None = None) -> None:
+    with path.open("a") as f:
+        f.write("".join(lines))
+    if mtime is not None:
+        os.utime(path, (mtime, mtime))
+
+
 def keys(batch) -> list[str]:
     return [file_key(d) for d, _ in batch]
+
+
+def poll_until_sent(tailer: Tailer) -> list:
+    """The first batch a dormant file's change brings: its stat is checked every
+    DORMANT_CHECK_POLLS polls."""
+    for _ in range(transcript.DORMANT_CHECK_POLLS):
+        if got := tailer.poll(1 << 20):
+            return got
+    return []
 
 
 def test_replay_sends_only_the_subagents_whose_call_is_in_the_tail(tmp_path, monkeypatch):
@@ -523,7 +556,7 @@ def test_a_left_out_subagent_streams_once_it_changes_and_a_new_one_from_its_star
     assert keys(tailer.replay(None)) == [f"main:{SID}"]
     assert tailer.poll(1 << 20) == []
     write_lines(old, 2000, 1, mode="a")                     # the subagent writes again
-    [(desc, entries)] = tailer.poll(1 << 20)
+    [(desc, entries)] = poll_until_sent(tailer)
     assert desc["subagent"] == "old" and len(entries) == transcript.REPLAY_ENTRIES
     assert uuids(entries)[-1] == "u2000" and entries[-1].end == old.stat().st_size
     new = subagent(main, "new", "toolu_new", count=2)       # a subagent started after the attach
@@ -567,3 +600,159 @@ def test_a_resume_replays_a_subagent_whose_result_it_sends(tmp_path):
     fresh.write_text(timed_line(0) + result_line(1, "toolu_r"))   # its call is not shown
     subagent(fresh, "r", "toolu_r")
     assert keys(Tailer(lambda: fresh, ANY).replay(None)) == [f"main:{SID2}"]
+
+
+def test_a_replay_follows_calls_made_inside_the_subagents_it_sends(tmp_path, monkeypatch):
+    main = tmp_path / f"{SID}.jsonl"
+    old = T0 - 3600                                         # older than the tail: calls decide
+    main.write_text(timed_line(0) + call_line(1, "Agent", "toolu_a"))
+    # A deeper run is newer, so the newest-first order meets it before its caller.
+    append(subagent(main, "a", "toolu_a"), call_line(2, "Agent", "toolu_b"), mtime=old + 10)
+    append(subagent(main, "b", "toolu_b"), call_line(3, "Task", "toolu_c"), mtime=old + 20)
+    subagent(main, "c", "toolu_c", mtime=old + 30)          # three levels down
+    other = subagent(main, "other", "toolu_other", mtime=old)
+    reads = spy_reads(monkeypatch)
+    tailer = Tailer(lambda: main, ANY)
+    got = tailer.replay(None)
+    assert keys(got)[0] == f"main:{SID}"
+    assert sorted(keys(got)[1:]) == ["subagent:a", "subagent:b", "subagent:c"]
+    assert other not in {path for path, _, _ in reads}
+    for _ in range(transcript.DORMANT_CHECK_POLLS):
+        assert tailer.poll(1 << 20) == []
+
+
+def test_a_call_a_subagent_makes_later_wakes_its_subagent(tmp_path):
+    main = tmp_path / f"{SID}.jsonl"
+    old = T0 - 3600
+    main.write_text(timed_line(0) + call_line(1, "Agent", "toolu_a"))
+    parent = subagent(main, "a", "toolu_a", mtime=old)
+    nested = subagent(main, "n", "toolu_n", count=250, mtime=old)   # its call is not written yet
+    stamp = nested.stat()
+    tailer = Tailer(lambda: main, ANY)
+    assert keys(tailer.replay(None)) == [f"main:{SID}", "subagent:a"]
+    append(parent, call_line(2, "Agent", "toolu_n"))
+    [(desc, entries)] = tailer.poll(1 << 20)                # the parent's line, read
+    assert desc["subagent"] == "a" and uuids(entries) == ["u2"]
+    [(desc, entries)] = tailer.poll(1 << 20)                # the run it names, from its tail
+    assert desc == {"subagent": "n", "tool_use_id": "toolu_n", "agent_type": None}
+    assert len(entries) == transcript.REPLAY_ENTRIES
+    assert nested.stat().st_mtime_ns == stamp.st_mtime_ns   # woken by the call, not a change
+
+
+def test_a_teammate_takes_the_call_that_gave_it_its_name(tmp_path):
+    main = tmp_path / f"{SID}.jsonl"
+    old = T0 - 3600
+    main.write_text(timed_line(0) + call_line(1, "Agent", "toolu_lead", agent="lead-a")
+                    + call_line(2, "Agent", "toolu_gone", agent="renamed"))
+    # Each run's first line comes after the call that started it.
+    append(teammate(main, "alead-a-1f", "lead-a", start=T0 + 1),
+           call_line(3, "Agent", "toolu_inner", T0 + 4, agent="inner-b"), mtime=old)
+    teammate(main, "ainner-b-2e", "inner-b", mtime=old, start=T0 + 5)   # spawned by a teammate
+    teammate(main, "aidle-3d", "idle", mtime=old, start=T0 + 9)         # its call not read yet
+    tailer = Tailer(lambda: main, ANY)
+    got = {file_key(d): d for d, _ in tailer.replay(None)}
+    assert sorted(got) == [f"main:{SID}", "subagent:ainner-b-2e", "subagent:alead-a-1f"]
+    assert got["subagent:alead-a-1f"]["tool_use_id"] == "toolu_lead"
+    assert got["subagent:ainner-b-2e"] == {"subagent": "ainner-b-2e",
+                                           "tool_use_id": "toolu_inner", "agent_type": "inner-b"}
+    append(main, call_line(4, "Agent", "toolu_idle", T0 + 8, agent="idle"))
+    got = {file_key(d): d for d, _ in tailer.poll(1 << 20)}
+    assert got["subagent:aidle-3d"]["tool_use_id"] == "toolu_idle"   # woken by its call
+
+
+def test_a_teammate_whose_call_is_not_shown_keeps_the_time_rule(tmp_path):
+    main = tmp_path / f"{SID}.jsonl"
+    main.write_text(timed_line(0))
+    teammate(main, "anew-1", "new", mtime=T0 + 60)
+    teammate(main, "aold-2", "old", mtime=T0 - 60)
+    got = Tailer(lambda: main, ANY).replay(None)
+    assert keys(got) == [f"main:{SID}", "subagent:anew-1"]
+    assert got[1][0]["tool_use_id"] is None
+
+
+def test_dormant_files_are_checked_every_few_polls_only(tmp_path, monkeypatch):
+    main = tmp_path / f"{SID}.jsonl"
+    main.write_text(timed_line(0))
+    for i in range(20):
+        subagent(main, f"d{i}", f"toolu_{i}", mtime=T0 - 60)
+    stats = []
+    real = transcript._stamp
+    monkeypatch.setattr(transcript, "_stamp", lambda path: stats.append(path) or real(path))
+    tailer = Tailer(lambda: main, ANY)
+    assert keys(tailer.replay(None)) == [f"main:{SID}"]
+    stats.clear()
+    polls = 3 * transcript.DORMANT_CHECK_POLLS
+    for _ in range(polls):
+        assert tailer.poll(1 << 20) == []
+    assert len(stats) == 20 * (polls // transcript.DORMANT_CHECK_POLLS)
+
+
+def test_a_name_given_more_than_once_pairs_each_run_with_its_own_call(tmp_path):
+    # Three Agent calls named "rev" (the third made by a teammate, so read after main) and
+    # two runs of it: each run takes the nearest free call at or before its first line,
+    # whichever run the newest-first replay order meets first.
+    for case, (early, late) in enumerate((("arev-1", "arev-2"), ("arev-2", "arev-1"))):
+        main = tmp_path / str(case) / f"{SID}.jsonl"
+        main.parent.mkdir()
+        main.write_text(call_line(0, "Agent", "toolu_rev1", T0, agent="rev")
+                        + call_line(1, "Agent", "toolu_rev2", T0 + 100, agent="rev")
+                        + call_line(2, "Agent", "toolu_lead", T0 + 150, agent="lead"))
+        lead = teammate(main, "alead-1", "lead", start=T0 + 151)
+        append(lead, call_line(3, "Agent", "toolu_rev3", T0 + 200, agent="rev"), mtime=T0 - 10)
+        teammate(main, early, "rev", start=T0 + 101, mtime=T0 - 3600 + case)
+        teammate(main, late, "rev", start=T0 + 201, mtime=T0 - 3600 + 1 - case)
+        tailer = Tailer(lambda m=main: m, ANY)
+        got = {file_key(d): d.get("tool_use_id") for d, _ in tailer.replay(None)}
+        assert got[f"subagent:{early}"] == "toolu_rev2"
+        assert got[f"subagent:{late}"] == "toolu_rev3"
+        assert got["subagent:alead-1"] == "toolu_lead"
+        append(main.parent / SID / "subagents" / f"agent-{early}.jsonl",
+               timed_line(3000, T0 + 300))
+        [(desc, _)] = poll_until_sent(tailer)
+        assert desc["tool_use_id"] == "toolu_rev2"
+
+
+def test_an_ambiguous_pairing_leaves_the_run_unlinked():
+    calls = {"c1": T0, "c2": T0 + 100}
+    a, b, c = Path("a"), Path("b"), Path("c")
+    # Two runs started at once, a run older than every call, and a run with no time.
+    assert transcript.pair_runs(calls, {a: T0 + 150, b: T0 + 150}) == {}
+    assert transcript.pair_runs(calls, {a: T0 - 1, b: T0 + 101}) == {b: "c2"}
+    assert transcript.pair_runs(calls, {a: None, b: T0 + 101}) == {b: "c2"}
+    # Two calls at the same time: neither is the nearest.
+    assert transcript.pair_runs({"c1": T0, "c2": T0}, {a: T0 + 1, c: T0 + 2}) == {}
+    # One run past two calls takes the nearer; the order of the dicts does not matter.
+    assert transcript.pair_runs(calls, {a: T0 + 101}) == {a: "c2"}
+    assert transcript.pair_runs(dict(reversed(calls.items())), {a: T0 + 101}) == {a: "c2"}
+    # Two runs after one call: the earlier takes it, in either order of the dict.
+    assert transcript.pair_runs({"c1": T0}, {a: T0 + 1, b: T0 + 50}) == {a: "c1"}
+    assert transcript.pair_runs({"c1": T0}, {b: T0 + 50, a: T0 + 1}) == {a: "c1"}
+    # One call and one run: never a call made after the run started; untimed only when a
+    # time is missing.
+    assert transcript.pair_runs({"c1": T0 + 100}, {a: T0 + 1}) == {}
+    assert transcript.pair_runs({"c1": T0 + 100}, {a: T0 + 101}) == {a: "c1"}
+    assert transcript.pair_runs({"c1": None}, {a: T0 + 1}) == {a: "c1"}
+    assert transcript.pair_runs({"c1": T0 + 100}, {a: None}) == {a: "c1"}
+
+
+def test_a_name_given_again_never_wakes_or_links_its_old_run(tmp_path):
+    # The first "rev" call is older than the tail; its run sleeps. The lead gives the name
+    # again: the old run, which started before that call, stays dormant and unlinked, and
+    # the new run takes the call.
+    main = tmp_path / f"{SID}.jsonl"
+    main.write_text("".join(timed_line(i, T0 + 50 + i) for i in range(3)))
+    teammate(main, "arev-1", "rev", start=T0 + 1, mtime=T0 + 10)
+    tailer = Tailer(lambda: main, ANY)
+    assert keys(tailer.replay(None)) == [f"main:{SID}"]
+    append(main, call_line(3, "Agent", "toolu_rev2", T0 + 100, agent="rev"))
+    sent = {}
+    for _ in range(transcript.DORMANT_CHECK_POLLS):
+        for desc, _ in tailer.poll(1 << 20):
+            sent.setdefault(file_key(desc), []).append(desc.get("tool_use_id"))
+    assert list(sent) == [f"main:{SID}"]                    # the old run is not woken
+    teammate(main, "arev-2", "rev", start=T0 + 101)
+    for _ in range(transcript.DORMANT_CHECK_POLLS):
+        for desc, _ in tailer.poll(1 << 20):
+            sent.setdefault(file_key(desc), []).append(desc.get("tool_use_id"))
+    assert sent["subagent:arev-2"] == ["toolu_rev2"]
+    assert "subagent:arev-1" not in sent

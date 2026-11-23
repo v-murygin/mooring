@@ -42,6 +42,7 @@ class RecordingChannel:
 
     def __init__(self):
         self.frames = []
+        self.sizes = []
         self.refuse = 0
         self.calls = 0
 
@@ -51,6 +52,7 @@ class RecordingChannel:
             self.refuse -= 1
             return False
         self.frames.append(json.loads(frame))
+        self.sizes.append(len(frame))
         return True
 
 
@@ -395,19 +397,26 @@ def test_a_heavy_session_goes_out_over_many_passes_with_progress_per_frame(tmp_p
     ch = RecordingChannel()
     svc = ChatService(ch, SessionMap(), FakeExternal())
     svc.on_frame(attach_frame())
-    per_pass, progress = [], []
+    per_pass, bytes_per_pass, progress = [], [], []
     for _ in range(200):
         before = len(ch.frames)
         svc.tick(lambda: progress.append(len(ch.frames)))
         per_pass.append(len(ch.frames) - before)
+        bytes_per_pass.append(sum(ch.sizes[before:]))
         if per_pass[-1] == 0 and len(per_pass) > 1:
             break
-    # The replay (the first 4 MiB) goes in the first pass, ending with its marker; what
+    # The replay (the first 4 MiB) goes at about 1 MiB a pass and ends with its marker; what
     # the replay did not reach follows at the live rate.
-    assert per_pass[0] <= wm_agent.chat.REPLAY_FRAMES_PER_PASS
-    assert ch.frames[per_pass[0] - 1]["entries"] == []
-    assert max(per_pass[1:]) <= wm_agent.chat.FRAMES_PER_PASS
-    assert sum(1 for n in per_pass[1:] if n) > 3         # spread over many passes
+    marker = next(i for i, frame in enumerate(ch.frames) if frame["entries"] == [])
+    replay_passes = next(n for n in range(len(per_pass)) if sum(per_pass[:n + 1]) > marker) + 1
+    assert 4 <= replay_passes <= 5
+    for n in range(replay_passes):
+        assert per_pass[n] <= wm_agent.chat.REPLAY_FRAMES_PER_PASS
+        assert (bytes_per_pass[n]
+                < wm_agent.chat.REPLAY_BYTES_PER_PASS + wm_agent.chat.CHAT_FRAME_MAX_BYTES)
+    live = per_pass[replay_passes:]
+    assert max(live) <= wm_agent.chat.FRAMES_PER_PASS
+    assert sum(1 for n in live if n) > 3                 # spread over many passes
     for n in range(1, len(ch.frames) + 1):               # progress after every frame sent
         assert n in progress
     by_file = collections.defaultdict(list)

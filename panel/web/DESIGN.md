@@ -570,7 +570,7 @@ in the app follows this table.
 | `CommandPalette`, `ShortcutsSheet` | `components/CommandPalette.tsx`, `components/ShortcutsSheet.tsx` | | a `cmdk` list in the `Dialog`: a 48px input, groups Sessions and Actions, `max-h-[50dvh]`; fine pointers only; focus returns to the opener. `lib/shortcuts.ts` is the one list of keys (the `?` sheet and the tooltips read it) |
 | `ChangesView`, `DiffView` | `components/ChangesView.tsx`, `components/DiffView.tsx` | | the Changes tab: repo and branch (mono), "4 files, +120 -33", one row per file (status letter in a 20px mono cell, path with the folder muted, counts in `--st-good` / `--st-bad` text only); a tap opens the file's unified diff with the chat's diff tints; its empty and failure states are `EmptyState` and `Notice` |
 | `Fold`, `FoldStore` | `chat/render/RawJson.tsx`, `chat/folds.ts` | | a chat row that opens into a card (a native `details`, body mounted only while open); in the chat its open state lives in the `FoldStore` `ChatView` holds per socket, keyed by tool call id or item key |
-| `RunSummary`, `RunSheet` | `chat/render/RunSummary.tsx`, `chat/render/RunSheet.tsx` | `tools/views/TaskView.tsx` | under a Task/Agent row, indented to its text column: the subagent's last 3 steps (tool calls) as `meta` muted lines with a status at the right (`st-running` ring, `st-good` tick, `st-bad` alert, the word `sr-only`), then "+N more steps" and a ghost "Show full run"; the run opens in a `Sheet` (640 wide from 768) with its own virtualized list, and a Task call inside it opens its run in the same sheet. Runs whose Task call is not loaded are one `Bot` fold at the top of the chat, "N subagent runs from earlier in this session", opened as one line per run in a box held to `50vh` |
+| `RunSummary`, `RunSheet` | `chat/render/RunSummary.tsx`, `chat/render/RunSheet.tsx` | `tools/views/TaskView.tsx` | under a Task/Agent row, indented to its text column: the subagent's last 3 steps (tool calls) as `meta` muted lines with a status at the right (`st-running` ring, `st-good` tick, `st-bad` alert, the word `sr-only`), then "+N more steps" and a ghost "Show full run"; the run opens in a `Sheet` (640 wide from 768) with its own virtualized list, and a Task call inside it opens its run in the same sheet. A run sits under its call's row when the agent names the call: the meta's `toolUseId`, or for a teammate the Agent call whose `input.name` is its name. Runs whose call is not loaded (older than the loaded part, or an agent that names none) are one `Bot` fold at the top of the chat, "N subagent runs not linked to a call", opened as one line per run in a box held to `50vh` |
 | `MermaidBlock` | `components/MermaidBlock.tsx` | | a diagram card `rounded-lg bg-surface p-3`, scrolls sideways, `role="img" aria-label="Diagram"`, with a "Show source" toggle; the libraries load on the first diagram, in their own chunk; the SVG is sanitized and never raw HTML |
 | `OfflineHelp` | `components/OfflineHelp.tsx` | | the numbered steps of `lib/offlineHelp.ts` in a warn `Well` (inline) or a `Sheet` ("What to check"), the commands as `CopyLine`s, the watchdog's Restart / Start behind the same `Confirm` words as the Watchdog section |
 | `PushSettings` | `components/PushSettings.tsx` | | Settings > "Notifications on this device": a switch row, "Send a test" while on, a "Devices" `ItemGroup` with Remove; the unsupported, install-first, denied and not-configured states are `Notice` lines |
@@ -619,8 +619,9 @@ empty group is not drawn.
 
 A machine header is a button (`aria-expanded`, `aria-controls`, a chevron) that
 folds its group's list. A folded header shows the group's row count. The folded
-machine ids are kept per browser in `localStorage` (`wm.sessions.collapsed`). "Needs
-you" never folds, and the group that holds the open session is always expanded.
+machine ids are kept per browser in `localStorage` (`wm.sessions.collapsed`); a stored
+value that is not a list of ids folds nothing. "Needs you" never folds. A group opens
+when it comes to hold the open session, and the reader can fold it again.
 
 ---
 
@@ -696,8 +697,10 @@ The look of these follows sections 6-7; their behaviour does not move.
   nothing; a press whose keys did not arrive reopens the question.
 - **`ChatView`** - the transcript over the same socket, each line once by file
   and offset, re-attach on a gap at most once per 2s. Virtualized, follows the
-  end while the reader is at the end; opening or closing a fold lets go of the
-  end ("Jump to latest" shows), so the row stays put as it grows. "Loading
+  end while the reader is at the end; opening or closing a fold in a list longer
+  than the screen lets go of the end ("Jump to latest" shows), so the row stays
+  put as it grows. The unlinked runs row appearing above the others, or leaving
+  the top, keeps the reader's place when they are scrolled up. "Loading
   conversation" shows until the first frame is drawn (the agent's empty `main`
   frame marks the end of its replay) or 5 s after the socket opens, and only
   then "No conversation yet". Fold state is one `FoldStore` per socket, so a
