@@ -248,3 +248,13 @@ def test_a_collapsed_telegram_backlog_still_pushes_the_first_step(conn):
     assert outbox.push_claim(conn, T0)["notification"]["id"] == first
     outbox.mark_pushed(conn, first, [], [], [], T0)
     assert outbox.push_claim(conn, T0)["notification"]["id"] == done
+
+
+def test_push_skips_a_notice_to_one_chat(conn):
+    # "This chat is linked" means nothing in a browser; the owner did it in the panel
+    _sub(conn)
+    conn.execute("INSERT INTO telegram_chats (chat_id, title, linked_by) VALUES (1001, 't', 'panel')")
+    to_chat = _note(conn, chat_id=1001)
+    to_all = _note(conn)
+    assert outbox.push_claim(conn, T0)["notification"]["id"] == to_all
+    assert _done(conn, to_chat)

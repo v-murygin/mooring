@@ -11,7 +11,7 @@ import threading
 from collections import deque
 from datetime import timedelta
 
-from . import db, deliveries, http, machines, telegram_bot
+from . import auth, db, deliveries, http, machines, telegram_bot
 
 log = logging.getLogger("wm-core")
 
@@ -107,6 +107,13 @@ def link(conn, raw_code, now) -> dict:
     # the bot read FOR SHARE: a switch to another bot waits for this link, then drops it too
     well_formed = len(code) == machines.PAIR_CODE_LEN and set(code) <= set(machines.PAIR_ALPHABET)
     if well_formed and telegram_bot.active(conn) is not None:
+        # A chat that is linked already is locked before its codes, the order unlink and a bot
+        # switch take them in.
+        conn.execute(
+            "SELECT 1 FROM telegram_chats WHERE chat_id = (SELECT chat_id FROM telegram_link_codes "
+            "WHERE code_sha256 = %s) FOR UPDATE",
+            (_sha256(code),),
+        )
         row = conn.execute(
             "DELETE FROM telegram_link_codes WHERE code_sha256 = %s AND expires_at > %s "
             "RETURNING chat_id, title",
@@ -194,12 +201,12 @@ def _list_route(ctx):
 
 
 def _link_route(ctx):
-    telegram_bot.require_panel(ctx)
+    auth.require_panel(ctx.principal)
     return 200, link(ctx.conn, ctx.body.get("code"), ctx.now)
 
 
 def _patch_route(ctx):
-    telegram_bot.require_panel(ctx)
+    auth.require_panel(ctx.principal)
     chat_id = _path_chat(ctx)
     muted = ctx.body.get("muted")
     if not isinstance(muted, bool):
@@ -211,13 +218,13 @@ def _patch_route(ctx):
 
 
 def _delete_route(ctx):
-    telegram_bot.require_panel(ctx)
+    auth.require_panel(ctx.principal)
     unlink(ctx.conn, _path_chat(ctx))
     return 200, {"ok": True}
 
 
 def _test_route(ctx):
-    telegram_bot.require_panel(ctx)
+    auth.require_panel(ctx.principal)
     return 200, {"chats": send_test(ctx.conn)}
 
 

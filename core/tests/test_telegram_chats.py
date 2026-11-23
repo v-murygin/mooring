@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import threading
+import time
 from datetime import timedelta
 
 import psycopg
@@ -231,3 +232,61 @@ def test_log_lines_carry_no_code_title_or_token(conn, caplog):
     for secret in (minted["code"], minted["code"].replace("-", ""), TITLE, "Owner",
                    BOT_TOKEN.split(":")[1]):
         assert secret not in text
+
+
+def _waits_on_a_lock(watch, pid: int) -> None:
+    for _ in range(100):
+        row = watch.execute("SELECT wait_event_type FROM pg_stat_activity WHERE pid = %s",
+                            (pid,)).fetchone()
+        if row and row["wait_event_type"] == "Lock":
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"backend {pid} never waited on a lock")
+
+
+def test_linking_and_unlinking_one_chat_at_once_never_deadlock(conn, _database):
+    # a code minted while the chat was being linked outlives that link
+    _, minted = mint(conn, 1001)
+    conn.execute("INSERT INTO telegram_chats (chat_id, title, linked_by) "
+                 "VALUES (1001, 't', 'panel')")
+    telegram_chats.notice_to(conn, 1001, "T", "x")
+    conn.commit()
+    holder = psycopg.connect(_database, row_factory=dict_row)
+    watch = psycopg.connect(_database, row_factory=dict_row, autocommit=True)
+    unlinking = psycopg.connect(_database, row_factory=dict_row)
+    linking = psycopg.connect(_database, row_factory=dict_row)
+    out = {}
+
+    def run(name, own, fn, *args):
+        try:
+            fn(own, *args)
+            own.commit()
+            out[name] = "ok"
+        except http.HttpError as err:
+            own.rollback()
+            out[name] = err.status
+        except psycopg.Error as err:
+            own.rollback()
+            out[name] = type(err).__name__
+
+    try:
+        # the chat's open delivery held, so the unlink waits with the chat locked
+        holder.execute("SELECT 1 FROM notification_deliveries WHERE chat_id = 1001 FOR UPDATE")
+        threads = [
+            threading.Thread(target=run, args=("unlink", unlinking, telegram_chats.unlink, 1001)),
+            threading.Thread(target=run, args=("link", linking, telegram_chats.link,
+                                               minted["code"], http.utcnow())),
+        ]
+        threads[0].start()
+        _waits_on_a_lock(watch, unlinking.info.backend_pid)
+        threads[1].start()
+        _waits_on_a_lock(watch, linking.info.backend_pid)
+        holder.rollback()
+        for thread in threads:
+            thread.join(10)
+    finally:
+        for own in (holder, watch, unlinking, linking):
+            own.close()
+    assert out == {"unlink": "ok", "link": 400}
+    assert conn.execute("SELECT count(*) AS n FROM telegram_chats").fetchone()["n"] == 0
+    assert conn.execute("SELECT count(*) AS n FROM telegram_link_codes").fetchone()["n"] == 0

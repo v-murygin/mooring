@@ -1,12 +1,14 @@
 import json
+import re
 import socket
 import threading
+import uuid
 from http.client import HTTPConnection
 
 import pytest
 from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, call, make_machine
 
-from wm_core import api, auth, http, push
+from wm_core import api, auth, http, joins, push, telegram_bot, telegram_chats
 
 
 def test_front_tokens_get_owner_and_read(conn):
@@ -42,6 +44,36 @@ def test_a_removed_or_pairing_machine_token_resolves_to_nothing(conn):
     conn.execute("UPDATE machines SET state = 'active', has_watchdog = true WHERE id = %s", (mid,))
     conn.commit()
     assert auth.resolve(conn, f"Bearer {token}").scopes == frozenset({"machine", "watchdog"})
+
+
+def _example_path(route: http.Route) -> str:
+    values = {"id": str(uuid.uuid4()), "chat_id": "-1001"}
+    path = re.sub(r"\(\?P<(\w+)>[^()]*\)", lambda m: values[m[1]], route.pattern.pattern)
+    assert route.pattern.fullmatch(path), path
+    return path
+
+
+def test_approving_a_mac_and_changing_the_bot_or_its_chats_answer_only_the_panel(conn):
+    owner_routes = [r for module in (joins, telegram_bot, telegram_chats)
+                    for r in module.ROUTES if r.scope == "owner"]
+    paths = [(r.method, _example_path(r)) for r in owner_routes]
+    assert sorted((m, re.sub(r"[0-9a-f-]{36}", "<id>", p)) for m, p in paths) == [
+        ("DELETE", "/api/telegram/bot"),
+        ("DELETE", "/api/telegram/chats/-1001"),
+        ("PATCH", "/api/telegram/chats/-1001"),
+        ("POST", "/api/join-requests/<id>/approve"),
+        ("POST", "/api/join-requests/<id>/deny"),
+        ("POST", "/api/telegram/chats/link"),
+        ("POST", "/api/telegram/test"),
+        ("PUT", "/api/telegram/bot"),
+    ]
+    _, machine = make_machine(conn, "m1", has_watchdog=True)
+    for method, path in paths:
+        assert call(conn, method, path, TELEGRAM_TOKEN, {}) == (
+            403, {"detail": auth.PANEL_ONLY}), path
+        assert call(conn, method, path, machine, {}) == (
+            403, {"detail": "owner scope required"}), path
+        assert call(conn, method, path, PANEL_TOKEN, {})[1] != {"detail": auth.PANEL_ONLY}, path
 
 
 def test_every_route_declares_a_known_scope():
@@ -96,9 +128,13 @@ def test_a_body_over_the_cap_is_413_and_closes_before_reading_it(server_port):
 
 
 def test_a_chunked_body_is_411_and_closes(server_port):
+    # headers only: the server answers on them and closes, so a body still being written
+    # would meet a closed socket
     client = HTTPConnection("127.0.0.1", server_port, timeout=5)
-    client.request("POST", "/api/outbox/claim", body=iter([b"{}"]),
-                   headers={"Authorization": f"Bearer {PANEL_TOKEN}"})
+    client.putrequest("POST", "/api/outbox/claim")
+    client.putheader("Authorization", f"Bearer {PANEL_TOKEN}")
+    client.putheader("Transfer-Encoding", "chunked")
+    client.endheaders()
     assert _answer(client) == (411, {"detail": "length required"}, "close")
 
 

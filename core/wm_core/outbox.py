@@ -149,9 +149,9 @@ def push_claim(conn, now) -> dict:
     """Lease the oldest row the push sender has not finished and answer it with every
     subscription. The push lane is independent of Telegram's: it reads and writes only
     `push_claimed_at` and `push_done_at`. A row that will never be pushed (older than
-    PUSH_MAX_AGE_SECONDS, suppressed, a thread's `progress` step, not `send` by the Telegram
-    settings now, or no subscription exists) is marked done and the next one is taken, at most SUPPRESS_LIMIT
-    times per call."""
+    PUSH_MAX_AGE_SECONDS, suppressed, a thread's `progress` step, a notice to one Telegram chat,
+    not `send` by the Telegram settings now, or no subscription exists) is marked done and the
+    next one is taken, at most SUPPRESS_LIMIT times per call."""
     settings = tgsettings.load(conn)
     subscriptions = conn.execute(
         "SELECT id, endpoint, p256dh, auth FROM push_subscriptions ORDER BY id"
@@ -179,6 +179,7 @@ def push_claim(conn, now) -> dict:
             and row["created_at"] > oldest
             and row["suppressed_at"] is None
             and row["thread_step"] != "progress"
+            and row["chat_id"] is None
             and tgsettings.effective(row, settings, now) == "send"
         ):
             return {"notification": row, "subscriptions": subscriptions}

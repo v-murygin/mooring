@@ -11,7 +11,7 @@ import re
 
 from psycopg.types.json import Jsonb
 
-from . import deliveries, http, secrets
+from . import auth, deliveries, http, secrets
 
 log = logging.getLogger("wm-core")
 
@@ -26,13 +26,6 @@ NO_KEY = "This server cannot keep a bot token: WM_SECRET_KEY is not set"
 # A status the service reported while no bot was configured here: it runs on its env pair. Kept
 # in this process (one core serves every request) and shown until a bot is saved or imported.
 _env_status: dict | None = None
-
-
-def require_panel(ctx) -> None:
-    """403 unless the caller is the panel: the telegram front holds `owner` too, but must never
-    change the bot or link a chat with its own token."""
-    if ctx.principal.actor != "panel":
-        raise http.HttpError(403, "Only the panel changes the Telegram bot and its chats")
 
 
 def _sha256(value: str) -> str:
@@ -284,12 +277,12 @@ def _get_route(ctx):
 
 
 def _put_route(ctx):
-    require_panel(ctx)
+    auth.require_panel(ctx.principal)
     return 200, save(ctx.conn, ctx.body, ctx.now)
 
 
 def _delete_route(ctx):
-    require_panel(ctx)
+    auth.require_panel(ctx.principal)
     return 200, remove(ctx.conn, ctx.now)
 
 

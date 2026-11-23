@@ -582,7 +582,7 @@ def test_test_notice_counts_its_chats(conn, monkeypatch):
         (None, "Tether test message", "Notices from Tether arrive in this chat.")]
     assert [c for _, c in _claims(conn)] == [CHAT, OTHER]
     assert call(conn, "POST", "/api/telegram/test", TELEGRAM_TOKEN) == (
-        403, {"detail": "Only the panel changes the Telegram bot and its chats"})
+        403, {"detail": "Only the panel can do this"})
     conn.execute("DELETE FROM telegram_chats")
     conn.commit()
     assert call(conn, "POST", "/api/telegram/test", PANEL_TOKEN) == (200, {"chats": 0})

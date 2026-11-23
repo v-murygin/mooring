@@ -321,7 +321,7 @@ def test_owner_routes_refuse_the_telegram_front(conn):
     ]
     for method, path, body in refused:
         assert call(conn, method, path, TELEGRAM_TOKEN, body) == (
-            403, {"detail": "Only the panel changes the Telegram bot and its chats"}), path
+            403, {"detail": "Only the panel can do this"}), path
         assert call(conn, method, path, machine_token, body) == (
             403, {"detail": "owner scope required"}), path
     after = (config(conn), conn.execute("SELECT count(*) AS n FROM notifications").fetchone())

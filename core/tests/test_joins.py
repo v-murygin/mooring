@@ -258,7 +258,7 @@ def test_approve_and_deny_need_the_owner(conn):
 
 def test_only_the_panel_approves_or_denies(conn):
     request_id, _ = _ask(conn)
-    refused = (403, {"detail": "the panel must approve this"})
+    refused = (403, {"detail": "Only the panel can do this"})
     for path in (f"/api/join-requests/{request_id}/approve",
                  f"/api/join-requests/{request_id}/deny",
                  f"/api/join-requests/{uuid.uuid4()}/approve",

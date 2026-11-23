@@ -11,7 +11,7 @@ import secrets
 import uuid
 from datetime import datetime, timedelta
 
-from . import http, machines
+from . import auth, http, machines
 
 log = logging.getLogger("wm-core")
 
@@ -26,7 +26,6 @@ HOSTNAME_MAX = 255
 BUSY = ("Too many Macs are waiting to connect. Approve or deny them in the panel, "
         "or pair with a code.")
 ENDED = "The request has ended"
-PANEL_ONLY = "the panel must approve this"
 _NOT_FOUND = "not found"
 _FP_PREFIX = b"tether-join-fp:"
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
@@ -237,22 +236,15 @@ def _list_route(ctx):
     return 200, {"requests": list_open(ctx.conn, ctx.now)}
 
 
-def _require_panel(ctx) -> None:
-    """The fingerprint is compared on the panel's screen behind Cloudflare Access; another
-    owner token must not approve or deny without it."""
-    if ctx.principal.actor != "panel":
-        raise http.HttpError(403, PANEL_ONLY)
-
-
 def _approve_route(ctx):
-    _require_panel(ctx)
+    auth.require_panel(ctx.principal)
     name = machines._name(ctx.body)
     request_id = uuid.UUID(ctx.params["id"])
     return 200, approve(ctx.conn, request_id, name, ctx.principal.actor, ctx.now)
 
 
 def _deny_route(ctx):
-    _require_panel(ctx)
+    auth.require_panel(ctx.principal)
     if not deny(ctx.conn, uuid.UUID(ctx.params["id"]), ctx.principal.actor, ctx.now):
         raise http.HttpError(404, _NOT_FOUND)
     return 200, {"ok": True}

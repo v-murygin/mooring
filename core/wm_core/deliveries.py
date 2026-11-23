@@ -93,12 +93,13 @@ def settle_prompts(conn, chat_id: int | None) -> None:
 
 def refusing(conn, chat_id: int) -> bool:
     """Whether Telegram refused the chat's last REFUSING_AFTER deliveries. A dropped or
-    suppressed delivery is no answer from Telegram and does not count either way."""
+    suppressed delivery is no answer from Telegram and does not count either way. A chat's
+    deliveries are claimed oldest first, so the newest notices are its latest answers."""
     rows = conn.execute(
         "SELECT refused_at IS NOT NULL AS refused FROM notification_deliveries "
         "WHERE chat_id = %s AND (refused_at IS NOT NULL "
         "OR (delivered_at IS NOT NULL AND suppressed_at IS NULL)) "
-        "ORDER BY COALESCE(refused_at, delivered_at) DESC, notification_id DESC LIMIT %s",
+        "ORDER BY notification_id DESC LIMIT %s",
         (chat_id, REFUSING_AFTER),
     ).fetchall()
     return len(rows) == REFUSING_AFTER and all(r["refused"] for r in rows)

@@ -15,12 +15,24 @@ class Principal:
 
 
 PUBLIC = Principal("anonymous", frozenset({"public"}), None)
+PANEL_ONLY = "Only the panel can do this"
 
 # Only the telegram front reads the bot token and reports on the bot (scope `bot`).
 _FRONTS = (
     ("WM_PANEL_TOKEN", "panel", frozenset({"owner", "read"})),
     ("WM_TELEGRAM_TOKEN", "telegram", frozenset({"owner", "read", "bot"})),
 )
+
+
+def require_panel(principal: Principal) -> None:
+    """403 unless the caller is the panel. The telegram front holds `owner` too, but what the
+    owner decides on the panel's screen behind Cloudflare Access (approving a Mac, the bot and
+    its chats) must never be done with another token."""
+    if principal.actor != "panel":
+        # Imported here: http imports this module.
+        from . import http
+
+        raise http.HttpError(403, PANEL_ONLY)
 
 
 def resolve(conn, authorization: str | None) -> Principal | None:
