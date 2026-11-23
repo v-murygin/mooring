@@ -65,6 +65,10 @@ public enum MenuAccountAction: Equatable, Sendable {
     case switchTo(number: Int, name: String)
     case openSettings
     case nothing
+
+    public var switches: Bool {
+        if case .switchTo = self { true } else { false }
+    }
 }
 
 /// The menu's Accounts section: one item per account, the active one checked.

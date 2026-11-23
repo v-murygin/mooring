@@ -6,6 +6,7 @@ public enum BusyReason {
     public static let agentUpdate = "The agent update is running"
     public static let cswapCheck = "The cswap access check is running"
     public static let pairing = "This Mac is pairing"
+    public static let accountSwitch = "An account switch is running"
 
     /// The run or `wm ctl` the app has on its way.
     public static func of(_ command: WmCommand) -> String {

@@ -50,9 +50,11 @@ public final class AccountSwitcher {
             return
         }
         switching = name
+        status.accountSwitching = true
         status.noteOwnerAction()
         let reply = await client.run(.accountsSwitch(number: number)).reply(AccountsSwitchAnswer.self)
         switching = nil
+        status.accountSwitching = false
         if let message = reply.message {
             failure = (AccountSwitchText.failure(message), now())
         } else {

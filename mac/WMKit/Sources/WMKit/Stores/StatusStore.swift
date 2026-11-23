@@ -70,6 +70,8 @@ public final class StatusStore {
     public internal(set) var accessChecking = false
     /// A `wm pair` is on its way: the agent's pairing changes under it, so no other action starts.
     public internal(set) var pairRunning = false
+    /// A `wm accounts switch` is on its way.
+    public internal(set) var accountSwitching = false
     public private(set) var lastOwnerAction: Date?
     /// Since when `status.json` has been missing while launchd runs the agent.
     public private(set) var agentFileMissingSince: Date?

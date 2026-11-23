@@ -53,7 +53,7 @@ final class MenuCommands {
     /// Start, Stop and Restart wait while another action runs or its question is up, until the
     /// first reading, and without a wm that has `wm ctl`.
     var locked: Bool {
-        runner.actionsLocked || confirming || switcher.switching != nil || agentItems == .unavailable
+        runner.actionsLocked || confirming || agentItems == .unavailable
     }
 
     var agentItems: MenuAgentItems {
@@ -69,6 +69,11 @@ final class MenuCommands {
             return nil
         }
         return failure
+    }
+
+    /// The account items wait while another action on the agent runs or a question is up.
+    var accountSwitchLocked: Bool {
+        runner.actionsLocked || confirming
     }
 
     /// Whether the agent can switch the active account and has accounts to switch between.

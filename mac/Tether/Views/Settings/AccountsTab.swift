@@ -96,7 +96,8 @@ struct AccountsTab: View {
             Spacer(minLength: 0)
             if canSwitch, !row.active, let number = row.number {
                 Button("Switch…") { commands.switchAccount(number: number, name: row.name) }
-                    .disabled(commands.confirming || switcher.switching != nil)
+                    .disabled(commands.accountSwitchLocked)
+                    .lockedHelp(runner.lockReason)
             }
         }
         .padding(.vertical, 2)

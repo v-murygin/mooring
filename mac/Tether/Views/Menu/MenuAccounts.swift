@@ -20,6 +20,7 @@ struct MenuAccounts: View {
                     .labelStyle(.titleAndIcon)
                     Text(item.detail)
                 }
+                .disabled(item.action.switches && commands.accountSwitchLocked)
             }
             if plan.showsAutoSwitch {
                 Text("Auto-switch on")

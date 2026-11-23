@@ -75,6 +75,13 @@ struct MenuAccountsTests {
         #expect(!AccountSwitchText.keepsPanelButton(canSwitch: true))
     }
 
+    @Test func onlyASwitchWaitsForTheLock() throws {
+        let plan = try #require(plan(try snapshot(active: 2)))
+
+        #expect(plan.items.map(\.action.switches) == [true, false])
+        #expect(!MenuAccountAction.openSettings.switches)
+    }
+
     @Test func theFootnoteOnlyPromisesSwitchingHereWhenTheAgentCanDoIt() {
         #expect(AccountSwitchText.menuFootnote(canSwitch: true)
             == "Accounts stay here; you can switch them here or in the panel.")

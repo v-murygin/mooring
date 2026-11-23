@@ -89,6 +89,7 @@ public final class ActionRunner {
         if let ctl = status.ctlRunning { return BusyReason.of(ctl) }
         if status.accessChecking { return BusyReason.cswapCheck }
         if status.pairRunning { return BusyReason.pairing }
+        if status.accountSwitching { return BusyReason.accountSwitch }
         return nil
     }
 

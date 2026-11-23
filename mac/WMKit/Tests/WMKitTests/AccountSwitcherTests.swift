@@ -105,6 +105,33 @@ struct AccountSwitcherTests {
         #expect(switcher.headerLine == nil)
     }
 
+    @Test func everyOtherActionOnTheAgentWaitsWhileASwitchRuns() async throws {
+        let fake = try wm("sleep 1; echo '{\"v\":1,\"ok\":true,\"account\":1,\"changed\":true}'")
+        let (switcher, status) = try switcher(fake)
+        let runner = ActionRunner(status: status)
+        await status.refresh()
+        #expect(!runner.actionsLocked)
+
+        let run = Task { await switcher.switchTo(number: 1, name: "work") }
+
+        #expect(await eventually { runner.actionsLocked })
+        #expect(runner.lockReason == "An account switch is running")
+        let refused = await runner.run(.install(watchdog: true), key: .agent(.repair), title: "Repair")
+        #expect(refused.refused)
+        await run.value
+        #expect(!runner.actionsLocked)
+    }
+
+    @Test func aFailedSwitchReleasesTheLockToo() async throws {
+        let fake = try wm("echo '{\"v\":1,\"ok\":false,\"error\":{\"code\":\"switch_failed\",\"message\":\"x\"}}'; exit 1")
+        let (switcher, status) = try switcher(fake)
+        await status.refresh()
+
+        await switcher.switchTo(number: 1, name: "work")
+
+        #expect(!ActionRunner(status: status).actionsLocked)
+    }
+
     @Test func aFailureBecomesSwitchFailedWithTheMessageForFiveMinutes() async throws {
         let fake = try wm(
             "echo '{\"v\":1,\"ok\":false,\"error\":{\"code\":\"switch_failed\",\"message\":\"cswap exited 1\"}}'; exit 1"
