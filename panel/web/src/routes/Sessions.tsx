@@ -520,7 +520,8 @@ function GroupList({ group, level: Level, currentId, compact, seen, onChanged }:
           </button>
         </Level>
       )}
-      <ul id={listId} hidden={collapsed} className="flex flex-col rounded-lg bg-card p-1">
+      {/* Not rendered while folded: a `hidden` attribute loses to the `flex` class. */}
+      {!collapsed && <ul id={listId} className="flex flex-col rounded-lg bg-card p-1">
         {group.rows.map((row) => (
           <SessionRow
             key={row.id}
@@ -531,7 +532,7 @@ function GroupList({ group, level: Level, currentId, compact, seen, onChanged }:
             onChanged={onChanged}
           />
         ))}
-      </ul>
+      </ul>}
     </section>
   )
 }

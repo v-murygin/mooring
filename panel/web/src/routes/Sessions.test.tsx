@@ -329,7 +329,7 @@ describe('Sessions', () => {
       const listId = header.getAttribute('aria-controls') as string
       fireEvent.click(header)
       expect(header).toHaveAttribute('aria-expanded', 'false')
-      expect(document.getElementById(listId)).toHaveAttribute('hidden')
+      expect(document.getElementById(listId)).toBeNull()
       expect(screen.queryByRole('link', { name: 'Studio one' })).toBeNull()
       expect(screen.getByRole('button', { name: /^studio\s?2$/ })).toBeInTheDocument()
       expect(screen.getByRole('link', { name: 'Book one' })).toBeInTheDocument()
