@@ -142,13 +142,16 @@ def describe(path: Path, readable: Callable[[Path], bool] = _anything) -> dict:
 
 
 def pair_runs(calls: dict[str, float | None], runs: dict[Path, float | None]) -> dict[Path, str]:
-    """Pairs the runs of one teammate name with the Agent calls of that name. One call and
-    one run pair as they are. Otherwise each run, earliest first, takes the latest call not
-    yet taken that started at or before the run's first line. A run with no time, one that
-    started at the same time as another, or one whose nearest call is tied stays unpaired.
+    """Pairs the runs of one teammate name with the Agent calls of that name. Each run,
+    earliest first, takes the latest call not yet taken that started at or before the run's
+    first line: a run is never paired with a call made after it started. A run with no
+    time, one that started at the same time as another, or one whose nearest call is tied
+    stays unpaired; only one call and one run, either without a time, pair as they are.
     The result depends only on the two sets."""
     if len(calls) == 1 and len(runs) == 1:
-        return {next(iter(runs)): next(iter(calls))}
+        (call, called), (run, started) = next(iter(calls.items())), next(iter(runs.items()))
+        if called is None or started is None:
+            return {run: call}
     free = sorted((t, call) for call, t in calls.items() if t is not None)
     timed = sorted((t, str(path), path) for path, t in runs.items() if t is not None)
     starts = [t for t, _, _ in timed]
@@ -428,10 +431,7 @@ class Tailer:
         calls = self._names.get(name)
         if not calls:
             return None
-        runs = self._by_name[name]
-        single = len(calls) == 1 and len(runs) == 1             # no time needed
-        return pair_runs(calls, {run: None if single else self._start(run)
-                                 for run in runs}).get(path)
+        return pair_runs(calls, {run: self._start(run) for run in self._by_name[name]}).get(path)
 
     def _start(self, path: Path) -> float | None:
         """The time of a teammate file's first line, kept once found."""

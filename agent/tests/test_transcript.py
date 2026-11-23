@@ -644,17 +644,18 @@ def test_a_teammate_takes_the_call_that_gave_it_its_name(tmp_path):
     old = T0 - 3600
     main.write_text(timed_line(0) + call_line(1, "Agent", "toolu_lead", agent="lead-a")
                     + call_line(2, "Agent", "toolu_gone", agent="renamed"))
-    append(teammate(main, "alead-a-1f", "lead-a"),
-           call_line(3, "Agent", "toolu_inner", agent="inner-b"), mtime=old)
-    teammate(main, "ainner-b-2e", "inner-b", mtime=old)     # spawned by a teammate
-    teammate(main, "aidle-3d", "idle", mtime=old)           # its call is older than the tail
+    # Each run's first line comes after the call that started it.
+    append(teammate(main, "alead-a-1f", "lead-a", start=T0 + 1),
+           call_line(3, "Agent", "toolu_inner", T0 + 4, agent="inner-b"), mtime=old)
+    teammate(main, "ainner-b-2e", "inner-b", mtime=old, start=T0 + 5)   # spawned by a teammate
+    teammate(main, "aidle-3d", "idle", mtime=old, start=T0 + 9)         # its call not read yet
     tailer = Tailer(lambda: main, ANY)
     got = {file_key(d): d for d, _ in tailer.replay(None)}
     assert sorted(got) == [f"main:{SID}", "subagent:ainner-b-2e", "subagent:alead-a-1f"]
     assert got["subagent:alead-a-1f"]["tool_use_id"] == "toolu_lead"
     assert got["subagent:ainner-b-2e"] == {"subagent": "ainner-b-2e",
                                            "tool_use_id": "toolu_inner", "agent_type": "inner-b"}
-    append(main, call_line(4, "Agent", "toolu_idle", agent="idle"))
+    append(main, call_line(4, "Agent", "toolu_idle", T0 + 8, agent="idle"))
     got = {file_key(d): d for d, _ in tailer.poll(1 << 20)}
     assert got["subagent:aidle-3d"]["tool_use_id"] == "toolu_idle"   # woken by its call
 
@@ -726,5 +727,32 @@ def test_an_ambiguous_pairing_leaves_the_run_unlinked():
     # Two runs after one call: the earlier takes it, in either order of the dict.
     assert transcript.pair_runs({"c1": T0}, {a: T0 + 1, b: T0 + 50}) == {a: "c1"}
     assert transcript.pair_runs({"c1": T0}, {b: T0 + 50, a: T0 + 1}) == {a: "c1"}
-    # One call and one run pair without a time.
-    assert transcript.pair_runs({"c1": None}, {a: None}) == {a: "c1"}
+    # One call and one run: never a call made after the run started; untimed only when a
+    # time is missing.
+    assert transcript.pair_runs({"c1": T0 + 100}, {a: T0 + 1}) == {}
+    assert transcript.pair_runs({"c1": T0 + 100}, {a: T0 + 101}) == {a: "c1"}
+    assert transcript.pair_runs({"c1": None}, {a: T0 + 1}) == {a: "c1"}
+    assert transcript.pair_runs({"c1": T0 + 100}, {a: None}) == {a: "c1"}
+
+
+def test_a_name_given_again_never_wakes_or_links_its_old_run(tmp_path):
+    # The first "rev" call is older than the tail; its run sleeps. The lead gives the name
+    # again: the old run, which started before that call, stays dormant and unlinked, and
+    # the new run takes the call.
+    main = tmp_path / f"{SID}.jsonl"
+    main.write_text("".join(timed_line(i, T0 + 50 + i) for i in range(3)))
+    teammate(main, "arev-1", "rev", start=T0 + 1, mtime=T0 + 10)
+    tailer = Tailer(lambda: main, ANY)
+    assert keys(tailer.replay(None)) == [f"main:{SID}"]
+    append(main, call_line(3, "Agent", "toolu_rev2", T0 + 100, agent="rev"))
+    sent = {}
+    for _ in range(transcript.DORMANT_CHECK_POLLS):
+        for desc, _ in tailer.poll(1 << 20):
+            sent.setdefault(file_key(desc), []).append(desc.get("tool_use_id"))
+    assert list(sent) == [f"main:{SID}"]                    # the old run is not woken
+    teammate(main, "arev-2", "rev", start=T0 + 101)
+    for _ in range(transcript.DORMANT_CHECK_POLLS):
+        for desc, _ in tailer.poll(1 << 20):
+            sent.setdefault(file_key(desc), []).append(desc.get("tool_use_id"))
+    assert sent["subagent:arev-2"] == ["toolu_rev2"]
+    assert "subagent:arev-1" not in sent
