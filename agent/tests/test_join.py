@@ -401,3 +401,56 @@ def test_a_second_signal_while_stopping_is_ignored():
     code, _ = run(core, emit=emit)
     assert code == 1 and done_error(lines)["code"] == "cancelled"
     assert len(core.calls("/api/machines/join/cancel")) == 1
+
+
+def signal_on_done(lines):
+    def emit(line):
+        lines.append(line)
+        if line["t"] == "done":
+            sigterm()
+
+    return emit
+
+
+@pytest.mark.parametrize("create, polls, code", [
+    ((429, {}), [PENDING], "join_busy"),
+    ((404, {}), [PENDING], "join_unsupported"),
+    (CoreUnreachable("URLError"), [PENDING], "unreachable"),
+    ((201, {"fingerprint": "BRW6-K5HH"}), [PENDING], "bad_answer"),
+    (None, [(200, {"state": "denied"})], "join_denied"),
+    (None, [(200, {"state": "expired"})], "join_expired"),
+    (None, [(200, {"state": "cancelled"})], "cancelled"),
+    (None, [(200, {"state": "something"})], "bad_answer"),
+    (None, [(200, {"state": "approved", "machine_id": 5, "name": "MacBook", "token": ""})],
+     "bad_answer"),
+    (None, [CoreUnreachable("URLError")], "join_expired"),
+])
+def test_a_signal_right_after_the_done_line_adds_nothing(create, polls, code):
+    lines = []
+    core = FakeJoinCore(create=create, polls=polls)
+    assert run(core, emit=signal_on_done(lines))[0] == 1
+    assert done_error(lines)["code"] == code
+    assert core.calls("/api/machines/join/cancel") == []
+
+
+def test_a_signal_right_after_the_connected_line_adds_nothing():
+    lines = []
+    core = FakeJoinCore(polls=[APPROVED])
+    assert run(core, emit=signal_on_done(lines))[0] == 0
+    assert done_error(lines) is None and lines[-1]["machine_id"] == 5
+    assert core.calls("/api/machines/join/cancel") == []
+
+
+def test_a_signal_while_the_approving_poll_is_in_flight_cancels_and_keeps_the_old_pairing():
+    config.save_credentials(Credentials("https://old.example.test", 4, "old-token"))
+
+    def approved_while_signalled():
+        sigterm()
+        return APPROVED
+
+    core = FakeJoinCore(polls=[approved_while_signalled])
+    code, lines = run(core)
+    assert code == 1 and done_error(lines)["code"] == "cancelled"
+    assert lines[-1]["replaced_machine_id"] is None
+    assert len(core.calls("/api/machines/join/cancel")) == 1
+    assert config.load_credentials() == Credentials("https://old.example.test", 4, "old-token")

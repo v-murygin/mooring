@@ -138,11 +138,11 @@ def run(server: str, name: str, *, emit: Callable[[dict], None],
             signals.held = True
             created = _create(client, server, name, secret_sha256)
             request_id = created.get("id")
-            signals.held = False
             if signals.stopped:
                 raise _Stopped
             if "code" in created:
                 return _done(emit, **created)
+            signals.held = False
             log.info("join: request made")
             emit({"t": "request", "id": request_id, "fingerprint": fingerprint(secret_sha256),
                   "expires_at": created["expires_at"], "server": server})
@@ -177,6 +177,7 @@ def _wait(client, server, emit, request_id, secret, replaced, signals, *, poll_e
                 reachable = False
                 emit({"t": "waiting", "reachable": False})
             if monotonic() - started >= GIVE_UP_SECONDS:
+                signals.held = True
                 return _done(emit, code="join_expired")
             continue
         failures = 0
@@ -186,9 +187,10 @@ def _wait(client, server, emit, request_id, secret, replaced, signals, *, poll_e
         state = answer.get("state") if status == 200 else None
         if state == "pending":
             continue
+        # A final answer: the run ends with it and with no other `done` line. An approved one
+        # carries the token, so the run also ends with what it saved.
+        signals.held = True
         if state == "approved":
-            # The token is in hand: the run is committed and ends with what it saved.
-            signals.held = True
             return _connected(emit, server, answer, replaced)
         if state == "denied":
             log.info("join: denied")
