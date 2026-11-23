@@ -13,7 +13,7 @@ from datetime import datetime
 
 from psycopg.types.json import Jsonb
 
-from . import dialog_keys, http, states
+from . import dialog_keys, http, states, telegram_bot
 
 NOT_OPEN = "This question is no longer open"
 IN_TERMINAL = "Answer in the terminal"
@@ -189,28 +189,36 @@ def reopen(conn, session_id: int, marker_id: int, generation: int, now: datetime
 # --- Telegram lookups -----------------------------------------------------------------------
 
 
-def record_prompt(conn, telegram_message_id: int, session_id: int, marker_id: int) -> None:
-    """Map an "Other..." force-reply prompt to the question it asks text for."""
+def record_prompt(
+    conn, chat_id: int, telegram_message_id: int, session_id: int, marker_id: int
+) -> None:
+    """Map an "Other..." force-reply prompt to the question it asks text for. Telegram message
+    ids are per chat, so the chat is part of the key."""
     conn.execute(
-        "INSERT INTO telegram_prompts (telegram_message_id, session_id, marker_id) "
-        "VALUES (%s, %s, %s) ON CONFLICT (telegram_message_id) DO NOTHING",
-        (telegram_message_id, session_id, marker_id),
+        # no conflict target: until a live database's key has moved to (chat_id,
+        # telegram_message_id) the key is the message id alone
+        "INSERT INTO telegram_prompts (chat_id, telegram_message_id, session_id, marker_id) "
+        "VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING",
+        (chat_id, telegram_message_id, session_id, marker_id),
     )
 
 
-def reply_target(conn, telegram_message_id: int) -> dict | None:
-    """The session behind a replied-to Telegram message, or None."""
+def reply_target(conn, chat_id: int, telegram_message_id: int) -> dict | None:
+    """The session behind a replied-to Telegram message in a chat, or None."""
     prompt = conn.execute(
-        "SELECT session_id, marker_id FROM telegram_prompts WHERE telegram_message_id = %s",
-        (telegram_message_id,),
+        "SELECT session_id, marker_id FROM telegram_prompts "
+        "WHERE chat_id = %s AND telegram_message_id = %s",
+        (chat_id, telegram_message_id),
     ).fetchone()
     if prompt is not None:
         session_id, other_prompt = prompt["session_id"], {"marker_id": prompt["marker_id"]}
     else:
         sent = conn.execute(
-            "SELECT session_id FROM notifications "
-            "WHERE telegram_message_id = %s AND session_id IS NOT NULL ORDER BY id DESC LIMIT 1",
-            (telegram_message_id,),
+            "SELECT n.session_id FROM notification_deliveries d "
+            "JOIN notifications n ON n.id = d.notification_id "
+            "WHERE d.chat_id = %s AND d.telegram_message_id = %s AND n.session_id IS NOT NULL "
+            "ORDER BY n.id DESC LIMIT 1",
+            (chat_id, telegram_message_id),
         ).fetchone()
         if sent is None:
             return None
@@ -266,29 +274,31 @@ def _reopen_route(ctx):
 
 
 def _message_route(ctx):
-    message_id = int(ctx.params["message_id"])
-    if message_id > _BIGINT_MAX:
+    chat_id, message_id = int(ctx.params["chat_id"]), int(ctx.params["message_id"])
+    if message_id > _BIGINT_MAX or not -_BIGINT_MAX - 1 <= chat_id <= _BIGINT_MAX:
         raise http.HttpError(404, "not found")
-    target = reply_target(ctx.conn, message_id)
+    target = reply_target(ctx.conn, chat_id, message_id)
     if target is None:
         raise http.HttpError(404, "not found")
     return 200, target
 
 
 def _prompt_route(ctx):
+    chat_id = telegram_bot.chat_id_of(ctx.body.get("chat_id"), "chat_id")
     message_id = _int(ctx.body, "telegram_message_id", _BIGINT_MAX)
     session_id = _int(ctx.body, "session_id")
     marker_id = _int(ctx.body, "marker_id")
     _session_exists(ctx.conn, session_id)
-    record_prompt(ctx.conn, message_id, session_id, marker_id)
+    record_prompt(ctx.conn, chat_id, message_id, session_id, marker_id)
     return 201, {}
 
+
+_MESSAGE = r"/api/telegram/messages/(?P<chat_id>-?\d{1,19})/(?P<message_id>\d+)"
 
 ROUTES = [
     http.Route("POST", re.compile(r"/api/sessions/(?P<id>\d+)/answers"), "owner", _answer_route),
     http.Route("POST", re.compile(r"/api/sessions/(?P<id>\d+)/answers/(?P<marker_id>\d+)/reopen"),
                "owner", _reopen_route),
-    http.Route("GET", re.compile(r"/api/telegram/messages/(?P<message_id>\d+)"), "owner",
-               _message_route),
+    http.Route("GET", re.compile(_MESSAGE), "owner", _message_route),
     http.Route("POST", re.compile(r"/api/telegram/prompts"), "owner", _prompt_route),
 ]

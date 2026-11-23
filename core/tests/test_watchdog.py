@@ -78,6 +78,7 @@ def test_a_request_creates_one_pending_command_and_tells_the_owner(conn):
 
 
 def test_every_watchdog_notification_carries_the_watchdog_kind_and_can_be_off(conn):
+    conn.execute("INSERT INTO telegram_chats (chat_id, title, linked_by) VALUES (1001, 't', 'panel')")
     mid, _ = wd(conn, "studio")
     command = ask(conn, mid)["command"]
     watchdog.report_event(conn, mid, "restarted", {"reason": "alive stale"}, None, "restarted")
@@ -90,7 +91,7 @@ def test_every_watchdog_notification_carries_the_watchdog_kind_and_can_be_off(co
     assert status == 200
     assert call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)[1] == {"notification": None}
     suppressed = conn.execute(
-        "SELECT count(*) AS n FROM notifications WHERE suppressed_at IS NOT NULL"
+        "SELECT count(*) AS n FROM notification_deliveries WHERE suppressed_at IS NOT NULL"
     ).fetchone()
     assert suppressed["n"] == 2 and command["status"] == "pending"
 

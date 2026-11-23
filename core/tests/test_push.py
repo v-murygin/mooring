@@ -233,3 +233,18 @@ def test_push_skips_progress_steps(conn):
     outbox.mark_pushed(conn, first, [], [], [], T0)
     assert outbox.push_claim(conn, T0)["notification"]["id"] == done
     assert _done(conn, progress)
+
+
+def test_a_collapsed_telegram_backlog_still_pushes_the_first_step(conn):
+    _sub(conn)
+    conn.execute("INSERT INTO telegram_chats (chat_id, title, linked_by) VALUES (1001, 't', 'panel')")
+    key = "watchdog:command:7"
+    first = _note(conn, kind="watchdog", thread_key=key, thread_step="first")
+    _note(conn, kind="watchdog", thread_key=key, thread_step="progress")
+    done = _note(conn, kind="watchdog", thread_key=key, thread_step="final_ok")
+    # Telegram was down: its claim takes the newest step and drops the two before it
+    assert outbox.claim(conn, T0)["id"] == done
+    conn.commit()
+    assert outbox.push_claim(conn, T0)["notification"]["id"] == first
+    outbox.mark_pushed(conn, first, [], [], [], T0)
+    assert outbox.push_claim(conn, T0)["notification"]["id"] == done

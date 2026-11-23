@@ -11,7 +11,7 @@ import threading
 from collections import deque
 from datetime import timedelta
 
-from . import db, http, machines, telegram_bot
+from . import db, deliveries, http, machines, telegram_bot
 
 log = logging.getLogger("wm-core")
 
@@ -26,6 +26,7 @@ TOO_MANY_TRIES = "Too many tries - wait a few minutes"
 LINKED_NOTICE = ("This chat is linked to Tether",
                  "Notices arrive here. Send /help to see what you can do.")
 UNLINKED_NOTICE = ("This chat is no longer linked to Tether", "Send /start to link it again.")
+TEST_NOTICE = ("Tether test message", "Notices from Tether arrive in this chat.")
 _HOUR = timedelta(hours=1)
 _BIGINT = 2**63
 
@@ -129,11 +130,12 @@ def chats(conn) -> list[dict]:
     rows = conn.execute(
         "SELECT chat_id, title, muted, linked_at FROM telegram_chats ORDER BY linked_at, chat_id"
     ).fetchall()
-    return [{**row, "refusing": False} for row in rows]
+    return [{**row, "refusing": deliveries.refusing(conn, row["chat_id"])} for row in rows]
 
 
 def set_muted(conn, chat_id: int, muted: bool) -> dict | None:
-    """The chat after the change, or None when it is not linked."""
+    """The chat after the change, or None when it is not linked. A muted chat's undelivered
+    notices are dropped."""
     row = conn.execute(
         "UPDATE telegram_chats SET muted = %s WHERE chat_id = %s "
         "RETURNING chat_id, title, muted, linked_at",
@@ -141,21 +143,33 @@ def set_muted(conn, chat_id: int, muted: bool) -> dict | None:
     ).fetchone()
     if row is None:
         return None
+    if muted:
+        deliveries.drop_open(conn, chat_id)
     log.info("telegram chat %s: %s", "muted" if muted else "unmuted", chat_id)
-    return {**row, "refusing": False}
+    return {**row, "refusing": deliveries.refusing(conn, chat_id)}
 
 
 def unlink(conn, chat_id: int) -> bool:
-    """Queue the unlinked notice to the chat, then remove it. False when it was not linked."""
+    """Drop what the chat still had to get, queue its unlinked notice, then remove it. False
+    when it was not linked."""
     if conn.execute(
         "SELECT 1 FROM telegram_chats WHERE chat_id = %s FOR UPDATE", (chat_id,)
     ).fetchone() is None:
         return False
+    deliveries.drop_open(conn, chat_id)
     notice_to(conn, chat_id, *UNLINKED_NOTICE)
     conn.execute("DELETE FROM telegram_link_codes WHERE chat_id = %s", (chat_id,))
     conn.execute("DELETE FROM telegram_chats WHERE chat_id = %s", (chat_id,))
     log.info("telegram chat unlinked: %s by panel", chat_id)
     return True
+
+
+def send_test(conn) -> int:
+    """One test notice to each linked chat that is not muted; how many."""
+    targets = deliveries.targets(conn)
+    for chat_id in targets:
+        notice_to(conn, chat_id, *TEST_NOTICE)
+    return len(targets)
 
 
 def _path_chat(ctx) -> int:
@@ -199,6 +213,11 @@ def _delete_route(ctx):
     return 200, {"ok": True}
 
 
+def _test_route(ctx):
+    telegram_bot.require_panel(ctx)
+    return 200, {"chats": send_test(ctx.conn)}
+
+
 _CHAT = r"/api/telegram/chats/(?P<chat_id>-?\d{1,19})"
 
 ROUTES = [
@@ -207,4 +226,5 @@ ROUTES = [
     http.Route("POST", re.compile(r"/api/telegram/chats/link"), "owner", _link_route),
     http.Route("PATCH", re.compile(_CHAT), "owner", _patch_route),
     http.Route("DELETE", re.compile(_CHAT), "owner", _delete_route),
+    http.Route("POST", re.compile(r"/api/telegram/test"), "owner", _test_route),
 ]

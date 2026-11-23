@@ -198,3 +198,61 @@ def test_schedule_tables_and_session_column(conn):
     conn.execute("INSERT INTO sessions (machine_id, origin, cwd, state, created_by, schedule_id) "
                  "VALUES (%s, 'platform', '/x', 'starting', 't', %s)", (mid, sid))
     conn.commit()
+
+
+def _prompts_key(conn) -> str:
+    row = conn.execute(
+        "SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint "
+        "WHERE conrelid = 'telegram_prompts'::regclass AND contype = 'p'"
+    ).fetchone()
+    conn.rollback()
+    return row["d"]
+
+
+def test_schema_applies_twice_and_moves_the_prompts_key(conn):
+    # a database as deployed before deliveries: prompts keyed on the message alone, with rows
+    conn.execute("DROP TABLE notification_deliveries")
+    conn.execute("ALTER TABLE telegram_prompts DROP CONSTRAINT telegram_prompts_pkey")
+    conn.execute("ALTER TABLE telegram_prompts DROP COLUMN chat_id")
+    conn.execute("ALTER TABLE telegram_prompts ADD PRIMARY KEY (telegram_message_id)")
+    mid = _machine(conn)
+    sid = conn.execute(
+        "INSERT INTO sessions (machine_id, origin, cwd, state, created_by) "
+        "VALUES (%s, 'platform', '/x', 'running', 't') RETURNING id", (mid,)
+    ).fetchone()["id"]
+    for message_id in (500, 501):
+        conn.execute("INSERT INTO telegram_prompts (telegram_message_id, session_id, marker_id) "
+                     "VALUES (%s, %s, 1)", (message_id, sid))
+    nid, _ = db.insert_notification(conn, "T", "x")
+    conn.commit()
+
+    for _ in range(2):
+        db.apply_schema(conn)
+        # rows without their chat keep the old key: nothing is lost, nothing fails
+        assert _prompts_key(conn) == "PRIMARY KEY (telegram_message_id)"
+    assert "notification_deliveries" in _tables(conn)
+    assert conn.execute("SELECT count(*) AS n FROM telegram_prompts").fetchone()["n"] == 2
+    conn.rollback()
+
+    conn.execute("UPDATE telegram_prompts SET chat_id = 5550001")
+    conn.commit()
+    for _ in range(2):
+        db.apply_schema(conn)
+        assert _prompts_key(conn) == "PRIMARY KEY (chat_id, telegram_message_id)"
+    rows = conn.execute(
+        "SELECT chat_id, telegram_message_id FROM telegram_prompts ORDER BY 2").fetchall()
+    assert [tuple(r.values()) for r in rows] == [(5550001, 500), (5550001, 501)]
+    # the same message id in another chat is another prompt
+    conn.execute("INSERT INTO telegram_prompts (chat_id, telegram_message_id, session_id, "
+                 "marker_id) VALUES (5550002, 500, %s, 1)", (sid,))
+    conn.commit()
+    with pytest.raises(psycopg.errors.NotNullViolation):
+        conn.execute("INSERT INTO telegram_prompts (telegram_message_id, session_id, marker_id) "
+                     "VALUES (900, %s, 1)", (sid,))
+    conn.rollback()
+    assert conn.execute("SELECT id FROM notifications").fetchone()["id"] == nid
+    conn.rollback()
+
+
+def test_a_fresh_database_keys_prompts_on_chat_and_message(conn):
+    assert _prompts_key(conn) == "PRIMARY KEY (chat_id, telegram_message_id)"

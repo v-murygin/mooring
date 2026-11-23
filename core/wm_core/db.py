@@ -10,6 +10,8 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from . import deliveries
+
 _DSN_ENV = "WM_DATABASE_URL"
 _SCHEMA_ENV = "WM_SCHEMA_PATH"
 
@@ -83,9 +85,10 @@ def insert_notification(
     thread_key: str | None = None,
     thread_step: str | None = None,
 ) -> tuple[int, bool]:
-    """Queue one outbox row; return `(id, created)`.
+    """Queue one outbox row with its deliveries; return `(id, created)`.
 
-    `chat_id` names the one chat the notice is for; None is every linked chat.
+    `chat_id` names the one chat the notice is for; None is every linked chat that is not
+    muted at this moment.
     Rows sharing a `thread_key` are the steps of one action (`thread_step` `first`,
     `progress`, `final_ok`, `final_fail`), delivered as one message.
     With a `dedupe_key` that is already stored nothing is inserted and the existing
@@ -108,6 +111,7 @@ def insert_notification(
             ),
         ).fetchone()
         if row is not None:
+            deliveries.make(conn, row["id"], chat_id)
             return row["id"], True
         row = cur.execute(
             "SELECT id FROM notifications WHERE dedupe_key = %s", (dedupe_key,)

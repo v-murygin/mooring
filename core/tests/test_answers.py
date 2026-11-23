@@ -318,19 +318,22 @@ def test_callback_data_from_real_keys_stays_under_64_bytes():
 
 def test_reply_lookup_prefers_the_other_prompt_mapping(conn):
     sid, marker_id, _ = needs_answer(conn)
+    conn.execute("INSERT INTO telegram_chats (chat_id, title, linked_by) VALUES (1001, 't', 'panel')")
     row_id, _ = db.insert_notification(conn, "T", "x", session_id=sid, dedupe_key="n1")
-    conn.execute("UPDATE notifications SET telegram_message_id = 500 WHERE id = %s", (row_id,))
+    conn.execute("UPDATE notification_deliveries SET telegram_message_id = 500, "
+                 "delivered_at = now() WHERE notification_id = %s", (row_id,))
     conn.commit()
-    body = {"telegram_message_id": 501, "session_id": sid, "marker_id": marker_id}
+    body = {"chat_id": 1001, "telegram_message_id": 501, "session_id": sid,
+            "marker_id": marker_id}
     assert call(conn, "POST", "/api/telegram/prompts", TELEGRAM_TOKEN, body)[0] == 201
     expected = {"session_id": sid, "origin": "platform", "state": "needs_input",
                 "needs_input_kind": "question", "open_markers": 1}
-    assert call(conn, "GET", "/api/telegram/messages/501", TELEGRAM_TOKEN) == (
+    assert call(conn, "GET", "/api/telegram/messages/1001/501", TELEGRAM_TOKEN) == (
         200, {**expected, "other_prompt": {"marker_id": marker_id}})
-    assert call(conn, "GET", "/api/telegram/messages/500", TELEGRAM_TOKEN) == (
+    assert call(conn, "GET", "/api/telegram/messages/1001/500", TELEGRAM_TOKEN) == (
         200, {**expected, "other_prompt": None})
-    assert call(conn, "GET", "/api/telegram/messages/777", TELEGRAM_TOKEN)[0] == 404
-    assert call(conn, "GET", f"/api/telegram/messages/{2**63}", TELEGRAM_TOKEN)[0] == 404
+    assert call(conn, "GET", "/api/telegram/messages/1001/777", TELEGRAM_TOKEN)[0] == 404
+    assert call(conn, "GET", f"/api/telegram/messages/1001/{2**63}", TELEGRAM_TOKEN)[0] == 404
     unknown = {**body, "telegram_message_id": 502, "session_id": 999999}
     assert call(conn, "POST", "/api/telegram/prompts", TELEGRAM_TOKEN, unknown)[0] == 404
     assert call(conn, "POST", "/api/telegram/prompts", TELEGRAM_TOKEN,
@@ -422,9 +425,9 @@ def test_answer_routes_need_owner_scope(conn):
     for method, path, payload in (
         ("POST", f"/api/sessions/{sid}/answers", body),
         ("POST", f"/api/sessions/{sid}/answers/1/reopen", {"generation": 0}),
-        ("GET", "/api/telegram/messages/1", None),
+        ("GET", "/api/telegram/messages/1001/1", None),
         ("POST", "/api/telegram/prompts",
-         {"telegram_message_id": 1, "session_id": sid, "marker_id": 1}),
+         {"chat_id": 1001, "telegram_message_id": 1, "session_id": sid, "marker_id": 1}),
     ):
         assert call(conn, method, path, token, payload) == (
             403, {"detail": "owner scope required"}), path

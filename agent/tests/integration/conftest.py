@@ -191,7 +191,9 @@ def telegram(core_server) -> Api:
 
 @pytest.fixture
 def outbox(telegram):
-    """Drain the outbox as Telegram would (claim, then delivered); the rows drained."""
+    """Drain the outbox as Telegram would (claim, then delivered) for one linked chat; the rows
+    drained."""
+    sql("INSERT INTO telegram_chats (chat_id, title, linked_by) VALUES (1001, 'Owner', 'panel')")
     sent = iter(range(1, 1_000_000))
 
     def drain() -> list[dict]:
@@ -201,7 +203,7 @@ def outbox(telegram):
             if row is None:
                 return rows
             telegram.post(f"/api/outbox/{row['id']}/delivered",
-                          {"telegram_message_id": next(sent)})
+                          {"chat_id": row["chat_id"], "telegram_message_id": next(sent)})
             rows.append(row)
 
     return drain

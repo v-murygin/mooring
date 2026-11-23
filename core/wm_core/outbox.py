@@ -1,10 +1,10 @@
-"""The notification outbox: Telegram leases a row, sends it, then acknowledges, releases
-or refuses it."""
+"""The notification outbox: Telegram leases a delivery (one notice to one chat), sends it,
+then acknowledges, releases or refuses it. Web push leases the notice itself."""
 
 import re
 from datetime import timedelta
 
-from . import http, tgsettings
+from . import http, telegram_bot, tgsettings
 
 # A lease older than this is taken back by the next claim: the consumer that held it
 # died between claim and ack, release or refusal.
@@ -20,107 +20,127 @@ PUSH_MAX_FAILURES = 20
 
 
 def claim(conn, now) -> dict | None:
-    """Lease the oldest row that is neither delivered nor refused and is unleased or
-    leased more than LEASE_SECONDS ago. `delivered_at` is the caller's to set after a
-    send succeeds; `release` gives the lease back after one fails.
+    """Lease the oldest delivery that is neither delivered nor refused and is unleased or
+    leased more than LEASE_SECONDS ago, and answer it as its notice's fields with the
+    delivery's own: `chat_id`, the lease and delivery stamps and `telegram_message_id`.
+    `delivered` is the caller's to send after a send succeeds; `release` gives the lease back
+    after one fails.
 
-    A row of a thread (one action's steps, one message) is offered only when no older step
-    of it is still out, and then the thread's NEWEST undelivered step is leased in its place
-    and the older ones are marked delivered and suppressed: a backlog becomes one message
-    showing the latest state. The answer's `thread_message_id` is the Telegram message the
-    thread's delivered steps ended on, or None.
+    Threads (one action's steps, one message) are per chat. A step is offered only when no
+    older step of its thread is still out in that chat, and then the thread's NEWEST
+    undelivered step in that chat is leased in its place and the older ones there are marked
+    delivered and suppressed: a backlog becomes one message showing the latest state. The
+    answer's `thread_message_id` is the Telegram message the thread's delivered steps ended on
+    in that chat, or None.
 
-    The Telegram settings apply here: a row of a kind set `off` is marked delivered and
-    suppressed and the next row is taken; a row the settings make silent comes back with
+    The Telegram settings apply here: a delivery of a kind set `off` is marked delivered and
+    suppressed and the next one is taken; a notice the settings make silent comes back with
     `silent` true, its stored flag unchanged."""
     settings = tgsettings.load(conn)
     for _ in range(SUPPRESS_LIMIT):
         due = conn.execute(
-            "SELECT id, thread_key FROM notifications n "
-            "WHERE delivered_at IS NULL AND refused_at IS NULL "
-            "AND (claimed_at IS NULL OR claimed_at < %s) "
-            "AND (thread_key IS NULL OR NOT EXISTS (SELECT 1 FROM notifications o "
-            "WHERE o.thread_key = n.thread_key AND o.id < n.id "
-            "AND o.delivered_at IS NULL AND o.refused_at IS NULL)) "
-            "ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED",
+            "SELECT d.notification_id, d.chat_id, n.thread_key FROM notification_deliveries d "
+            "JOIN notifications n ON n.id = d.notification_id "
+            "WHERE d.delivered_at IS NULL AND d.refused_at IS NULL "
+            "AND (d.claimed_at IS NULL OR d.claimed_at < %s) "
+            "AND (n.thread_key IS NULL OR NOT EXISTS (SELECT 1 FROM notification_deliveries od "
+            "JOIN notifications o ON o.id = od.notification_id "
+            "WHERE o.thread_key = n.thread_key AND od.chat_id = d.chat_id AND o.id < n.id "
+            "AND od.delivered_at IS NULL AND od.refused_at IS NULL)) "
+            "ORDER BY d.notification_id, d.chat_id LIMIT 1 FOR UPDATE OF d SKIP LOCKED",
             (now - timedelta(seconds=LEASE_SECONDS),),
         ).fetchone()
         if due is None:
             return None
-        nid = due["id"] if due["thread_key"] is None else _newest_step(conn, due["thread_key"], now)
-        row = conn.execute(
-            "UPDATE notifications SET claimed_at = %s WHERE id = %s RETURNING *", (now, nid)
-        ).fetchone()
-        row["thread_message_id"] = _thread_message_id(conn, row["thread_key"])
+        chat_id = due["chat_id"]
+        nid = (due["notification_id"] if due["thread_key"] is None
+               else _newest_step(conn, due["thread_key"], chat_id, now))
+        conn.execute(
+            "UPDATE notification_deliveries SET claimed_at = %s "
+            "WHERE notification_id = %s AND chat_id = %s",
+            (now, nid, chat_id),
+        )
+        row = _row(conn, nid, chat_id)
+        row["thread_message_id"] = _thread_message_id(conn, row["thread_key"], chat_id)
         decision = tgsettings.effective(row, settings, now)
         if decision == "send":
             return row
         if decision == "silent":
             return {**row, "silent": True}
-        conn.execute(
-            "UPDATE notifications SET delivered_at = %(now)s, suppressed_at = %(now)s "
-            "WHERE id = %(id)s",
-            {"now": now, "id": row["id"]},
-        )
+        _suppress(conn, [nid], chat_id, now)
     return None
 
 
-def _newest_step(conn, thread_key: str, now) -> int:
-    """The id of the thread's newest undelivered step; the older undelivered steps are
-    marked delivered and suppressed. Locks in id order, the order every claim takes."""
-    ids = [r["id"] for r in conn.execute(
-        "SELECT id FROM notifications WHERE thread_key = %s "
-        "AND delivered_at IS NULL AND refused_at IS NULL ORDER BY id FOR UPDATE",
-        (thread_key,),
-    ).fetchall()]
+def _suppress(conn, ids: list[int], chat_id: int, now) -> None:
     conn.execute(
-        "UPDATE notifications SET delivered_at = %(now)s, suppressed_at = %(now)s "
-        "WHERE id = ANY(%(ids)s)",
-        {"now": now, "ids": ids[:-1]},
+        "UPDATE notification_deliveries SET delivered_at = %(now)s, suppressed_at = %(now)s "
+        "WHERE notification_id = ANY(%(ids)s) AND chat_id = %(chat)s",
+        {"now": now, "ids": ids, "chat": chat_id},
     )
+
+
+def _newest_step(conn, thread_key: str, chat_id: int, now) -> int:
+    """The notice id of the thread's newest undelivered step in the chat; the older undelivered
+    steps there are marked delivered and suppressed. Locks in id order, the order every claim
+    takes."""
+    ids = [r["notification_id"] for r in conn.execute(
+        "SELECT d.notification_id FROM notification_deliveries d "
+        "JOIN notifications n ON n.id = d.notification_id "
+        "WHERE n.thread_key = %s AND d.chat_id = %s "
+        "AND d.delivered_at IS NULL AND d.refused_at IS NULL "
+        "ORDER BY d.notification_id FOR UPDATE OF d",
+        (thread_key, chat_id),
+    ).fetchall()]
+    _suppress(conn, ids[:-1], chat_id, now)
     return ids[-1]
 
 
-def _thread_message_id(conn, thread_key: str | None) -> int | None:
+def _thread_message_id(conn, thread_key: str | None, chat_id: int) -> int | None:
     if thread_key is None:
         return None
     row = conn.execute(
-        "SELECT telegram_message_id FROM notifications WHERE thread_key = %s "
-        "AND delivered_at IS NOT NULL AND telegram_message_id IS NOT NULL "
-        "ORDER BY id DESC LIMIT 1",
-        (thread_key,),
+        "SELECT d.telegram_message_id FROM notification_deliveries d "
+        "JOIN notifications n ON n.id = d.notification_id "
+        "WHERE n.thread_key = %s AND d.chat_id = %s "
+        "AND d.delivered_at IS NOT NULL AND d.telegram_message_id IS NOT NULL "
+        "ORDER BY d.notification_id DESC LIMIT 1",
+        (thread_key, chat_id),
     ).fetchone()
     return None if row is None else row["telegram_message_id"]
 
 
-def mark_delivered(conn, notification_id: int, telegram_message_id: int | None, now) -> bool:
-    """Idempotent: a second ack changes nothing. False only when the row does not exist."""
+def mark_delivered(conn, notification_id: int, chat_id: int, telegram_message_id: int | None,
+                   now) -> bool:
+    """Idempotent: a second ack changes nothing. False only when the delivery does not
+    exist."""
     conn.execute(
-        "UPDATE notifications SET delivered_at = %s, telegram_message_id = %s "
-        "WHERE id = %s AND delivered_at IS NULL",
-        (now, telegram_message_id, notification_id),
+        "UPDATE notification_deliveries SET delivered_at = %s, telegram_message_id = %s "
+        "WHERE notification_id = %s AND chat_id = %s AND delivered_at IS NULL",
+        (now, telegram_message_id, notification_id, chat_id),
     )
-    return _exists(conn, notification_id)
+    return _exists(conn, notification_id, chat_id)
 
 
-def release(conn, notification_id: int) -> bool:
-    """Clear the lease of an undelivered row, never of a delivered one."""
+def release(conn, notification_id: int, chat_id: int) -> bool:
+    """Clear the lease of an undelivered delivery, never of a delivered one."""
     conn.execute(
-        "UPDATE notifications SET claimed_at = NULL WHERE id = %s AND delivered_at IS NULL",
-        (notification_id,),
+        "UPDATE notification_deliveries SET claimed_at = NULL "
+        "WHERE notification_id = %s AND chat_id = %s AND delivered_at IS NULL",
+        (notification_id, chat_id),
     )
-    return _exists(conn, notification_id)
+    return _exists(conn, notification_id, chat_id)
 
 
-def refuse(conn, notification_id: int, now) -> bool:
-    """Mark a row Telegram refuses for good, so no claim offers it again. Idempotent,
-    and a delivered row is never changed. False only when the row does not exist."""
+def refuse(conn, notification_id: int, chat_id: int, now) -> bool:
+    """Mark a delivery Telegram refuses for good, so no claim offers it again. Idempotent, and a
+    delivered one is never changed. False only when the delivery does not exist."""
     conn.execute(
-        "UPDATE notifications SET refused_at = %s "
-        "WHERE id = %s AND delivered_at IS NULL AND refused_at IS NULL",
-        (now, notification_id),
+        "UPDATE notification_deliveries SET refused_at = %s "
+        "WHERE notification_id = %s AND chat_id = %s "
+        "AND delivered_at IS NULL AND refused_at IS NULL",
+        (now, notification_id, chat_id),
     )
-    return _exists(conn, notification_id)
+    return _exists(conn, notification_id, chat_id)
 
 
 def push_claim(conn, now) -> dict:
@@ -188,45 +208,66 @@ def mark_pushed(
         "DELETE FROM push_subscriptions WHERE id = ANY(%s) AND failures >= %s",
         (failed, PUSH_MAX_FAILURES),
     )
-    return _exists(conn, notification_id)
+    return _notice_exists(conn, notification_id)
 
 
-def _exists(conn, notification_id: int) -> bool:
+def _notice_exists(conn, notification_id: int) -> bool:
     return conn.execute(
         "SELECT 1 FROM notifications WHERE id = %s", (notification_id,)
     ).fetchone() is not None
 
 
-def _row(conn, notification_id: int) -> dict:
-    return conn.execute("SELECT * FROM notifications WHERE id = %s", (notification_id,)).fetchone()
+def _exists(conn, notification_id: int, chat_id: int) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM notification_deliveries WHERE notification_id = %s AND chat_id = %s",
+        (notification_id, chat_id),
+    ).fetchone() is not None
+
+
+def _row(conn, notification_id: int, chat_id: int) -> dict:
+    """The notice with its delivery to the chat laid over it."""
+    notice = conn.execute(
+        "SELECT * FROM notifications WHERE id = %s", (notification_id,)
+    ).fetchone()
+    delivery = conn.execute(
+        "SELECT chat_id, telegram_message_id, claimed_at, delivered_at, suppressed_at, "
+        "refused_at FROM notification_deliveries WHERE notification_id = %s AND chat_id = %s",
+        (notification_id, chat_id),
+    ).fetchone()
+    return {**notice, **delivery}
 
 
 def _claim_route(ctx):
     return 200, {"notification": claim(ctx.conn, ctx.now)}
 
 
-def _delivered_route(ctx):
+def _key(ctx) -> tuple[int, int]:
     nid = http.path_id(ctx.params["id"])
+    return nid, telegram_bot.chat_id_of(ctx.body.get("chat_id"), "chat_id")
+
+
+def _delivered_route(ctx):
+    nid, chat_id = _key(ctx)
     message_id = ctx.body.get("telegram_message_id")
     if message_id is not None and (isinstance(message_id, bool) or not isinstance(message_id, int)):
         raise http.HttpError(400, "telegram_message_id must be an integer or null")
-    if not mark_delivered(ctx.conn, nid, message_id, ctx.now):
+    if not mark_delivered(ctx.conn, nid, chat_id, message_id, ctx.now):
         raise http.HttpError(404, "not found")
-    return 200, {"notification": _row(ctx.conn, nid)}
+    return 200, {"notification": _row(ctx.conn, nid, chat_id)}
 
 
 def _release_route(ctx):
-    nid = http.path_id(ctx.params["id"])
-    if not release(ctx.conn, nid):
+    nid, chat_id = _key(ctx)
+    if not release(ctx.conn, nid, chat_id):
         raise http.HttpError(404, "not found")
-    return 200, {"notification": _row(ctx.conn, nid)}
+    return 200, {"notification": _row(ctx.conn, nid, chat_id)}
 
 
 def _refused_route(ctx):
-    nid = http.path_id(ctx.params["id"])
-    if not refuse(ctx.conn, nid, ctx.now):
+    nid, chat_id = _key(ctx)
+    if not refuse(ctx.conn, nid, chat_id, ctx.now):
         raise http.HttpError(404, "not found")
-    return 200, {"notification": _row(ctx.conn, nid)}
+    return 200, {"notification": _row(ctx.conn, nid, chat_id)}
 
 
 def _id_list(body: dict, name: str) -> list[int]:

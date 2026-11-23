@@ -352,3 +352,32 @@ CREATE INDEX IF NOT EXISTS idx_notifications_thread ON notifications (thread_key
   WHERE thread_key IS NOT NULL;
 -- The watchdog's one-line reason for a failed command; NULL from a watchdog that sends none.
 ALTER TABLE watchdog_commands ADD COLUMN IF NOT EXISTS summary text;
+
+-- Deliveries: one per chat a notice goes to (every linked chat that is not muted, or the one chat
+-- the notice names), made with the notice. The outbox lease lives here; the notice's own
+-- delivered_at and telegram_message_id stay for the rows written before.
+CREATE TABLE IF NOT EXISTS notification_deliveries (
+  notification_id     int NOT NULL REFERENCES notifications(id),
+  chat_id             bigint NOT NULL,
+  telegram_message_id bigint,
+  claimed_at          timestamptz,
+  delivered_at        timestamptz,
+  suppressed_at       timestamptz,
+  refused_at          timestamptz,
+  PRIMARY KEY (notification_id, chat_id)
+);
+CREATE INDEX IF NOT EXISTS idx_deliveries_open ON notification_deliveries (notification_id)
+  WHERE delivered_at IS NULL AND refused_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_deliveries_message ON notification_deliveries
+  (chat_id, telegram_message_id) WHERE telegram_message_id IS NOT NULL;
+-- Telegram message ids are per chat, so a prompt is keyed on the chat and the message. The key
+-- moves once every row has its chat (a fresh table at once; a live one after the import).
+ALTER TABLE telegram_prompts ADD COLUMN IF NOT EXISTS chat_id bigint;
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'telegram_prompts_pkey'
+             AND pg_get_constraintdef(oid) = 'PRIMARY KEY (telegram_message_id)')
+     AND NOT EXISTS (SELECT 1 FROM telegram_prompts WHERE chat_id IS NULL) THEN
+    ALTER TABLE telegram_prompts DROP CONSTRAINT telegram_prompts_pkey;
+    ALTER TABLE telegram_prompts ADD PRIMARY KEY (chat_id, telegram_message_id);
+  END IF;
+END $$;

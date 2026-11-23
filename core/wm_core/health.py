@@ -8,9 +8,10 @@ from . import http
 def _health(ctx):
     row = ctx.conn.execute(
         "SELECT count(*) AS n, "
-        "EXTRACT(EPOCH FROM (now() - min(created_at)))::int AS age "
-        # a refused row is never delivered and never sent again: not a backlog
-        "FROM notifications WHERE delivered_at IS NULL AND refused_at IS NULL"
+        "EXTRACT(EPOCH FROM (now() - min(n.created_at)))::int AS age "
+        # a refused delivery is never delivered and never sent again: not a backlog
+        "FROM notification_deliveries d JOIN notifications n ON n.id = d.notification_id "
+        "WHERE d.delivered_at IS NULL AND d.refused_at IS NULL"
     ).fetchone()
     return 200, {
         "ok": True,

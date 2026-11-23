@@ -11,7 +11,7 @@ import re
 
 from psycopg.types.json import Jsonb
 
-from . import http, secrets
+from . import deliveries, http, secrets
 
 log = logging.getLogger("wm-core")
 
@@ -88,6 +88,10 @@ def _require_key() -> None:
 
 
 def _drop_chats(conn) -> None:
+    """Every chat unlinked and what it still had to get dropped. The chats are locked in id
+    order first, the order a notice being queued reads them in."""
+    conn.execute("SELECT chat_id FROM telegram_chats ORDER BY chat_id FOR UPDATE")
+    deliveries.drop_open(conn, None)
     conn.execute("DELETE FROM telegram_link_codes")
     conn.execute("DELETE FROM telegram_chats")
 
@@ -175,8 +179,9 @@ def remove(conn, now) -> dict:
 
 
 def import_env(conn, body: dict, now) -> tuple[int, dict]:
-    """The service's env pair, once: the token kept here and its chat linked. A repeat with the
-    same token and chat is 200; anything else once a row exists is 409."""
+    """The service's env pair, once: the token kept here and its chat linked, with what it still
+    had to get. A repeat with the same token and chat is 200; anything else once a row exists
+    is 409."""
     http.refuse_nul(body)
     token, bot_id = token_of(body)
     chat_id = chat_id_of(body.get("chat_id"), "chat_id")
@@ -205,6 +210,7 @@ def import_env(conn, body: dict, now) -> tuple[int, dict]:
         "VALUES (%s, %s, %s, 'env_import') ON CONFLICT (chat_id) DO NOTHING",
         (chat_id, title, now),
     )
+    deliveries.backfill(conn, chat_id)
     log.info("telegram bot saved (bot_id %s, source env_import)", bot_id)
     log.info("telegram chat linked: %s by env_import", chat_id)
     return 201, answer

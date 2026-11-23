@@ -2,15 +2,35 @@ from datetime import UTC, datetime, timedelta
 
 import psycopg
 import pytest
-from helpers import TELEGRAM_TOKEN, call, make_machine
+from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, call, make_machine
 
 from wm_core import db, outbox, scheduler
+
+CHAT = 1001
+
+
+@pytest.fixture(autouse=True)
+def chat(conn):
+    """One linked chat, so every notice gets a delivery to claim."""
+    _link(conn, CHAT)
+
+
+def _link(conn, chat_id, *, muted=False):
+    conn.execute(
+        "INSERT INTO telegram_chats (chat_id, title, muted, linked_by) VALUES (%s, 't', %s, 'panel')",
+        (chat_id, muted),
+    )
+    conn.commit()
 
 
 def _queue(conn):
     nid, _ = db.insert_notification(conn, "T", "x", session_id=None)
     conn.commit()
     return nid
+
+
+def _at(chat_id=CHAT, **body):
+    return {"chat_id": chat_id, **body}
 
 
 def test_claim_then_delivered_stores_the_telegram_message_id(conn):
@@ -20,22 +40,23 @@ def test_claim_then_delivered_stores_the_telegram_message_id(conn):
     assert call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)[1] == {"notification": None}
     status, body = call(
         conn, "POST", f"/api/outbox/{nid}/delivered", TELEGRAM_TOKEN,
-        {"telegram_message_id": 4242},
+        {"chat_id": CHAT, "telegram_message_id": 4242},
     )
     assert status == 200 and body["notification"]["telegram_message_id"] == 4242
     assert body["notification"]["delivered_at"] is not None
     stamp = body["notification"]["delivered_at"]
     status, body = call(
         conn, "POST", f"/api/outbox/{nid}/delivered", TELEGRAM_TOKEN,
-        {"telegram_message_id": 1},
+        {"chat_id": CHAT, "telegram_message_id": 1},
     )
     assert status == 200
     assert body["notification"]["telegram_message_id"] == 4242
     assert body["notification"]["delivered_at"] == stamp
-    assert call(conn, "POST", "/api/outbox/999/delivered", TELEGRAM_TOKEN, {})[0] == 404
+    assert call(conn, "POST", "/api/outbox/999/delivered", TELEGRAM_TOKEN,
+                {"chat_id": CHAT})[0] == 404
     bad = call(
         conn, "POST", f"/api/outbox/{nid}/delivered", TELEGRAM_TOKEN,
-        {"telegram_message_id": "x"},
+        {"chat_id": CHAT, "telegram_message_id": "x"},
     )
     assert bad[0] == 400
 
@@ -43,16 +64,16 @@ def test_claim_then_delivered_stores_the_telegram_message_id(conn):
 def test_release_returns_the_row_to_the_queue(conn):
     nid = _queue(conn)
     call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)
-    status, body = call(conn, "POST", f"/api/outbox/{nid}/release", TELEGRAM_TOKEN)
+    status, body = call(conn, "POST", f"/api/outbox/{nid}/release", TELEGRAM_TOKEN, _at())
     assert status == 200 and body["notification"]["claimed_at"] is None
     status, body = call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)
     assert body["notification"]["id"] == nid
-    call(conn, "POST", f"/api/outbox/{nid}/delivered", TELEGRAM_TOKEN, {})
-    status, body = call(conn, "POST", f"/api/outbox/{nid}/release", TELEGRAM_TOKEN)
+    call(conn, "POST", f"/api/outbox/{nid}/delivered", TELEGRAM_TOKEN, _at())
+    status, body = call(conn, "POST", f"/api/outbox/{nid}/release", TELEGRAM_TOKEN, _at())
     assert status == 200
     assert body["notification"]["delivered_at"] is not None
     assert body["notification"]["claimed_at"] is not None
-    assert call(conn, "POST", "/api/outbox/999/release", TELEGRAM_TOKEN)[0] == 404
+    assert call(conn, "POST", "/api/outbox/999/release", TELEGRAM_TOKEN, _at())[0] == 404
 
 
 def test_claim_needs_read_scope(conn):
@@ -64,7 +85,8 @@ def test_claim_needs_read_scope(conn):
 
 def _age_claim(conn, nid, seconds):
     conn.execute(
-        "UPDATE notifications SET claimed_at = now() - make_interval(secs => %s) WHERE id = %s",
+        "UPDATE notification_deliveries SET claimed_at = now() - make_interval(secs => %s) "
+        "WHERE notification_id = %s",
         (seconds, nid),
     )
     conn.commit()
@@ -89,22 +111,22 @@ def test_a_claim_inside_the_lease_is_not_claimed_again(conn):
 def test_a_refused_row_is_never_claimed_again(conn):
     nid = _queue(conn)
     call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)
-    status, body = call(conn, "POST", f"/api/outbox/{nid}/refused", TELEGRAM_TOKEN)
+    status, body = call(conn, "POST", f"/api/outbox/{nid}/refused", TELEGRAM_TOKEN, _at())
     assert status == 200 and body["notification"]["refused_at"] is not None
     stamp = body["notification"]["refused_at"]
-    status, body = call(conn, "POST", f"/api/outbox/{nid}/refused", TELEGRAM_TOKEN)
+    status, body = call(conn, "POST", f"/api/outbox/{nid}/refused", TELEGRAM_TOKEN, _at())
     assert status == 200 and body["notification"]["refused_at"] == stamp
     _age_claim(conn, nid, outbox.LEASE_SECONDS + 5)
     assert call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)[1] == {"notification": None}
-    call(conn, "POST", f"/api/outbox/{nid}/release", TELEGRAM_TOKEN)
+    call(conn, "POST", f"/api/outbox/{nid}/release", TELEGRAM_TOKEN, _at())
     assert call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)[1] == {"notification": None}
-    assert call(conn, "POST", "/api/outbox/999/refused", TELEGRAM_TOKEN)[0] == 404
+    assert call(conn, "POST", "/api/outbox/999/refused", TELEGRAM_TOKEN, _at())[0] == 404
 
 
 def test_health_counts_a_refused_row_as_no_backlog(conn):
     refused = _queue(conn)
     call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)
-    call(conn, "POST", f"/api/outbox/{refused}/refused", TELEGRAM_TOKEN)
+    call(conn, "POST", f"/api/outbox/{refused}/refused", TELEGRAM_TOKEN, _at())
     conn.execute("UPDATE notifications SET created_at = now() - interval '9 days' WHERE id = %s",
                  (refused,))
     conn.commit()
@@ -118,9 +140,9 @@ def test_health_counts_a_refused_row_as_no_backlog(conn):
 def test_refused_on_a_delivered_row_changes_nothing(conn):
     nid = _queue(conn)
     call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)
-    _, body = call(conn, "POST", f"/api/outbox/{nid}/delivered", TELEGRAM_TOKEN, {})
+    _, body = call(conn, "POST", f"/api/outbox/{nid}/delivered", TELEGRAM_TOKEN, _at())
     before = body["notification"]
-    status, body = call(conn, "POST", f"/api/outbox/{nid}/refused", TELEGRAM_TOKEN)
+    status, body = call(conn, "POST", f"/api/outbox/{nid}/refused", TELEGRAM_TOKEN, _at())
     assert status == 200 and body["notification"] == before
     assert before["refused_at"] is None
 
@@ -150,8 +172,13 @@ def _set(conn, body):
     assert status == 200, answer
 
 
-def _stored(conn, nid):
-    row = conn.execute("SELECT * FROM notifications WHERE id = %s", (nid,)).fetchone()
+def _stored(conn, nid, chat_id=CHAT):
+    """The notice's own flags with its delivery to the chat."""
+    row = conn.execute(
+        "SELECT n.kind, n.silent, d.* FROM notifications n JOIN notification_deliveries d "
+        "ON d.notification_id = n.id WHERE n.id = %s AND d.chat_id = %s",
+        (nid, chat_id),
+    ).fetchone()
     conn.rollback()
     return row
 
@@ -241,10 +268,11 @@ def test_a_claim_suppresses_at_most_the_bound_then_returns_none(conn):
     assert outbox.SUPPRESS_LIMIT == 50
     assert _claim(conn) is None
     suppressed = conn.execute(
-        "SELECT id FROM notifications WHERE suppressed_at IS NOT NULL ORDER BY id"
+        "SELECT notification_id FROM notification_deliveries WHERE suppressed_at IS NOT NULL "
+        "ORDER BY notification_id"
     ).fetchall()
     conn.rollback()
-    assert [r["id"] for r in suppressed] == off[:outbox.SUPPRESS_LIMIT]
+    assert [r["notification_id"] for r in suppressed] == off[:outbox.SUPPRESS_LIMIT]
     assert _claim(conn)["id"] == wanted
     assert _stored(conn, off[-1])["suppressed_at"] is not None
 
@@ -256,7 +284,7 @@ def test_claim_and_push_claim_answer_carry_the_quote(conn):
     status, body = call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)
     assert (status, body["notification"]["id"], body["notification"]["quote"]) == (
         200, nid, "Which one?")
-    call(conn, "POST", f"/api/outbox/{nid}/delivered", TELEGRAM_TOKEN, {})
+    call(conn, "POST", f"/api/outbox/{nid}/delivered", TELEGRAM_TOKEN, _at())
     assert call(conn, "POST", "/api/outbox/claim", TELEGRAM_TOKEN)[1]["notification"]["quote"] is None
     assert plain
 
@@ -269,9 +297,9 @@ def _step(conn, step, *, key="watchdog:command:7", kind="watchdog"):
     return nid
 
 
-def _deliver(conn, nid, message_id):
+def _deliver(conn, nid, message_id, chat_id=CHAT):
     status, _ = call(conn, "POST", f"/api/outbox/{nid}/delivered", TELEGRAM_TOKEN,
-                     {"telegram_message_id": message_id})
+                     _at(chat_id, telegram_message_id=message_id))
     assert status == 200
 
 
@@ -368,3 +396,194 @@ def test_a_thread_step_outside_the_four_is_refused_by_the_database(conn):
     with pytest.raises(psycopg.errors.CheckViolation):
         db.insert_notification(conn, "T", "x", thread_key="k", thread_step="middle")
     conn.rollback()
+
+
+OTHER = 1002
+
+
+def _claims(conn):
+    """Every delivery a claim offers now, as (notice id, chat id)."""
+    claimed = []
+    while (row := _claim(conn)) is not None:
+        claimed.append((row["id"], row["chat_id"]))
+    return claimed
+
+
+def test_claim_release_refused_per_delivery(conn):
+    _link(conn, OTHER)
+    nid = _queue(conn)
+    first, second = _claim(conn), _claim(conn)
+    assert [(r["id"], r["chat_id"]) for r in (first, second)] == [(nid, CHAT), (nid, OTHER)]
+    assert _claim(conn) is None
+    status, body = call(conn, "POST", f"/api/outbox/{nid}/release", TELEGRAM_TOKEN, _at())
+    assert (status, body["notification"]["chat_id"]) == (200, CHAT)
+    assert body["notification"]["claimed_at"] is None
+    status, body = call(conn, "POST", f"/api/outbox/{nid}/refused", TELEGRAM_TOKEN, _at(OTHER))
+    assert status == 200 and body["notification"]["refused_at"] is not None
+    assert _stored(conn, nid)["refused_at"] is None
+    assert _claims(conn) == [(nid, CHAT)]
+    _deliver(conn, nid, 77)
+    assert (_stored(conn, nid)["telegram_message_id"], _stored(conn, nid, OTHER)[
+        "telegram_message_id"]) == (77, None)
+    assert _claim(conn) is None
+    for action in ("delivered", "release", "refused"):
+        path = f"/api/outbox/{nid}/{action}"
+        assert call(conn, "POST", path, TELEGRAM_TOKEN, _at(4444))[0] == 404, action
+        assert call(conn, "POST", path, TELEGRAM_TOKEN, {}) == (
+            400, {"detail": "chat_id must be a chat id"}), action
+    # the notice's own columns of the rows written before deliveries are left alone
+    row = conn.execute("SELECT claimed_at, delivered_at, telegram_message_id FROM notifications "
+                       "WHERE id = %s", (nid,)).fetchone()
+    conn.rollback()
+    assert row == {"claimed_at": None, "delivered_at": None, "telegram_message_id": None}
+
+
+def test_one_blocked_chat_does_not_stop_the_others(conn):
+    _link(conn, OTHER)
+    one, two = _queue(conn), _queue(conn)
+    for nid in (one, two):
+        blocked, fine = _claim(conn), _claim(conn)
+        assert (blocked["id"], blocked["chat_id"], fine["chat_id"]) == (nid, CHAT, OTHER)
+        call(conn, "POST", f"/api/outbox/{nid}/refused", TELEGRAM_TOKEN, _at(CHAT))
+        _deliver(conn, nid, nid, OTHER)
+    three = _queue(conn)
+    assert _claims(conn) == [(three, CHAT), (three, OTHER)]
+
+
+def _refusing(conn):
+    status, body = call(conn, "GET", "/api/telegram/chats", TELEGRAM_TOKEN)
+    assert status == 200
+    return {c["chat_id"]: c["refusing"] for c in body["chats"]}
+
+
+def test_five_chat_wide_refusals_mark_the_chat_refusing(conn):
+    _link(conn, OTHER)
+
+    def send_one(refuse_in_chat):
+        nid = _queue(conn)
+        for chat_id in (CHAT, OTHER):
+            if chat_id == refuse_in_chat:
+                call(conn, "POST", f"/api/outbox/{nid}/refused", TELEGRAM_TOKEN, _at(chat_id))
+            else:
+                _deliver(conn, nid, nid, chat_id)
+
+    for _ in range(4):
+        send_one(CHAT)
+    assert _refusing(conn) == {CHAT: False, OTHER: False}
+    send_one(CHAT)
+    assert _refusing(conn) == {CHAT: True, OTHER: False}
+    # a drop (mute, quiet suppression) is not an answer from Telegram either way
+    _set(conn, {"kinds": {"report": "off"}})
+    _queue_kind(conn, "report")
+    assert _claim(conn) is None
+    assert _refusing(conn) == {CHAT: True, OTHER: False}
+    status, row = call(conn, "PATCH", f"/api/telegram/chats/{CHAT}", PANEL_TOKEN,
+                       {"muted": True})
+    assert (status, row["refusing"]) == (200, True)
+    call(conn, "PATCH", f"/api/telegram/chats/{CHAT}", PANEL_TOKEN, {"muted": False})
+    send_one(None)
+    assert _refusing(conn) == {CHAT: False, OTHER: False}
+    # nothing is unlinked on its own
+    assert set(_refusing(conn)) == {CHAT, OTHER}
+
+
+def test_threads_are_per_chat(conn):
+    _link(conn, OTHER)
+    first = _step(conn, "first")
+    assert _claims(conn) == [(first, CHAT), (first, OTHER)]
+    _deliver(conn, first, 10)
+    progress = _step(conn, "progress")
+    done = _step(conn, "final_ok")
+    # the first chat's backlog becomes its newest step; the other chat's first is still out
+    claimed = _claim(conn)
+    assert (claimed["id"], claimed["chat_id"], claimed["thread_message_id"]) == (done, CHAT, 10)
+    assert _stored(conn, progress)["suppressed_at"] is not None
+    assert _stored(conn, progress, OTHER)["suppressed_at"] is None
+    assert _claim(conn) is None
+    _deliver(conn, done, 11)
+    _deliver(conn, first, 20, OTHER)
+    claimed = _claim(conn)
+    assert (claimed["id"], claimed["chat_id"], claimed["thread_message_id"]) == (done, OTHER, 20)
+    assert _stored(conn, progress, OTHER)["suppressed_at"] is not None
+    _deliver(conn, done, 21, OTHER)
+    assert (_stored(conn, done)["telegram_message_id"],
+            _stored(conn, done, OTHER)["telegram_message_id"]) == (11, 21)
+    assert _claim(conn) is None
+
+
+def test_health_counts_undelivered_deliveries(conn):
+    _link(conn, OTHER)
+    nid = _queue(conn)
+    assert call(conn, "GET", "/api/health", None)[1]["outbox_undelivered"] == 2
+    _claim(conn)
+    _deliver(conn, nid, 1)
+    assert call(conn, "GET", "/api/health", None)[1]["outbox_undelivered"] == 1
+    _claim(conn)
+    call(conn, "POST", f"/api/outbox/{nid}/refused", TELEGRAM_TOKEN, _at(OTHER))
+    body = call(conn, "GET", "/api/health", None)[1]
+    assert (body["outbox_undelivered"], body["outbox_oldest_age_seconds"]) == (0, None)
+    # a notice no chat gets is no backlog
+    conn.execute("DELETE FROM telegram_chats")
+    conn.commit()
+    _queue(conn)
+    assert call(conn, "GET", "/api/health", None)[1]["outbox_undelivered"] == 0
+
+
+def _asking_session(conn):
+    mid = conn.execute(
+        "INSERT INTO machines (name, state) VALUES ('m', 'active') RETURNING id"
+    ).fetchone()["id"]
+    sids = [conn.execute(
+        "INSERT INTO sessions (machine_id, origin, cwd, state, created_by) "
+        "VALUES (%s, 'platform', '/x', 'needs_input', 't') RETURNING id",
+        (mid,),
+    ).fetchone()["id"] for _ in range(2)]
+    conn.commit()
+    return sids
+
+
+def test_prompts_and_replies_key_on_chat_and_message(conn):
+    _link(conn, OTHER)
+    one, two = _asking_session(conn)
+    for chat_id, sid, marker in ((CHAT, one, 1), (OTHER, two, 2)):
+        body = {"chat_id": chat_id, "telegram_message_id": 501, "session_id": sid,
+                "marker_id": marker}
+        assert call(conn, "POST", "/api/telegram/prompts", TELEGRAM_TOKEN, body)[0] == 201
+    for chat_id, sid, marker in ((CHAT, one, 1), (OTHER, two, 2)):
+        status, target = call(conn, "GET", f"/api/telegram/messages/{chat_id}/501",
+                              TELEGRAM_TOKEN)
+        assert (status, target["session_id"], target["other_prompt"]) == (
+            200, sid, {"marker_id": marker})
+    nid, _ = db.insert_notification(conn, "T", "x", session_id=two)
+    conn.commit()
+    _claim(conn)
+    _deliver(conn, nid, 600)
+    status, target = call(conn, "GET", f"/api/telegram/messages/{CHAT}/600", TELEGRAM_TOKEN)
+    assert (status, target["session_id"], target["other_prompt"]) == (200, two, None)
+    assert call(conn, "GET", f"/api/telegram/messages/{OTHER}/600", TELEGRAM_TOKEN)[0] == 404
+    # the notice's own message id column, of rows written before deliveries, is not read
+    conn.execute("UPDATE notifications SET telegram_message_id = 700 WHERE id = %s", (nid,))
+    conn.commit()
+    assert call(conn, "GET", f"/api/telegram/messages/{CHAT}/700", TELEGRAM_TOKEN)[0] == 404
+    assert call(conn, "GET", f"/api/telegram/messages/{2**63}/600", TELEGRAM_TOKEN)[0] == 404
+    no_chat = {"telegram_message_id": 502, "session_id": one, "marker_id": 1}
+    assert call(conn, "POST", "/api/telegram/prompts", TELEGRAM_TOKEN, no_chat) == (
+        400, {"detail": "chat_id must be a chat id"})
+
+
+def test_test_notice_counts_its_chats(conn, monkeypatch):
+    _link(conn, OTHER)
+    _link(conn, 1003, muted=True)
+    status, body = call(conn, "POST", "/api/telegram/test", PANEL_TOKEN)
+    assert (status, body) == (200, {"chats": 2})
+    rows = conn.execute("SELECT chat_id, title, text FROM notifications ORDER BY id").fetchall()
+    conn.rollback()
+    assert [tuple(r.values()) for r in rows] == [
+        (chat_id, "Tether test message", "Notices from Tether arrive in this chat.")
+        for chat_id in (CHAT, OTHER)]
+    assert [c for _, c in _claims(conn)] == [CHAT, OTHER]
+    assert call(conn, "POST", "/api/telegram/test", TELEGRAM_TOKEN) == (
+        403, {"detail": "Only the panel changes the Telegram bot and its chats"})
+    conn.execute("DELETE FROM telegram_chats")
+    conn.commit()
+    assert call(conn, "POST", "/api/telegram/test", PANEL_TOKEN) == (200, {"chats": 0})
