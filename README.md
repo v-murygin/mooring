@@ -9,7 +9,7 @@ What it does:
 - Be told in Telegram and, optionally, by web push on the phone when a session needs input, ends or is lost; see which sessions are unread; keep drafts per session; Mermaid diagrams in the chat; a Cmd+K palette and shortcuts.
 - Scheduled sessions on a recurrence, with catch-up for a sleeping Mac.
 - Offline-machine help with the exact commands to run.
-- Tether for Mac, a menu bar app per machine (the web front is Tether Panel): the agent's health and connection at a glance, Start, Stop and Restart without the panel, keep-awake while sessions run, tool checks and installs, and pairing from a panel link.
+- Tether for Mac, a menu bar app per machine (the web front is Tether Panel): the agent's health and connection at a glance, Start, Stop and Restart without the panel, keep-awake while sessions run, tool checks, installs and updates, the active account, renaming, connecting without a code, its own updates, and pairing from a panel link.
 
 ```
 core/            HTTP API + scheduler, the only Postgres client

@@ -8,7 +8,7 @@
 - No secrets in the repo, a log line, a fixture or a Postgres row other than sha256 columns and the one AES-256-GCM ciphertext column `telegram_bot.token_enc`, whose key lives only in core's env (`WM_SECRET_KEY`); only `core/wm_core/secrets.py` encrypts or decrypts.
 - Pane bytes and transcript content are never logged, never sent to core and never stored. A hook record carries only allowlisted fields.
 - Tests never touch the real machine: not `~/.claude`, `~/Library/LaunchAgents`, `~/.config/workflow-murygin`, `~/.local/state/workflow-murygin`, cswap state or the default tmux socket. The agent's isolation fixture redirects these; tmux runs only on a private `wm-test-*` socket; `tmux`, `cswap`, `claude` and `launchctl` are fakes. Never run `claude` or `cswap` in a test.
-- Swift tests run a fake wm; never the real wm, launchctl, caffeinate or cswap.
+- Swift tests run fake wm, gh, hdiutil, spctl, ditto, a fake code checker and a fake AppleScript runner; never the real ones, launchctl or codesign.
 - Never open mac/Tether.xcodeproj in Xcode while an agent edits mac/ (an open Xcode writes its own copy of the project file over the agent's).
 - Databases fail, never skip: a conftest that needs Postgres errors when `WM_TEST_DSN` is unreachable.
 - Short dash `-` only; no em-dash or en-dash anywhere.

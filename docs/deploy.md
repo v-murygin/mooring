@@ -65,19 +65,24 @@ Coolify adds a preview copy (`is_preview`) of every variable it is given; delete
 | `WM_DATABASE_URL` | internal URL of `tether-pg` | yes |
 | `WM_PANEL_TOKEN` | minted below | yes |
 | `WM_TELEGRAM_TOKEN` | minted below | yes |
+| `WM_SECRET_KEY` | 32 random bytes, base64url (see below) | yes |
 | `WM_PANEL_PUBLIC_URL` | `https://agents.murygin.app` | no |
 | `WM_CORE_PORT` | `8000` | no |
+
+`WM_SECRET_KEY` encrypts the Telegram bot token in Postgres (AES-256-GCM). Make it once with `python3 -c 'import os,base64;print(base64.urlsafe_b64encode(os.urandom(32)).decode())'`, keep it in `~/.credentials/tether.env` and in core's Coolify env as a runtime secret, and never print it. Losing it or changing it does not stop core: the saved token becomes unreadable (the panel says so) and the bot token is pasted again in the panel, Settings > Telegram.
 
 ### telegram
 
 | Variable | Value | Secret |
 |---|---|---|
-| `WM_TELEGRAM_BOT_TOKEN` | the bot token from BotFather | yes |
-| `WM_TELEGRAM_CHAT_ID` | the owner's chat id | no |
+| `WM_TELEGRAM_BOT_TOKEN` | optional: the bot token from BotFather, only to seed a new install | yes |
+| `WM_TELEGRAM_CHAT_ID` | optional: the owner's chat id, only to seed a new install | no |
 | `WM_CORE_URL` | `http://wm-core:8000` | no |
 | `WM_TELEGRAM_TOKEN` | same as core's | yes |
 | `WM_PANEL_INTERNAL_URL` | `http://wm-panel:8001` | no |
 | `WM_PANEL_PUBLIC_URL` | `https://agents.murygin.app` | no |
+
+The bot token is normally set in the panel (Settings > Telegram) and stored encrypted in core under `WM_SECRET_KEY`. The two optional variables only seed a new install that has none; once a token is saved in the panel they are not read.
 
 ### panel
 
@@ -116,6 +121,8 @@ Access policies have no paths, so the split is by application; the more specific
 2. Two self-hosted applications, "Tether API" and "Tether agent socket", on the paths `agents.murygin.app/api/*` and `agents.murygin.app/ws/agent`, each with one Bypass (Everyone) policy. These are the machine routes; they authenticate with their own tokens.
 3. Session duration long (for example 1 month, the owner's choice).
 4. Copy the team domain and the application AUD into the panel env (`WM_ACCESS_TEAM_DOMAIN`, `WM_ACCESS_AUD`).
+
+The routes a Mac uses to join without a code (`POST /api/machines/join`, `/api/machines/join/poll`, `/api/machines/join/cancel`) are under `/api/*`, so the Bypass covers them: they carry no login, and the secret only the joining Mac holds is what they check. The owner's side (`/api/join-requests` and its approve and deny) needs the panel's bearer token and is reached only through the panel, behind Access.
 
 Never put a browser path under `/api/*`: it is open to the internet. The panel's internal listener (port 8001) is not routed publicly at all (section 3).
 
@@ -176,6 +183,6 @@ gh release create v0.6.0 -R v-murygin/tether --verify-tag --title "v0.6.0" \
   --notes-file <notes> mac/build/release/Tether-0.6.0.dmg mac/build/release/Tether-0.6.0.dmg.sha256
 ```
 
-The notes say what changed and how to install, and carry no secrets. The repo is private, so only an authenticated `gh` or a signed-in browser can fetch the release.
+The release carries exactly two assets, `Tether-<version>.dmg` and `Tether-<version>.dmg.sha256`; the app's own update looks for those names. A release of an older version published later uses `--latest=false`, so the newest stays the one `gh release view` returns. The notes say what changed and how to install, and carry no secrets. The repo is private, so only an authenticated `gh` or a signed-in browser can fetch the release.
 
 **Each Mac.** Update the agent first (the watchdog's Update to the tag), then install the app from the release ([operations.md](operations.md), Mac app) and run Settings > Agent > Repair install > Repair once, which re-renders the LaunchAgents (the watchdog's Update does not).
