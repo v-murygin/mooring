@@ -69,7 +69,7 @@ Coolify adds a preview copy (`is_preview`) of every variable it is given; delete
 | `WM_PANEL_PUBLIC_URL` | `https://agents.murygin.app` | no |
 | `WM_CORE_PORT` | `8000` | no |
 
-`WM_SECRET_KEY` encrypts the Telegram bot token in Postgres (AES-256-GCM). Make it once with `python3 -c 'import os,base64;print(base64.urlsafe_b64encode(os.urandom(32)).decode())'`, keep it in `~/.credentials/tether.env` and in core's Coolify env as a runtime secret, and never print it. Losing it or changing it does not stop core: the saved token becomes unreadable (the panel says so) and the bot token is pasted again in the panel, Settings > Telegram.
+`WM_SECRET_KEY` encrypts the Telegram bot token in Postgres (AES-256-GCM). Make it once with `python3 -c 'import os,base64;print(base64.urlsafe_b64encode(os.urandom(32)).decode())'`, keep it only in core's Coolify env as a runtime secret (it is not kept in `~/.credentials/tether.env`), and never print it: the release steps never print it or write it to a file. Losing it or changing it does not stop core: the saved token becomes unreadable (the panel says so) and the bot token is pasted again in the panel, Settings > Telegram.
 
 ### telegram
 

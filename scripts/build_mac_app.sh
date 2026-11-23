@@ -266,5 +266,5 @@ STEP="done"
 echo
 echo "Built and notarized: $DMG"
 echo "Publish it with:"
-echo "  gh release create $TAG -R $RELEASE_REPO --verify-tag --title \"$TAG\" --notes-file <notes>" \
+echo "  gh release create $TAG -R $RELEASE_REPO --verify-tag --latest --title \"$TAG\" --notes-file <notes>" \
     "\"$DMG\" \"$DMG.sha256\""
