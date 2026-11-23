@@ -24,7 +24,7 @@ struct MenuContent: View {
             version: AppIdentity.version,
             setup: SetupSteps.evaluate(tools: tools.report, availability: status.availability, wm: status.wm),
             doctorErrors: doctor.errorCount,
-            launcher: launcher.offer,
+            launcher: launcher.bannerOffer,
             loginItemsBlocked: launcher.blocked,
             now: now
         )

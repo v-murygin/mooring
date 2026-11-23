@@ -83,6 +83,12 @@ public enum LauncherEligibility {
         ) ? .use(launcher(in: bundleURL)) : .keep
     }
 
+    /// What the menu offers: the Agent tab's offer, unless the owner chose to start tether directly.
+    /// That choice stays until the owner asks for the launcher in the Agent tab.
+    public static func bannerOffer(_ offer: LauncherOffer, launcherOff: Bool) -> LauncherOffer {
+        launcherOff ? .notOffered : offer
+    }
+
     /// The switch went through: every job with a plist starts the way `choice` asked.
     public static func switched(_ jobs: WmStatus.Jobs?, to choice: LauncherChoice) -> Bool {
         guard let jobs else { return false }

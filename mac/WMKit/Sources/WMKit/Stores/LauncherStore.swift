@@ -18,12 +18,16 @@ public final class LauncherStore {
     @ObservationIgnored private let bundleURL: URL
     @ObservationIgnored private let home: URL
     @ObservationIgnored private let translocated: Bool
+    @ObservationIgnored private let readsLauncherOff: @MainActor (WmStatus?) -> Bool
 
-    /// Reads the switch now and again after every `wm status`.
+    /// Reads the switch now and again after every `wm status`. `launcherOff` reads the owner's saved
+    /// choice to start tether directly from a status.
     public init(
         status: StatusStore, reader: any LoginItemsStatusReading, checker: any CodeChecking, bundleURL: URL,
-        home: URL, translocated: Bool
+        home: URL, translocated: Bool,
+        launcherOff: @escaping @MainActor (WmStatus?) -> Bool = LauncherStore.launcherOff
     ) {
+        readsLauncherOff = launcherOff
         self.status = status
         self.reader = reader
         self.checker = checker
@@ -49,6 +53,19 @@ public final class LauncherStore {
         ownCheck = await Task.detached {
             checker.check(launcher, requirement: CodeRequirement.developerID(identifier: CodeRequirement.launcherIdentifier))
         }.value
+    }
+
+    /// The owner's saved choice to start tether directly; an agent that does not report one has none.
+    public static func launcherOff(_ wm: WmStatus?) -> Bool {
+        false
+    }
+
+    /// The owner chose Start Without Tether, and Repair keeps that choice.
+    public var launcherOff: Bool { readsLauncherOff(status.wm) }
+
+    /// The menu's offer: none while the owner's choice to start tether directly stands.
+    public var bannerOffer: LauncherOffer {
+        LauncherEligibility.bannerOffer(offer, launcherOff: launcherOff)
     }
 
     public var offer: LauncherOffer {

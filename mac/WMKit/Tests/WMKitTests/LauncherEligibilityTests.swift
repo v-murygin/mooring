@@ -286,14 +286,49 @@ struct LauncherStoreTests {
         }
     }
 
-    private func store(_ fake: FakeWm, reader: Reader, check: CodeCheckResult = .pass) -> (LauncherStore, StatusStore) {
+    private func store(
+        _ fake: FakeWm, reader: Reader, check: CodeCheckResult = .pass, launcherOff: Bool = false
+    ) -> (LauncherStore, StatusStore) {
         let client = WmClient(wm: fake.url, home: home, user: "owner", sshAuthSock: nil)
         let status = StatusStore(stateDir: state.url, client: client, isAlive: { _ in true })
         let store = LauncherStore(
             status: status, reader: reader, checker: Checker(answer: check),
-            bundleURL: URL(fileURLWithPath: applications, isDirectory: true), home: home, translocated: false
+            bundleURL: URL(fileURLWithPath: applications, isDirectory: true), home: home, translocated: false,
+            launcherOff: { _ in launcherOff }
         )
         return (store, status)
+    }
+
+    private func wmShapeAgent() throws -> FakeWm {
+        var object = try ContractFiles.object("wm-status-v1.json")
+        var jobs = object["jobs"] as! [String: [String: Any]]
+        for key in ["agent", "watchdog"] {
+            jobs[key]?["program"] = "wm"
+            jobs[key]?["launcher"] = NSNull()
+        }
+        object["jobs"] = jobs
+        return try FakeWm(answering: String(decoding: try ContractFiles.json(object), as: UTF8.self))
+    }
+
+    @Test func afterTheOwnerChoseStartWithoutTetherOnlyTheAgentTabOffersTheLauncher() async throws {
+        let fake = try wmShapeAgent()
+        let (store, status) = store(fake, reader: Reader(), launcherOff: true)
+        await status.refresh()
+        await store.checkOwnLauncher()
+
+        #expect(store.launcherOff)
+        #expect(store.offer == .switchToLauncher)
+        #expect(store.bannerOffer == .notOffered)
+        #expect(LauncherEligibility.bannerOffer(.switchToLauncher, launcherOff: false) == .switchToLauncher)
+        // Repair keeps whatever the owner chose: it names no launcher.
+        #expect(AgentActions.repair(status.wm) == .install(watchdog: true, launcher: .keep))
+    }
+
+    @Test func anAgentThatReportsNoSavedChoiceHasNone() async throws {
+        #expect(!LauncherStore.launcherOff(nil))
+        #expect(!LauncherStore.launcherOff(try ContractDecoder.make().decode(
+            WmStatus.self, from: ContractFiles.data("wm-status-v1.json")
+        )))
     }
 
     @Test func eachStatusRefreshReadsTheLoginItemsSwitchAgain() async throws {
