@@ -8,6 +8,8 @@ public enum SettingsAction: Equatable, Sendable {
     case connect
     case repair
     case installWatchdog
+    /// Ask to switch the agent's LaunchAgents to this copy's launcher.
+    case loginItems
     case checkCswap
     case runTool(id: String, action: String)
 }

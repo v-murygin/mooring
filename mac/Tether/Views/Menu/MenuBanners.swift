@@ -18,7 +18,7 @@ struct MenuBannerItems: View {
                             .labelStyle(.titleAndIcon)
                         Text(banner.message)
                     }
-                    .disabled(Self.isCtl(action) && commands.locked)
+                    .disabled(Self.isCtl(action) && commands.locked || action == .ctl(.start) && commands.startBlocked)
                 } else {
                     Label(banner.message, systemImage: "exclamationmark.circle")
                         .labelStyle(.titleAndIcon)

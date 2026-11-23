@@ -21,11 +21,11 @@ struct MenuActions: View {
             restart(enabled: true)
         case .stopped:
             Button("Start Agent") { commands.startAgent() }
-                .disabled(commands.locked)
+                .disabled(commands.locked || commands.startBlocked)
             restart(enabled: false)
         case .startStop, .unavailable:
             Button("Start Agent") { commands.startAgent() }
-                .disabled(commands.locked)
+                .disabled(commands.locked || commands.startBlocked)
             Button("Stop Agent…") { commands.stopAgent() }
                 .disabled(commands.locked)
             restart(enabled: true)

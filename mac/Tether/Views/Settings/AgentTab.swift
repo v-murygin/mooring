@@ -6,6 +6,7 @@ struct AgentTab: View {
     @Environment(StatusStore.self) private var status
     @Environment(ActionRunner.self) private var runner
     @Environment(SettingsRouter.self) private var router
+    @Environment(LauncherStore.self) private var launcher
 
     @State private var asking: AgentConfirm?
     @State private var ctlResult: CtlResult?
@@ -55,7 +56,7 @@ struct AgentTab: View {
                     job: status.wm?.jobs.watchdog,
                     file: status.watchdog,
                     now: status.now,
-                    lockReason: lockReason,
+                    lockReason: bootstrapReason,
                     startReason: startReason,
                     onInstall: installWatchdog,
                     onStart: { Task { await ctl(.start, from: .watchdog) } }
@@ -63,6 +64,7 @@ struct AgentTab: View {
                     ctlLine(.watchdog)
                     RunProgressRow(key: .agent(.installWatchdog))
                 }
+                LoginItemsSection(lockReason: lockReason)
                 versionSection
                 repairSection
                 RootsEditor(lockReason: lockReason, restartTitle: restartTitle, onRestart: restart)
@@ -103,9 +105,13 @@ struct AgentTab: View {
     private var locked: Bool { runner.actionsLocked }
     private var lockReason: String? { runner.lockReason }
 
-    /// Why Start waits: another action, or launchd's answer is unknown (a newer agent still takes it).
+    /// Why Start, Repair and Install Watchdog wait: macOS blocks the jobs in Login Items, or
+    /// another action runs.
+    private var bootstrapReason: String? { launcher.bootstrapReason(lockReason: lockReason) }
+
+    /// Why Start waits: as `bootstrapReason`, or launchd's answer is unknown (a newer agent still takes it).
     private var startReason: String? {
-        lockReason ?? (runControls == .toggle(.unknown) ? MenuAgentItems.unknownLine : nil)
+        bootstrapReason ?? (runControls == .toggle(.unknown) ? MenuAgentItems.unknownLine : nil)
     }
 
     // MARK: Run
@@ -139,10 +145,12 @@ struct AgentTab: View {
             LabeledContent {
                 HStack {
                     Button("Start") { Task { await ctl(.start) } }
+                        .disabled(bootstrapReason != nil)
+                        .lockedHelp(bootstrapReason)
                     Button("Stop…") { perform(AgentActions.setRunning(false)) }
+                        .disabled(locked)
+                        .lockedHelp(lockReason)
                 }
-                .disabled(locked)
-                .lockedHelp(lockReason)
             } label: {
                 Text("Run the agent")
                 Text(footnote)
@@ -165,8 +173,9 @@ struct AgentTab: View {
                 Text(footnote)
             }
             .controlSize(.mini)
-            .disabled(locked)
-            .lockedHelp(lockReason)
+            // Off, the switch starts the agent; on, it stops it, which the block never holds back.
+            .disabled(runState == .on ? locked : bootstrapReason != nil)
+            .lockedHelp(runState == .on ? lockReason : bootstrapReason)
         }
     }
 
@@ -199,9 +208,9 @@ struct AgentTab: View {
             if !job.plist { return "Not installed" }
             return ((probe?.enabled ?? job.enabled) == false ? "Stopped by you" : "Not loaded") + source
         case .on:
-            let pid = probe?.pid ?? job.pid
+            let pid = AgentActions.pidText(launchd: probe?.pid ?? job.pid, agent: status.agent)
             switch probe?.running ?? job.running {
-            case true?: return (pid.map { "Running, pid \($0)" } ?? "Running") + source
+            case true?: return (pid.map { "Running, " + $0 } ?? "Running") + source
             case false?: return "Loaded, not running" + source
             case nil: return "Loaded; whether it runs is unknown" + source
             }
@@ -251,12 +260,13 @@ struct AgentTab: View {
         switch followUp {
         case .start?:
             Button("Start") { Task { await ctl(.start, from: origin) } }
-                .disabled(locked)
+                .disabled(bootstrapReason != nil)
+                .lockedHelp(bootstrapReason)
         case .tryAgain(let action)?:
             Button("Try Again") { Task { await ctl(action, from: origin) } }
                 .disabled(locked)
         case .openLoginItems?:
-            Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
+            Button(LoginItemsText.openLoginItems) { SMAppService.openSystemSettingsLoginItems() }
         case nil:
             EmptyView()
         }
@@ -283,8 +293,8 @@ struct AgentTab: View {
     }
 
     private func ctl(_ action: CtlAction, from origin: CtlOrigin = .run) async {
-        if let lockReason {
-            ctlResult = CtlResult(ok: false, text: lockReason, followUp: nil, origin: origin)
+        if let reason = action == .start ? bootstrapReason : lockReason {
+            ctlResult = CtlResult(ok: false, text: reason, followUp: nil, origin: origin)
             return
         }
         ctlResult = nil
@@ -296,7 +306,7 @@ struct AgentTab: View {
             ctlResult = CtlResult(ok: true, text: AgentActions.done(action), followUp: nil, origin: origin)
         case .failed(let failure):
             ctlResult = CtlResult(
-                ok: false, text: failure.message, followUp: AgentActions.followUp(failure, after: action),
+                ok: false, text: AgentActions.failureText(failure), followUp: AgentActions.followUp(failure, after: action),
                 origin: origin
             )
         case let reply:
@@ -431,8 +441,8 @@ struct AgentTab: View {
         Section {
             LabeledContent {
                 Button("Repair", action: repair)
-                    .disabled(locked)
-                    .lockedHelp(lockReason)
+                    .disabled(bootstrapReason != nil)
+                    .lockedHelp(bootstrapReason)
             } label: {
                 Text("Repair install")
                 Text(
@@ -493,11 +503,12 @@ struct AgentTab: View {
             }
         case .repair?:
             _ = router.takeAction()
-            // A locked runner refuses this run in the Repair row, so the owner sees why.
-            if status.availability == .ready { repair() }
+            // A locked runner refuses this run in the Repair row, so the owner sees why; the Login
+            // Items block leaves the button off with its reason.
+            if status.availability == .ready, !launcher.blocked { repair() }
         case .installWatchdog?:
             _ = router.takeAction()
-            if status.availability == .ready { installWatchdog() }
+            if status.availability == .ready, !launcher.blocked { installWatchdog() }
         default:
             break
         }

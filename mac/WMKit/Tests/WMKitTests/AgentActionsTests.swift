@@ -226,4 +226,55 @@ struct AgentActionsTests {
         #expect(AgentActions.done(.stop) == "Stopped")
         #expect(AgentActions.done(.restart) == "Restarted")
     }
+    @Test func backgroundDisabledReadsTheBlockedTextWithOpenLoginItems() {
+        let blocked = WmFailure(
+            code: "background_disabled",
+            message: "macOS blocks this background item: turn on Tether in System Settings > General > Login Items & Extensions"
+        )
+
+        #expect(AgentActions.failureText(blocked) == "macOS blocks Tether's background items: turn Tether on in "
+            + "System Settings > General > Login Items & Extensions")
+        #expect(AgentActions.followUp(blocked, after: .start) == .openLoginItems)
+        let busy = WmFailure(code: "busy", message: "Another tether action is running")
+        #expect(AgentActions.failureText(busy) == "Another tether action is running")
+    }
+
+    @Test func thePidLineNamesTheLauncherWhenTheAgentRunsThroughIt() throws {
+        let throughLauncher = try agent { $0["pid"] = 4321; $0["launcher_pid"] = 4320 }
+
+        #expect(AgentActions.pidText(launchd: 4320, agent: throughLauncher)
+            == "pid 4321 (through Tether's launcher, pid 4320)")
+        // Without a launcher, or with a file from an earlier start, launchd's pid alone.
+        #expect(AgentActions.pidText(launchd: 4321, agent: try agent()) == "pid 4321")
+        #expect(AgentActions.pidText(launchd: 5000, agent: throughLauncher) == "pid 5000")
+        #expect(AgentActions.pidText(launchd: nil, agent: try agent()) == nil)
+    }
+
+    @Test func successIsProgramLauncherAndOurPathForEveryPresentJob() throws {
+        let own = URL(fileURLWithPath: "/Applications/Tether.app/Contents/MacOS/agent-launcher")
+        let other = URL(fileURLWithPath: "/Users/owner/Applications/Tether.app/Contents/MacOS/agent-launcher")
+        let wmShape: (inout [String: Any]) -> Void = { object in
+            var jobs = object["jobs"] as! [String: [String: Any]]
+            for key in ["agent", "watchdog"] {
+                jobs[key]?["program"] = "wm"
+                jobs[key]?["launcher"] = NSNull()
+            }
+            object["jobs"] = jobs
+        }
+
+        #expect(LauncherEligibility.switched(try wm().jobs, to: .use(own)))
+        #expect(!LauncherEligibility.switched(try wm().jobs, to: .use(other)))
+        #expect(!LauncherEligibility.switched(try wm(job("watchdog", "program", "wm")).jobs, to: .use(own)))
+        // A job without a plist is not part of it.
+        let noWatchdog = try wm { object in
+            self.job("watchdog", "plist", false)(&object)
+            self.job("watchdog", "program", NSNull())(&object)
+        }
+        #expect(LauncherEligibility.switched(noWatchdog.jobs, to: .use(own)))
+        #expect(LauncherEligibility.switched(try wm(wmShape).jobs, to: .noLauncher))
+        #expect(!LauncherEligibility.switched(try wm().jobs, to: .noLauncher))
+        #expect(!LauncherEligibility.switched(nil, to: .use(own)))
+        #expect(LoginItemsText.notSwitched(.toLauncher) == "The agent does not start through this copy of Tether yet.")
+        #expect(LoginItemsText.notSwitched(.toWm) == "The agent still starts through Tether.")
+    }
 }

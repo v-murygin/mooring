@@ -125,14 +125,20 @@ public final class JoinFlow {
     @ObservationIgnored private let status: StatusStore
     @ObservationIgnored private let runner: ActionRunner
     @ObservationIgnored private let computerName: @MainActor () -> String
+    @ObservationIgnored private let launcher: @MainActor () -> LauncherChoice
     @ObservationIgnored private var cancelling = false
     @ObservationIgnored private var stop: (@Sendable () async -> Void)?
     @ObservationIgnored private var endWaiters: [CheckedContinuation<Void, Never>] = []
 
-    public init(status: StatusStore, runner: ActionRunner, computerName: @escaping @MainActor () -> String) {
+    /// `launcher` names the launcher a new install of the LaunchAgents uses.
+    public init(
+        status: StatusStore, runner: ActionRunner, computerName: @escaping @MainActor () -> String,
+        launcher: @escaping @MainActor () -> LauncherChoice = { .keep }
+    ) {
         self.status = status
         self.runner = runner
         self.computerName = computerName
+        self.launcher = launcher
     }
 
     /// The server the request goes to, once it is a URL.
@@ -173,7 +179,7 @@ public final class JoinFlow {
     /// What runs after the panel approved this Mac.
     public var followUp: WmCommand {
         let agent = status.wm?.jobs.agent
-        return ConnectFollowUp.next(jobs: agent, running: PairFollowUp.running(agent), launcher: .keep)
+        return ConnectFollowUp.next(jobs: agent, running: PairFollowUp.running(agent), launcher: launcher())
     }
 
     /// The host the request waits on, as the sheet names it.

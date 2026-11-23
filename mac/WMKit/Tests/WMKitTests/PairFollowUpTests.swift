@@ -48,3 +48,39 @@ struct PairFollowUpTests {
             == "After pairing, the app restarts the agent so it uses the new pairing.")
     }
 }
+
+@MainActor
+struct FollowUpLauncherTests {
+    private let home = URL(fileURLWithPath: "/Users/owner", isDirectory: true)
+    private let state = TempFolder()
+    private let own = URL(fileURLWithPath: "/Users/owner/Applications/Tether.app/Contents/MacOS/agent-launcher")
+
+    /// A Mac whose LaunchAgents are not installed yet.
+    private func status() async throws -> (StatusStore, ActionRunner, FakeWm) {
+        var object = try ContractFiles.object("wm-status-v1.json")
+        var jobs = object["jobs"] as! [String: [String: Any]]
+        for key in ["agent", "watchdog"] {
+            jobs[key]?["plist"] = false
+            jobs[key]?["program"] = NSNull()
+            jobs[key]?["launcher"] = NSNull()
+        }
+        object["jobs"] = jobs
+        let fake = try FakeWm(answering: String(decoding: try ContractFiles.json(object), as: UTF8.self))
+        let client = WmClient(wm: fake.url, home: home, user: "owner", sshAuthSock: nil)
+        let status = StatusStore(stateDir: state.url, client: client, isAlive: { _ in true })
+        await status.refresh()
+        return (status, ActionRunner(status: status), fake)
+    }
+
+    @Test func aNewInstallAfterPairingOrConnectingUsesThisCopysLauncherWhenEligible() async throws {
+        let (status, runner, _) = try await status()
+        let own = own
+
+        let pair = PairFlow(status: status, runner: runner, launcher: { .use(own) })
+        let join = JoinFlow(status: status, runner: runner, computerName: { "MacBook" }, launcher: { .use(own) })
+
+        #expect(pair.followUp == .install(watchdog: true, launcher: .use(own)))
+        #expect(join.followUp == .install(watchdog: true, launcher: .use(own)))
+        #expect(PairFlow(status: status, runner: runner).followUp == .install(watchdog: true))
+    }
+}

@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import os
+import ServiceManagement
 import WMKit
 
 /// What the menu bar menu and the Dock menu do: start, stop and restart the agent, open the
@@ -25,13 +26,14 @@ final class MenuCommands {
     @ObservationIgnored private let opener: SettingsOpener
     @ObservationIgnored private let router: SettingsRouter
     @ObservationIgnored private let switcher: AccountSwitcher
+    @ObservationIgnored private let launcher: LauncherStore
     @ObservationIgnored private var tracker: MenuTracker?
     /// The menu that tracks now, until it is known not to be the menu bar menu.
     @ObservationIgnored private weak var tracked: NSMenu?
 
     init(
         environment: AppEnvironment, status: StatusStore, runner: ActionRunner, tools: ToolsStore,
-        opener: SettingsOpener, router: SettingsRouter, switcher: AccountSwitcher
+        opener: SettingsOpener, router: SettingsRouter, switcher: AccountSwitcher, launcher: LauncherStore
     ) {
         self.environment = environment
         self.status = status
@@ -40,6 +42,7 @@ final class MenuCommands {
         self.opener = opener
         self.router = router
         self.switcher = switcher
+        self.launcher = launcher
     }
 
     /// Follows the menu bar menu opening and closing, and removes old attach files.
@@ -56,6 +59,10 @@ final class MenuCommands {
     var locked: Bool {
         runner.actionsLocked || confirming || agentItems == .unavailable
     }
+
+    /// Start waits while macOS blocks the agent in Login Items: a start would turn the jobs back on
+    /// behind the owner's switch until the next login.
+    var startBlocked: Bool { launcher.blocked }
 
     var agentItems: MenuAgentItems {
         MenuAgentItems.evaluate(
@@ -163,6 +170,7 @@ final class MenuCommands {
         case .ctl(.restart): restartAgent()
         case .ctl(let ctl): run(ctl)
         case .refresh: tryAgain()
+        case .openLoginItems: SMAppService.openSystemSettingsLoginItems()
         }
     }
 
@@ -234,11 +242,16 @@ final class MenuCommands {
     )
 
     private func run(_ action: CtlAction) {
-        guard !locked else { return }
+        guard !locked, !(action == .start && startBlocked) else { return }
         failure = nil
         Task {
             let reply = await status.ctl(action).reply(CtlAnswer.self)
-            if let message = reply.message {
+            let message: String? = if case .failed(let failure) = reply {
+                AgentActions.failureText(failure)
+            } else {
+                reply.message
+            }
+            if let message {
                 fail("\(Self.verb(action)) failed: \(message)")
             }
         }

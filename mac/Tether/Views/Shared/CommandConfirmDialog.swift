@@ -1,8 +1,8 @@
 import SwiftUI
 import WMKit
 
-/// What the owner reads before the app runs a command. Cancel is the default button, on the
-/// trailing side, for an install the owner may not have meant; a confirm can ask otherwise.
+/// What the owner reads before the app runs a command. Cancel is the default button for an install
+/// the owner may not have meant; a confirm can ask otherwise. The default button is the trailing one.
 struct CommandConfirmDialog: View {
     let confirm: CommandConfirm
     let onConfirm: () -> Void
@@ -44,13 +44,18 @@ struct CommandConfirmDialog: View {
                     }
                 }
                 Spacer()
+                if !confirm.defaultsToCancel {
+                    Button("Cancel") { dismiss() }
+                }
                 Button(confirm.confirm) {
                     onConfirm()
                     dismiss()
                 }
                 .keyboardShortcut(confirm.defaultsToCancel ? nil : .defaultAction)
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(confirm.defaultsToCancel ? .defaultAction : nil)
+                if confirm.defaultsToCancel {
+                    Button("Cancel") { dismiss() }
+                        .keyboardShortcut(.defaultAction)
+                }
             }
             .padding(.top, 4)
         }

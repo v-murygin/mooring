@@ -105,6 +105,7 @@ public final class StatusStore {
     @ObservationIgnored private var wmAvailability: WmAvailability = .unknown
     @ObservationIgnored private var filesAreNewer = false
     @ObservationIgnored private var hadAgentFile = false
+    @ObservationIgnored private var refreshObservers: [@MainActor () -> Void] = []
 
     /// `relocate` looks for wm again while there is no client, so a wm installed while the
     /// app runs is found.
@@ -159,7 +160,13 @@ public final class StatusStore {
         await refresh(fresh: true)
     }
 
+    /// Runs `action` after every `wm status`, whether it answered or not.
+    public func onRefresh(_ action: @escaping @MainActor () -> Void) {
+        refreshObservers.append(action)
+    }
+
     private func refresh(fresh: Bool) async {
+        defer { refreshObservers.forEach { $0() } }
         guard let client = wmClient() else {
             apply(.notFound)
             readFiles()

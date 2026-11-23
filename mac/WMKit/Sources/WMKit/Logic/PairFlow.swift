@@ -27,11 +27,17 @@ public final class PairFlow {
     @ObservationIgnored private let status: StatusStore
     @ObservationIgnored private let runner: ActionRunner
     @ObservationIgnored private let recheck: Duration
+    @ObservationIgnored private let launcher: @MainActor () -> LauncherChoice
 
-    public init(status: StatusStore, runner: ActionRunner, recheck: Duration = RefreshCadence.toolsRescan) {
+    /// `launcher` names the launcher a new install of the LaunchAgents uses.
+    public init(
+        status: StatusStore, runner: ActionRunner, recheck: Duration = RefreshCadence.toolsRescan,
+        launcher: @escaping @MainActor () -> LauncherChoice = { .keep }
+    ) {
         self.status = status
         self.runner = runner
         self.recheck = recheck
+        self.launcher = launcher
     }
 
     /// What Pair sends, once the code is a pairing code and the server is a URL.
@@ -89,7 +95,7 @@ public final class PairFlow {
     /// What runs after a pairing that worked.
     public var followUp: WmCommand {
         let agent = status.wm?.jobs.agent
-        return ConnectFollowUp.next(jobs: agent, running: PairFollowUp.running(agent), launcher: .keep)
+        return ConnectFollowUp.next(jobs: agent, running: PairFollowUp.running(agent), launcher: launcher())
     }
 
     /// How pairing opens: with the Pair-again warning while this Mac is paired, else the sheet.

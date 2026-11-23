@@ -17,6 +17,8 @@ struct MenuBannersTests {
         var app = SemVer(0, 5, 0)
         var setup: [SetupStepState] = SetupStep.allCases.map { SetupStepState(step: $0, status: .done) }
         var doctorErrors = 0
+        var launcher: LauncherOffer = .notOffered
+        var loginItemsBlocked = false
         /// The example watchdog file was written 4 s before this.
         var now = utc("2026-11-22T05:01:14Z")
 
@@ -31,6 +33,8 @@ struct MenuBannersTests {
                 version: app,
                 setup: setup,
                 doctorErrors: doctorErrors,
+                launcher: launcher,
+                loginItemsBlocked: loginItemsBlocked,
                 now: now
             )
         }
@@ -339,5 +343,73 @@ struct MenuBannersTests {
             "This app (0.4.1) is older than the agent (0.5.0)",
             "3 problems found",
         ])
+    }
+    @Test func theLauncherBannersOpenTheAgentTabsSwitch() throws {
+        var scene = Scene()
+        scene.launcher = .switchToLauncher
+        #expect(try scene.banners() == [MenuBanner(
+            message: "Show the agent as Tether in Login Items", button: "Update Login Items…",
+            action: .settings(.agent, .loginItems)
+        )])
+
+        let other = "/Applications/Tether.app/Contents/MacOS/agent-launcher"
+        scene.launcher = .useThisCopy(other: other)
+        #expect(try scene.banners() == [MenuBanner(
+            message: "The agent starts through another copy of Tether: " + other, button: "Use This Copy…",
+            action: .settings(.agent, .loginItems)
+        )])
+    }
+
+    @Test func offersShownOnlyInTheAgentTabHaveNoBanner() throws {
+        for offer in [LauncherOffer.notOffered, .active, .moveToApplications, .agentTooOld] {
+            var scene = Scene()
+            scene.launcher = offer
+            #expect(try scene.banners().isEmpty)
+        }
+    }
+
+    @Test func theLauncherBannerRanksAfterTheAgentProblems() throws {
+        var scene = Scene()
+        scene.state = .problem(.crashLoop)
+        scene.app = SemVer(0, 4, 1)
+        scene.doctorErrors = 3
+        scene.wm = Self.tripFuse
+        scene.agent = Self.refuse
+        scene.launcher = .switchToLauncher
+
+        #expect(try scene.banners().map(\.message) == [
+            "The agent stopped itself after repeated crashes - 3 crashes in 10 minutes",
+            "The server refused this Mac's token",
+            "This app (0.4.1) is older than the agent (0.5.0)",
+            "3 problems found",
+            "Show the agent as Tether in Login Items",
+        ])
+    }
+
+    @Test func theLoginItemsBlockRanksFirstAmongTheAgentProblemsAndHidesTheLauncherOffer() throws {
+        var scene = Scene()
+        scene.state = .problem(.agentNotRunning)
+        scene.wm = { object in
+            Self.tripFuse(&object)
+            Self.setJob(&object) { $0["loaded"] = false; $0["running"] = false; $0["pid"] = NSNull() }
+        }
+        scene.loginItemsBlocked = true
+        scene.launcher = .switchToLauncher
+        scene.setup = [
+            SetupStepState(step: .tools, status: .next),
+            SetupStepState(step: .done, status: .missing),
+        ]
+
+        let banners = try scene.banners()
+
+        #expect(banners.map(\.message) == [
+            "Install the tools",
+            "macOS blocks Tether's background items: turn Tether on in System Settings > General > "
+                + "Login Items & Extensions",
+            "The agent stopped itself after repeated crashes - 3 crashes in 10 minutes",
+            "The agent is not running",
+        ])
+        #expect(banners[1].button == "Open Login Items")
+        #expect(banners[1].action == .openLoginItems)
     }
 }

@@ -23,6 +23,7 @@ final class AppServices {
     let joinFlow: JoinFlow
     let renameFlow: RenameFlow
     let lid: LidSleep
+    let launcher: LauncherStore
     let loginItem: LoginItem
     let menu: MenuCommands
     let logs: LogStore
@@ -47,17 +48,22 @@ final class AppServices {
             await tools.rediscover(after: command)
         })
         accountSwitcher = AccountSwitcher(status: status)
-        pairFlow = PairFlow(status: status, runner: runner)
-        joinFlow = JoinFlow(status: status, runner: runner, computerName: Self.computerName(environment))
+        codeChecker = environment.scenarioDir.map(ScenarioCodeChecker.init(scenario:)) ?? SecCodeChecker()
+        launcher = Self.launcherStore(environment, status: status, checker: codeChecker)
+        let launcher = launcher
+        pairFlow = PairFlow(status: status, runner: runner, launcher: { launcher.choice })
+        joinFlow = JoinFlow(
+            status: status, runner: runner, computerName: Self.computerName(environment),
+            launcher: { launcher.choice }
+        )
         renameFlow = RenameFlow(status: status)
         lid = Self.lidSleep(environment, status: status)
         loginItem = LoginItem(canChange: environment.registersLoginItem)
         menu = MenuCommands(
             environment: environment, status: status, runner: runner, tools: tools, opener: self.opener,
-            router: router, switcher: accountSwitcher
+            router: router, switcher: accountSwitcher, launcher: launcher
         )
         logs = Self.logStore(environment, preferences)
-        codeChecker = environment.scenarioDir.map(ScenarioCodeChecker.init(scenario:)) ?? SecCodeChecker()
         let opener = opener
         let preferences = preferences
         let live = if case .live = environment { true } else { false }
@@ -78,6 +84,7 @@ final class AppServices {
             notificationResponder = nil
         }
         if environment != .notConfigured {
+            Task { await launcher.checkOwnLauncher() }
             status.start()
             menu.begin()
             notifier.start()
@@ -98,6 +105,21 @@ final class AppServices {
                 await status.refreshAfterAction()
                 return status.wmProblem == nil ? status.wm?.power?.sleepDisabled : nil
             }
+        )
+    }
+
+    /// A fixture's Login Items switch answers from its scenario, never from ServiceManagement.
+    private static func launcherStore(
+        _ environment: AppEnvironment, status: StatusStore, checker: any CodeChecking
+    ) -> LauncherStore {
+        let reader: any LoginItemsStatusReading = environment.scenarioDir.map {
+            ScenarioLoginItemsStatus(answerFile: $0.appending(path: "answers/loginitems.txt"))
+        } ?? LegacyPlistStatusReader()
+        let bundle = environment.bundleURL
+        return LauncherStore(
+            status: status, reader: reader, checker: checker, bundleURL: bundle,
+            home: FileManager.default.homeDirectoryForCurrentUser,
+            translocated: LauncherEligibility.isTranslocated(bundle)
         )
     }
 
@@ -215,6 +237,7 @@ extension View {
             .environment(services.joinFlow)
             .environment(services.renameFlow)
             .environment(services.lid)
+            .environment(services.launcher)
             .environment(services.loginItem)
             .environment(services.menu)
             .environment(services.logs)

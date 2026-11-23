@@ -7,6 +7,8 @@ public enum MenuBannerAction: Equatable, Sendable {
     case ctl(CtlAction)
     /// Reads `wm status` again: launchd did not answer, so no Start or Restart is offered.
     case refresh
+    /// System Settings > General > Login Items & Extensions.
+    case openLoginItems
 }
 
 /// Something the owner should act on, at the top of the menu.
@@ -41,6 +43,8 @@ public enum MenuBanners {
         version: SemVer,
         setup: [SetupStepState],
         doctorErrors: Int,
+        launcher: LauncherOffer = .notOffered,
+        loginItemsBlocked: Bool = false,
         now: Date
     ) -> [MenuBanner] {
         var banners: [MenuBanner] = []
@@ -49,6 +53,12 @@ public enum MenuBanners {
         if let step = setup.first(where: { $0.status == .next && $0.step != .done })?.step {
             banners.append(MenuBanner(
                 message: step.title, button: "Set Up This Mac…", action: .settings(.general, nil)
+            ))
+        }
+        // First among the agent's problems: it is why the agent does not run.
+        if loginItemsBlocked {
+            banners.append(MenuBanner(
+                message: LoginItemsText.blocked, button: LoginItemsText.openLoginItems, action: .openLoginItems
             ))
         }
         if let fuse = wm?.fuse, fuse.tripped {
@@ -88,7 +98,22 @@ public enum MenuBanners {
                 button: "Show Problems", action: .settings(.diagnostics, nil)
             ))
         }
+        // An offer, not a problem: last, and not while the switch it needs is blocked.
+        if !loginItemsBlocked, let banner = launcherBanner(launcher) {
+            banners.append(banner)
+        }
         return banners
+    }
+
+    private static func launcherBanner(_ offer: LauncherOffer) -> MenuBanner? {
+        let row = LoginItemsRow.make(offer)
+        switch offer {
+        case .switchToLauncher, .useThisCopy:
+            guard let row, let button = row.button else { return nil }
+            return MenuBanner(message: row.text, button: button.title, action: .settings(.agent, .loginItems))
+        case .notOffered, .moveToApplications, .agentTooOld, .active:
+            return nil
+        }
     }
 
     private static func versionBanner(
