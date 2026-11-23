@@ -113,6 +113,7 @@ Upstream prefix `HA` = `packages/happy-app/sources`.
 | `src/chat/render/AssistantConversationContent.tsx` (second line, under its claude-code-viewer header) | `HA/components/tools/ToolView.tsx` |
 | `src/chat/render/ConversationItemView.tsx` | `HA/components/MessageView.tsx` |
 | `src/chat/render/Divider.tsx` | `HA/components/MessageView.tsx` |
+| `src/chat/render/RunSummary.tsx` | `HA/components/tools/views/TaskView.tsx` |
 
 ```
 MIT License

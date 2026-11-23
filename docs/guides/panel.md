@@ -15,6 +15,8 @@ The panel is the web app for your sessions, machines and schedules. This page co
 
 A session's page has a Chat tab and, for live sessions started through the platform or `tether run`, a Terminal tab and the controls; an ended session shows Chat only. On a phone the Chat tab opens first; the last tab chosen is remembered in the browser. A session started outside the platform (plain `claude` without `tether run`) is read-only: Chat only, no controls; use `tether run` or Resume in platform to type into it.
 
+The chat shows "Loading conversation" until the Mac has sent the transcript, and "No conversation yet" only when it is really empty. A Task or Agent row shows its subagent's last three steps with their status and "+N more steps"; "Show full run" opens the whole run in a side sheet (a bottom sheet on a phone). Subagent runs whose Task call is older than the part of the transcript the chat loaded are one row at the top, "N subagent runs from earlier in this session"; open it to list them and pick one to read. Opening or closing a row stops the chat following new messages, so the row stays where it is; "Jump to latest" follows again. "Collapse all", beside Debug, closes every open row.
+
 Each machine card has a History tab: the machine's recent conversations (title, folder, last activity), read live from the Mac and never stored on the server. Continue opens the New session form with the machine and folder fixed and the conversation to resume.
 
 ## The session page: composer, chips and live facts

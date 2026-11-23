@@ -1,15 +1,21 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type * as React from 'react'
 import { Braces, ChevronRight, type LucideIcon } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
+import { FoldContext } from '../folds'
+
+const noStore = () => () => {}
+
 /** A collapsed row: a closed `<details>` whose body mounts only once opened, so a long
  *  transcript does not lay out every hidden payload. With an `icon` it is a compact activity
  *  row (Happy's ToolView) that opens into a card; without one, a small fold inside a tool's
- *  detail. */
-export function Fold({ icon: Icon, summary, trailing, title, action, className, children }: {
+ *  detail. With an `id` inside a chat, its state lives in the chat's `FoldStore`, so it
+ *  survives the row's remount and "Collapse all"; otherwise the fold keeps its own. */
+export function Fold({ id, icon: Icon, summary, trailing, title, action, className, children }: {
+  id?: string
   icon?: LucideIcon
   summary: React.ReactNode
   trailing?: React.ReactNode
@@ -18,10 +24,22 @@ export function Fold({ icon: Icon, summary, trailing, title, action, className, 
   className?: string
   children: () => React.ReactNode
 }) {
-  const [open, setOpen] = useState(false)
+  const context = useContext(FoldContext)
+  const store = id === undefined ? null : context
+  const [own, setOwn] = useState(false)
+  const stored = useSyncExternalStore(
+    store?.subscribe ?? noStore,
+    () => (store !== null && id !== undefined && store.isOpen(id)),
+  )
+  const open = store ? stored : own
+  const setOpen = (next: boolean) => {
+    if (store && id !== undefined) store.set(id, next)
+    else setOwn(next)
+  }
   return (
     <details
       className={cn('min-w-0', className)}
+      open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary
@@ -118,9 +136,10 @@ export function JsonBlock({ value }: { value: unknown }) {
 /** A transcript line the chat does not draw as a message, titled by its entry
  *  type and why it is raw: an `unknown` type, a `hidden` one (debug only) or
  *  an `unparsed` line. Never toned as an error: it is debris, not a failure. */
-export function RawJson({ title, note, value }: { title: string; note?: string; value: unknown }) {
+export function RawJson({ id, title, note, value }: { id?: string; title: string; note?: string; value: unknown }) {
   return (
     <Fold
+      id={id}
       icon={Braces}
       summary={
         <span className="min-w-0 truncate text-body text-muted-foreground">

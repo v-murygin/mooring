@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import { buildConversation, type ConversationItem } from './model'
+import { buildConversation, type ChatFrameEntry, type ConversationItem, type FileDescriptor } from './model'
 import { entriesFromJsonl } from './__fixtures__/load'
 import { ConversationItemView } from './render/ConversationItemView'
 import { Markdown } from './render/Markdown'
@@ -199,5 +199,47 @@ describe('ConversationItemView', () => {
     fireEvent.click(raw)
     expect(raw).toHaveAttribute('aria-pressed', 'true')
     expect(within(card).getByText('Input')).toBeInTheDocument()
+  })
+
+  it('a Task row shows its last 3 steps with their status and +N more, never the run itself', () => {
+    let start = 0
+    const at = (file: FileDescriptor, objects: unknown[]): ChatFrameEntry[] => objects.map((o) => {
+      const line = JSON.stringify(o)
+      const entry = { file, start, end: start + line.length + 1, line }
+      start = entry.end
+      return entry
+    })
+    const use = (uuid: string, id: string, name: string, input: unknown) => ({
+      type: 'assistant', uuid, message: { id: `m-${uuid}`, role: 'assistant', content: [{ type: 'tool_use', id, name, input }] },
+    })
+    const result = (uuid: string, id: string, isError: boolean) => ({
+      type: 'user', uuid, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'x', is_error: isError }] },
+    })
+    const sub: unknown[] = [{ type: 'user', uuid: 's0', message: { role: 'user', content: 'Read the files' } }]
+    for (let n = 1; n <= 5; n++) {
+      sub.push(use(`s${n}`, `toolu_r${n}`, 'Read', { file_path: `/repo/file${n}.ts` }))
+      if (n < 5) sub.push(result(`s${n}r`, `toolu_r${n}`, n === 4))
+    }
+    const items = buildConversation([
+      ...at(MAIN, [use('t0', 'toolu_task', 'Task', { description: 'Explore the repo', prompt: 'Read the files' })]),
+      ...at({ subagent: 'a1', tool_use_id: 'toolu_task', agent_type: 'Explore' }, sub),
+    ], { debug: false })
+    expect(items).toHaveLength(1)
+    const { container } = renderItems(items)
+    const row = container.querySelector('summary')!
+    expect(within(row).getByText('5 steps')).toBeInTheDocument()
+    const summary = container.querySelector<HTMLElement>('[data-slot="run-summary"]')!
+    const steps = within(summary).getAllByRole('listitem')
+    expect(steps.map((li) => li.textContent)).toEqual([
+      'Read /repo/file3.tsdone', 'Read /repo/file4.tserror', 'Read /repo/file5.tsrunning',
+    ])
+    expect(within(summary).getByText('+2 more steps')).toBeInTheDocument()
+    expect(container.textContent).not.toContain('/repo/file1.ts')
+    // Opening the Task card shows the call, not the run.
+    const details = container.querySelector('details')!
+    details.open = true
+    fireEvent(details, new Event('toggle'))
+    expect(container.querySelector('[data-slot="tool-card"]')).not.toBeNull()
+    expect(container.textContent).not.toContain('/repo/file1.ts')
   })
 })

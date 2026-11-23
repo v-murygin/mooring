@@ -3,9 +3,9 @@ import { Archive } from "lucide-react";
 import type { FC } from "react";
 import { Fold } from "./RawJson";
 
-export const SummaryConversationContent: FC<{ text: string }> = ({ text }) => {
+export const SummaryConversationContent: FC<{ id?: string; text: string }> = ({ id, text }) => {
   return (
-    <Fold icon={Archive} summary={<span className="text-body text-muted-foreground">Summarized</span>}>
+    <Fold id={id} icon={Archive} summary={<span className="text-body text-muted-foreground">Summarized</span>}>
       {() => (
         <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words font-sans text-meta">
           {text}
