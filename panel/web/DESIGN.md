@@ -699,8 +699,8 @@ The look of these follows sections 6-7; their behaviour does not move.
   and offset, re-attach on a gap at most once per 2s. Virtualized, follows the
   end while the reader is at the end; opening or closing a fold in a list longer
   than the screen lets go of the end ("Jump to latest" shows), so the row stays
-  put as it grows. A row that appears above the others (the unlinked runs) keeps
-  the reader's place when they are scrolled up. "Loading
+  put as it grows. The unlinked runs row appearing above the others, or leaving
+  the top, keeps the reader's place when they are scrolled up. "Loading
   conversation" shows until the first frame is drawn (the agent's empty `main`
   frame marks the end of its replay) or 5 s after the socket opens, and only
   then "No conversation yet". Fold state is one `FoldStore` per socket, so a

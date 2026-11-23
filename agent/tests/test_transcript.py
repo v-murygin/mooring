@@ -465,9 +465,13 @@ def subagent(main: Path, agent_id: str, call: str | None = None, mtime: float | 
     return path
 
 
-def teammate(main: Path, agent_id: str, name: str, mtime: float | None = None) -> Path:
-    """A teammate's file: its meta names no `toolUseId`, only the name its Agent call gave."""
+def teammate(main: Path, agent_id: str, name: str, mtime: float | None = None,
+             start: float | None = None) -> Path:
+    """A teammate's file: its meta names no `toolUseId`, only the name its Agent call gave.
+    `start` is the time of its first line."""
     path = subagent(main, agent_id, mtime=mtime)
+    if start is not None:
+        path.write_text("".join(timed_line(1000 + i, start + i) for i in range(3)))
     path.with_name(f"agent-{agent_id}.meta.json").write_text(json.dumps(
         {"agentType": name, "name": name, "taskKind": "in_process_teammate",
          "teamName": "team"}))
@@ -680,3 +684,47 @@ def test_dormant_files_are_checked_every_few_polls_only(tmp_path, monkeypatch):
     for _ in range(polls):
         assert tailer.poll(1 << 20) == []
     assert len(stats) == 20 * (polls // transcript.DORMANT_CHECK_POLLS)
+
+
+def test_a_name_given_more_than_once_pairs_each_run_with_its_own_call(tmp_path):
+    # Three Agent calls named "rev" (the third made by a teammate, so read after main) and
+    # two runs of it: each run takes the nearest free call at or before its first line,
+    # whichever run the newest-first replay order meets first.
+    for case, (early, late) in enumerate((("arev-1", "arev-2"), ("arev-2", "arev-1"))):
+        main = tmp_path / str(case) / f"{SID}.jsonl"
+        main.parent.mkdir()
+        main.write_text(call_line(0, "Agent", "toolu_rev1", T0, agent="rev")
+                        + call_line(1, "Agent", "toolu_rev2", T0 + 100, agent="rev")
+                        + call_line(2, "Agent", "toolu_lead", T0 + 150, agent="lead"))
+        lead = teammate(main, "alead-1", "lead", start=T0 + 151)
+        append(lead, call_line(3, "Agent", "toolu_rev3", T0 + 200, agent="rev"), mtime=T0 - 10)
+        teammate(main, early, "rev", start=T0 + 101, mtime=T0 - 3600 + case)
+        teammate(main, late, "rev", start=T0 + 201, mtime=T0 - 3600 + 1 - case)
+        tailer = Tailer(lambda m=main: m, ANY)
+        got = {file_key(d): d.get("tool_use_id") for d, _ in tailer.replay(None)}
+        assert got[f"subagent:{early}"] == "toolu_rev2"
+        assert got[f"subagent:{late}"] == "toolu_rev3"
+        assert got["subagent:alead-1"] == "toolu_lead"
+        append(main.parent / SID / "subagents" / f"agent-{early}.jsonl",
+               timed_line(3000, T0 + 300))
+        [(desc, _)] = poll_until_sent(tailer)
+        assert desc["tool_use_id"] == "toolu_rev2"
+
+
+def test_an_ambiguous_pairing_leaves_the_run_unlinked():
+    calls = {"c1": T0, "c2": T0 + 100}
+    a, b, c = Path("a"), Path("b"), Path("c")
+    # Two runs started at once, a run older than every call, and a run with no time.
+    assert transcript.pair_runs(calls, {a: T0 + 150, b: T0 + 150}) == {}
+    assert transcript.pair_runs(calls, {a: T0 - 1, b: T0 + 101}) == {b: "c2"}
+    assert transcript.pair_runs(calls, {a: None, b: T0 + 101}) == {b: "c2"}
+    # Two calls at the same time: neither is the nearest.
+    assert transcript.pair_runs({"c1": T0, "c2": T0}, {a: T0 + 1, c: T0 + 2}) == {}
+    # One run past two calls takes the nearer; the order of the dicts does not matter.
+    assert transcript.pair_runs(calls, {a: T0 + 101}) == {a: "c2"}
+    assert transcript.pair_runs(dict(reversed(calls.items())), {a: T0 + 101}) == {a: "c2"}
+    # Two runs after one call: the earlier takes it, in either order of the dict.
+    assert transcript.pair_runs({"c1": T0}, {a: T0 + 1, b: T0 + 50}) == {a: "c1"}
+    assert transcript.pair_runs({"c1": T0}, {b: T0 + 50, a: T0 + 1}) == {a: "c1"}
+    # One call and one run pair without a time.
+    assert transcript.pair_runs({"c1": None}, {a: None}) == {a: "c1"}

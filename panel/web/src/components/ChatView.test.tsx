@@ -34,7 +34,8 @@ vi.mock('@tanstack/react-virtual', async (importOriginal) => ({
       getVirtualItems: () => items,
       getTotalSize: () => opts.count * 40,
       measureElement: () => {},
-      measurementsCache: items,
+      // Every row ever drawn is 40 high, as the real cache keeps a size per key.
+      itemSizeCache: { get: () => 40 },
     }
   },
 }))
@@ -58,14 +59,19 @@ function fakeSocket(opts: { connection?: 'open' | 'closed'; online?: boolean } =
     onConnection: (cb: (c: 'open' | 'closed') => void) => { cb(opts.connection ?? 'open'); return () => {} },
     onAgent: (cb: (online: boolean) => void) => { cb(opts.online ?? true); return () => {} },
   } as unknown as SessionSocket
-  let offset = 0
+  // Each file's lines laid end to end, as the agent sends them.
+  const offsets = new Map<string, number>()
   const push = (lines: unknown[], file: unknown = MAIN) => {
+    const f = file as { main?: string; subagent?: string }
+    const key = f.main !== undefined ? `main:${f.main}` : `subagent:${f.subagent}`
+    let offset = offsets.get(key) ?? 0
     const entries = lines.map((l) => {
       const line = JSON.stringify(l)
       const entry = { start: offset, end: offset + line.length + 1, line }
       offset = entry.end
       return entry
     })
+    offsets.set(key, offset)
     deliver({ t: 'chat', file, entries })
   }
   function receive(frame: ChatFrame) {
@@ -511,9 +517,9 @@ describe('ChatView', () => {
     expect(collapse).toBeDisabled()
   })
 
-  it('the unlinked runs row appearing above a reader scrolled up keeps their place', () => {
+  it('the unlinked runs row appearing above, or leaving, a reader scrolled up keeps their place', () => {
     const { socket, push } = fakeSocket()
-    render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    const { container } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
     const box = screen.getByRole('region', { name: 'Conversation' })
     const at = { height: 1000, top: 0 }
     geometry(box, at)
@@ -526,6 +532,15 @@ describe('ChatView', () => {
     expect(at.top).toBe(240)                                // the row was there already
     push([user('u3', 'three')])
     expect(at.top).toBe(240)
+
+    // The runs' calls arrive: once the last is loaded the row leaves the top, and the
+    // box moves back up by its height.
+    push([toolUse('t1', 'toolu_gone', 'Task', { description: 'one' })])
+    expect(container.querySelector('[data-index="0"]')!.textContent).toContain('1 subagent run not linked')
+    expect(at.top).toBe(240)
+    push([toolUse('t2', 'toolu_gone2', 'Task', { description: 'two' })])
+    expect(container.querySelector('[data-index="0"]')!.textContent).not.toContain('not linked')
+    expect(at.top).toBe(200)
   })
 
   it('a fold opened in a chat that fits the screen keeps following the end', () => {

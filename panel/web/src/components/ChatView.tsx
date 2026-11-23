@@ -26,6 +26,9 @@ const DEBUG_KEY = 'wm.chat.debug'
 /** How close to the end, in px, still counts as reading the end. */
 const PINNED_SLACK = 48
 
+/** A row's height, in px, until it is measured. */
+const ROW_ESTIMATE = 64
+
 /** A draw waits at most this long for a paint: a hidden tab paints nothing. */
 const UNPAINTED_DRAW_MS = 250
 
@@ -254,21 +257,27 @@ export function ChatView({ socket, origin, onTitle }: {
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scroller.current,
-    estimateSize: () => 64,
+    estimateSize: () => ROW_ESTIMATE,
     getItemKey: (index) => items[index].key,
     measureElement,
     overscan: 8,
   })
   const total = virtualizer.getTotalSize()
   // A row that appears above the others (the unlinked runs) while the reader is
-  // scrolled up moves the box down by its height, so the rows they read stay put.
-  const firstKey = useRef<string | null>(null)
+  // scrolled up moves the box down by its height, and one that leaves the top moves
+  // it up by its height, so the rows they read stay put.
+  const head = useRef<{ first: string; second: string | null } | null>(null)
   useLayoutEffect(() => {
-    const before = firstKey.current
-    firstKey.current = items.length > 0 ? items[0].key : null
+    const before = head.current
+    head.current = items.length > 0 ? { first: items[0].key, second: items[1]?.key ?? null } : null
     const el = scroller.current
-    if (!el || pinned.current || before === null || items.length < 2 || items[1].key !== before) return
-    el.scrollTop += virtualizer.measurementsCache[0]?.size ?? 0
+    if (!el || pinned.current || before === null || items.length === 0) return
+    const sizeOf = (key: string) => virtualizer.itemSizeCache.get(key) ?? ROW_ESTIMATE
+    let shift = 0
+    if (items[1]?.key === before.first) shift = sizeOf(items[0].key)
+    else if (items[0].key === before.second) shift = -sizeOf(before.first)
+    if (shift === 0) return
+    el.scrollTop = Math.max(0, el.scrollTop + shift)
     lastTop.current = el.scrollTop
   }, [items, virtualizer])
   useLayoutEffect(() => {
