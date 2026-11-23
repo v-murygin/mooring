@@ -364,5 +364,17 @@ describe('Sessions', () => {
       expect(screen.getByRole('button', { name: /^book\s?1$/ })).toHaveAttribute('aria-expanded', 'false')
       expect(screen.queryByRole('link', { name: 'Book one' })).toBeNull()
     })
+
+    it('a stored value that is not a list of ids folds nothing', async () => {
+      for (const bad of ['{"1": true}', '7', '"1"', 'null']) {
+        twoMachines()
+        store.set('wm.sessions.collapsed', bad)
+        const view = render(<MemoryRouter><Sessions /></MemoryRouter>)
+        expect(await screen.findByRole('link', { name: 'Book one' })).toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: 'book' }))
+        expect(JSON.parse(store.get('wm.sessions.collapsed') as string)).toEqual([1])
+        view.unmount()
+      }
+    })
   })
 })

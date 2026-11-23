@@ -133,6 +133,34 @@ describe('buildConversation', () => {
     expect(items.slice(1)).toEqual(buildConversation(main, { debug: false }))
   })
 
+  it('a teammate run sits under the Agent call the agent named, also one a teammate made', () => {
+    // A teammate's meta has no toolUseId: the agent sends the id of the Agent call
+    // whose input.name is the teammate's name, wherever that call is.
+    const agentCall = (uuid: string, id: string, name: string) => ({
+      type: 'assistant', uuid,
+      message: { id: `m-${uuid}`, role: 'assistant', content: [{ type: 'tool_use', id, name: 'Agent',
+        input: { name, description: `Work as ${name}`, prompt: 'Go' } }] },
+    })
+    const main = lines(MAIN, [
+      { type: 'user', uuid: 'u1', message: { role: 'user', content: 'Start the team' } },
+      agentCall('a1', 'toolu_lead', 'fix-a'),
+    ])
+    const lead = lines({ subagent: 'afix-a-1f', tool_use_id: 'toolu_lead', agent_type: 'fix-a' }, [
+      { type: 'user', uuid: 'l1', isSidechain: true, message: { role: 'user', content: 'Go' } },
+      agentCall('l2', 'toolu_inner', 'review-a'),
+    ])
+    const inner = lines({ subagent: 'areview-a-2e', tool_use_id: 'toolu_inner', agent_type: 'review-a' }, [
+      { type: 'user', uuid: 'r1', isSidechain: true, message: { role: 'user', content: 'Review it' } },
+    ])
+    const items = buildConversation([...main, ...inner, ...lead], { debug: false })
+    expect(items.some((i) => i.kind === 'subagents')).toBe(false)
+    const leadCall = tools(items).find((c) => c.id === 'toolu_lead')!
+    expect(leadCall.children[0]).toMatchObject({ kind: 'user', text: 'Go' })
+    const innerCall = tools(leadCall.children).find((c) => c.id === 'toolu_inner')!
+    expect(innerCall.children).toHaveLength(1)
+    expect(innerCall.children[0]).toMatchObject({ kind: 'user', text: 'Review it' })
+  })
+
   it('a malformed line renders as unparsed', () => {
     const entries: ChatFrameEntry[] = [
       { file: MAIN, start: 0, end: 30, line: '{"unparsed":"{\\"type\\":\\"us"}' },

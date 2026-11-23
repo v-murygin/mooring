@@ -3,7 +3,7 @@ import { createContext } from 'react'
 import type { ConversationItem, ToolCall } from './model'
 
 /** One subagent run as the run sheet draws it: a Task/Agent call's children, or a
- *  run from earlier in the session whose call is not loaded. */
+ *  run whose call is not loaded. */
 export type Run = { key: string; name: string; label: string; agentType: string | null; children: ConversationItem[] }
 
 export const callRunKey = (call: ToolCall): string => `tool:${call.id}`

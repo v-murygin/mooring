@@ -34,6 +34,7 @@ vi.mock('@tanstack/react-virtual', async (importOriginal) => ({
       getVirtualItems: () => items,
       getTotalSize: () => opts.count * 40,
       measureElement: () => {},
+      measurementsCache: items,
     }
   },
 }))
@@ -446,7 +447,7 @@ describe('ChatView', () => {
     const rows = container.querySelectorAll('[data-index]')
     expect(rows).toHaveLength(3)
     const earlier = rows[0].querySelector('details')!
-    expect(within(earlier.querySelector('summary')!).getByText('30 subagent runs from earlier in this session')).toBeInTheDocument()
+    expect(within(earlier.querySelector('summary')!).getByText('30 subagent runs not linked to a call')).toBeInTheDocument()
     expect(screen.queryByText('old work 0')).toBeNull()
 
     setOpen(earlier, true)
@@ -508,6 +509,37 @@ describe('ChatView', () => {
     expect(container.querySelectorAll('[data-slot="tool-card"]')).toHaveLength(0)
     expect(folds().every((d) => !d.open)).toBe(true)
     expect(collapse).toBeDisabled()
+  })
+
+  it('the unlinked runs row appearing above a reader scrolled up keeps their place', () => {
+    const { socket, push } = fakeSocket()
+    render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    const box = screen.getByRole('region', { name: 'Conversation' })
+    const at = { height: 1000, top: 0 }
+    geometry(box, at)
+    push([user('u1', 'one'), reply('a1', 'hi'), user('u2', 'two')])
+    at.top = 200
+    fireEvent.scroll(box)
+    push([user('o1', 'old work')], { subagent: 'old1', tool_use_id: 'toolu_gone', agent_type: 'Explore' })
+    expect(at.top).toBe(240)                                // the new row's height
+    push([user('o2', 'more old work')], { subagent: 'old2', tool_use_id: 'toolu_gone2', agent_type: null })
+    expect(at.top).toBe(240)                                // the row was there already
+    push([user('u3', 'three')])
+    expect(at.top).toBe(240)
+  })
+
+  it('a fold opened in a chat that fits the screen keeps following the end', () => {
+    const { socket, push } = fakeSocket()
+    const { container } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    const box = screen.getByRole('region', { name: 'Conversation' })
+    const at = { height: 200, top: 0 }
+    geometry(box, at)
+    push([user('u1', 'one'), toolUse('t1', 'toolu_a', 'Bash', { command: 'ls' })])
+    setOpen(container.querySelector('[data-index="1"] details') as HTMLDetailsElement, true)
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull()
+    at.height = 1600
+    push([user('u2', 'two')])
+    expect(at.top).toBe(1600)
   })
 
   it('opening a fold lets go of the end, so the row does not jump', () => {

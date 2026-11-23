@@ -160,7 +160,7 @@ function shown(items: ConversationItem[], debug: boolean): ConversationItem[] {
  *  resumes once on mount. Frames are drawn at most once per animation frame, and the live
  *  facts are derived on the same beat for the composer (`LiveFactsProvider`). The list is
  *  virtualized and follows the end until the reader scrolls up ("Jump to latest") or opens
- *  or closes a fold. It shows "Loading conversation" until the first frame is drawn (the
+ *  or closes a fold in a list longer than the screen. It shows "Loading conversation" until the first frame is drawn (the
  *  agent's empty `main` frame says the replay is done) or 5 s after the socket opens.
  *  Folds live in one `FoldStore` per socket, so they outlive a row's remount and
  *  "Collapse all" closes them; a subagent run opens in the run sheet. */
@@ -241,11 +241,13 @@ export function ChatView({ socket, origin, onTitle }: {
   const run = runKey === null ? null : findRun(items, runKey)
   // A reader opening or closing a fold is reading that row: the view lets go of
   // the end, so the row stays where it was instead of jumping as it grows. A
-  // fold in the run sheet leaves the chat behind it as it was.
+  // list that fits the screen has no end to let go of, and a fold in the run
+  // sheet leaves the chat behind it as it was.
   const sheetOpen = useRef(false)
   useEffect(() => { sheetOpen.current = run !== null })
   useEffect(() => folds.onToggle(() => {
-    if (sheetOpen.current) return
+    const el = scroller.current
+    if (sheetOpen.current || !el || el.scrollHeight <= el.clientHeight) return
     pinned.current = false
     setAway(true)
   }), [folds])
@@ -258,6 +260,17 @@ export function ChatView({ socket, origin, onTitle }: {
     overscan: 8,
   })
   const total = virtualizer.getTotalSize()
+  // A row that appears above the others (the unlinked runs) while the reader is
+  // scrolled up moves the box down by its height, so the rows they read stay put.
+  const firstKey = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const before = firstKey.current
+    firstKey.current = items.length > 0 ? items[0].key : null
+    const el = scroller.current
+    if (!el || pinned.current || before === null || items.length < 2 || items[1].key !== before) return
+    el.scrollTop += virtualizer.measurementsCache[0]?.size ?? 0
+    lastTop.current = el.scrollTop
+  }, [items, virtualizer])
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el || !pinned.current) return

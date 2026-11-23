@@ -73,10 +73,10 @@ function Prompt({ text }: { text: string }) {
   )
 }
 
-/** The subagent runs whose Task call is not loaded - older than the replayed
- *  tail - as one folded row at the top of the chat. Opened, one compact line per
- *  run in a box held to half the screen; a line opens its run in the run sheet. */
-function EarlierRuns({ id, runs }: { id: string; runs: SubagentRun[] }) {
+/** The subagent runs whose call is not loaded, as one folded row at the top of
+ *  the chat. Opened, one compact line per run in a box held to half the screen; a
+ *  line opens its run in the run sheet. */
+function UnlinkedRuns({ id, runs }: { id: string; runs: SubagentRun[] }) {
   const openRun = useContext(RunContext)
   const line = 'flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left coarse:min-h-11'
   return (
@@ -85,7 +85,7 @@ function EarlierRuns({ id, runs }: { id: string; runs: SubagentRun[] }) {
       icon={Bot}
       summary={
         <span className="num min-w-0 flex-1 truncate text-body text-muted-foreground">
-          {runs.length} subagent {runs.length === 1 ? 'run' : 'runs'} from earlier in this session
+          {runs.length} subagent {runs.length === 1 ? 'run' : 'runs'} not linked to a call
         </span>
       }
     >
@@ -154,7 +154,7 @@ export function ConversationItemView({ item }: { item: ConversationItem }) {
       body = <RawJson id={item.key} title={item.label} note="attachment" value={item.raw} />
       break
     case 'subagents':
-      body = <EarlierRuns id={item.key} runs={item.runs} />
+      body = <UnlinkedRuns id={item.key} runs={item.runs} />
       break
     case 'raw':
       body = <RawJson id={item.key} title={entryType(item.raw)} note={item.reason} value={item.raw} />

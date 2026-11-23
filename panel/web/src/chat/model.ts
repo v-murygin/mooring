@@ -57,8 +57,8 @@ export type ConversationItem =
   | { kind: 'subagents'; key: string; runs: SubagentRun[] }
   | { kind: 'raw'; key: string; reason: 'unknown' | 'hidden' | 'unparsed'; raw: unknown }
 
-/** One subagent file whose Task/Agent call is not loaded: a run from earlier in
- *  the session than the replayed tail, or one whose meta file names no call yet. */
+/** One subagent file whose Task/Agent call is not loaded: a run older than the
+ *  replayed tail, or one for which the agent names no call. */
 export type SubagentRun = { key: string; agentType: string | null; children: ConversationItem[] }
 
 type Parsed =
@@ -434,8 +434,8 @@ function attachmentLabel(e: AttachmentEntry): string {
 }
 
 /** A subagent file's items become the children of the Task/Agent call whose id
- *  is the file's `tool_use_id`. The files without that call loaded are runs from
- *  before the replayed tail: they are one `subagents` item, first, never one row
+ *  is the file's `tool_use_id` (for a teammate, the agent finds it by name). The
+ *  files without that call loaded are one `subagents` item, first, never one row
  *  each at the end. */
 function attachSubagents(built: Built[], uniqueKey: (base: string) => string): ConversationItem[] {
   const owner = new Map<string, Built>()
@@ -462,7 +462,7 @@ function attachSubagents(built: Built[], uniqueKey: (base: string) => string): C
     else orphans.push({ key: uniqueKey(b.group.key), agentType: file.agent_type, children: b.items })
   }
   if (orphans.length === 0) return top
-  return [{ kind: 'subagents', key: uniqueKey('subagents:earlier'), runs: orphans }, ...top]
+  return [{ kind: 'subagents', key: uniqueKey('subagents:unlinked'), runs: orphans }, ...top]
 }
 
 /** The session's title from its main files: the latest `custom-title`, else the
