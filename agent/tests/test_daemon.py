@@ -325,6 +325,55 @@ def test_a_start_with_switch_to_rereads_accounts_on_the_next_beat():
     assert len(reads) == 2 and client.posted(HEARTBEAT)[-1]["accounts"] == {"active": 2}
 
 
+def test_marker_rereads_accounts_and_is_deleted(agent_env):
+    clock = Clock()
+    client = FakeClient()
+    reads = []
+    d = make_daemon(client=client, monotonic=clock,
+                    accounts=lambda: reads.append(1) or {"active": len(reads)})
+    fresh(d)
+    d.heartbeat_once()
+    marker = paths.accounts_reread_path()
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch()
+    d.alive_once()
+    assert not marker.exists()
+    clock.t += 1
+    d.heartbeat_once()
+    assert len(reads) == 2 and client.posted(HEARTBEAT)[-1]["accounts"] == {"active": 2}
+
+
+def test_no_marker_leaves_the_accounts_cadence_alone(agent_env):
+    clock = Clock()
+    reads = []
+    d = make_daemon(monotonic=clock, accounts=lambda: reads.append(1) or {"active": 1})
+    fresh(d)
+    d.heartbeat_once()
+    d.alive_once()
+    clock.t += 1
+    d.heartbeat_once()
+    assert len(reads) == 1
+
+
+def test_stale_marker_deleted_at_start(agent_env):
+    marker = paths.accounts_reread_path()
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch()
+    make_daemon()
+    assert not marker.exists()
+
+
+def test_heartbeat_name_reaches_status_within_one_beat(agent_env):
+    status = _status()
+    client = FakeClient({f"POST {HEARTBEAT}": [(200, {"ok": True, "name": "Studio"})]})
+    d = make_daemon(client=client, status=status)
+    d.heartbeat_once()
+    assert status.snapshot([])["machine_name"] == "Studio"
+    client.script[f"POST {HEARTBEAT}"] = [(200, {"ok": True})]
+    d.heartbeat_once()
+    assert status.snapshot([])["machine_name"] == "Studio"
+
+
 # --- claim loop --------------------------------------------------------------------------
 
 def test_commands_run_in_parallel_threads():

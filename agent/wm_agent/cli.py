@@ -28,6 +28,8 @@ COMMANDS: dict[str, str] = {
 # turns a feature on only when its entry is there, so an entry is added only once it runs.
 # Sorted, one per line.
 ADDED_COMMANDS: tuple[str, ...] = (
+    "accounts switch",
+    "machine rename",
 )
 
 # One line per command, for `wm --help` and each command's own `-h`/`--help`.

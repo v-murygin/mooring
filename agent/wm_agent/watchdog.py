@@ -59,6 +59,8 @@ NO_ANSWER = "launchctl did not answer in time"
 INSTALL_TIMEOUT_SECONDS = 900
 DETAIL_CHARS = 2000
 NO_SOURCE = "cannot find the install source: "
+NOT_LOADED = "the agent is not loaded - use Start"
+SUMMARY_CHARS = 160
 
 _ROUTE = "/api/machine/watchdog"
 _TOOL = "tether"
@@ -103,6 +105,24 @@ def job_state(label: str, *, run=run) -> dict:
     loaded, running = (None, None) if rc == TIMED_OUT else (rc == 0, pid is not None)
     return {"loaded": loaded, "running": running, "pid": pid,
             "enabled": None if drc == TIMED_OUT else not is_disabled(disabled, label)}
+
+
+def failure_summary(error: str | None, *, command: str, old_version: str,
+                    machine: str) -> str | None:
+    """One plain line for the Telegram notice of a failed command, from the code of the step
+    that failed; None for no failure or a failure this has no sentence for."""
+    lines = {
+        "bad_tag": "That is not a release tag.",
+        "no_install_source": "The Mac cannot tell where the agent was installed from.",
+        "install_failed": f"Installing the release failed. {machine} still runs {old_version}.",
+        "background_disabled": "macOS blocks Tether's background items - allow them in Login "
+                               "Items on the Mac.",
+        "not_loaded": "The agent is not loaded - start it instead.",
+        "launchd_unanswered": f"launchd on {machine} did not answer.",
+        "launchctl_failed": f"macOS refused to {command} the agent.",
+    }
+    line = lines.get(error)
+    return None if line is None else line[:SUMMARY_CHARS]
 
 
 def _tail(text: str | None, limit: int = DETAIL_CHARS) -> str:
@@ -339,7 +359,7 @@ class Watchdog:
         if loaded == TIMED_OUT:
             return False, f"the agent was not restarted: {NO_ANSWER}"
         if loaded != 0:
-            return False, "the agent is not loaded - use Start"
+            return False, NOT_LOADED
         note = self._commanded_start()
         lines = [] if note is None else ["removed agent.crashloop: " + _tail(note, 300)]
         rc, out = self.run(["launchctl", "kickstart", "-k", self._service()])
@@ -404,8 +424,8 @@ class Watchdog:
         should now become the new code.
 
         The result is posted BEFORE the exec, because nothing after it runs."""
-        ok, detail, _ = self.install_release(tag)
-        self._finish(command_id, "update", ok, detail)
+        ok, detail, error = self.install_release(tag)
+        self._finish(command_id, "update", ok, detail, error)
         return ok
 
     def reexec(self) -> NoReturn:
@@ -417,11 +437,33 @@ class Watchdog:
         wm = shutil.which("tether") or shutil.which("wm") or str(Path(sys.argv[0]).resolve())
         os.execv(wm, [wm, "watchdog"])
 
-    def _finish(self, command_id: int, name: str, ok: bool, detail: str) -> None:
+    def _launchctl_error(self, name: str, detail: str) -> str:
+        """The code of a failed start, stop or restart, read from its step log."""
+        if NO_ANSWER in detail:
+            return "launchd_unanswered"
+        if NOT_LOADED in detail:
+            return "not_loaded"
+        if name == "start":
+            # A bootstrap of a job macOS keeps disabled fails like any other; only
+            # `print-disabled` tells them apart.
+            _, out = self.run(["launchctl", "print-disabled", self._domain()])
+            if is_disabled(out, self.agent_label):
+                return "background_disabled"
+        return "launchctl_failed"
+
+    def _machine_name(self) -> str:
+        status = statefile.read_json(self.state_dir / "status.json") or {}
+        name = status.get("machine_name")
+        return name if isinstance(name, str) and name else "This Mac"
+
+    def _finish(self, command_id: int, name: str, ok: bool, detail: str,
+                error: str | None = None) -> None:
         self._record(name, ok, detail, "owner")
+        summary = None if ok else failure_summary(
+            error, command=name, old_version=agent_version(), machine=self._machine_name())
         unposted = self._unposted()
         unposted.append({"id": command_id, "status": "done" if ok else "failed",
-                         "detail": _tail(detail)})
+                         "detail": _tail(detail), "summary": summary})
         self._keep_unposted(unposted)
         self.post_results()
 
@@ -437,7 +479,8 @@ class Watchdog:
             return
         left = [result for result in unposted
                 if not self._ask("POST", f"{_ROUTE}/commands/{result['id']}/result",
-                                 {"status": result["status"], "detail": result["detail"]})[0]]
+                                 {"status": result["status"], "detail": result["detail"],
+                                  "summary": result.get("summary")})[0]]
         self._keep_unposted(left)
 
     def _results_file(self) -> Path:
@@ -506,14 +549,17 @@ class Watchdog:
                                    args.get("tag") if isinstance(args, dict) else None)
             handler = {"start": self.start, "stop": self.stop,
                        "restart": self.restart}.get(name)
+            error = None
             if handler is None:
                 ok, detail = False, f"unknown command {name!r}"
             else:
                 ok, detail = handler()
-        except Exception as error:
+                if not ok:
+                    error = self._launchctl_error(name, detail)
+        except Exception as raised:
             log.exception("owner command #%s (%s) failed", command_id, name)
-            ok, detail = False, f"{name} raised {error!r}"
-        self._finish(command_id, name, ok, detail)
+            ok, detail, error = False, f"{name} raised {raised!r}", None
+        self._finish(command_id, name, ok, detail, error)
         return False
 
     # -- the pass --------------------------------------------------------------------

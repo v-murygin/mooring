@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 
 from tests import fakes
-from wm_agent import fuse, install, paths, watchdog
+from wm_agent import fuse, install, paths, statefile, watchdog
+from wm_agent.cli import agent_version
 from wm_agent.config import Credentials, save_credentials
 from wm_agent.http import CoreUnreachable
 
@@ -1029,3 +1030,116 @@ def test_six_commanded_restarts_in_ten_minutes_never_trip_the_fuse(wd, launchd, 
         assert fuse.record_start(wd.wall()) is True   # what the restarted agent asks
         clock.advance(60)
     assert not fuse.crashloop_path().exists()
+
+
+# --- failure summaries -----------------------------------------------------------------------
+
+def _named(name="MacBook"):
+    statefile.write_json(paths.status_path(), {"machine_name": name})
+
+
+def _bad_tag(launchd, core, receipt):
+    core.commands.append({"id": 30, "command": "update", "args": {"tag": "main"}})
+
+
+def _no_source(launchd, core, receipt):
+    receipt.unlink()
+    core.commands.append({"id": 30, "command": "update", "args": {"tag": "v0.2.0"}})
+
+
+def _install_fails(launchd, core, receipt):
+    launchd.uv_rc = 2
+    core.commands.append({"id": 30, "command": "update", "args": {"tag": "v0.2.0"}})
+
+
+def _login_items(launchd, core, receipt):
+    launchd.loaded, launchd.pid, launchd.disabled = False, None, True
+    launchd.fail = {"enable"}
+    core.commands.append({"id": 30, "command": "start"})
+
+
+def _restart_unloaded(launchd, core, receipt):
+    launchd.loaded, launchd.pid = False, None
+    core.commands.append({"id": 30, "command": "restart"})
+
+
+def _launchd_silent(launchd, core, receipt):
+    core.commands.append({"id": 30, "command": "restart"})
+
+
+def _refused(command, verb):
+    def arrange(launchd, core, receipt):
+        launchd.fail = {verb}
+        core.commands.append({"id": 30, "command": command})
+    return arrange
+
+
+FAILURES = [
+    pytest.param(_bad_tag, "That is not a release tag.", id="bad_tag"),
+    pytest.param(_no_source, "The Mac cannot tell where the agent was installed from.",
+                 id="no_install_source"),
+    pytest.param(_install_fails,
+                 f"Installing the release failed. MacBook still runs {agent_version()}.",
+                 id="install_failed"),
+    pytest.param(_login_items,
+                 "macOS blocks Tether's background items - allow them in Login Items on the Mac.",
+                 id="background_disabled"),
+    pytest.param(_restart_unloaded, "The agent is not loaded - start it instead.",
+                 id="not_loaded"),
+    pytest.param(_launchd_silent, "launchd on MacBook did not answer.", id="launchd_unanswered"),
+    pytest.param(_refused("restart", "kickstart"), "macOS refused to restart the agent.",
+                 id="restart_refused"),
+    pytest.param(_refused("stop", "disable"), "macOS refused to stop the agent.",
+                 id="stop_refused"),
+]
+
+
+@pytest.mark.parametrize(("arrange", "expected"), FAILURES)
+def test_summary_for_each_failure(launchd, core, clock, receipt, execs, arrange, expected):
+    _named()
+    arrange(launchd, core, receipt)
+    dog = make(clock, launchd, core)
+    if expected == "launchd on MacBook did not answer.":
+        dog.run = hung(launchd, "print")
+    dog.run_pass()
+    result = _result(core, 30)[0]
+    assert result["status"] == "failed"
+    assert result["summary"] == expected
+    assert len(result["summary"]) <= 160
+
+
+def test_the_summary_names_this_mac_when_the_agent_never_wrote_a_name(
+        wd, launchd, core, receipt, execs):
+    wd.run = hung(launchd, "print")
+    core.commands.append({"id": 30, "command": "restart"})
+    wd.run_pass()
+    assert _result(core, 30)[0]["summary"] == "launchd on This Mac did not answer."
+
+
+def test_the_summary_is_capped():
+    line = watchdog.failure_summary("launchd_unanswered", command="start",
+                                    old_version="0.5.0", machine="M" * 300)
+    assert len(line) == 160
+
+
+def test_a_failure_with_no_sentence_has_no_summary(wd, core):
+    core.commands.append({"id": 30, "command": "reboot"})
+    wd.run_pass()
+    assert _result(core, 30)[0]["summary"] is None
+    assert watchdog.failure_summary(None, command="start", old_version="1", machine="M") is None
+
+
+def test_no_summary_on_success(wd, launchd, core, receipt, execs):
+    core.commands.append({"id": 31, "command": "restart"})
+    wd.run_pass()
+    assert _result(core, 31)[0] == {"status": "done", "detail": _result(core, 31)[0]["detail"],
+                                    "summary": None}
+
+
+def test_a_lost_result_keeps_its_summary(wd, core, clock):
+    core.routes["/api/machine/watchdog/commands/33/result"] = 502
+    core.commands.append({"id": 33, "command": "reboot"})
+    wd.run_pass()
+    stored = json.loads((paths.state_dir() / "watchdog.results.json").read_text())
+    assert [row["id"] for row in stored] == [33]
+    assert "summary" in stored[0]

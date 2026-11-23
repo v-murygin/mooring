@@ -54,3 +54,7 @@ def owner_marker_path() -> Path:
 
 def control_lock_path() -> Path:
     return state_dir() / "control.lock"
+
+
+def accounts_reread_path() -> Path:
+    return state_dir() / "accounts.reread"

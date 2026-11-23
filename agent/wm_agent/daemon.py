@@ -166,6 +166,8 @@ class Daemon:
         self._keep_awake = components.config.keep_awake
         self._config_stamp = _mtime_ns(paths.config_path())
         self._keep_awake_error: str | None = None
+        # a marker left by a switch while no daemon ran is stale: the first read follows anyway
+        paths.accounts_reread_path().unlink(missing_ok=True)
 
     # --- progress and the alive rule ------------------------------------------------------
 
@@ -184,6 +186,7 @@ class Daemon:
             else:
                 log.info("every thread is making progress again")
             self._stuck = stuck
+        self._tick_accounts_marker()
         self._tick_keep_awake()
         if self._c.status is not None:
             self._c.status.write(stuck)
@@ -197,6 +200,14 @@ class Daemon:
             log.warning("could not touch the alive file (%s)", type(error).__name__)
             return False
         return True
+
+    def _tick_accounts_marker(self) -> None:
+        """`tether accounts switch` leaves a marker: the next beat reads cswap again."""
+        try:
+            paths.accounts_reread_path().unlink()
+        except OSError:
+            return
+        self._accounts_reread = True
 
     def _tick_keep_awake(self) -> None:
         awake, status = self._c.keep_awake, self._c.status
@@ -325,8 +336,8 @@ class Daemon:
         if self._folders_unsent is not None:
             body["recent_folders"] = self._folders_unsent
         try:
-            status, _ = self._c.client.request("POST", "/api/machine/heartbeat", body,
-                                               retry=False)
+            status, answer = self._c.client.request("POST", "/api/machine/heartbeat", body,
+                                                    retry=False)
             failure = None if 200 <= status < 300 else f"HTTP {status}"
             if failure is not None:
                 self._note_core(False, *http_failure(status))
@@ -341,6 +352,9 @@ class Daemon:
             self._reconnect_pending = True
             return False
         self._note_core(True)
+        name = answer.get("name") if isinstance(answer, dict) else None
+        if isinstance(name, str) and self._c.status is not None:
+            self._c.status.note_machine_name(name)
         if self._beat_failing:
             log.info("heartbeat delivered again")
         self._beat_failing = False
