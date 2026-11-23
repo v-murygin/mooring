@@ -3,7 +3,7 @@
 
 import type * as React from 'react'
 import { useEffect, useId, useState } from 'react'
-import { Archive, CheckCheck, ChevronDown, MessagesSquare, Monitor, Search, SlidersHorizontal, SquarePen } from 'lucide-react'
+import { Archive, CheckCheck, ChevronDown, ChevronRight, MessagesSquare, Monitor, Search, SlidersHorizontal, SquarePen } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
@@ -24,6 +24,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { clearAttention, setAttention } from '@/lib/attention'
 import { isUnread, markAllRead, useSeen, type Seen } from '@/lib/seen'
 import { shortcutHint } from '@/lib/shortcuts'
+import { readJson, writeJson } from '@/lib/storage'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn } from '@/lib/utils'
 import { usePoll } from '@/usePoll'
@@ -41,6 +42,8 @@ const ORIGINS: SessionOrigin[] = ['platform', 'local', 'external']
 
 /** From here the shell has its sidebar, and the list lives there. */
 export const WIDE = '(min-width: 768px)'
+
+const COLLAPSED_KEY = 'wm.sessions.collapsed'
 
 type Group = { key: string; title: string; offline: boolean; needs: boolean; rows: Row[] }
 
@@ -457,6 +460,28 @@ function GroupList({ group, level: Level, currentId, compact, seen, onChanged }:
   onChanged: () => void
 }) {
   const id = useId()
+  const listId = useId()
+  const machineId = group.rows[0].machine_id
+  const holdsCurrent = !group.needs && group.rows.some((row) => row.id === currentId)
+  const [collapsed, setCollapsed] = useState(
+    () => !group.needs && !holdsCurrent && readJson<number[]>(COLLAPSED_KEY, []).includes(machineId),
+  )
+
+  const store = (next: boolean) => {
+    const ids = readJson<number[]>(COLLAPSED_KEY, []).filter((x) => x !== machineId)
+    writeJson(COLLAPSED_KEY, next ? [...ids, machineId] : ids)
+  }
+  const toggle = () => {
+    store(!collapsed)
+    setCollapsed(!collapsed)
+  }
+  // Opening a session opens the group that holds it.
+  useEffect(() => {
+    if (!holdsCurrent) return
+    setCollapsed(false)
+    store(false)
+  }, [holdsCurrent, currentId])
+
   return (
     <section aria-labelledby={id} className="flex flex-col gap-1.5">
       {group.needs ? (
@@ -465,17 +490,29 @@ function GroupList({ group, level: Level, currentId, compact, seen, onChanged }:
           <span className="num text-st-blocked">{group.rows.length}</span>
         </Level>
       ) : (
-        <Level id={id} className="flex min-w-0 items-center gap-1.5 px-3 text-caption font-normal text-muted-foreground">
-          <span aria-hidden="true" className="h-px w-3 shrink-0 bg-border" />
-          <Monitor aria-hidden="true" strokeWidth={1.75} className="size-3 shrink-0" />
-          <span className="min-w-0 truncate">
-            {group.title}
-            {group.offline && ' (offline)'}
-          </span>
-          <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-border" />
+        <Level id={id}>
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            aria-controls={listId}
+            onClick={toggle}
+            className="flex w-full min-w-0 items-center gap-1.5 px-3 text-left text-caption font-normal text-muted-foreground"
+          >
+            <span aria-hidden="true" className="h-px w-3 shrink-0 bg-border" />
+            {collapsed
+              ? <ChevronRight aria-hidden="true" strokeWidth={1.75} className="size-3 shrink-0" />
+              : <ChevronDown aria-hidden="true" strokeWidth={1.75} className="size-3 shrink-0" />}
+            <Monitor aria-hidden="true" strokeWidth={1.75} className="size-3 shrink-0" />
+            <span className="min-w-0 truncate">
+              {group.title}
+              {group.offline && ' (offline)'}
+            </span>
+            {collapsed && <span className="num shrink-0"> {group.rows.length}</span>}
+            <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-border" />
+          </button>
         </Level>
       )}
-      <ul className="flex flex-col rounded-lg bg-card p-1">
+      <ul id={listId} hidden={collapsed} className="flex flex-col rounded-lg bg-card p-1">
         {group.rows.map((row) => (
           <SessionRow
             key={row.id}
