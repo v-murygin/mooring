@@ -12,7 +12,7 @@ npm ci
 npm run dev
 ```
 
-Vite serves the app on <http://localhost:5173>. The dev server has no proxy, so API calls need a backend: build the app and serve it with the panel instead (see [panel/README.md](../README.md#run-locally)), or run your own proxy.
+Vite serves the app on <http://localhost:5173>. The dev server has no proxy, so API calls need a backend: see [the web app against a backend](../../docs/development.md#the-web-app-against-a-backend) and [run the server side locally](../../docs/development.md#run-the-server-side-locally).
 
 ## Test
 

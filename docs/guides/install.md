@@ -66,7 +66,7 @@ Run `cswap list --json` from a Terminal started from the login session, answer t
 
 ## Update
 
-Machines > the machine's Watchdog section > Tag, then Update. The tag is a release tag in the form `vX.Y.Z` (anything else is refused). The watchdog runs `uv tool install` from the same source the agent was installed from, restarts the agent, reports the result and re-executes itself as the new code. Update needs the watchdog: a machine installed without `--watchdog` is updated by running `uv tool install` again by hand and then `tether install`. At the Mac, agent 0.5.0 and later also update with `tether ctl update <tag>` (no watchdog or server needed: it installs the tag from the same source and restarts the agent, and the watchdog when it runs); the Mac app offers this as Update Agent when the agent is older than the app.
+Machines > the machine's Watchdog section > Tag, then Update. The tag is a release tag in the form `vX.Y.Z` (anything else is refused). The watchdog runs `uv tool install` from the same source the agent was installed from, restarts the agent, reports the result and re-executes itself as the new code. Update needs the watchdog: a machine installed without `--watchdog` is updated by running `uv tool install` again by hand and then `tether install`. At the Mac, `tether ctl update <tag>` also updates the agent (no watchdog or server needed: it installs the tag from the same source and restarts the agent, and the watchdog when it runs); the Mac app offers this as Update Agent when the agent is older than the app.
 
 ## The watchdog
 

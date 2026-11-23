@@ -1,4 +1,4 @@
-"""Every `tether` command is documented in `docs/reference/cli.md`."""
+"""`docs/reference/cli.md` covers every `tether` command and names no other."""
 import re
 from pathlib import Path
 
@@ -9,8 +9,17 @@ from wm_agent import cli
 CLI_DOC = Path(__file__).resolve().parents[2] / "docs" / "reference" / "cli.md"
 
 
+def _headings() -> list[str]:
+    return re.findall(r"^## (.+)$", CLI_DOC.read_text(encoding="utf-8"), re.MULTILINE)
+
+
 @pytest.mark.parametrize("command", sorted(cli.COMMANDS))
 def test_every_command_has_a_section_in_the_cli_reference(command):
-    headings = re.findall(r"^## (.+)$", CLI_DOC.read_text(encoding="utf-8"), re.MULTILINE)
-    assert any(f"`tether {command}`" in heading for heading in headings), command
+    assert any(f"`tether {command}`" in heading for heading in _headings()), command
+
+
+def test_every_section_names_a_command():
+    named = [name for heading in _headings() for name in re.findall(r"`tether (\S+)`", heading)]
+    assert named
+    assert [name for name in named if name not in cli.COMMANDS] == []
 

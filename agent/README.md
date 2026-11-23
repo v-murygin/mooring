@@ -1,6 +1,6 @@
 # agent
 
-The `tether` command-line tool and the two background jobs it installs on each Mac: the agent daemon and the watchdog. The agent keeps a websocket to core, watches the Claude Code sessions on the Mac (in tmux), forwards their state and receives input. The watchdog is a second process with its own launchd job that restarts a hung agent and carries owner commands (start, stop, restart, update) to it.
+The `tether` command-line tool and the two background jobs it installs on each Mac: the agent daemon and the watchdog. The agent polls core over HTTPS (heartbeat, command claims, events) and keeps one websocket to the panel for the live terminal and chat. It watches the Claude Code sessions on the Mac (in tmux), forwards their state and receives input. The watchdog is a second process with its own launchd job that restarts a hung agent and carries owner commands (start, stop, restart, update) to it.
 
 `tether` and `wm` are the same entry point (`wm_agent.cli:main`). Python 3.13, with `websockets` and `psutil`.
 
@@ -61,7 +61,7 @@ Line length is 100.
 | Path | What |
 |---|---|
 | `wm_agent/cli.py` | the command table and usage text |
-| `wm_agent/assemble.py`, `daemon.py`, `channel.py`, `forwarder.py` | the agent: websocket to core, state and command forwarding |
+| `wm_agent/assemble.py`, `daemon.py`, `channel.py`, `forwarder.py` | the agent: HTTP to core, the websocket to the panel, event forwarding |
 | `wm_agent/watchdog.py`, `ctl.py`, `control_lock.py` | the watchdog and owner commands |
 | `wm_agent/hook.py`, `templates/hook_fast.sh` | Claude Code hooks |
 | `wm_agent/run.py`, `tmux.py`, `pane.py`, `transcript.py`, `attribution.py` | sessions in tmux |

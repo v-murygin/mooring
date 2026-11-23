@@ -38,6 +38,8 @@ uv run pytest tests -q
 
 `tests/test_isolation.py` checks that every import in the package is the standard library or the package itself. It runs before a deploy.
 
+`tests/test_buttons_reachable.py` renders every screen over 0, 1 or 2 machines and 0, 1, 9 or 17 sessions, and checks that every button reaches a handler and has `callback_data` under 64 bytes.
+
 ## Lint
 
 ```sh
@@ -59,7 +61,7 @@ docker build -f telegram/Dockerfile -t tether-telegram .
 
 | Path | What |
 |---|---|
-| `wm_telegram/main.py` | entry point: the poll, delivery and follow workers and the alive file |
+| `wm_telegram/main.py` | entry point: the poll, delivery and config workers and the alive file |
 | `wm_telegram/bot.py`, `tgapi.py` | update handling and the Bot API client |
 | `wm_telegram/core.py`, `panel_input.py` | clients for core and the panel |
 | `wm_telegram/home.py`, `lists.py`, `sessions_view.py`, `machines_view.py`, `schedules_view.py`, `settings_view.py` | screens |

@@ -86,7 +86,7 @@ The agent reads a few variables, mostly to redirect its files for tests:
 | `WM_STATE_DIR` | `~/.local/state/workflow-murygin` | Where state, logs, the spool and the alive file live. |
 | `WM_SPOOL` | `<state dir>/spool` | The hook spool folder. The agent sets it for every session it starts. |
 | `WM_TMUX_SOCKET` | `wm` | The private tmux socket name. |
-| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's own config folder; the agent reads transcripts and hook settings there. |
+| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's own config folder; the agent reads transcripts and the enabled plugins there. `tether install` always writes its hooks to `~/.claude/settings.json`. |
 
 Two more are set by Tether, not by you. The agent puts `WM_SESSION_ID` (the session's numeric id) and `WM_SPOOL` in the environment of every Claude Code session it starts, so a hook or a `tether run`, `ask`, `report` or `meta` call inside a session knows which session it belongs to. The Mac app's launcher passes `WM_LAUNCHER_PID` to the agent, which removes it from its own environment at start so nothing it starts inherits it.
 
@@ -141,6 +141,8 @@ display = "allow"
 |---|---|
 | `com.murygin.workflow-murygin.agent` | `tether agent`, restarted by launchd after a failure |
 | `com.murygin.workflow-murygin.watchdog` | `tether watchdog`, which keeps the agent alive and carries Start, Stop, Restart and Update |
+
+Each job runs `tether` directly, or through Tether.app's `agent-launcher` when one is installed (see `tether install --launcher` in [cli.md](cli.md#tether-install)).
 
 Both run in the GUI domain, so they run only while someone is logged in. Inspect one with `launchctl print gui/$(id -u)/com.murygin.workflow-murygin.agent`.
 

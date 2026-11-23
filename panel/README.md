@@ -30,7 +30,7 @@ Run it from `panel/`: the app is served from `web/dist` relative to the working 
 curl http://127.0.0.1:8080/healthz
 ```
 
-Every path except `/healthz` and `/ws/agent` requires a Cloudflare Access assertion, which the panel verifies with `WM_ACCESS_TEAM_DOMAIN` and `WM_ACCESS_AUD`. Without them a request for the app is refused with 403. To work on the interface itself, use the dev server described in [web/README.md](web/README.md).
+Every path except `/healthz` and `/ws/agent` requires a Cloudflare Access assertion, which the panel verifies with `WM_ACCESS_TEAM_DOMAIN` and `WM_ACCESS_AUD`. Without them a request for the app is refused with 403, so this recipe only proves `/healthz`. For a usable local panel, see [run the server side locally](../docs/development.md#run-the-server-side-locally).
 
 | Variable | Required | Meaning |
 |---|---|---|

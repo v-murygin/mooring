@@ -36,7 +36,7 @@ The keychain cannot be read while the Mac's screen is locked, so the notary prof
 
 ## 1. Verify
 
-Run each component's tests on the release candidate, with throwaway test resources only. The commands and the test database are in [AGENTS.md](../AGENTS.md). In short:
+Run each component's tests on the release candidate, with throwaway test resources only. The commands are in each component README; the test database is in [development.md](development.md#the-test-database). In short:
 
 - core, agent, telegram and panel: `uv run pytest` in each folder (core and the agent's integration tests need `WM_TEST_DSN`);
 - web: `npx vitest run`, `npx tsc -b --force` and `npx oxlint` in `panel/web`, and a production `npm run build`;

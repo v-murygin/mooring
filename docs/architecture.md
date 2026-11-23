@@ -217,6 +217,7 @@ These rules are easy to break and hard to see in any one file.
 - A model or effort change is a confirmed restart: stop, wait for the end, then resume with the new value. Neither front types `/model` or `/effort`, with or without words after them, and core refuses a prompt that opens with either. Typed, they would save the Mac's default for every new session.
 - A lone `/word` is sent only when it is a command's exact name. The composer completes or refuses a partial name. The bot types only names on its built-in list, which a test keeps equal to `panel/web/src/lib/builtinCommands.ts`. Claude Code would run the menu's top entry for a partial name.
 - The message box sends text and Enter as one guarded frame, and the agent refuses it while a dialog is open, because Enter would confirm the dialog's highlighted default. Telegram replies during a dialog get "Use the buttons above". A reply to a startup or usage-limit notice is never typed.
+- A tool marker closes on its exact `call_key`. Only for tools whose input changes on the way (`AskUserQuestion`, `ExitPlanMode`) does core fall back to the oldest open marker of the same agent and tool.
 - Marker ids are never reused in a session, so a stale button cannot answer a newer dialog. Answer buttons are offered and accepted only while exactly one marker is open.
 - tmux targets are exact (`=cs-<id>:`), because a bare `cs-1` also matches `cs-12`.
 

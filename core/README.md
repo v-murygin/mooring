@@ -45,7 +45,7 @@ Tests that need Postgres fail, never skip, when `WM_TEST_DSN` is unreachable. St
 scripts/test_db.sh start wm-core-pg 55432
 cd core
 WM_TEST_DSN=postgresql://postgres:test@127.0.0.1:55432/postgres uv run pytest tests -q
-scripts/test_db.sh stop wm-core-pg 55432   # from the repo root
+../scripts/test_db.sh stop wm-core-pg 55432
 ```
 
 Run one file with `uv run pytest tests/<file>.py -q`.
