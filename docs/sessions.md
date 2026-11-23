@@ -1,0 +1,176 @@
+# Sessions and notifications
+
+How a Claude Code session lives in Tether, from its start to its end, and how the owner hears about it. The parts named here are described in [architecture.md](architecture.md). Using the panel and the bot is in [guides/panel.md](guides/panel.md) and [guides/telegram.md](guides/telegram.md).
+
+## Where a session starts
+
+| Origin | Started by | Chat | Terminal and typing |
+|---|---|---|---|
+| `platform` | the panel (New session, Continue from History, Resume, Fork), Telegram, or a schedule | yes | yes |
+| `local` | `tether run` in a terminal, or plain `claude` once `tether install --alias` added `alias claude='tether run'` | yes | yes |
+| `external` | a plain `claude` started by hand | read-only | no; "Resume in platform" once it has ended |
+
+- **Platform.** The front asks core, core queues a `start` (or `resume`) command, and the agent opens the session. Every start carries a model, an effort and a permission mode from the one list in `panel/web/src/lib/sessionOptions.ts`. The agent refuses a mode in the Mac's `forbidden_modes` at start, and a live switch never reaches one.
+- **Local.** `tether run` registers the session with core, and core queues a `start` for it, so the agent stays the only owner of its tmux panes. Then `tether run` attaches the terminal to the new pane. If the agent is down, the Mac is not paired, or core refuses, `tether run` runs the real `claude` directly and says why. Every argument goes to `claude`.
+- **External.** The global hook reports any `claude` on the Mac. The agent registers it with core under `(machine, claude pid, pid start time)`, because macOS reuses pids. It re-checks that pair every 3 s and on every connect, and reports the session gone once the pid is dead or belongs to a newer process.
+- **History.** Each Mac's past conversations are read live from Claude Code's transcripts over the agent's websocket and never stored. Continue starts one as a platform session with `resume_from`.
+- **Schedules.** A schedule starts a platform session at a wall time in its own zone (`America/New_York` by default), or on a recurrence: once, daily on chosen days, every 15 minutes to 7 days, or monthly. Core never queues a start for a sleeping Mac. The run waits as `waiting` and starts at the first heartbeat inside the catch-up window (12 hours by default, at most 48), otherwise it is `missed` with one notice. Overlap is `skip` (the default), `wait` or `parallel`, and it counts the previous run only while that run is `starting`, `running` or `needs_input`; a session idle at its prompt never blocks the next run. A spring-forward time runs after the gap, a fall-back time runs once, and an interval counts absolute minutes, so a clock change never moves it. Telegram creates schedules only from preset buttons on a session card; the full form is the panel's.
+
+## tmux
+
+Platform and local sessions run in the agent's own tmux server on the private socket `wm`. The owner's default tmux server is never touched.
+
+- **Name.** Each session is `cs-<id>`, where `<id>` is core's session id. Every target is the exact form `=cs-<id>:`.
+- **One call to open.** The session is created with `remain-on-exit` on and a `@wm_generation` option, in one tmux invocation, so it never exists without either. Each resume increments the generation and respawns the dead pane.
+- **No owner text in tmux.** The pane runs `python -I -m wm_agent.launch <spec>`. The 0600 spec holds the argv, the folder and the environment; the launcher reads it, deletes it and execs `claude`. The pane pid is the `claude` pid.
+- **Capture.** `tmux pipe-pane` appends the pane's bytes to `panes/cs-<id>.log` in the agent's state folder, capped at 8 MiB with the last 2 MiB kept. A 256 KiB ring in memory replays the latest screens to a viewer that just attached.
+- **After the end.** A pane is kept after `claude` exits until core has the end. A pane that exited or crashed then lingers for 10 minutes, so its last screen can be read with `tmux -L wm attach -t cs-<id>`. A pane stopped from Tether closes at once.
+- **Attach.** Any session can be watched in a terminal on its Mac with `tmux -L wm attach -t cs-<id>`; the Mac app's "Attach in Terminal" does the same.
+
+## Which session an event belongs to
+
+The global hook runs inside every `claude` on the Mac, so the agent decides which session each record belongs to before it forwards it.
+
+1. A record the agent wrote itself (`wm.ended`, `wm.startup_timeout`) keeps its ids.
+2. A record from a pane the agent opened belongs to that session only when its `claude` pid is that pane's pid. `WM_SESSION_ID` is inherited by a nested `claude -p` too, so a nested run becomes its own external session.
+3. Everything else is external, keyed by `(claude pid, pid start time)`. A `SessionStart` from a known pair (after `/clear`, `/resume` or a compaction) stays on the same row.
+
+## States
+
+| State | Means |
+|---|---|
+| `starting` | The start is queued or the pane is opening |
+| `running` | Claude is working on a turn |
+| `needs_input` | A dialog or a wait needs the owner; the kind says which |
+| `idle` | Claude is at its prompt |
+| `ended` | The session is over; the end reason says how |
+
+| `needs_input` kind | Raised by |
+|---|---|
+| `permission` | A tool permission dialog |
+| `question` | An `AskUserQuestion` dialog |
+| `elicitation` | An MCP server's form |
+| `notify` | Claude Code's own "waiting for your input" notice |
+| `ask` | `tether ask` from inside the session |
+| `startup` | No hook 20 s after a start or resume, for example the folder-trust dialog that draws before the first hook |
+| `quota` | The usage-limit menu |
+
+Open dialogs are markers on the session row, so they survive a core restart. A marker's id is never reused. An answer from the panel or Telegram clears its marker once the agent has sent the keys, and `/clear` drops the markers a terminal answer leaves behind.
+
+The main transitions:
+
+- `SessionStart` from a start, resume or fork: `running` if the session was given a prompt, else `idle`.
+- `UserPromptSubmit`: `running`, and the open markers and the last error are cleared.
+- `PermissionRequest`, an `AskUserQuestion`, an elicitation, a waiting notice, `tether ask`, the startup check or the usage-limit notice: `needs_input` with that kind.
+- `Stop`: `idle`, unless background subagents are still running.
+- `StopFailure`: `idle`, with a "failed" notice, or a silent "paused" notice for the usage limit.
+- Claude Code's idle reminder on a session that is already idle is not activity: it changes nothing, and a read session stays read.
+
+An event of an older generation, or for an ended session, is recorded and changes nothing.
+
+| End reason | When |
+|---|---|
+| `stopped` | The owner stopped it from Tether |
+| `exited` | `claude` exited with status 0 |
+| `crashed` | `claude` exited with any other status |
+| `vanished` | Its pane was missing from two non-null snapshots in a row |
+| `rebooted` | The Mac's boot time is later than the session's start |
+| `start_failed` | The start was refused, or never appeared in a snapshot |
+
+A stop presses Ctrl-C twice, sends SIGTERM to the pane pid at 5 s and SIGKILL at 15 s, and gives up at 17 s. The pane stays until the agent sees it dead; then the end is reported and the pane is closed.
+
+## A Mac that goes away
+
+- **Silence moves nothing.** A machine whose last heartbeat is older than 60 s is drawn offline, and its live sessions read "unknown - machine offline". That is computed when the row is read and never stored. A sleeping Mac never turns its sessions into failures.
+- **Vanished.** A session ends `vanished` only after two non-null snapshots in a row leave it out. A snapshot of `null` (tmux could not be listed) changes nothing. The absence counter lives in core's memory, so a core restart can only delay a `vanished`.
+- **Rebooted.** Every heartbeat carries the boot time. A session that started before it ends `rebooted`, and one "restarted" notice per boot names how many sessions ended.
+- **Commands to an absent Mac.** A command not claimed within 60 s expires ("machine unreachable"), so nothing queued while a Mac sleeps runs when it wakes. A schedule waits instead, as above.
+
+## Resume, fork, archive
+
+- **Resume** respawns the same conversation in the same pane name with the next generation. A resume always sends a model, an effort and a mode, and core refuses to resume a local or external session without them. The Resume dialog fills in the session's own values, or the New session defaults where it has none.
+- **Model and effort** change only through a confirmed restart: stop, wait for the end, resume with the new value. It is offered while the session is idle or waiting.
+- **Permission mode** switches live. The agent presses Shift+Tab and reads the mode back from the screen footer; the chip shows the acknowledged mode until the transcript confirms a newer one.
+- **Fork** resumes the source conversation under a new session id. It may run while the source runs.
+- **Archive** applies only to an ended session. Unarchive or a resume brings it back. "Archive ended" archives every ended session at once.
+
+## Worktrees
+
+"New worktree" starts a session on a new branch `wm/cs-<id>` from the repository's last commit, checked out at `<repo>/.claude/worktrees/cs-<id>`. `/.claude/worktrees/` is added to the repository's `info/exclude`, so the main tree stays clean. Claude Code trusts the worktree through the repository folder and resumes from it.
+
+24 hours after the session ended, core asks the Mac to remove the worktree, and retries hourly while the Mac is away. The agent removes it only when all of these hold:
+
+- it has no uncommitted changes;
+- its branch has no commits beyond the base recorded at creation;
+- no other session works in it;
+- it holds no ignored file a tool cannot make again. A `.env` or notes file blocks removal; `node_modules`, `.venv`, `dist`, `build`, `target` and caches do not.
+
+Otherwise it is kept and flagged "has changes" in Session info and on the Telegram card. The branch is always kept and git is never forced. Scheduled runs follow the same rule. "Remove worktree" removes it by hand once the session has ended.
+
+## Attachments
+
+Files from the phone or the browser go from the panel to the agent in chunks over the websocket. They land in `attachments/cs-<id>/` in the agent's state folder: folder 0700, files 0600, 10 MiB per file and 100 MiB per session. Every open refuses a symlink. The agent puts the file's absolute path into the message box, and Claude reads it with its Read tool.
+
+Every start, resume and fork grants that folder through `--settings '{"permissions":{"additionalDirectories":[...]}}'`, which asks nothing. `--add-dir` is not used, because outside a trusted folder it opens a trust dialog on every start. Only the last `--settings` applies, so a `tether run` session whose own arguments carry `--settings` gets no grant, and its first Read of an attachment asks. The agent deletes files older than 7 days in an hourly sweep. Core never stores the bytes, and nothing logs them.
+
+## Notifications
+
+Core writes every notice into its `notifications` outbox in the transaction that records its trigger. Two consumers read it on their own lanes: the telegram service (one delivery per linked chat) and the panel's web push sender.
+
+| Kind | When |
+|---|---|
+| `needs_input` | A session needs the owner: a dialog, a question, `tether ask`, a startup screen, a usage limit |
+| `failed` | A platform or local session did not start, crashed or vanished, or Claude stopped with an error. A clean exit, a stop and a reboot send none |
+| `report` | `tether report` from inside a session |
+| `paused` | A session hit the usage limit (silent) |
+| `machine_down`, `machine_back` | A Mac went silent for 15 minutes, and came back (silent) |
+| `restarted` | A Mac rebooted and its sessions ended |
+| `command_not_done` | A stop, account switch or worktree removal never ran: it expired, got no answer or failed |
+| `watchdog` | An owner command to the watchdog (start, stop, restart, update), or the watchdog's own restart, giving up, or launcher fallback |
+| `schedule` | A scheduled run started or was skipped (silent) |
+| `schedule_missed` | A scheduled run was missed or could not start |
+
+- **Dedupe keys** decide how often a notice can ever be sent: per triggering event for repeatable ones (needs input, failed), per generation for once-only ones (end, report, startup timeout), per boot for the restart notice, per outage for machine down and back.
+- **Levels.** Each kind is `normal`, `silent` or `off`, and quiet hours make every notice silent. `needs_input`, `failed` and `machine_down` can go silent but never off. Core applies the levels when a delivery is claimed. Levels and quiet hours are global; mute is per chat.
+- **Machine down and back.** A Mac silent for 15 minutes gets one "offline" notice; "back" is silent. The down notice also waits until core itself has ticked for 15 minutes without a gap over 5 minutes, so a core or database outage is never reported as every Mac down. A Mac that never sent a heartbeat is skipped.
+- **Answer buttons.** A needs-input notice carries the buttons of the dialog it reports: Allow, Allow always and Deny; one per option of a single-select question; the values of an enum or boolean form. Buttons are offered only while exactly one marker is open and are consumed atomically on a press. Anything else says "Answer in the panel". With several chats, the first answer wins.
+- **Replies.** A reply to a session's notice types into that session through the panel, after these checks in order: an "Other..." prompt, `/model` or `/effort`, an ended session, a read-only external session, an open dialog, a startup or usage-limit menu, a lone `/word` that is not a built-in. "Sent" is said only after the agent acked the keys. A reply while the panel holds the keyboard gets "Panel is typing - not sent".
+- **No per-turn "done".** Tether sends no notice for a finished turn or a clean exit.
+
+### How a message reads
+
+Words are made where the notice is made (core's builders and the watchdog's results), so web push gets the same text as Telegram.
+
+- A bold one-line headline in plain words, naming the session by its title ("Fix login bug", else "Session 42") and the machine by its name. Never `cs-42`, command ids or labels unless nothing else tells two things apart.
+- At most one meaning line of 200 characters: no raw tool output, exit codes, URLs, paths or launchctl commands.
+- Optionally one italic context line (machine, time). Content the owner asked for (a question, a report's summary) goes in an expandable quote cut at 600 characters.
+- A notice is 2-4 lines on a phone, with single line breaks between them. Telegram's 4096-character limit always holds. The product is called Tether wherever a name appears.
+- A failure keeps a short reason. The raw output stays behind a Details button, which reads the full detail from core when pressed and replies with it.
+
+### One action is one message
+
+A multi-step action, such as a watchdog Update (requested, claimed, done or failed), is one message edited in place. Its outbox rows share a `thread_key` and carry a `thread_step`:
+
+| Step | In Telegram |
+|---|---|
+| `first` | Sent |
+| `progress` | Edits the thread's message (no sound) |
+| `final_ok` | Edits the thread's message (no sound) |
+| `final_fail` | Deletes the message and sends a new one, so a failure makes a sound |
+
+A claim takes the newest undelivered step of a thread in that chat and marks the older ones suppressed, so a backlog after a bot outage becomes one message showing the latest state. An edit that Telegram refuses falls back to a silent send. Web push skips `progress`. Only watchdog commands use threads. The watchdog's result carries a one-line summary of at most 160 characters from the step that failed; for a watchdog that sends none, core writes a plain line.
+
+### Web push
+
+The panel pushes the same notices to installed devices with Web Push: end-to-end encrypted, with VAPID keys the owner makes and no third-party account. Subscriptions are stored in core. A notice is pushed only when its kind is at level `normal` right now (not silent, not in quiet hours, not off), it is under 10 minutes old, and it is not addressed to one Telegram chat, so an outage or a deploy never floods the phone. The text is cut to 200 characters. A device that answers 404 or 410, or fails 20 times in a row, is dropped. On an iPhone, push needs the panel installed to the Home Screen. Without both VAPID keys the sender does not start and Settings says push is not configured.
+
+## The Telegram bot
+
+The owner brings the bot. In the panel (Settings > Telegram) the owner pastes a BotFather token; the panel checks it with Telegram's `getMe` and core stores it encrypted (see [security.md](security.md)). The bot is screen-based: a button edits the screen it is on, and a command sends a fresh screen.
+
+- **Core is the truth.** Every 30 s the telegram service reads core's bot config: a version, whether a bot is configured, and the linked chats with their mute flags. On a new version it reads the token once, checks it with `getMe`, reports the result and swaps its client, so a new token is in use within about a minute without a redeploy. A token in use is checked again every 10 minutes. With no bot configured, the poll and delivery loops idle and the healthcheck stays green.
+- **The env pair is only a seed.** `WM_TELEGRAM_BOT_TOKEN` and `WM_TELEGRAM_CHAT_ID` are optional. A service that has both, facing a core with no bot row, imports them once (token encrypted, that chat linked). From then on core is the truth, also after Remove bot, so an old env value never brings a removed bot back.
+- **Linking chats.** A private chat sends `/start`. The bot asks core for a code (8 symbols shown as `XXXX-XXXX`, random, stored only as sha256, single use, valid 10 minutes), and the owner enters it in the panel. Every linked chat has the owner's full control, and the Link dialog says so. Groups, supergroups and channels are ignored. An unlinked private chat gets its code and then, at most once an hour, a "not linked" line. A button press from an unlinked chat gets a toast and no core call.
+- **Deliveries are per chat.** Every notice goes to every linked chat that is not muted, unless it names one chat (the link, unlink and test notices). Deliveries are made in the notice's transaction, so a chat linked later does not get older notices. A chat that blocked the bot refuses only its own deliveries; its panel row says so, and nothing is unlinked automatically. Replies resolve by chat and message id, because Telegram message ids are per chat.
+- **Who can change what.** The routes that change the bot or the chats require the panel as the caller, so they are reachable only through Access, never with the bot's own token. The bot's token has a separate scope for reading its config and the one token route.
+- **Replace and remove.** A new token of the same bot keeps the chats. A token of a different bot unlinks every chat and open code first, after a confirm, because each chat has to start the new bot. Remove bot tells each chat, best effort, and unlinks them all.

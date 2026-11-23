@@ -1,0 +1,138 @@
+# Security
+
+Who can reach what in Tether, how each caller proves who it is, and what Tether never stores or logs. The parts are described in [architecture.md](architecture.md). The Cloudflare and Coolify setup steps are in [deploy.md](deploy.md), and every variable is in [reference/configuration.md](reference/configuration.md).
+
+## Callers and what proves them
+
+| Caller | Reaches | Proof | Scopes in core |
+|---|---|---|---|
+| The owner's browser | the panel's browser paths | A Cloudflare Access session; the panel verifies the Access assertion and the Origin itself | none: the panel calls core for it |
+| panel | core | `WM_PANEL_TOKEN` as a bearer | `owner`, `read` |
+| telegram | core, and the panel's internal listener | `WM_TELEGRAM_TOKEN` as a bearer | `owner`, `read`, `bot` |
+| An agent | core's `/api/machine/*`, and the panel's `/ws/agent` | its machine token | `machine` |
+| A watchdog | core's `/api/machine/watchdog/*` | the same machine token, on a machine with a watchdog installed | `machine`, `watchdog` |
+| Anyone | `/api/health`, `/api/machines/pair` and the join routes | nothing | `public` |
+
+- **Front tokens.** The panel token and the telegram token are two random values, made once with `secrets.token_urlsafe(32)` and set to the same value in every app that lists them. Core compares them in constant time. An unset or empty front token never matches anything, so a deploy that lost a token refuses every request instead of accepting a header-less one.
+- **Panel-only actions.** The telegram token holds `owner` too, but the decisions the owner makes on the panel's screen behind Access require the panel as the caller: approving or denying a joining Mac, saving or removing the bot, and linking, muting, unlinking or testing a chat. With the telegram token, core answers 403.
+- **Machine tokens** are bound to one machine id. A machine principal has no `read` or `owner` scope, and every machine route touches only its own machine's rows. The panel routes every frame of an agent's socket by the machine id that socket proved, never by a field of the frame.
+
+## Cloudflare Access
+
+Cloudflare Access is the only browser login. Access policies have no paths, so the split is made by applications, and the more specific application wins:
+
+1. One self-hosted application on the whole panel host, with one Allow policy for the owner.
+2. Two self-hosted applications on `/api/*` and `/ws/agent`, each with one Bypass (Everyone) policy. These are the machine routes, and they authenticate with their own tokens.
+
+The panel does not trust that a request came through Access. On every browser request and every browser socket it checks:
+
+- **The assertion.** The `Cf-Access-Jwt-Assertion` header must be an RS256 token signed by a key from `https://<team domain>/cdn-cgi/access/certs`, for the configured audience and issuer, with `exp` and `iat`. Keys are fetched again for an unknown key id at most once a minute. A request that reaches the container around Cloudflare has no valid assertion and is refused.
+- **The Origin.** A `POST`, `PUT`, `PATCH` or `DELETE` must carry the panel's own origin (`WM_PANEL_PUBLIC_URL`). Access cookies ride along on cross-site requests from any sibling host under the same registrable domain, so the Origin is the control. A browser socket needs the assertion and the Origin too, because a websocket handshake is not subject to the same-origin policy.
+- **No configuration, no access.** Without `WM_ACCESS_TEAM_DOMAIN` and `WM_ACCESS_AUD`, every browser path is refused.
+
+Only `/healthz` (the container probe) and `/ws/agent` skip these checks. A browser path never moves under `/api/*`, because `/api/*` is open to the internet as far as Access goes. When the Access session expires, the SPA reloads the page so Access can sign the owner in again, at most once every 30 seconds.
+
+The panel's browser API is bounded by the shim, not by the UI: each `/_api` route makes one core call and forwards only the body fields it names.
+
+## Pairing a Mac with a code
+
+1. Machines > Add machine makes a single-use code: 8 symbols from a 32-symbol alphabet with no look-alike characters, valid 10 minutes, stored only as sha256.
+2. `tether pair <code> --server <url>` trades it for the machine token. The server must be `https://`, or `http://` on `127.0.0.1` or `localhost` with a port.
+3. Core stores only the token's sha256 and shows the token once, to that one call. On the Mac it lives in `~/.config/workflow-murygin/credentials.json`, file 0600 in a 0700 folder. HTTP calls send it as `Authorization: Bearer`; the websocket sends it as `X-WM-Machine-Token`.
+4. Remove machine revokes the token at once: the row becomes `removed` and its token hash is cleared.
+
+The Mac app's pairing link (`tether://pair?server=<url>&code=<code>`; the older `wm-murygin://` scheme works too) is accepted only for the built-in host `https://agents.murygin.app` and an 8-symbol code. A web page can open such a link, and a pairing to another server would hand that server this Mac's commands. The link only fills the Pair sheet; the owner's click pairs.
+
+## Joining a Mac without a code
+
+A Mac can ask to be added, and the owner approves it in the panel.
+
+1. `tether join --server <url> --name <name>` makes a random 32-byte secret in memory and sends only its sha256, with the name, hostname and agent version.
+2. Both ends show the same fingerprint, `XXXX-XXXX`, the first 40 bits of a hash of the secret's hash. Core computes it from the stored hash, and the Mac computes it on its own from its secret, so neither trusts the other's copy.
+3. The owner, signed in behind Access, compares the fingerprints under "Waiting to connect" on the Machines page and approves (the name can be edited) or denies.
+4. The Mac polls every 3 s with its secret. The poll that proves the secret after an approval mints the token, stores only its sha256, and answers it to that one process. If the answer is lost, the next poll mints again and replaces the hash, so only the newest token works and the Mac that holds the secret always ends up with one.
+
+Why this is safe:
+
+- **Asking gives nothing.** The create, poll and cancel routes are public, because a Mac without a token must reach them. A request makes no machine row, no token and no command. Poll and cancel need the secret that only the asking Mac holds.
+- **Only the owner approves.** Approve and deny require the panel as the caller, behind Access. Listing open requests needs a front token.
+- **The fingerprint is the anchor.** The name is the asker's choice, so it proves nothing. An attacker sees neither screen and cannot produce a matching fingerprint for their own secret.
+- **Flooding is capped in the database:** 3 open requests at once, 10 an hour, each expiring after 10 minutes. The caps are global on purpose: core sits behind Cloudflare and Traefik and has no client address it can trust. An attacker who fills the slots is answered by denying them, and pairing with a code still works.
+- **A wrong approval is undone** by Remove machine, which revokes the token at once.
+- The join secret and the token never appear in the app, a log or a file other than `credentials.json`.
+
+## The Telegram bot token
+
+The owner pastes the bot token in the panel (Settings > Telegram). The panel checks it with Telegram's `getMe`, and core stores it.
+
+- **The one encrypted secret in Postgres.** The token is kept in `telegram_bot.token_enc` as AES-256-GCM: a 12-byte nonce, the ciphertext and the tag, with fixed associated data. Every other secret column holds a sha256.
+- **The key** is `WM_SECRET_KEY`: 32 random bytes, base64url. It lives only in core's Coolify environment as a runtime secret, and the release steps never print it or write it to a file.
+- **One module.** Only `core/wm_core/secrets.py` encrypts or decrypts. `tests/test_boundary.py` fails if the cipher or the `token_enc` column is named in any code file outside its listed owners.
+- **Never returned.** The token is never answered back: no reveal, no copy, no partial mask. Only the telegram service's `bot` scope can read it, through one route, to run the bot. The panel never echoes it in an answer, a log line or an error. telegram's log lines name exception types only, because a Telegram API URL holds the token.
+- **A lost or changed key** does not stop core. The saved token becomes unreadable, the panel says "The saved bot token cannot be read on this server. Paste it again.", the chats stay linked, and the service treats the bot as not configured until the token is pasted again.
+
+## Never stored, never logged
+
+- **Session content stays on the Mac.** Pane bytes, transcript text, file contents, diffs and uploaded files travel from the agent through the panel's relay to the browser (or back), live, held in memory only for one frame or one request. They never reach core, Postgres or a log line. The panel logs a frame's op, size, duration and outcome code, never its contents.
+- **On the Mac** these live only where they already belong: the pane capture `panes/cs-<id>.log` (capped at 8 MiB) and the uploads in `attachments/cs-<id>/` (folder 0700, files 0600, deleted after 7 days) in the agent's state folder `~/.local/state/workflow-murygin`, and Claude Code's own transcripts. History reads only an id, a folder, a title and a time from each transcript.
+- **No secret** enters the repo, a log line, a test fixture or a Postgres row, other than the sha256 columns and the one encrypted bot token.
+- **Pairing codes and link codes** are stored only as sha256. A pairing code travels to `tether pair` as one argv item and is never stored on the Mac.
+- **Health is counts only.** `/api/health` is public, so it answers the database state and outbox counts, never a notification's content.
+
+## The hook allowlist
+
+The global hook runs inside every `claude` on the Mac. It always exits 0, never writes to stdout or stderr (Claude Code feeds some hooks' stdout into the model's context), and keeps only these fields of an event:
+
+| Event | Fields kept |
+|---|---|
+| every event | the event type, Claude's session id, the folder, the `claude` pid and its start time, the transcript path, and Tether's session id from `WM_SESSION_ID` |
+| `SessionStart` | `source` |
+| `SessionEnd` | `reason` |
+| `PreToolUse`, `PermissionRequest`, `PermissionDenied`, `PostToolUse`, `PostToolUseFailure` | the tool name, the subagent id, a sha256 of the tool input (`call_key`), whether a failure was an interrupt |
+| `AskUserQuestion` (its `PreToolUse` and `PermissionRequest`) | each question's text, its option labels, and whether it is multi-select |
+| `Notification` | the notification type and message |
+| `Elicitation` | the MCP server name, the message, and the field of a one-field enum or boolean form |
+| `ElicitationResult` | the MCP server name |
+| `Stop` | the number of background subagents |
+| `StopFailure` | the error code |
+| `UserPromptSubmit` | only whether the prompt is Claude Code's own `<task-notification>` (`internal`), never the prompt |
+
+No prompt, no tool input beyond its hash, no tool response and no assistant message ever leaves the hook.
+
+## Owner text and commands
+
+- Every machine command is an argv template on the agent. Owner text (a prompt, a resume message, a title) becomes one argv item, or keys typed with `send-keys`. It never reaches a shell.
+- tmux sees only the socket, `cs-<id>`, format strings, digits and the path of a 0600 launch spec. The text and the environment travel in that spec, which the pane's first process reads, deletes and execs.
+- A prompt that starts with `-` or names a `claude` subcommand is refused, because `claude`'s own parser would read it as an option or run the subcommand.
+- Owner text is capped at 256 KiB and may not hold a NUL.
+- Every `tether` subcommand refuses to run as root.
+
+## The Mac app
+
+Tether.app is a controller for the agent on its own Mac. It is signed with a Developer ID, uses the Hardened Runtime and is not sandboxed.
+
+- **No network of its own.** The app never talks to the server and makes no network request. `tests/test_boundary.py` fails on a URL session, `NSURLConnection`, an `import Network` or an `Authorization` header anywhere in `mac/`.
+- **No token.** The app never opens `credentials.json` and never reads the GitHub token; the boundary test greps `mac/` for both.
+- **Two narrow exceptions**, each pinned by a test:
+  - **Self-update runs `gh`** as a child process that keeps its own credentials, and only as `gh release view` or `gh release download`. The trust anchor is the signature and notarization, not GitHub. The disk image must pass `spctl` as notarized Developer ID. The app inside must satisfy a code requirement (the app's own identifier and the owner's Developer ID team) and pass `spctl`, once mounted and again once staged. It is then swapped in with one atomic rename, so `Tether.app` and the launcher inside it exist at every instant. The checksum catches a broken download; it is not what the update trusts. The app never downgrades.
+  - **The lid setting** is the one administrator action: exactly `pmset disablesleep 1` or `0`, two compile-time literals run through the macOS administrator prompt in process. Nothing is interpolated into them, each change asks again, and the result is judged only by reading the setting back. The script text lives in one file.
+- **No helper and no sudo.** The app has no privileged helper. Tool installs run the vendor's own installer from the agent's compiled-in catalog, over HTTPS from the vendor's domain, after the owner confirms the exact command, as the owner, with `SUDO_ASKPASS` removed and stdin from `/dev/null`.
+- **The agent never depends on the app.** The agent and the watchdog are LaunchAgents that launchd runs; quitting, crashing or deleting the app stops nothing.
+
+## The launcher and privacy
+
+With the app installed, both LaunchAgents start `Tether.app/Contents/MacOS/agent-launcher`, which starts `tether agent` or `tether watchdog`.
+
+- **Who may be the launcher.** `tether install` accepts a launcher only inside an app directly in `/Applications` or `~/Applications` that satisfies a code requirement: Apple's anchor, the launcher's identifier, a Developer ID Application leaf and the owner's team. An Apple Development build fails it, so a Debug build can never launch the agent.
+- **Small and exact.** The launcher runs only `agent` or `watchdog` for an absolute path, forwards SIGTERM, SIGINT, SIGHUP and SIGQUIT, and exits with the child's exact status. It imports only Darwin and Foundation, and a boundary test keeps it that way.
+- **Privacy follows the launcher.** macOS asks for protected folders (Desktop, Documents, Downloads, iCloud Drive, external disks) on behalf of Tether: one prompt for both jobs and everything they start. A grant follows the launcher's signature, so it survives Python, Homebrew and agent updates.
+- **A grant covers every session.** It also covers the tmux server, every session the panel, Telegram or a schedule starts, and every tool those sessions run. Full Disk Access for Tether is Full Disk Access for every remote session. Anything running as the owner could borrow it by starting the launcher with its own script, which is no worse than a grant to Python. The app never asks for Full Disk Access for itself.
+
+## Guard tests
+
+`tests/test_boundary.py` and `tests/test_names.py` run before every commit:
+
+- the project boundary: no other project's name anywhere in the tree, tracked or not;
+- the old-name guard, with an allowlist that only shrinks;
+- the cipher and `token_enc` used only by their owners;
+- the Mac app's limits: no network code, no credentials file, no GitHub token, `gh` asked only for `release view` or `release download`, the administrator script in one file, and a launcher that imports no networking.
