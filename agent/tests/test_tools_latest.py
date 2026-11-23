@@ -456,3 +456,14 @@ def test_the_process_exits_on_time_when_a_source_stalls(tmp_path):
                           text=True, timeout=6, cwd=tmp_path, check=False)
     assert time.monotonic() - started < 6
     assert done.stdout.strip() == "Could not check tmux: no answer", done.stderr
+
+
+def test_a_late_tool_check_never_changes_the_printed_answer(monkeypatch):
+    monkeypatch.setattr(tools, "LATEST_TIMEOUT_SECONDS", 0.2)
+    answers = {brew_url("tmux"): lambda _: time.sleep(0.4) or brew_json("3.8")}
+    cache, _ = check([row("tmux", "brew")], answers, monkeypatch)
+    snapshot = json.dumps(cache)
+    time.sleep(0.6)
+    assert json.dumps(cache) == snapshot
+    assert cache["tools"]["tmux"]["error"]["message"] == "Could not check tmux: no answer"
+    assert json.loads(paths.tools_latest_path().read_text())["tools"]["tmux"]["version"] is None

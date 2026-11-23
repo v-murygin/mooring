@@ -396,10 +396,10 @@ def check_latest(rows: list[dict], *, now: Callable[[], float] = time.time) -> d
     that cannot be written is logged and the answer still returned."""
     fetcher = _http_get
     jobs = {row["id"]: (row, source) for row in rows if (source := source_for(row))}
-    entries: dict[str, dict] = {}
+    slots: dict[str, list[dict]] = {tool_id: [] for tool_id in jobs}
 
     def fetch(tool_id: str, row: dict, source: Source) -> None:
-        entries[tool_id] = _latest_entry(row, source, fetcher)
+        slots[tool_id].append(_latest_entry(row, source, fetcher))
 
     # Daemon threads: one stuck in a read must not keep the process alive after the deadline.
     workers = {tool_id: threading.Thread(target=fetch, args=(tool_id, row, source), daemon=True)
@@ -409,9 +409,10 @@ def check_latest(rows: list[dict], *, now: Callable[[], float] = time.time) -> d
     deadline = time.monotonic() + LATEST_TIMEOUT_SECONDS
     for worker in workers.values():
         worker.join(max(0.0, deadline - time.monotonic()))
-    entries = {tool_id: entries.get(tool_id) or _failed_entry(jobs[tool_id][0], "no answer")
-               for tool_id in jobs}
-    cache = {"v": 1, "checked_at": statefile.utc(now()), "tools": entries}
+    # Each worker fills only its own slot: one that finishes after this line changes nothing.
+    answers = {tool_id: slot[0] if slot else _failed_entry(jobs[tool_id][0], "no answer")
+               for tool_id, slot in slots.items()}
+    cache = {"v": 1, "checked_at": statefile.utc(now()), "tools": answers}
     try:
         statefile.write_json(paths.tools_latest_path(), cache)
     except OSError as error:
