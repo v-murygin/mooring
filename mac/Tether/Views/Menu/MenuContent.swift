@@ -57,6 +57,8 @@ struct MenuContent: View {
             }
         }
 
+        MenuLid()
+
         MenuActions(banners: banners)
     }
 }

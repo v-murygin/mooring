@@ -5,8 +5,7 @@ import WMKit
 struct PowerTab: View {
     @Environment(StatusStore.self) private var status
     @Environment(ConfigStore.self) private var config
-
-    @State private var copied: String?
+    @Environment(LidSleep.self) private var lid
 
     var body: some View {
         Form {
@@ -156,46 +155,60 @@ struct PowerTab: View {
 
     private func lidBox(_ power: PowerFacts) -> some View {
         Section("Lid closed") {
-            let lines = PowerText.lidBox(sleepDisabled: power.sleepDisabled)
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                switch line {
-                case .text(let text):
-                    Text(text)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                case .copy(let command):
-                    copyLine(command)
-                }
-            }
-            if let measured = PowerText.measured {
-                Text(measured)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text(PowerText.lidExplanation)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Link(LidText.closedDisplayLink, destination: LidText.closedDisplayURL)
+            lidState
+            Text(LidText.measured)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func copyLine(_ command: String) -> some View {
-        HStack(spacing: 10) {
-            Text(command)
-                .font(.body.monospaced())
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8)
-                .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
-            Button(copied == command ? "Copied" : "Copy") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(command, forType: .string)
-                copied = command
-                Task {
-                    try? await Task.sleep(for: .seconds(2))
-                    if copied == command { copied = nil }
+    private var lidState: some View {
+        let state = lid.state
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                if state == .awake {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                }
+                Text(LidText.row(state))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                if state == .awake {
+                    Button(LidText.undoButton) { Task { await lid.undo() } }
+                        .disabled(lid.working)
+                } else {
+                    Button(LidText.enableButton) { Task { await askToEnable() } }
+                        .disabled(!state.canEnable || lid.working)
+                        .help(state == .unknown ? LidText.unknownHelp : "")
                 }
             }
-            .frame(minWidth: 56)
-            .accessibilityLabel(copied == command ? "Copied \(command)" : "Copy \(command)")
+            if state == .unknown {
+                Text(LidText.unknownHelp)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            if let message = lid.message {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func askToEnable() async {
+        lid.askToEnable()
+        guard lid.confirming else { return }
+        if LidConfirmAlert.run() {
+            await lid.confirmEnable()
+        } else {
+            lid.cancelConfirm()
         }
     }
 }

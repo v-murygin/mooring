@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 import SystemConfiguration
@@ -21,6 +22,7 @@ final class AppServices {
     let pairFlow: PairFlow
     let joinFlow: JoinFlow
     let renameFlow: RenameFlow
+    let lid: LidSleep
     let loginItem: LoginItem
     let menu: MenuCommands
     let logs: LogStore
@@ -46,6 +48,7 @@ final class AppServices {
         pairFlow = PairFlow(status: status, runner: runner)
         joinFlow = JoinFlow(status: status, runner: runner, computerName: Self.computerName(environment))
         renameFlow = RenameFlow(status: status)
+        lid = Self.lidSleep(environment, status: status)
         loginItem = LoginItem(canChange: environment.registersLoginItem)
         menu = MenuCommands(
             environment: environment, status: status, runner: runner, tools: tools, opener: self.opener,
@@ -76,6 +79,23 @@ final class AppServices {
             menu.begin()
             notifier.start()
         }
+    }
+
+    /// A fixture answers the admin prompt from its scenario; a real run asks macOS.
+    private static func lidSleep(_ environment: AppEnvironment, status: StatusStore) -> LidSleep {
+        let runner: any AdminScriptRunning
+        if let scenario = environment.scenarioDir {
+            runner = ScenarioLidRunner(answerFile: scenario.appending(path: "answers/lid.txt"))
+        } else {
+            runner = AppleScriptRunner { NSApp.activate(ignoringOtherApps: true) }
+        }
+        return LidSleep(
+            sleepDisabled: { status.wm?.power?.sleepDisabled }, runner: runner,
+            reread: {
+                await status.refreshAfterAction()
+                return status.wm?.power?.sleepDisabled
+            }
+        )
     }
 
     /// The Computer Name from System Settings > General > Sharing; a fixture's Mac is a MacBook.
@@ -191,6 +211,7 @@ extension View {
             .environment(services.pairFlow)
             .environment(services.joinFlow)
             .environment(services.renameFlow)
+            .environment(services.lid)
             .environment(services.loginItem)
             .environment(services.menu)
             .environment(services.logs)

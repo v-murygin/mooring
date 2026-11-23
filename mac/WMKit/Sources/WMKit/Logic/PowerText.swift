@@ -1,11 +1,5 @@
 import Foundation
 
-/// One line of the lid box, in display order: prose, or a command with a Copy button.
-public enum LidLine: Sendable, Equatable {
-    case text(String)
-    case copy(String)
-}
-
 /// What the Power tab says about this Mac's own sleep settings and about the lid.
 public enum PowerText {
     /// Idle system sleep as the value of a row: "never on power, never on battery".
@@ -69,58 +63,11 @@ public enum PowerText {
         facts.isLaptop == true ? "Battery" : "Energy"
     }
 
-    public static let disableCommand = "sudo pmset disablesleep 1"
-    public static let undoCommand = "sudo pmset disablesleep 0"
-
-    private static let explanation = """
+    /// What the lid box says first: why a closed MacBook stops, and the one way it keeps running.
+    public static let lidExplanation = """
         With the lid closed a MacBook sleeps, and everything stops: the agent, your sessions and \
         their connection. Keep awake cannot prevent it - macOS forces this sleep. A MacBook keeps \
-        running with the lid closed only in closed-display mode: on power, with an external display \
-        connected (see Apple's 'Use your Mac notebook computer in closed-display mode'). The only \
-        other way is a system-wide setting that needs an administrator password; this app never \
-        changes it.
+        running with the lid closed in closed-display mode: on power, with an external display \
+        connected.
         """
-
-    private static let warning = """
-        Warning: a closed MacBook in a bag or on a soft surface can overheat, and on battery it \
-        runs until the battery is empty.
-        """
-
-    static let unknownLine = "Whether sleep is disabled on this Mac is not known: the agent did not read it."
-
-    /// The lid box. While sleep is disabled the box says so first, and the rule it overrides reads
-    /// as what normally happens; while that is not known, it says so and offers both lines.
-    public static func lidBox(sleepDisabled: Bool?) -> [LidLine] {
-        switch sleepDisabled {
-        case true?:
-            return [
-                .text("Sleep is disabled on this Mac (pmset disablesleep 1): the lid does not stop it now."),
-                .text(warning + " Undo it when you no longer need it:"),
-                .copy(undoCommand),
-                .text("Normally, " + explanation.prefix(1).lowercased() + explanation.dropFirst()),
-            ]
-        case false?:
-            return enableLines
-        case nil:
-            return [.text(unknownLine)] + enableLines
-        }
-    }
-
-    private static let enableLines: [LidLine] = [
-        .text(explanation),
-        .text("If you accept the risk, this keeps the Mac awake with the lid closed, on battery too:"),
-        .copy(disableCommand),
-        .text(warning + " Undo it when you no longer need it:"),
-        .copy(undoCommand),
-    ]
-
-    /// What closing the lid did on the owner's MacBook, once measured; nil until then.
-    public static let lidResult: String? = nil
-
-    /// The measured line, or nil while nothing is measured.
-    public static var measured: String? { measuredLine(lidResult) }
-
-    public static func measuredLine(_ result: String?) -> String? {
-        result.map { "Measured on this MacBook: " + $0 }
-    }
 }

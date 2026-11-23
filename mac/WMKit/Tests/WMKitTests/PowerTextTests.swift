@@ -83,62 +83,17 @@ struct PowerTextTests {
         #expect(PowerText.holders(try facts(holders: "null")) == nil)
     }
 
-    @Test func theLidBoxHasTheExplanationTheDisableLineTheWarningAndTheUndoLineInOrder() {
-        let lines = PowerText.lidBox(sleepDisabled: false)
-
-        #expect(lines.count == 5)
-        guard lines.count == 5 else { return }
-        #expect(lines[0].isText(containing: "With the lid closed a MacBook sleeps, and everything stops"))
-        #expect(lines[0].isText(containing: "this app never changes it"))
-        #expect(lines[1].isText(containing: "If you accept the risk"))
-        #expect(lines[2] == .copy("sudo pmset disablesleep 1"))
-        #expect(lines[3].isText(containing: "Warning: a closed MacBook in a bag"))
-        #expect(lines[4] == .copy("sudo pmset disablesleep 0"))
+    @Test func noCommandCopyLineRemains() {
+        #expect(!PowerText.lidExplanation.contains("pmset"))
+        #expect(!PowerText.lidExplanation.contains("never changes it"))
     }
 
-    @Test func anUnknownSleepSettingSaysItIsNotKnownBeforeBothLines() {
-        let lines = PowerText.lidBox(sleepDisabled: nil)
-
-        #expect(lines.first == .text(
-            "Whether sleep is disabled on this Mac is not known: the agent did not read it."
-        ))
-        #expect(Array(lines.dropFirst()) == PowerText.lidBox(sleepDisabled: false))
-    }
-
-    @Test func withSleepDisabledTheBoxLeadsWithTheDisabledNoteAndTheUndoLine() {
-        let lines = PowerText.lidBox(sleepDisabled: true)
-
-        #expect(lines.first == .text(
-            "Sleep is disabled on this Mac (pmset disablesleep 1): the lid does not stop it now."
-        ))
-        let undo = lines.firstIndex(of: .copy("sudo pmset disablesleep 0"))
-        #expect(undo == 2)
-        #expect(!lines.contains(.copy("sudo pmset disablesleep 1")))
-        #expect(lines[1].isText(containing: "Undo it when you no longer need it"))
-        #expect(lines.last?.isText(containing: "Normally, with the lid closed a MacBook sleeps") == true)
-    }
-
-    @Test func onlyTheTwoPmsetLinesAreCopyable() {
-        for disabled in [true, false, nil] {
-            let copies = PowerText.lidBox(sleepDisabled: disabled).compactMap { line -> String? in
-                if case .copy(let text) = line { text } else { nil }
-            }
-            #expect(copies.allSatisfy { $0.hasPrefix("sudo pmset disablesleep ") })
-        }
-    }
-
-    @Test func noLineIsShownUntilTheLidIsMeasured() {
-        #expect(PowerText.lidResult == nil)
-        #expect(PowerText.measured == nil)
-    }
-
-    @Test func aMeasuredResultReadsAsTheExactLine() {
-        #expect(PowerText.measuredLine("the Mac slept.") == "Measured on this MacBook: the Mac slept.")
-    }
-}
-
-private extension LidLine {
-    func isText(containing part: String) -> Bool {
-        if case .text(let text) = self { text.contains(part) } else { false }
+    @Test func theLidExplanationIsExactly() {
+        #expect(PowerText.lidExplanation == """
+            With the lid closed a MacBook sleeps, and everything stops: the agent, your sessions and \
+            their connection. Keep awake cannot prevent it - macOS forces this sleep. A MacBook keeps \
+            running with the lid closed in closed-display mode: on power, with an external display \
+            connected.
+            """)
     }
 }
