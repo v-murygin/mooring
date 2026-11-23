@@ -569,6 +569,8 @@ in the app follows this table.
 | `TodoBar` | `components/composer/TodoBar.tsx` | `AgentGoalBar` | one `min-h-9` (coarse 11) row in a `rounded-lg border bg-raised` card: `ListChecks`, "3 of 7" (`caption num`), the item in progress truncated, a chevron; opens the list inside `max-h-[40vh]`; absent when nothing is left to do |
 | `CommandPalette`, `ShortcutsSheet` | `components/CommandPalette.tsx`, `components/ShortcutsSheet.tsx` | | a `cmdk` list in the `Dialog`: a 48px input, groups Sessions and Actions, `max-h-[50dvh]`; fine pointers only; focus returns to the opener. `lib/shortcuts.ts` is the one list of keys (the `?` sheet and the tooltips read it) |
 | `ChangesView`, `DiffView` | `components/ChangesView.tsx`, `components/DiffView.tsx` | | the Changes tab: repo and branch (mono), "4 files, +120 -33", one row per file (status letter in a 20px mono cell, path with the folder muted, counts in `--st-good` / `--st-bad` text only); a tap opens the file's unified diff with the chat's diff tints; its empty and failure states are `EmptyState` and `Notice` |
+| `Fold`, `FoldStore` | `chat/render/RawJson.tsx`, `chat/folds.ts` | | a chat row that opens into a card (a native `details`, body mounted only while open); in the chat its open state lives in the `FoldStore` `ChatView` holds per socket, keyed by tool call id or item key |
+| `RunSummary`, `RunSheet` | `chat/render/RunSummary.tsx`, `chat/render/RunSheet.tsx` | `tools/views/TaskView.tsx` | under a Task/Agent row, indented to its text column: the subagent's last 3 steps (tool calls) as `meta` muted lines with a status at the right (`st-running` ring, `st-good` tick, `st-bad` alert, the word `sr-only`), then "+N more steps" and a ghost "Show full run"; the run opens in a `Sheet` (640 wide from 768) with its own virtualized list, and a Task call inside it opens its run in the same sheet. Runs whose Task call is not loaded are one `Bot` fold at the top of the chat, "N subagent runs from earlier in this session", opened as one line per run in a box held to `50vh` |
 | `MermaidBlock` | `components/MermaidBlock.tsx` | | a diagram card `rounded-lg bg-surface p-3`, scrolls sideways, `role="img" aria-label="Diagram"`, with a "Show source" toggle; the libraries load on the first diagram, in their own chunk; the SVG is sanitized and never raw HTML |
 | `OfflineHelp` | `components/OfflineHelp.tsx` | | the numbered steps of `lib/offlineHelp.ts` in a warn `Well` (inline) or a `Sheet` ("What to check"), the commands as `CopyLine`s, the watchdog's Restart / Start behind the same `Confirm` words as the Watchdog section |
 | `PushSettings` | `components/PushSettings.tsx` | | Settings > "Notifications on this device": a switch row, "Send a test" while on, a "Devices" `ItemGroup` with Remove; the unsupported, install-first, denied and not-configured states are `Notice` lines |
@@ -670,7 +672,7 @@ you" never folds, and the group that holds the open session is always expanded.
    more", "Browse folders…", "Starting…", and "Session info",
    "Hide sidebar" / "Show sidebar", "Search sessions", "working", "waiting for
    you", "Interrupt", "Show past conversations", "Copy session id", "Copy
-   folder path", "Open in new tab", "Agents on your Macs" (Happy-derived).
+   folder path", "Open in new tab", "Agents on your Macs", "+N more steps" (Happy-derived).
 
 ---
 
@@ -694,8 +696,15 @@ The look of these follows sections 6-7; their behaviour does not move.
   nothing; a press whose keys did not arrive reopens the question.
 - **`ChatView`** - the transcript over the same socket, each line once by file
   and offset, re-attach on a gap at most once per 2s. Virtualized, follows the
-  end while the reader is at the end. Chat opens first on a phone; the last
-  tab is kept in `wm.session.tab`; Debug is kept in `wm.chat.debug`.
+  end while the reader is at the end; opening or closing a fold lets go of the
+  end ("Jump to latest" shows), so the row stays put as it grows. "Loading
+  conversation" shows until the first frame is drawn (the agent's empty `main`
+  frame marks the end of its replay) or 5 s after the socket opens, and only
+  then "No conversation yet". Fold state is one `FoldStore` per socket, so a
+  fold survives its row's remount; "Collapse all" (disabled while nothing is
+  open) closes them. A subagent run is never drawn inline: it opens in the run
+  sheet. Chat opens first on a phone; the last tab is kept in
+  `wm.session.tab`; Debug is kept in `wm.chat.debug`.
 - **`HistoryTab`** - asked for once when opened, never polled; 503 / 504 read
   as warn Notices with Try again.
 - **Browser storage.** Every key goes through `lib/storage.ts` (a blocked or

@@ -90,14 +90,17 @@ describe('buildConversation', () => {
     const grouped = buildConversation([...main, ...sub(taskId)], { debug: false })
     const task = tools(grouped).find((c) => c.id === taskId)!
     expect(task.children.map((c) => c.kind)).toEqual(['user', 'assistant'])
-    expect(grouped.some((i) => i.kind === 'subagent')).toBe(false)
+    expect(grouped.some((i) => i.kind === 'subagents')).toBe(false)
     expect(grouped).toHaveLength(buildConversation(main, { debug: false }).length)
 
     const orphan = buildConversation([...main, ...sub('toolu_elsewhere')], { debug: false })
-    const subagents = orphan.filter((i) => i.kind === 'subagent')
+    const subagents = orphan.filter((i) => i.kind === 'subagents')
     expect(subagents).toHaveLength(1)
-    expect(subagents[0]).toMatchObject({ agentType: 'general-purpose' })
-    expect(subagents[0].kind === 'subagent' && subagents[0].children).toHaveLength(2)
+    expect(orphan[0]).toBe(subagents[0])
+    const runs = subagents[0].kind === 'subagents' ? subagents[0].runs : []
+    expect(runs).toHaveLength(1)
+    expect(runs[0]).toMatchObject({ agentType: 'general-purpose' })
+    expect(runs[0].children).toHaveLength(2)
     expect(tools(orphan).find((c) => c.id === taskId)!.children).toEqual([])
 
     // The first frames went out before the meta file named the call: the later
@@ -111,9 +114,23 @@ describe('buildConversation', () => {
       [[...named, late], [...named, { ...late, file: named[0].file }]],
     ] as const) {
       const placed = buildConversation([...main, ...order], { debug: false })
-      expect(placed.some((i) => i.kind === 'subagent')).toBe(false)
+      expect(placed.some((i) => i.kind === 'subagents')).toBe(false)
       expect(placed).toEqual(buildConversation([...main, ...expected], { debug: false }))
     }
+  })
+
+  it('subagent runs whose call is not loaded are one item, first', () => {
+    const main = fixture('task_sdk.jsonl')
+    const runs = Array.from({ length: 40 }, (_, n) =>
+      lines({ subagent: `old${n}`, tool_use_id: `toolu_gone${n}`, agent_type: 'Explore' }, [
+        { type: 'user', uuid: `old-${n}`, isSidechain: true, message: { role: 'user', content: `Look ${n}` } },
+      ]))
+    const items = buildConversation([...main, ...runs.flat()], { debug: false })
+    const earlier = items.filter((i) => i.kind === 'subagents')
+    expect(earlier).toHaveLength(1)
+    expect(items[0]).toBe(earlier[0])
+    expect(items[0].kind === 'subagents' && items[0].runs.map((r) => r.key)).toEqual(runs.map((_, n) => `subagent:old${n}`))
+    expect(items.slice(1)).toEqual(buildConversation(main, { debug: false }))
   })
 
   it('a malformed line renders as unparsed', () => {

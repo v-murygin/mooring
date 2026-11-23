@@ -54,8 +54,12 @@ export type ConversationItem =
   | { kind: 'divider'; key: string; label: string }
   | { kind: 'summary'; key: string; text: string }
   | { kind: 'attachment'; key: string; label: string; raw: unknown }
-  | { kind: 'subagent'; key: string; agentType: string | null; children: ConversationItem[] }
+  | { kind: 'subagents'; key: string; runs: SubagentRun[] }
   | { kind: 'raw'; key: string; reason: 'unknown' | 'hidden' | 'unparsed'; raw: unknown }
+
+/** One subagent file whose Task/Agent call is not loaded: a run from earlier in
+ *  the session than the replayed tail, or one whose meta file names no call yet. */
+export type SubagentRun = { key: string; agentType: string | null; children: ConversationItem[] }
 
 type Parsed =
   | { kind: 'known'; entry: KnownConversation; value: unknown }
@@ -430,7 +434,9 @@ function attachmentLabel(e: AttachmentEntry): string {
 }
 
 /** A subagent file's items become the children of the Task/Agent call whose id
- *  is the file's `tool_use_id`; without that call loaded, one `subagent` item. */
+ *  is the file's `tool_use_id`. The files without that call loaded are runs from
+ *  before the replayed tail: they are one `subagents` item, first, never one row
+ *  each at the end. */
 function attachSubagents(built: Built[], uniqueKey: (base: string) => string): ConversationItem[] {
   const owner = new Map<string, Built>()
   for (const b of built) for (const id of b.calls.keys()) owner.set(id, b)
@@ -447,15 +453,16 @@ function attachSubagents(built: Built[], uniqueKey: (base: string) => string): C
     parentOf.set(b, parent)
   }
   const top: ConversationItem[] = []
-  const orphans: ConversationItem[] = []
+  const orphans: SubagentRun[] = []
   for (const b of built) {
     const file = b.group.file
     const parent = parentOf.get(b)
     if ('main' in file) top.push(...b.items)
     else if (parent && file.tool_use_id !== null) parent.calls.get(file.tool_use_id)?.children.push(...b.items)
-    else orphans.push({ kind: 'subagent', key: uniqueKey(b.group.key), agentType: file.agent_type, children: b.items })
+    else orphans.push({ key: uniqueKey(b.group.key), agentType: file.agent_type, children: b.items })
   }
-  return [...top, ...orphans]
+  if (orphans.length === 0) return top
+  return [{ kind: 'subagents', key: uniqueKey('subagents:earlier'), runs: orphans }, ...top]
 }
 
 /** The session's title from its main files: the latest `custom-title`, else the

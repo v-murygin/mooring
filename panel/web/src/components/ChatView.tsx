@@ -1,14 +1,18 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { measureElement, useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDown, MessagesSquare, WifiOff } from 'lucide-react'
 
 import { deriveLive, usePublishLiveFacts } from '@/chat/derive'
+import { FoldContext, FoldStore } from '@/chat/folds'
 import {
   buildConversation, conversationTitle, type ConversationItem, type FileDescriptor,
 } from '@/chat/model'
 import { ConversationItemView } from '@/chat/render/ConversationItemView'
+import { RunSheet } from '@/chat/render/RunSheet'
 import { stripAnsi } from '@/chat/render/tools/constants'
+import { findRun, RunContext } from '@/chat/runs'
 import { EmptyState } from '@/components/EmptyState'
+import { Loading } from '@/components/Loading'
 import { Notice } from '@/components/Notice'
 import { Toggle } from '@/components/Toggle'
 import { Button } from '@/components/ui/button'
@@ -24,6 +28,11 @@ const PINNED_SLACK = 48
 
 /** A draw waits at most this long for a paint: a hidden tab paints nothing. */
 const UNPAINTED_DRAW_MS = 250
+
+/** How long after the socket opens a chat with no frame yet counts as loaded: an
+ *  agent that sends no "replay done" frame sends nothing at all for an empty
+ *  transcript. */
+const LOADED_FALLBACK_MS = 5000
 
 /** The next paint, or a timer where none comes: a hidden browser tab runs no
  *  animation frame until it is shown, and jsdom without a visual mode has
@@ -125,8 +134,8 @@ function reshape(item: ConversationItem, debug: boolean): ConversationItem | nul
           ? { ...block, call: { ...block.call, children: shown(block.call.children, debug) } }
           : block),
       }
-    case 'subagent':
-      return { ...item, children: shown(item.children, debug) }
+    case 'subagents':
+      return { ...item, runs: item.runs.map((run) => ({ ...run, children: shown(run.children, debug) })) }
     default:
       return item
   }
@@ -150,25 +159,42 @@ function shown(items: ConversationItem[], debug: boolean): ConversationItem[] {
  *  `ChatStream` takes each line once and asks to re-attach when one went missing; the view
  *  resumes once on mount. Frames are drawn at most once per animation frame, and the live
  *  facts are derived on the same beat for the composer (`LiveFactsProvider`). The list is
- *  virtualized and follows the end until the reader scrolls up ("Jump to latest"). */
+ *  virtualized and follows the end until the reader scrolls up ("Jump to latest") or opens
+ *  or closes a fold. It shows "Loading conversation" until the first frame is drawn (the
+ *  agent's empty `main` frame says the replay is done) or 5 s after the socket opens.
+ *  Folds live in one `FoldStore` per socket, so they outlive a row's remount and
+ *  "Collapse all" closes them; a subagent run opens in the run sheet. */
 export function ChatView({ socket, origin, onTitle }: {
   socket: SessionSocket
   origin: 'platform' | 'local' | 'external'
   onTitle: (title: string) => void
 }) {
-  const stream = useMemo(() => new ChatStream({ resume: (since) => socket.resumeChat(since) }), [socket])
+  // A socket's own chat state: its lines and which of its folds are open.
+  const { stream, folds } = useMemo(() => ({
+    stream: new ChatStream({ resume: (since) => socket.resumeChat(since) }),
+    folds: new FoldStore(),
+  }), [socket])
   const [count, setCount] = useState(0)
   const [debug, setDebug] = useState(readDebug)
   const [connection, setConnection] = useState<Connection>('connecting')
   const [online, setOnline] = useState(true)
   const [refused, setRefused] = useState(false)
+  // Which socket's chat has drawn its first frame: a new socket starts unloaded.
+  const [loadedFor, setLoadedFor] = useState<SessionSocket | null>(null)
+  const loaded = loadedFor === socket
+  const anyOpen = useSyncExternalStore(folds.subscribe, folds.anyOpen)
+  const [runKey, setRunKey] = useState<string | null>(null)
 
   useEffect(() => {
     socket.setChatSince(() => stream.since())
     let cancelDraw: (() => void) | null = null
+    let fallback: number | null = null
+    // Loaded on the draw, not on the frame: a frame waits for its paint, and the
+    // empty state must not show in between.
     const draw = () => {
       cancelDraw = null
       setCount(stream.entries().length)
+      setLoadedFor(socket)
     }
     const offs = [
       socket.onChat((frame) => {
@@ -179,13 +205,17 @@ export function ChatView({ socket, origin, onTitle }: {
         setRefused(false)
       }),
       socket.onChatError(() => setRefused(true)),
-      socket.onConnection(setConnection),
+      socket.onConnection((next) => {
+        setConnection(next)
+        if (next === 'open' && fallback === null) fallback = window.setTimeout(() => setLoadedFor(socket), LOADED_FALLBACK_MS)
+      }),
       socket.onAgent(setOnline),
     ]
     socket.resumeChat(stream.since())
     return () => {
       for (const off of offs) off()
       cancelDraw?.()
+      if (fallback !== null) window.clearTimeout(fallback)
       socket.setChatSince(() => ({}))
     }
   }, [socket, stream])
@@ -208,6 +238,17 @@ export function ChatView({ socket, origin, onTitle }: {
   // `pinned` as the screen shows it: the jump button is up while the reader
   // has let go of the end.
   const [away, setAway] = useState(false)
+  const run = runKey === null ? null : findRun(items, runKey)
+  // A reader opening or closing a fold is reading that row: the view lets go of
+  // the end, so the row stays where it was instead of jumping as it grows. A
+  // fold in the run sheet leaves the chat behind it as it was.
+  const sheetOpen = useRef(false)
+  useEffect(() => { sheetOpen.current = run !== null })
+  useEffect(() => folds.onToggle(() => {
+    if (sheetOpen.current) return
+    pinned.current = false
+    setAway(true)
+  }), [folds])
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scroller.current,
@@ -236,93 +277,112 @@ export function ChatView({ socket, origin, onTitle }: {
 
   const notices = origin === 'external' || connection === 'closed' || refused
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      {/* The chat's own first row: the count and Debug, small and muted, on
-          the right of the column. */}
-      <div className="mx-auto flex w-full max-w-[800px] shrink-0 items-center justify-end gap-3 px-4 py-2">
-        <span className="text-caption text-muted-foreground">
-          {!online ? <span className={toneText.warn}>Mac offline</span>
-            : <><span className="num">{items.length}</span> {items.length === 1 ? 'item' : 'items'}</>}
-        </span>
-        <Toggle size="sm" pressed={debug} onToggle={() => { setDebug(!debug); writeDebug(!debug) }}>
-          Debug
-        </Toggle>
-      </div>
-      {notices && (
-        <div className="mx-auto flex w-full max-w-[800px] shrink-0 flex-col gap-2 px-4 pb-2">
-          {origin === 'external' && (
-            <Notice tone="idle">
-              Started outside the platform - read-only. Use <code className="machine" translate="no">tether run</code> or Resume in platform to type here.
-            </Notice>
-          )}
-          {connection === 'closed' && (
-            <Notice tone="bad">disconnected - the session keeps going; this window is reconnecting</Notice>
-          )}
-          {refused && (
-            <Notice tone="bad">This window can no longer follow the conversation - reload the page</Notice>
-          )}
-        </div>
-      )}
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        <div
-          ref={scroller}
-          role="region"
-          aria-label="Conversation"
-          // A scrolling box a keyboard can reach.
-          tabIndex={0}
-          onScroll={(e) => {
-            // Only the reader scrolling up lets go of the end: the jump to the
-            // end below, or rows growing under it, never does.
-            const el = e.currentTarget
-            if (el.scrollHeight - el.scrollTop - el.clientHeight < PINNED_SLACK) pinned.current = true
-            else if (el.scrollTop < lastTop.current) pinned.current = false
-            lastTop.current = el.scrollTop
-            setAway(!pinned.current)
-          }}
-          className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          {items.length === 0 ? (
-            <div className="mx-auto w-full max-w-[800px] px-4 py-6">
-              <EmptyState icon={online ? MessagesSquare : WifiOff}>
-                {online ? 'No conversation yet' : 'Mac offline - the conversation shows when it is back'}
-              </EmptyState>
+    <FoldContext.Provider value={folds}>
+      <RunContext.Provider value={setRunKey}>
+        <div className="flex h-full min-h-0 flex-col">
+          {/* The chat's own first row: the count, Collapse all and Debug, small
+              and muted, on the right of the column. */}
+          <div className="mx-auto flex w-full max-w-[800px] shrink-0 items-center justify-end gap-3 px-4 py-2">
+            <span className="text-caption text-muted-foreground">
+              {!online ? <span className={toneText.warn}>Mac offline</span>
+                : <><span className="num">{items.length}</span> {items.length === 1 ? 'item' : 'items'}</>}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!anyOpen}
+              onClick={() => folds.collapseAll()}
+              className="rounded-full"
+            >
+              Collapse all
+            </Button>
+            <Toggle size="sm" pressed={debug} onToggle={() => { setDebug(!debug); writeDebug(!debug) }}>
+              Debug
+            </Toggle>
+          </div>
+          {notices && (
+            <div className="mx-auto flex w-full max-w-[800px] shrink-0 flex-col gap-2 px-4 pb-2">
+              {origin === 'external' && (
+                <Notice tone="idle">
+                  Started outside the platform - read-only. Use <code className="machine" translate="no">tether run</code> or Resume in platform to type here.
+                </Notice>
+              )}
+              {connection === 'closed' && (
+                <Notice tone="bad">disconnected - the session keeps going; this window is reconnecting</Notice>
+              )}
+              {refused && (
+                <Notice tone="bad">This window can no longer follow the conversation - reload the page</Notice>
+              )}
             </div>
-          ) : (
-            <div className="relative w-full" style={{ height: total }}>
-              {virtualizer.getVirtualItems().map((row) => (
-                <div
-                  key={row.key}
-                  data-index={row.index}
-                  ref={virtualizer.measureElement}
-                  className={cn(
-                    'absolute left-0 top-0 w-full min-w-0 px-4',
-                    row.index === 0 && 'pt-2',
-                    row.index === items.length - 1 && 'pb-6',
+          )}
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            <div
+              ref={scroller}
+              role="region"
+              aria-label="Conversation"
+              // A scrolling box a keyboard can reach.
+              tabIndex={0}
+              onScroll={(e) => {
+                // Only the reader scrolling up lets go of the end: the jump to the
+                // end below, or rows growing under it, never does.
+                const el = e.currentTarget
+                if (el.scrollHeight - el.scrollTop - el.clientHeight < PINNED_SLACK) pinned.current = true
+                else if (el.scrollTop < lastTop.current) pinned.current = false
+                lastTop.current = el.scrollTop
+                setAway(!pinned.current)
+              }}
+              className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              {items.length === 0 ? (
+                <div className="mx-auto w-full max-w-[800px] px-4 py-6">
+                  {online && !loaded ? (
+                    <div className="flex justify-center"><Loading level="block" what="Loading conversation" /></div>
+                  ) : (
+                    <EmptyState icon={online ? MessagesSquare : WifiOff}>
+                      {online ? 'No conversation yet' : 'Mac offline - the conversation shows when it is back'}
+                    </EmptyState>
                   )}
-                  style={{ transform: `translateY(${row.start}px)` }}
-                >
-                  <div className="mx-auto w-full min-w-0 max-w-[800px]">
-                    <ConversationItemView item={items[row.index]} />
-                  </div>
                 </div>
-              ))}
+              ) : (
+                <div className="relative w-full" style={{ height: total }}>
+                  {virtualizer.getVirtualItems().map((row) => (
+                    <div
+                      key={row.key}
+                      data-index={row.index}
+                      ref={virtualizer.measureElement}
+                      className={cn(
+                        'absolute left-0 top-0 w-full min-w-0 px-4',
+                        row.index === 0 && 'pt-2',
+                        row.index === items.length - 1 && 'pb-6',
+                      )}
+                      style={{ transform: `translateY(${row.start}px)` }}
+                    >
+                      <div className="mx-auto w-full min-w-0 max-w-[800px]">
+                        <ConversationItemView item={items[row.index]} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-          )}
+            {away && items.length > 0 && (
+              // Happy's: a round floating key, bottom-centre above the dock.
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Jump to latest"
+                onClick={jumpToLatest}
+                className="absolute bottom-4 left-1/2 size-9 -translate-x-1/2 animate-fade-in rounded-full border-hairline border-border bg-raised shadow-float hover:bg-well coarse:size-11"
+              >
+                <ArrowDown aria-hidden="true" strokeWidth={1.75} className="!size-5" />
+              </Button>
+            )}
+          </div>
+          <RunSheet run={run} onClose={() => setRunKey(null)} />
         </div>
-        {away && items.length > 0 && (
-          // Happy's: a round floating key, bottom-centre above the dock.
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label="Jump to latest"
-            onClick={jumpToLatest}
-            className="absolute bottom-4 left-1/2 size-9 -translate-x-1/2 animate-fade-in rounded-full border-hairline border-border bg-raised shadow-float hover:bg-well coarse:size-11"
-          >
-            <ArrowDown aria-hidden="true" strokeWidth={1.75} className="!size-5" />
-          </Button>
-        )}
-      </div>
-    </div>
+      </RunContext.Provider>
+    </FoldContext.Provider>
   )
 }
