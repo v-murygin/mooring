@@ -12,6 +12,8 @@ public enum SettingsAction: Equatable, Sendable {
     case loginItems
     case checkCswap
     case runTool(id: String, action: String)
+    /// Download the app update on offer, its progress in General.
+    case updateApp
 }
 
 /// Which Settings tab shows, the action a tab should start once it appears,

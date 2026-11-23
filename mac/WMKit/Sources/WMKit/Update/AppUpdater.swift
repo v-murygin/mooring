@@ -1,0 +1,519 @@
+import Darwin
+import Foundation
+import Observation
+import os
+
+/// Puts a verified copy in place of the app and opens it again: the real swap and waiter, or a
+/// recorder in fixture mode.
+@MainActor
+public protocol UpdateFinishing {
+    func swap(_ staged: URL, with current: URL) throws
+    func relaunch(pid: Int32, bundle: URL) throws
+}
+
+public struct LiveUpdateFinisher: UpdateFinishing {
+    public init() {}
+
+    public func swap(_ staged: URL, with current: URL) throws {
+        try BundleSwap.swap(staged, with: current)
+    }
+
+    public func relaunch(pid: Int32, bundle: URL) throws {
+        try RelaunchWaiter.spawn(pid: pid, bundle: bundle)
+    }
+}
+
+/// Records the swap and the relaunch instead of doing them: fixture mode.
+@MainActor
+public final class RecordingUpdateFinisher: UpdateFinishing {
+    public private(set) var recorded: [String] = []
+
+    public init() {}
+
+    public func swap(_ staged: URL, with current: URL) throws {
+        recorded.append("swap \(staged.path) \(current.path)")
+    }
+
+    public func relaunch(pid: Int32, bundle: URL) throws {
+        recorded.append("relaunch \(pid) \(bundle.path)")
+    }
+}
+
+/// The app's own update through gh: check the latest release, download it, check it against
+/// Tether's Developer ID on the image and again once staged beside the app, and swap it in on
+/// Relaunch or at quit. The app never asks the network itself and never sees gh's token.
+@MainActor
+@Observable
+public final class AppUpdater {
+    public struct Setup {
+        public var app: SemVer
+        public var bundleID: String
+        /// The app's own bundle, the one the swap replaces.
+        public var bundle: URL
+        /// `~/Library/Caches/<bundle id>`: downloads go into `update-<version>-<uuid>` inside it.
+        public var cache: URL
+        public var tools: UpdateTools
+        public var runner: any ToolRunning
+        public var checker: any CodeChecking
+        public var finisher: any UpdateFinishing
+        public var notice: any RelaunchNoticing
+        public var pid: Int32
+        public var mounts: @Sendable () -> [String]
+
+        public init(
+            app: SemVer, bundleID: String, bundle: URL, cache: URL, tools: UpdateTools, runner: any ToolRunning,
+            checker: any CodeChecking, finisher: any UpdateFinishing, notice: any RelaunchNoticing,
+            pid: Int32 = getpid(), mounts: @escaping @Sendable () -> [String] = UpdateSweep.mountedPaths
+        ) {
+            self.app = app
+            self.bundleID = bundleID
+            self.bundle = bundle
+            self.cache = cache
+            self.tools = tools
+            self.runner = runner
+            self.checker = checker
+            self.finisher = finisher
+            self.notice = notice
+            self.pid = pid
+            self.mounts = mounts
+        }
+    }
+
+    public static let firstCheck: Duration = .seconds(60)
+    public static let checkInterval: Duration = .seconds(86_400)
+
+    public private(set) var state: AppUpdateState = .idle
+    /// Set by the first launch after an update, for that launch only.
+    public private(set) var updatedTo: SemVer?
+    /// The release whose ready alert waits to be shown.
+    public private(set) var readyAlert: AppRelease?
+
+    @ObservationIgnored private let setup: Setup
+    @ObservationIgnored private let preferences: Preferences
+    @ObservationIgnored private let locateGh: @MainActor () -> URL?
+    @ObservationIgnored private let blocker: @MainActor () -> String?
+    @ObservationIgnored private let terminate: @MainActor () -> Void
+    @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
+    /// The verified copy beside the app, while `state` is ready.
+    @ObservationIgnored private var staged: URL?
+    @ObservationIgnored private var download: Task<Void, Never>?
+
+    public init(
+        setup: Setup,
+        preferences: Preferences,
+        locateGh: @escaping @MainActor () -> URL?,
+        blocker: @escaping @MainActor () -> String?,
+        terminate: @escaping @MainActor () -> Void,
+        now: @escaping () -> Date = Date.init,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
+        self.setup = setup
+        self.preferences = preferences
+        self.locateGh = locateGh
+        self.blocker = blocker
+        self.terminate = terminate
+        self.now = now
+        self.sleep = sleep
+    }
+
+    public var availableVersion: SemVer? { state.available }
+
+    /// What keeps Check and Update off right now; nil when they can run.
+    public var blockedReason: String? {
+        blocker() == nil ? nil : UpdateFailureText.busy
+    }
+
+    // MARK: Launch
+
+    /// First thing at launch: removes the relaunch notice, notes an update that just arrived and
+    /// clears what a killed update left behind.
+    public func launch() async {
+        setup.notice.clear()
+        if let pending = preferences.appUpdatePending {
+            preferences.appUpdatePending = nil
+            if SemVer(pending) == setup.app {
+                updatedTo = setup.app
+                preferences.appUpdateCheckedAt = nil
+            }
+        }
+        if let checked = preferences.appUpdateCheckedAt {
+            state = .upToDate(checkedAt: checked)
+        }
+        await UpdateSweep.run(
+            cache: setup.cache, bundleParent: setup.bundle.deletingLastPathComponent(),
+            hdiutil: setup.tools.hdiutil, runner: setup.runner, mounts: setup.mounts
+        )
+    }
+
+    /// A check a minute after launch, then every 24 hours while the app runs; ends when the task
+    /// is cancelled.
+    public func runSchedule() async {
+        do {
+            try await sleep(Self.firstCheck)
+            while !Task.isCancelled {
+                await check(manual: false)
+                try await sleep(Self.checkInterval)
+            }
+        } catch {
+            return
+        }
+    }
+
+    // MARK: Check
+
+    /// Asks gh for the latest release. An automatic check that cannot run or fails changes
+    /// nothing on screen; only a manual one shows why.
+    public func check(manual: Bool) async {
+        guard !state.isWorking else { return }
+        if blocker() != nil {
+            if manual { state = .failed(UpdateFailure(message: UpdateFailureText.busy, release: nil)) }
+            return
+        }
+        guard let gh = locateGh() else {
+            if manual { state = .needsGh(UpdateFailureText.ghMissing) }
+            return
+        }
+        let before = state
+        state = .checking
+        let result = await setup.runner.run(
+            gh, ["release", "view", "-R", VersionCheck.releaseRepo, "--json", "tagName,isDraft,isPrerelease,assets"],
+            timeout: .seconds(30)
+        )
+        let outcome = Self.verdict(result, app: setup.app)
+        switch outcome {
+        case .success(.upToDate):
+            if case .ready = before {
+                state = before
+            } else {
+                let at = now()
+                preferences.appUpdateCheckedAt = at
+                state = .upToDate(checkedAt: at)
+            }
+        case .success(.available(let version, let dmg, let sha, let size)):
+            preferences.appUpdateCheckedAt = nil
+            let release = AppRelease(version: version, dmg: dmg, sha: sha, size: size)
+            if case .ready(let stagedRelease) = before, stagedRelease.version >= version {
+                state = before
+            } else {
+                // Only the newest verified copy is ever beside the app.
+                removeStaged()
+                state = .available(release)
+            }
+        case .success(.noAssets(let tag)):
+            state = manual ? .failed(UpdateFailure(message: UpdateFailureText.noAssets(tag: tag), release: nil)) : before
+        case .failure(let failed):
+            state = manual ? failed.state : before
+        }
+    }
+
+    private static func verdict(_ result: ToolResult, app: SemVer) -> Result<ReleaseVerdict, StateFailure> {
+        if let failure = ghFailure(result, release: nil) { return .failure(StateFailure(failure)) }
+        guard let release = try? JSONDecoder().decode(GhRelease.self, from: result.stdout) else {
+            return .failure(StateFailure(.failed(UpdateFailure(message: UpdateFailureText.unreadable, release: nil))))
+        }
+        return .success(ReleaseVerdict.evaluate(release, app: app))
+    }
+
+    /// The state a failed gh run leads to; nil when it succeeded.
+    private static func ghFailure(_ result: ToolResult, release: AppRelease?) -> AppUpdateState? {
+        if result.launchFailure != nil { return .needsGh(UpdateFailureText.ghMissing) }
+        if result.timedOut {
+            return .failed(UpdateFailure(message: UpdateFailureText.network("gh did not finish in time"), release: release))
+        }
+        guard result.exit != 0 else { return nil }
+        switch UpdateFailureText.gh(exit: result.exit, stderr: result.stderr) {
+        case .signedOut: return .needsGh(UpdateFailureText.signedOut)
+        case .notVisible: return .failed(UpdateFailure(message: UpdateFailureText.notVisible, release: release))
+        case .network(let text): return .failed(UpdateFailure(message: text, release: release))
+        }
+    }
+
+    private struct StateFailure: Error {
+        let state: AppUpdateState
+        init(_ state: AppUpdateState) { self.state = state }
+    }
+
+    // MARK: Download
+
+    /// Downloads, checks and stages the release on offer (or the one whose download failed).
+    public func download() async {
+        let release: AppRelease
+        switch state {
+        case .available(let offered): release = offered
+        case .failed(let failure) where failure.release != nil: release = failure.release!
+        default: return
+        }
+        if blocker() != nil {
+            state = .failed(UpdateFailure(message: UpdateFailureText.busy, release: release))
+            return
+        }
+        guard let gh = locateGh() else {
+            state = .needsGh(UpdateFailureText.ghMissing)
+            return
+        }
+        removeStaged()
+        let task = Task { await self.fetch(release, gh: gh) }
+        download = task
+        await task.value
+        download = nil
+    }
+
+    /// Ends a download on its way; the update is offered again.
+    public func stop() {
+        guard case .downloading = state else { return }
+        download?.cancel()
+    }
+
+    private enum StepFailure: Error {
+        case failed(UpdateFailure)
+        case cancelled
+    }
+
+    private func fetch(_ release: AppRelease, gh: URL) async {
+        state = .downloading(release, bytes: 0)
+        let folder = setup.cache.appending(
+            path: "update-\(release.version)-\(UUID().uuidString)", directoryHint: .isDirectory
+        )
+        var stagedCopy: URL?
+        do {
+            try FileManager.default.createDirectory(
+                at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+            )
+            try await fetchAssets(release, gh: gh, into: folder)
+            state = .verifying(release)
+            let dmg = folder.appending(path: release.dmg)
+            try await checkSum(release, folder: folder)
+            try await accepted(["-a", "-vv", "-t", "open", "--context", "context:primary-signature", dmg.path])
+            let mount = try await attach(dmg, in: folder)
+            do {
+                let app = try oneApp(on: mount)
+                try await checkApp(app, release: release)
+                stagedCopy = try await stage(app, release: release)
+            } catch {
+                await detach(mount)
+                throw error
+            }
+            await detach(mount)
+            guard let copy = stagedCopy else { throw StepFailure.cancelled }
+            try await checkApp(copy, release: release)
+            try? FileManager.default.removeItem(at: folder)
+            staged = copy
+            state = .ready(release)
+            readyAlert = release
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            if let stagedCopy { try? FileManager.default.removeItem(at: stagedCopy) }
+            if case StepFailure.failed(let failure) = error {
+                state = .failed(failure)
+            } else if Task.isCancelled || (error as? StepFailure) != nil {
+                state = .available(release)
+            } else {
+                state = .failed(UpdateFailure(
+                    message: UpdateFailureText.cannotReplace(
+                        folder: setup.cache.path, reason: error.localizedDescription
+                    ),
+                    release: release
+                ))
+            }
+        }
+    }
+
+    /// gh writes the DMG at its final name and grows it, so its size on disk is the progress.
+    private func fetchAssets(_ release: AppRelease, gh: URL, into folder: URL) async throws {
+        let dmg = folder.appending(path: release.dmg)
+        let poll = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                let size = (try? FileManager.default.attributesOfItem(atPath: dmg.path)[.size] as? Int) ?? 0
+                if case .downloading(release, _) = self?.state { self?.state = .downloading(release, bytes: size) }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        defer { poll.cancel() }
+        let result = await setup.runner.run(
+            gh,
+            ["release", "download", release.tag, "-R", VersionCheck.releaseRepo, "-p", release.dmg, "-p", release.sha,
+             "-D", folder.path],
+            timeout: .seconds(600)
+        )
+        if result.cancelled || Task.isCancelled { throw StepFailure.cancelled }
+        if let failed = Self.ghFailure(result, release: release) {
+            if case .failed(let failure) = failed { throw StepFailure.failed(failure) }
+            throw StepFailure.failed(UpdateFailure(message: failed.line(app: setup.app), release: release))
+        }
+    }
+
+    private func fail(_ message: String, _ release: AppRelease?, byHand: Bool = false) -> StepFailure {
+        .failed(UpdateFailure(message: message, release: release, byHand: byHand))
+    }
+
+    private func checkSum(_ release: AppRelease, folder: URL) async throws {
+        let damaged = fail(UpdateFailureText.damaged, release)
+        let sumFile = folder.appending(path: release.sha)
+        guard let size = try? FileManager.default.attributesOfItem(atPath: sumFile.path)[.size] as? Int,
+              size <= 4096,
+              let text = try? String(contentsOf: sumFile, encoding: .utf8),
+              let expected = Sha256File.expected(text, dmg: release.dmg)
+        else { throw damaged }
+        let dmg = folder.appending(path: release.dmg)
+        let digest = await Task.detached { try? Sha256File.digest(of: dmg) }.value
+        guard digest == expected else { throw damaged }
+    }
+
+    /// spctl's verdict on a DMG or an app; anything but a notarized Developer ID stops the update.
+    private func accepted(_ arguments: [String]) async throws {
+        let result = await setup.runner.run(setup.tools.spctl, arguments, timeout: .seconds(120))
+        if result.cancelled { throw StepFailure.cancelled }
+        guard UpdateTools.spctlAccepts(result) else { throw fail(UpdateFailureText.notTrusted, currentRelease) }
+    }
+
+    private var currentRelease: AppRelease? {
+        switch state {
+        case .downloading(let release, _), .verifying(let release): release
+        default: nil
+        }
+    }
+
+    private func attach(_ dmg: URL, in folder: URL) async throws -> URL {
+        let result = await setup.runner.run(
+            setup.tools.hdiutil,
+            ["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountrandom", folder.path, "-plist", dmg.path],
+            timeout: .seconds(180)
+        )
+        if result.cancelled { throw StepFailure.cancelled }
+        guard result.exit == 0, !result.timedOut, let point = UpdateTools.mountPoint(attachPlist: result.stdout) else {
+            throw fail(UpdateFailureText.cannotOpen, currentRelease)
+        }
+        let mount = URL(fileURLWithPath: point, isDirectory: true)
+        // The image is mounted inside the download folder and nowhere else.
+        guard mount.deletingLastPathComponent().resolvingSymlinksInPath().path
+            == folder.resolvingSymlinksInPath().path
+        else {
+            await detach(mount)
+            throw fail(UpdateFailureText.cannotOpen, currentRelease)
+        }
+        return mount
+    }
+
+    private func detach(_ mount: URL) async {
+        let result = await setup.runner.run(setup.tools.hdiutil, ["detach", mount.path], timeout: .seconds(60))
+        if result.exit != 0 {
+            Self.logger.error("hdiutil detach failed (exit \(result.exit)); the next launch detaches it")
+        }
+    }
+
+    private func oneApp(on mount: URL) throws -> URL {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: mount.path)) ?? []
+        let apps = names.filter { $0.hasSuffix(".app") }
+        guard apps.count == 1 else { throw fail(UpdateFailureText.notOneApp, currentRelease) }
+        return mount.appending(path: apps[0], directoryHint: .isDirectory)
+    }
+
+    /// Tether's Developer ID and identifier in the signature, notarized for Gatekeeper, and the
+    /// version and bundle id the release promised.
+    private func checkApp(_ app: URL, release: AppRelease) async throws {
+        let notTrusted = fail(UpdateFailureText.notTrusted, release)
+        let checker = setup.checker
+        let requirement = CodeRequirement.developerID(identifier: setup.bundleID)
+        let signature = await Task.detached { checker.check(app, requirement: requirement) }.value
+        guard signature == .pass else { throw notTrusted }
+        try await accepted(["-a", "-vv", "-t", "exec", app.path])
+        let info = NSDictionary(contentsOf: app.appending(path: "Contents/Info.plist"))
+        guard info?["CFBundleShortVersionString"] as? String == release.version.description,
+              info?["CFBundleIdentifier"] as? String == setup.bundleID
+        else { throw notTrusted }
+    }
+
+    /// Copies the app beside the running one, on the same volume, under a hidden name without
+    /// `.app`: LaunchServices registers any `.app` there within seconds, and a second registered
+    /// Tether could answer the app's links.
+    private func stage(_ app: URL, release: AppRelease) async throws -> URL {
+        let parent = setup.bundle.deletingLastPathComponent()
+        guard Darwin.access(parent.path, W_OK) == 0 else {
+            throw fail(
+                UpdateFailureText.cannotReplace(folder: parent.path, reason: String(cString: strerror(errno))),
+                release, byHand: true
+            )
+        }
+        let copy = parent.appending(path: ".Tether-update-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let result = await setup.runner.run(setup.tools.ditto, [app.path, copy.path], timeout: .seconds(600))
+        guard result.exit == 0, !result.timedOut, !result.cancelled else {
+            try? FileManager.default.removeItem(at: copy)
+            if result.cancelled { throw StepFailure.cancelled }
+            let reason = result.stderr.split(whereSeparator: \.isNewline).last.map(String.init)
+                ?? "ditto exited with \(result.exit)"
+            throw fail(UpdateFailureText.cannotReplace(folder: parent.path, reason: reason), release, byHand: true)
+        }
+        // Only this user can reach into it until the swap.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: copy.path)
+        return copy
+    }
+
+    private func removeStaged() {
+        if let staged { try? FileManager.default.removeItem(at: staged) }
+        staged = nil
+        if case .ready = state { state = .idle }
+    }
+
+    // MARK: Relaunch and quit
+
+    public func dismissReadyAlert() {
+        readyAlert = nil
+    }
+
+    /// Swaps the staged copy in, leaves the relaunch notice in case the app does not come back,
+    /// starts the waiter and quits.
+    public func relaunch() {
+        guard case .ready(let release) = state, install(release) else { return }
+        state = .installing(release)
+        let notice = setup.notice
+        Task {
+            await notice.schedule(version: release.version)
+            do {
+                try setup.finisher.relaunch(pid: setup.pid, bundle: setup.bundle)
+            } catch {
+                Self.logger.error("the relaunch waiter did not start: \(error.localizedDescription)")
+            }
+            terminate()
+        }
+    }
+
+    /// At quit: a staged copy (Later) goes in place; nothing else runs. A download on its way stops;
+    /// what it leaves is cleared at the next launch.
+    public func finishAtQuit() {
+        download?.cancel()
+        if case .ready(let release) = state {
+            _ = install(release)
+        }
+    }
+
+    private func install(_ release: AppRelease) -> Bool {
+        guard let staged else { return false }
+        let manager = FileManager.default
+        let mode = (try? manager.attributesOfItem(atPath: setup.bundle.path)[.posixPermissions] as? Int) ?? 0o755
+        try? manager.setAttributes([.posixPermissions: mode], ofItemAtPath: staged.path)
+        do {
+            try setup.finisher.swap(staged, with: setup.bundle)
+        } catch {
+            let reason = (error as? BundleSwapError)?.reason ?? error.localizedDescription
+            try? manager.removeItem(at: staged)
+            self.staged = nil
+            state = .failed(UpdateFailure(
+                message: UpdateFailureText.cannotReplace(
+                    folder: setup.bundle.deletingLastPathComponent().path, reason: reason
+                ),
+                release: release, byHand: true
+            ))
+            return false
+        }
+        // The old bundle now sits at the staged path.
+        try? manager.removeItem(at: staged)
+        self.staged = nil
+        preferences.appUpdatePending = release.version.description
+        return true
+    }
+
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? AppIdentity.bundleID, category: "update"
+    )
+}

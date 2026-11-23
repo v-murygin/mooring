@@ -11,6 +11,7 @@ struct MenuContent: View {
     @Environment(Preferences.self) private var preferences
     @Environment(AccountSwitcher.self) private var switcher
     @Environment(LauncherStore.self) private var launcher
+    @Environment(AppUpdater.self) private var updater
 
     var body: some View {
         let state = status.menuState
@@ -26,7 +27,8 @@ struct MenuContent: View {
             doctorErrors: doctor.errorCount,
             launcher: launcher.bannerOffer,
             loginItemsBlocked: launcher.blocked,
-            now: now
+            now: now,
+            appUpdate: updater.availableVersion
         )
         MenuBannerItems(banners: banners)
 

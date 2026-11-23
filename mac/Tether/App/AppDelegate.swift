@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate(ignoringOtherApps: true)
             return
         }
+        services.startUpdates()
         if environment.registersLoginItem {
             registerLoginItemOnFirstLaunch()
         }
@@ -54,12 +55,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// A connect request on its way is withdrawn first, so the panel stops listing it; one approved
-    /// meanwhile finishes its follow-up first.
+    /// meanwhile finishes its follow-up first. Then an app update staged with Later goes in place.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let join = services.joinFlow
-        guard join.isRunning else { return .terminateNow }
+        let updater = services.updater
+        guard join.isRunning else {
+            updater.finishAtQuit()
+            return .terminateNow
+        }
         Task {
             await join.withdraw()
+            updater.finishAtQuit()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

@@ -33,7 +33,8 @@ public struct MenuBanner: Equatable, Sendable {
 }
 
 public enum MenuBanners {
-    /// Every banner that applies, highest first. `version` is this app's version.
+    /// Every banner that applies, highest first. `version` is this app's version, `appUpdate` a
+    /// newer release of the app on offer.
     public static func evaluate(
         state: MenuState,
         wm: WmStatus?,
@@ -45,7 +46,8 @@ public enum MenuBanners {
         doctorErrors: Int,
         launcher: LauncherOffer = .notOffered,
         loginItemsBlocked: Bool = false,
-        now: Date
+        now: Date,
+        appUpdate: SemVer? = nil
     ) -> [MenuBanner] {
         var banners: [MenuBanner] = []
         let run = AgentActions.runState(wm: wm, watchdog: watchdog, now: now)
@@ -93,6 +95,12 @@ public enum MenuBanners {
             // An update reloads the jobs behind the owner's Login Items switch: the line stays, the item goes.
             banners.append(loginItemsBlocked && banner.action == .settings(.agent, .updateAgent)
                 ? MenuBanner(message: banner.message) : banner)
+        }
+        if let appUpdate {
+            banners.append(MenuBanner(
+                message: "Tether \(appUpdate) is available", button: "Update Tether",
+                action: .settings(.general, .updateApp)
+            ))
         }
         if doctorErrors > 0 {
             banners.append(MenuBanner(

@@ -16,6 +16,8 @@ public final class Preferences {
         public static let logSource = "logSource"
         public static let logFilter = "logFilter"
         public static let logFollow = "logFollow"
+        public static let appUpdateCheckedAt = "appUpdateCheckedAt"
+        public static let appUpdatePending = "appUpdatePending"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -100,6 +102,18 @@ public final class Preferences {
         set { write(\.logFollow, Key.logFollow, newValue, inEffect: bool(Key.logFollow, default: true)) }
     }
 
+    /// When a check last found the app up to date; cleared once a newer release is seen.
+    public var appUpdateCheckedAt: Date? {
+        get { read(\.appUpdateCheckedAt) { defaults.object(forKey: Key.appUpdateCheckedAt) as? Date } }
+        set { writeOptional(\.appUpdateCheckedAt, Key.appUpdateCheckedAt, newValue) }
+    }
+
+    /// The version just swapped in, until the next launch says "Updated to" it once.
+    public var appUpdatePending: String? {
+        get { read(\.appUpdatePending) { defaults.string(forKey: Key.appUpdatePending) } }
+        set { writeOptional(\.appUpdatePending, Key.appUpdatePending, newValue) }
+    }
+
     private func read<Value>(_ keyPath: KeyPath<Preferences, Value>, _ value: () -> Value) -> Value {
         access(keyPath: keyPath)
         return value()
@@ -120,6 +134,14 @@ public final class Preferences {
 
     private func tab() -> SettingsTab {
         defaults.string(forKey: Key.settingsTab).flatMap(SettingsTab.init) ?? .general
+    }
+
+    private func writeOptional<Value: Equatable>(
+        _ keyPath: KeyPath<Preferences, Value?>, _ key: String, _ value: Value?
+    ) {
+        withMutation(keyPath: keyPath) {
+            if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+        }
     }
 
     /// Writing the value already in effect changes nothing and tells no observer: a scene

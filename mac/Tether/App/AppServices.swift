@@ -30,6 +30,8 @@ final class AppServices {
     let notifier: HealthNotifier
     /// A fixture's checks answer from its scenario, never from a real signature.
     let codeChecker: any CodeChecking
+    let updater: AppUpdater
+    private var updates: Task<Void, Never>?
     private let notificationResponder: NotificationResponder?
 
     init(environment: AppEnvironment) {
@@ -66,6 +68,9 @@ final class AppServices {
             router: router, switcher: accountSwitcher, launcher: launcher
         )
         logs = Self.logStore(environment, preferences)
+        updater = Self.appUpdater(
+            environment, preferences: preferences, tools: tools, runner: runner, lid: lid, checker: codeChecker
+        )
         let opener = opener
         let preferences = preferences
         let live = if case .live = environment { true } else { false }
@@ -123,6 +128,72 @@ final class AppServices {
             home: FileManager.default.homeDirectoryForCurrentUser,
             translocated: LauncherEligibility.isTranslocated(bundle)
         )
+    }
+
+    /// A real run updates through the system's tools and swaps the bundle; a fixture runs its
+    /// scenario's fakes, keeps downloads in its own cache and only records the swap, the relaunch
+    /// and the relaunch notice.
+    private static func appUpdater(
+        _ environment: AppEnvironment, preferences: Preferences, tools: ToolsStore, runner: ActionRunner,
+        lid: LidSleep, checker: any CodeChecking
+    ) -> AppUpdater {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let live = if case .live = environment { true } else { false }
+        let scenario = environment.scenarioDir
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let setup = AppUpdater.Setup(
+            app: AppIdentity.version,
+            bundleID: AppIdentity.bundleID,
+            bundle: environment.bundleURL,
+            cache: scenario.map { $0.appending(path: "cache", directoryHint: .isDirectory) }
+                ?? caches.appending(path: AppIdentity.bundleID, directoryHint: .isDirectory),
+            tools: scenario.map(UpdateTools.scenario) ?? .system,
+            runner: ProcessToolRunner(environment: UpdateTools.environment(home: home)),
+            checker: checker,
+            finisher: live ? LiveUpdateFinisher() : RecordingUpdateFinisher(),
+            notice: live ? RelaunchNotice(center: UNUserNotificationCenter.current()) : RecordingRelaunchNotice()
+        )
+        return AppUpdater(
+            setup: setup,
+            preferences: preferences,
+            locateGh: { [tools] in
+                if let scenario {
+                    let gh = scenario.appending(path: "bin/gh")
+                    return ToolLocator.isExecutableFile(gh) ? gh : nil
+                }
+                // The gh that `tether tools` found, else the first on the launchd PATH.
+                if let path = tools.report?.tools.first(where: { $0.id == "gh" && $0.found })?.path {
+                    let row = URL(fileURLWithPath: path)
+                    if ToolLocator.isExecutableFile(row) { return row }
+                }
+                return ToolLocator.locate(names: ["gh"], home: home)
+            },
+            blocker: { [runner, lid] in
+                runner.lockReason ?? (lid.working || lid.confirming ? UpdateFailureText.busy : nil)
+            },
+            terminate: { if live { NSApp.terminate(nil) } }
+        )
+    }
+
+    /// At launch: clears the relaunch notice and what a killed update left, then checks a minute
+    /// after launch and every day. A fixture checks only when `answers/update.txt` says `check`
+    /// (or `download`, which also downloads), at once, so a capture shows the result.
+    func startUpdates() {
+        guard environment != .notConfigured, updates == nil else { return }
+        let updater = updater
+        let live = if case .live = environment { true } else { false }
+        let action = environment.scenarioDir
+            .flatMap { try? String(contentsOf: $0.appending(path: "answers/update.txt"), encoding: .utf8) }?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        updates = Task {
+            await updater.launch()
+            if live {
+                await updater.runSchedule()
+                return
+            }
+            if action == "check" || action == "download" { await updater.check(manual: true) }
+            if action == "download" { await updater.download() }
+        }
     }
 
     /// The Computer Name from System Settings > General > Sharing; a fixture's Mac is a MacBook.
@@ -243,5 +314,6 @@ extension View {
             .environment(services.loginItem)
             .environment(services.menu)
             .environment(services.logs)
+            .environment(services.updater)
     }
 }

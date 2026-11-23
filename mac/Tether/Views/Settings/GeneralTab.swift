@@ -15,7 +15,6 @@ struct GeneralTab: View {
 
     @State private var pendingRun: ConfirmedRun?
     @State private var notifications: UNAuthorizationStatus?
-    @State private var showsAppUpdate = false
 
     /// The owner may come back from System Settings with a login item or notifications changed.
     private let becameActive = NotificationCenter.default
@@ -29,7 +28,7 @@ struct GeneralTab: View {
             icons
             openAtLogin
             notices
-            about
+            AboutSection()
         }
         .formStyle(.grouped)
         .settingsPane()
@@ -280,36 +279,5 @@ struct GeneralTab: View {
     private func readSystemSettings() async {
         loginItem.refresh()
         notifications = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-    }
-
-    // MARK: About
-
-    private var about: some View {
-        let app = AppIdentity.version
-        let running = status.agent.flatMap { SemVer($0.agentVersion) }
-        let onDisk = status.wm.flatMap { SemVer($0.wmVersion) }
-        let verdict = VersionCheck.verdict(
-            app: app, agent: status.agent, wm: status.wm, availability: status.availability
-        )
-        return Section("About") {
-            Text(VersionCheck.aboutLine(
-                app: app, running: status.agent?.agentVersion, onDisk: status.wm?.wmVersion,
-                availability: status.availability, cli: status.cliName
-            ))
-            .textSelection(.enabled)
-            if let message = verdict.message(app: app, running: running, onDisk: onDisk) {
-                HStack {
-                    Label(message, systemImage: "exclamationmark.circle")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if let title = verdict.updateAgentTitle {
-                        Button(title) { router.open(.agent, action: .updateAgent) }
-                    }
-                }
-            }
-            DisclosureGroup("How to update the app", isExpanded: $showsAppUpdate) {
-                AppUpdateLines(version: { if case .appOlder(let agent) = verdict { agent } else { nil } }())
-            }
-        }
     }
 }

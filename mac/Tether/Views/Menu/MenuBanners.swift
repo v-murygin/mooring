@@ -14,7 +14,7 @@ struct MenuBannerItems: View {
                     Button {
                         commands.perform(action)
                     } label: {
-                        Label(button, systemImage: "exclamationmark.circle")
+                        Label(button, systemImage: Self.symbol(action))
                             .labelStyle(.titleAndIcon)
                         Text(banner.message)
                     }
@@ -26,6 +26,11 @@ struct MenuBannerItems: View {
             }
             Divider()
         }
+    }
+
+    /// An update on offer is news, not a problem.
+    private static func symbol(_ action: MenuBannerAction) -> String {
+        action == .settings(.general, .updateApp) ? "arrow.down.circle" : "exclamationmark.circle"
     }
 
     private static func isCtl(_ action: MenuBannerAction) -> Bool {
