@@ -1,0 +1,161 @@
+# Configuration
+
+Every setting each component reads: environment variables for the three server apps and the agent, the agent's `config.toml`, and the files Tether keeps on a Mac. Setting these up on Coolify is [deploy.md](../deploy.md); installing a Mac is [guides/install.md](../guides/install.md).
+
+## Server apps
+
+A variable marked **required** stops the app at start (core, telegram) or raises at import (panel) when it is empty, with a message naming it. Secrets are marked; set them as secret, runtime-only variables.
+
+### core
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `WM_DATABASE_URL` | yes | none | Postgres DSN, for example `postgresql://user:pass@host:5432/dbname`. Secret. Error messages mask it. |
+| `WM_PANEL_TOKEN` | yes | none | Bearer token of the panel. Secret. Same value on the panel. |
+| `WM_TELEGRAM_TOKEN` | yes | none | Bearer token of the telegram service. Secret. Same value on telegram and the panel. |
+| `WM_SECRET_KEY` | no | unset | 32 random bytes, base64url. Encrypts the bot token saved in the panel (AES-256-GCM). Unset or malformed: everything works except saving or reading that token, and the panel says so. Secret; lives only in core's environment. Make one with `python3 -c 'import os,base64;print(base64.urlsafe_b64encode(os.urandom(32)).decode())'`. |
+| `WM_PANEL_PUBLIC_URL` | no | `https://agents.murygin.app` | The panel's public origin; core builds the "Open" link of a notice from it. |
+| `WM_CORE_HOST` | no | `127.0.0.1` | Bind address. The image sets `0.0.0.0`; leave it out of Coolify. |
+| `WM_CORE_PORT` | no | `8000` | Listen port. |
+| `WM_SCHEMA_PATH` | no | `db/schema.sql` at the repo root | The schema file applied at start. The image sets `/app/schema.sql`. |
+
+### telegram
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `WM_CORE_URL` | yes | none | Core's base URL, `http://wm-core:8000` on the Coolify network. |
+| `WM_TELEGRAM_TOKEN` | yes | none | The telegram service's bearer token for core and for the panel's input route. Secret. |
+| `WM_PANEL_INTERNAL_URL` | yes | none | The panel's internal listener, `http://wm-panel:8001`. |
+| `WM_PANEL_PUBLIC_URL` | yes | none | The panel's public origin, used for the "Open" buttons. |
+| `WM_TELEGRAM_BOT_TOKEN` | no | unset | Bot token from BotFather. Only seeds an install that has no bot saved in the panel; once a token is saved in Settings > Telegram it is not read. Secret. |
+| `WM_TELEGRAM_CHAT_ID` | no | unset | Your chat id (an integer), paired with the bot token above for the same seeding. A value that is not an integer stops the app at start. |
+
+The app writes `/tmp/wm-telegram.alive` while its workers run; the image's `HEALTHCHECK` fails once the file is older than 60 seconds.
+
+### panel
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `WM_CORE_URL` | yes | none | Core's base URL, `http://wm-core:8000`. |
+| `WM_PANEL_TOKEN` | yes | none | Same value as core's. Secret. |
+| `WM_TELEGRAM_TOKEN` | yes | none | Same value as core's. Secret. |
+| `WM_ACCESS_TEAM_DOMAIN` | no | empty | Cloudflare Access team domain; the panel verifies the Access JWT against it. |
+| `WM_ACCESS_AUD` | no | empty | The Access application AUD the JWT must carry. |
+| `WM_AGENT_INSTALL` | no | empty | The agent install line the Add machine dialog shows, for example `git+ssh://git@github.com/v-murygin/tether.git@vX.Y.Z#subdirectory=agent`. Set it to the release tag before deploying the panel. |
+| `WM_PANEL_PUBLIC_URL` | no | `https://agents.murygin.app` | The panel's public origin, used for the browser origin check. |
+| `WM_PANEL_PORT` | no | `8080` | Public listener; `/healthz` answers here. |
+| `WM_PANEL_INTERNAL_PORT` | no | `8001` | Internal input listener for telegram; never routed publicly. |
+| `WM_VAPID_PUBLIC_KEY` | no | empty | Web push public key, base64url. Without both keys push is off and Settings says "Push is not configured on this panel". |
+| `WM_VAPID_PRIVATE_KEY` | no | empty | Web push private key, base64url. Secret. A pair that does not match is refused at start with a log line. |
+| `WM_VAPID_SUBJECT` | no | `https://agents.murygin.app` | The VAPID `sub` claim. A URL, never a personal address: push services see it. |
+
+#### VAPID keys
+
+Make the key pair once, on your Mac, without printing it; the script appends both lines to the credentials file:
+
+```bash
+uv run --with cryptography python - <<'PY'
+import base64, os
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+def b64(raw):
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+key = ec.generate_private_key(ec.SECP256R1())
+public = key.public_key().public_bytes(serialization.Encoding.X962,
+                                       serialization.PublicFormat.UncompressedPoint)
+private = key.private_numbers().private_value.to_bytes(32, "big")
+path = os.path.expanduser("~/.credentials/tether.env")
+with open(path, "a", opener=lambda p, f: os.open(p, f, 0o600)) as out:
+    out.write(f"WM_VAPID_PUBLIC_KEY={b64(public)}\nWM_VAPID_PRIVATE_KEY={b64(private)}\n")
+PY
+```
+
+Copy the two values into the panel's Coolify environment (the private one as a secret) and redeploy the panel. Keep the pair: a new pair makes every stored device unusable until each turns push off and on again.
+
+## The agent on a Mac
+
+### Environment
+
+The agent reads a few variables, mostly to redirect its files for tests:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WM_CONFIG_DIR` | `~/.config/workflow-murygin` | Where `credentials.json` and `config.toml` live. |
+| `WM_STATE_DIR` | `~/.local/state/workflow-murygin` | Where state, logs, the spool and the alive file live. |
+| `WM_SPOOL` | `<state dir>/spool` | The hook spool folder. The agent sets it for every session it starts. |
+| `WM_TMUX_SOCKET` | `wm` | The private tmux socket name. |
+| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's own config folder; the agent reads transcripts and hook settings there. |
+
+Two more are set by Tether, not by you. The agent puts `WM_SESSION_ID` (the session's numeric id) and `WM_SPOOL` in the environment of every Claude Code session it starts, so a hook or a `tether run`, `ask`, `report` or `meta` call inside a session knows which session it belongs to. The Mac app's launcher passes `WM_LAUNCHER_PID` to the agent, which removes it from its own environment at start so nothing it starts inherits it.
+
+### config.toml
+
+`<config dir>/config.toml` is optional; a missing file means the defaults. Edit it by hand or with `tether config set` ([cli.md](cli.md)) or the Mac app's Settings. The agent applies `keep_awake` within 5 seconds.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `roots` | list of strings | your home folder | Folders a session may start in and the panel's folder browser shows. At most 20; `~` expands. Folders inside Desktop, Documents, Downloads, iCloud Drive or external disks are protected by macOS: prefer folders outside them, such as `~/Development`. |
+| `models` | list of strings | `["opus", "fable", "sonnet", "haiku"]` | Model names a session start accepts. |
+| `forbidden_modes` | list of strings | `[]` | Permission modes a session never starts in and the panel never switches one to. |
+| `keep_awake.when` | `off`, `sessions`, `always` | `sessions` | When the Mac stays awake: never, while a session's tmux pane is open (plus 2 minutes after the last one ends), or always. Scheduled runs and remote starts need `always`: a schedule never starts on a sleeping Mac. |
+| `keep_awake.power` | `ac`, `any` | `ac` | Keep awake only on the power adapter, or also on battery. |
+| `keep_awake.display` | `allow`, `on` | `allow` | Whether the display may sleep. A dark display stops nothing. |
+
+A wrong type for `roots`, `models` or `forbidden_modes` is refused with its key named; a bad `keep_awake` value is logged and that key keeps its default, so a hand edit never stops the agent.
+
+```toml
+roots = ["~/Development"]
+forbidden_modes = ["bypassPermissions"]
+
+[keep_awake]
+when = "sessions"
+power = "ac"
+display = "allow"
+```
+
+### Files on a Mac
+
+| Path | What |
+|---|---|
+| `~/.config/workflow-murygin/credentials.json` | Server URL, machine id and machine token (mode 0600, folder 0700) |
+| `~/.config/workflow-murygin/config.toml` | The keys above |
+| `~/.local/state/workflow-murygin/agent.alive` | Touched every few seconds while the agent is healthy; the watchdog restarts an agent whose file goes stale |
+| `~/.local/state/workflow-murygin/agent.log` | The agent's log, rotated at 5 MiB with 3 backups |
+| `~/.local/state/workflow-murygin/status.json`, `watchdog.json` | The agent's and the watchdog's status files the Mac app reads |
+| `~/.local/state/workflow-murygin/spool/` | Hook records waiting for the agent (folder 0700) |
+| `~/.local/state/workflow-murygin/panes/cs-<id>.log` | One log per session's pane, capped at 8 MiB |
+| `~/.local/state/workflow-murygin/attachments/cs-<id>/` | Files uploaded to a session |
+| `~/.local/state/workflow-murygin/bin/wm-hook-fast` | The fast-path hook script `tether install` writes |
+| `~/.local/state/workflow-murygin/agent.crashloop`, `agent.starts` | The crash-loop fuse |
+| `~/.local/state/workflow-murygin/launcher.off` | Present when you chose `tether install --no-launcher` |
+| `~/.local/state/workflow-murygin/offsets.json`, `tools-latest.json`, `watchdog.owner`, `control.lock`, `accounts.reread` | Internal bookkeeping |
+| `~/Library/LaunchAgents/com.murygin.workflow-murygin.agent.plist`, `...watchdog.plist` | The two jobs |
+| `~/Library/Logs/workflow-murygin-agent.out.log`, `...-agent.err.log`, `...-watchdog.out.log`, `...-watchdog.err.log` | What launchd captures from each job |
+| `~/.claude/settings.json` | Claude Code settings; `tether install` adds its hook entries and keeps a backup beside it as `settings.json.wm-backup-<UTC time>` |
+
+### launchd jobs
+
+| Label | Runs |
+|---|---|
+| `com.murygin.workflow-murygin.agent` | `tether agent`, restarted by launchd after a failure |
+| `com.murygin.workflow-murygin.watchdog` | `tether watchdog`, which keeps the agent alive and carries Start, Stop, Restart and Update |
+
+Both run in the GUI domain, so they run only while someone is logged in. Inspect one with `launchctl print gui/$(id -u)/com.murygin.workflow-murygin.agent`.
+
+## Old names still in use
+
+The product was renamed, and every name a person reads changed. Identifiers that a machine matches, or that live data and permissions hang on, keep their original spelling. A name moves only when keeping it would show the old product name to a user; it stays when it only carries `wm` or sits in the reverse-DNS family of the app's bundle id.
+
+| Name | Where | Why it stays |
+|---|---|---|
+| Bundle id `com.murygin.workflow-murygin.app`, its `.debug` variant and the launcher's `.app.agent-launcher` | The Mac app, the launcher | The bundle id carries the app's defaults, notification permission and privacy grants. A new id starts all of them again. |
+| LaunchAgent labels `com.murygin.workflow-murygin.agent` and `.watchdog` | launchd, the panel, core and the app's status contract | Same family as the bundle id. Moving a label means a new Background Items approval and a bootout and bootstrap on every Mac. If the bundle id ever changes, the labels move with it in one step. |
+| `~/.config/workflow-murygin/`, `~/.local/state/workflow-murygin/`, `~/Library/Logs/workflow-murygin-agent.out.log` and the three log files beside it | Every Mac | Every reader uses these folders; moving them needs a migration run by `tether install`, never by the agent or watchdog at start. |
+| tmux socket `wm`, `wm/cs-<id>` branches, `.claude/worktrees/cs-<id>` folders | Live sessions, your repositories | A new socket hides every live session from the agent; the branches and folders exist in your repositories and the cleanup matches them by this spelling. |
+| `WM_*` variables, the Python packages `wm_agent`, `wm_core`, `wm_panel` and `wm_telegram`, the Swift package `WMKit`, the `mac/Contract/wm-*.json` files, JSON keys such as `wm_version` | Code and Coolify | They carry `wm` only. Renaming each means a dual read, Coolify edits and a contract version bump for nothing a user sees. |
+| Docker network aliases `wm-core` and `wm-panel`, the keychain profile `wm-notary`, the browser storage key `wm-theme`, the script `wm-hook-fast` | Coolify, the build Mac, browsers, every Mac | Same reason: machine-matched names with no product name in them. |
+| The `wm` command | Every Mac | A second entry point to the same program as `tether`. Live hooks, installed LaunchAgent plists and skills that call `wm ask`, `wm report` or `wm meta` keep working. Printed text says `tether` even when run as `wm`. |
+| The URL scheme `wm-murygin://` | The Mac app, the panel's pairing link | The app accepts it next to `tether://`, because a Mac may run an app that knows only the old scheme. |
+| The domain `agents.murygin.app`, the GitHub account that owns `v-murygin/tether` | DNS, GitHub, the app's built-in server | They are the deployment's own domain and account. |
