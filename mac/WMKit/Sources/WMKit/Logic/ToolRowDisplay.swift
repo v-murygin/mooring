@@ -69,8 +69,8 @@ public enum ToolRowState: Equatable, Sendable {
     /// Found, with no verdict: the agent is from before the checks, or never checked.
     case unchecked
     case notInstalled(line: String)
-    /// A run is on its way; `verb` reads "Updating" and `lastLine` is its newest output line.
-    case running(verb: String, lastLine: String?)
+    /// A run is on its way; `verb` reads "Updating" and `line` is its newest output line, else what runs.
+    case running(verb: String, line: String)
     case finished(line: String, end: RunEnd)
 }
 
@@ -80,6 +80,7 @@ public enum ToolRowDisplay {
         "Update tmux when no session runs: the running tmux server keeps its old version, "
         + "and a newer client may not reach it"
     public static let checkNow = "Check Now"
+    public static let checkFailed = "Could not check for updates"
     public static let updatesUnsupported = "Update the agent to see which tools have updates"
 
     public static func status(_ tool: ToolRow) -> ToolStatus {
@@ -113,8 +114,10 @@ public enum ToolRowDisplay {
     // MARK: States
 
     /// The row's state; a run of this tool, on its way or ended, shows in place of the verdict.
-    public static func state(_ row: ToolRow, progress: RunProgress?) -> ToolRowState {
-        if let progress { return runState(row, progress) }
+    public static func state(
+        _ row: ToolRow, progress: RunProgress?, versionBefore: String? = nil
+    ) -> ToolRowState {
+        if let progress { return runState(row, progress, versionBefore: versionBefore) }
         guard row.found else {
             let line = unavailableLine(row) ?? (row.required ? "Required by the agent" : "Not installed")
             return .notInstalled(line: line)
@@ -165,19 +168,23 @@ public enum ToolRowDisplay {
         }
     }
 
-    private static func runState(_ row: ToolRow, _ progress: RunProgress) -> ToolRowState {
+    private static func runState(
+        _ row: ToolRow, _ progress: RunProgress, versionBefore: String?
+    ) -> ToolRowState {
         let action = if case .toolsRun(_, let id) = progress.command { id } else { "" }
         let name = action == "install" ? "Install" : action == "update" ? "Update" : nil
         guard let end = progress.end else {
             let verb = name.map { $0 == "Install" ? "Installing" : "Updating" } ?? "Running"
-            return .running(verb: verb, lastLine: progress.lastLine)
+            return .running(verb: verb, line: progress.runningLine)
         }
         let line: String
         switch end {
         case .done:
+            // The version is the new one only once the scan after the run has replaced the row.
+            let version = row.version.flatMap { $0 == versionBefore ? nil : $0 }
             switch name {
-            case "Update"?: line = row.version.map { "Updated to \($0)" } ?? "Updated"
-            case "Install"?: line = row.version.map { "Installed \($0)" } ?? "Installed"
+            case "Update"?: line = version.map { "Updated to \($0)" } ?? "Updated"
+            case "Install"?: line = version.map { "Installed \($0)" } ?? "Installed"
             default: line = "Finished"
             }
         case .failed(let exit):

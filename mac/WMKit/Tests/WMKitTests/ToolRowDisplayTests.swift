@@ -222,8 +222,8 @@ struct ToolRowDisplayTests {
 
         let state = ToolRowDisplay.state(try ToolFixtures.tool("cswap"), progress: run)
 
-        #expect(state == .running(verb: "Updating", lastLine: "Resolved 4 packages"))
-        #expect(ToolRowDisplay.state(try ToolFixtures.tool("gh"), progress: progress("gh", "install")) == .running(verb: "Installing", lastLine: nil))
+        #expect(state == .running(verb: "Updating", line: "Resolved 4 packages"))
+        #expect(ToolRowDisplay.state(try ToolFixtures.tool("gh"), progress: progress("gh", "install")) == .running(verb: "Installing", line: "x"))
     }
 
     @Test func aFinishedRunSaysHowItEnded() throws {
@@ -242,6 +242,18 @@ struct ToolRowDisplayTests {
         #expect(ToolRowDisplay.state(cswap, progress: stopped) == .finished(line: "Stopped", end: .stopped))
         #expect(ToolRowDisplay.state(cswap, progress: refused) == .finished(line: "Another install is running", end: .refused))
         #expect(ToolRowDisplay.state(cswap, progress: installed) == .finished(line: "Installed 1.2.0", end: .done))
+    }
+
+    @Test func theFinishedLineNamesAVersionOnlyOnceTheRescanChangedIt() throws {
+        let done = progress("cswap", "update", result: RunResult(ok: true, exit: 0, message: nil))
+        let rescanned = try ToolFixtures.tool("cswap") { $0["version"] = "1.2.0" }
+        let stale = try ToolFixtures.tool("cswap")
+
+        #expect(ToolRowDisplay.state(stale, progress: done, versionBefore: "0.29.0") == .finished(line: "Updated", end: .done))
+        #expect(ToolRowDisplay.state(rescanned, progress: done, versionBefore: "0.29.0") == .finished(line: "Updated to 1.2.0", end: .done))
+        let install = progress("gh", "install", result: RunResult(ok: true, exit: 0, message: nil))
+        let gh = try ToolFixtures.tool("gh")
+        #expect(ToolRowDisplay.state(gh, progress: install, versionBefore: nil) == .finished(line: "Installed", end: .done))
     }
 
     @Test func aRunThatEndedWithoutAnExitCodeKeepsItsMessage() throws {

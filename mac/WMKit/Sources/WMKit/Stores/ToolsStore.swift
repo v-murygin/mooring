@@ -28,6 +28,10 @@ public final class ToolsStore {
     public private(set) var loading = false
     /// A `wm tools latest` is on its way.
     public private(set) var checkingLatest = false
+    /// The last `wm tools latest` gave no answer.
+    public private(set) var latestFailed = false
+    /// What each tool's version was when its run was confirmed, to tell a rescanned row from a stale one.
+    public private(set) var versionBeforeRun: [String: String] = [:]
     private var lastReport: ToolsReport?
     private var lastProblem: String?
 
@@ -45,6 +49,7 @@ public final class ToolsStore {
 
     @ObservationIgnored private let status: StatusStore
     @ObservationIgnored private var rescan: Task<Void, Never>?
+    @ObservationIgnored private var terminalFollow: Task<Void, Never>?
 
     public init(status: StatusStore) {
         self.status = status
@@ -101,7 +106,17 @@ public final class ToolsStore {
         if case .ok(let report) = reply {
             lastReport = report
             lastProblem = nil
+            latestFailed = false
+        } else {
+            latestFailed = true
         }
+    }
+
+    /// The tool's last run for its row: a finished one gives way once a check answered after it ended.
+    public func progress(for tool: String, runner: ActionRunner) -> RunProgress? {
+        guard let key = runner.latestKey(tool: tool), let run = runner.progress(for: key) else { return nil }
+        if let ended = run.endedAt, let checked = report?.latestCheckedAt, checked > ended { return nil }
+        return run
     }
 
     /// A finished tool run: the tool is scanned again, the versions are not fetched again.
@@ -127,7 +142,8 @@ public final class ToolsStore {
     }
 
     public var updatesFooter: String {
-        ToolRowDisplay.updatesFooter(checkedAt: report?.latestCheckedAt, supported: checksUpdates)
+        if latestFailed, checksUpdates { return ToolRowDisplay.checkFailed }
+        return ToolRowDisplay.updatesFooter(checkedAt: report?.latestCheckedAt, supported: checksUpdates)
     }
 
     /// The button for `action` of `tool`: disabled while a lock holds the agent, and tmux's update
@@ -170,6 +186,7 @@ public final class ToolsStore {
         case .check:
             return .check
         case .run:
+            versionBeforeRun[tool.id] = tool.version
             let request = ToolRunRequest(
                 confirm: ToolConfirm.make(tool: tool, action: action),
                 command: .toolsRun(tool: tool.id, action: action.id),
@@ -197,6 +214,38 @@ public final class ToolsStore {
         default:
             cswapCheck = .failed(code: nil, message: reply.message ?? "cswap did not answer")
         }
+    }
+
+    /// After Open in Terminal: scans every `interval` while the Terminal run holds the lock and once
+    /// more when it ends, so the row leaves "Update available". Gives up after `wait` when no run
+    /// ever took the lock.
+    public func followTerminalRun(
+        every interval: Duration = RefreshCadence.toolsRescan, waitingFor wait: Duration = .seconds(30)
+    ) async {
+        let clock = ContinuousClock()
+        let started = clock.now
+        var seenBusy = false
+        while !Task.isCancelled {
+            try? await Task.sleep(for: interval)
+            guard !Task.isCancelled else { return }
+            await load()
+            if report?.busy != nil {
+                seenBusy = true
+            } else if seenBusy || clock.now - started >= wait {
+                return
+            }
+        }
+    }
+
+    /// Follows a Terminal run in the background until it ends, or until the tab is left.
+    public func startFollowingTerminalRun() {
+        terminalFollow?.cancel()
+        terminalFollow = Task { [weak self] in await self?.followTerminalRun() }
+    }
+
+    public func stopFollowingTerminalRun() {
+        terminalFollow?.cancel()
+        terminalFollow = nil
     }
 
     /// Scans again every few seconds while the owner is busy outside the app, until told to stop.

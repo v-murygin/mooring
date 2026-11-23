@@ -55,8 +55,8 @@ struct ToolRowView: View {
     var body: some View {
         // The tool's newest run, though its actions change once it ran: Install becomes Update.
         let key = runner.latestKey(tool: tool.id)
-        let progress = key.flatMap { runner.progress(for: $0) }
-        let state = ToolRowDisplay.state(tool, progress: progress)
+        let progress = tools.progress(for: tool.id, runner: runner)
+        let state = ToolRowDisplay.state(tool, progress: progress, versionBefore: tools.versionBeforeRun[tool.id])
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 leading(state)
@@ -130,7 +130,7 @@ struct ToolRowView: View {
             Text(line)
                 .font(.callout)
                 .foregroundStyle(.secondary)
-        case .running(let verb, let lastLine):
+        case .running(let verb, let line):
             VStack(alignment: .leading, spacing: 2) {
                 if let progress {
                     TimelineView(.periodic(from: progress.startedAt, by: 1)) { context in
@@ -143,41 +143,41 @@ struct ToolRowView: View {
                             )
                     }
                 }
-                if let lastLine {
-                    Text(lastLine)
-                        .font(.callout.monospaced())
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .help(lastLine)
-                }
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-        case .finished(let line, let end):
-            Label {
                 Text(line)
-                    .textSelection(.enabled)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                endIcon(end)
+                    .font(.callout.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(line)
             }
             .font(.callout)
             .foregroundStyle(.secondary)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(progress?.title ?? "")
+        case .finished(let line, let end):
+            (Text(Image(systemName: endSymbol(end))).foregroundStyle(endTint(end)) + Text(" " + line))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(line)
         }
     }
 
-    @ViewBuilder
-    private func endIcon(_ end: RunEnd) -> some View {
+    private func endSymbol(_ end: RunEnd) -> String {
         switch end {
-        case .done:
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-        case .failed:
-            Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
-        case .stopped:
-            Image(systemName: "stop.circle.fill").foregroundStyle(.secondary)
-        case .refused:
-            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.secondary)
+        case .done: "checkmark.circle.fill"
+        case .failed: "xmark.circle.fill"
+        case .stopped: "stop.circle.fill"
+        case .refused: "exclamationmark.circle.fill"
+        }
+    }
+
+    private func endTint(_ end: RunEnd) -> Color {
+        switch end {
+        case .done: .green
+        case .failed: .red
+        case .stopped, .refused: .secondary
         }
     }
 
@@ -206,6 +206,7 @@ struct ToolRowView: View {
             case .running:
                 if let key, runner.offersStop(for: key) {
                     Button("Stop") { runner.stop() }
+                        .help("Stop: " + (progress?.title ?? ""))
                 }
             case .finished:
                 if progress?.offersOutput == true {

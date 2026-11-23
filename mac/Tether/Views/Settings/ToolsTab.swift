@@ -60,7 +60,11 @@ struct ToolsTab: View {
         .onChange(of: tools.report?.busy != nil, initial: true) { _, busy in
             tools.rescanWhileWaiting(busy)
         }
-        .onDisappear { tools.rescanWhileWaiting(false) }
+        .onAppear { terminalFailure = nil }
+        .onDisappear {
+            tools.rescanWhileWaiting(false)
+            tools.stopFollowingTerminalRun()
+        }
         .onChange(of: router.pendingAction, initial: true) { takeRoutedAction() }
         .onChange(of: tools.report) { takeRoutedAction() }
         .onChange(of: tools.locked(by: runner)) { takeRoutedAction() }
@@ -157,6 +161,7 @@ struct ToolsTab: View {
     // MARK: Buttons
 
     private func press(_ tool: ToolRow, _ action: ToolAction) {
+        terminalFailure = nil
         switch tools.step(for: tool, action: action, runner: runner) {
         case .confirm(let request):
             pendingRun = ConfirmedRun(
@@ -204,6 +209,7 @@ struct ToolsTab: View {
     private func openInTerminal(_ run: ConfirmedRun) {
         guard case .tool(let id, let action) = run.key else { return }
         terminalFailure = menu.openToolInTerminal(tool: id, action: action)
+        if terminalFailure == nil { tools.startFollowingTerminalRun() }
     }
 
     /// A link from Diagnostics or the setup card names the tool action to start. A run still asks first;

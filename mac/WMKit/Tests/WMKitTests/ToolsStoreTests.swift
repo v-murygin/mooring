@@ -366,4 +366,88 @@ struct ToolsStoreTests {
         #expect(try String(contentsOf: url, encoding: .utf8) == "#!/bin/zsh\nexec '\(fake.url.path)' tools run uv update\n")
         #expect(try tools.terminalFile(in: folder.url, tool: "Bad Id", action: "update") == nil)
     }
+
+    // MARK: After Open in Terminal, a failed check, a stale run line
+
+    private func busyThenFreeWm(busyScans: Int) throws -> FakeWm {
+        let fake = try updatesWm(checkedAt: "2026-11-22T11:00:00Z")
+        try fake.answer(try toolsAnswer(checkedAt: "2026-11-22T11:00:00Z", busy: true), as: "busy.json")
+        try fake.answer(try toolsAnswer(checkedAt: "2026-11-22T11:00:00Z"), as: "free.json")
+        try fake.write("""
+            case "$1" in
+              status) cat "$DIR/status.json" ;;
+              tools)
+                n=$(cat "$DIR/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$DIR/n"
+                if [ $n -le \(busyScans) ]; then cat "$DIR/busy.json"; else cat "$DIR/free.json"; fi ;;
+              *) echo '{}' ;;
+            esac
+            """)
+        return fake
+    }
+
+    @Test func aTerminalRunIsFollowedUntilItsLockIsGoneThenScannedOnce() async throws {
+        let fake = try busyThenFreeWm(busyScans: 2)
+        let (tools, _, _) = await opened(fake)
+
+        await tools.followTerminalRun(every: .milliseconds(20), waitingFor: .seconds(5))
+
+        #expect(tools.report?.busy == nil)
+        #expect(fake.calls().filter { $0 == "tools|--json|" }.count == 3)
+    }
+
+    @Test func aTerminalRunThatNeverTakesTheLockStopsBeingFollowedAfterTheWait() async throws {
+        let fake = try busyThenFreeWm(busyScans: 0)
+        let (tools, _, _) = await opened(fake)
+
+        await tools.followTerminalRun(every: .milliseconds(10), waitingFor: .milliseconds(60))
+
+        #expect(tools.report?.busy == nil)
+        #expect(fake.calls().filter { $0 == "tools|--json|" }.count >= 1)
+    }
+
+    @Test func aFailedCheckSaysSoInTheFooterAndASuccessClearsIt() async throws {
+        let fake = try updatesWm(checkedAt: "2026-11-22T11:00:00Z")
+        let (tools, _, _) = await opened(fake)
+        await tools.load()
+        try fake.write("echo 'usage: wm' >&2; exit 2")
+
+        await tools.checkLatest()
+
+        #expect(tools.updatesFooter == "Could not check for updates")
+        try fake.write("""
+            case "$1" in
+              tools) cat "$DIR/latest.json" ;;
+              *) echo '{}' ;;
+            esac
+            """)
+        await tools.checkLatest()
+        #expect(tools.updatesFooter.hasPrefix("Checked for updates at "))
+    }
+
+    @Test func aFinishedRunYieldsToANewerCheck() async throws {
+        let fake = try updatesWm(checkedAt: "2026-11-22T11:00:00Z")
+        let (tools, _, status) = await opened(fake)
+        await tools.load()
+        let runner = ActionRunner(status: status, now: { utc("2026-11-22T11:30:00Z") })
+        _ = await runner.run(
+            .toolsRun(tool: "uv", action: "update"), key: .tool(id: "uv", action: "update"), title: "Update uv"
+        )
+        #expect(tools.progress(for: "uv", runner: runner) != nil)
+
+        await tools.checkLatest()
+
+        // The check answered after the run ended, so its verdict shows again.
+        #expect(tools.progress(for: "uv", runner: runner) == nil)
+    }
+
+    @Test func theVersionBeforeARunIsRememberedFromTheRowThatAskedForIt() async throws {
+        let fake = try updatesWm(checkedAt: "2026-11-22T11:00:00Z")
+        let (tools, runner, _) = await opened(fake)
+        await tools.load()
+        let cswap = try #require(tools.report?.tools.first { $0.id == "cswap" })
+
+        _ = tools.step(for: cswap, action: ToolFixtures.action(cswap, "update"), runner: runner)
+
+        #expect(tools.versionBeforeRun["cswap"] == "0.29.0")
+    }
 }
