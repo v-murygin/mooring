@@ -118,6 +118,8 @@ public final class JoinFlow {
     public private(set) var asking = false
     /// The join or the follow-up after it is on its way.
     public private(set) var isRunning = false
+    /// The last connect's follow-up did not run: macOS blocks the agent in Login Items.
+    public private(set) var followUpBlocked = false
     /// The server and name of the last request.
     public private(set) var requestServer: URL?
     public private(set) var requestName: String?
@@ -126,19 +128,23 @@ public final class JoinFlow {
     @ObservationIgnored private let runner: ActionRunner
     @ObservationIgnored private let computerName: @MainActor () -> String
     @ObservationIgnored private let launcher: @MainActor () -> LauncherChoice
+    @ObservationIgnored private let blocked: @MainActor () -> Bool
     @ObservationIgnored private var cancelling = false
     @ObservationIgnored private var stop: (@Sendable () async -> Void)?
     @ObservationIgnored private var endWaiters: [CheckedContinuation<Void, Never>] = []
 
-    /// `launcher` names the launcher a new install of the LaunchAgents uses.
+    /// `launcher` names the launcher a new install of the LaunchAgents uses; `blocked` is true while
+    /// macOS blocks the agent in Login Items.
     public init(
         status: StatusStore, runner: ActionRunner, computerName: @escaping @MainActor () -> String,
-        launcher: @escaping @MainActor () -> LauncherChoice = { .keep }
+        launcher: @escaping @MainActor () -> LauncherChoice = { .keep },
+        blocked: @escaping @MainActor () -> Bool = { false }
     ) {
         self.status = status
         self.runner = runner
         self.computerName = computerName
         self.launcher = launcher
+        self.blocked = blocked
     }
 
     /// The server the request goes to, once it is a URL.
@@ -176,10 +182,13 @@ public final class JoinFlow {
             + "panel until you remove it there."
     }
 
-    /// What runs after the panel approved this Mac.
-    public var followUp: WmCommand {
+    /// What runs after the panel approved this Mac; nil while it would load the jobs behind the
+    /// owner's Login Items switch.
+    public var followUp: WmCommand? {
         let agent = status.wm?.jobs.agent
-        return ConnectFollowUp.next(jobs: agent, running: PairFollowUp.running(agent), launcher: launcher())
+        return ConnectFollowUp.next(
+            jobs: agent, running: PairFollowUp.running(agent), launcher: launcher(), blocked: blocked()
+        )
     }
 
     /// The host the request waits on, as the sheet names it.
@@ -230,6 +239,7 @@ public final class JoinFlow {
         let command = WmCommand.join(server: server, name: name)
         isRunning = true
         asking = true
+        followUpBlocked = false
         cancelling = false
         requestServer = server
         requestName = name
@@ -263,8 +273,11 @@ public final class JoinFlow {
         asking = false
         stop = nil
         if case .connected = state {
-            let followUp = followUp
-            await runner.run(followUp, key: .connection, title: PairFollowUp.title(followUp))
+            if let followUp {
+                await runner.run(followUp, key: .connection, title: PairFollowUp.title(followUp))
+            } else {
+                followUpBlocked = true
+            }
         }
         isRunning = false
         endWaiters.forEach { $0.resume() }

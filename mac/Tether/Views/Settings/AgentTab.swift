@@ -11,6 +11,7 @@ struct AgentTab: View {
     @State private var asking: AgentConfirm?
     @State private var ctlResult: CtlResult?
     @State private var pendingRun: ConfirmedRun?
+    @State private var loginItems = LoginItemsSwitching()
     @State private var updateProblem: String?
 
     @State private var ctlFrom: CtlOrigin?
@@ -64,7 +65,7 @@ struct AgentTab: View {
                     ctlLine(.watchdog)
                     RunProgressRow(key: .agent(.installWatchdog))
                 }
-                LoginItemsSection(lockReason: lockReason)
+                LoginItemsSection(lockReason: lockReason, switching: $loginItems)
                 versionSection
                 repairSection
                 RootsEditor(lockReason: lockReason, restartTitle: restartTitle, onRestart: restart)
@@ -73,6 +74,7 @@ struct AgentTab: View {
         .formStyle(.grouped)
         .settingsPane()
         .confirmsRun($pendingRun)
+        .hostsLoginItemsSwitch($loginItems, lockReason: lockReason)
         .alert(
             asking?.title ?? "",
             isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
@@ -105,8 +107,8 @@ struct AgentTab: View {
     private var locked: Bool { runner.actionsLocked }
     private var lockReason: String? { runner.lockReason }
 
-    /// Why Start, Repair and Install Watchdog wait: macOS blocks the jobs in Login Items, or
-    /// another action runs.
+    /// Why Start, Update Agent, Repair and Install Watchdog wait: macOS blocks the jobs in Login
+    /// Items, or another action runs.
     private var bootstrapReason: String? { launcher.bootstrapReason(lockReason: lockReason) }
 
     /// Why Start waits: as `bootstrapReason`, or launchd's answer is unknown (a newer agent still takes it).
@@ -393,9 +395,10 @@ struct AgentTab: View {
             }
             if let update = actions.update {
                 LabeledContent {
+                    // An update reloads an enabled job that is not loaded: never behind the Login Items switch.
                     Button(update.title) { startUpdate(update) }
-                        .disabled(locked)
-                        .lockedHelp(lockReason)
+                        .disabled(bootstrapReason != nil)
+                        .lockedHelp(bootstrapReason)
                 } label: {
                     Text(updateLine(update))
                 }
@@ -496,8 +499,8 @@ struct AgentTab: View {
         case .updateAgent?:
             _ = router.takeAction()
             guard let update = versionActions.update else { return }
-            if locked {
-                updateProblem = lockReason
+            if let reason = bootstrapReason {
+                updateProblem = reason
             } else {
                 startUpdate(update)
             }

@@ -28,16 +28,23 @@ public final class PairFlow {
     @ObservationIgnored private let runner: ActionRunner
     @ObservationIgnored private let recheck: Duration
     @ObservationIgnored private let launcher: @MainActor () -> LauncherChoice
+    @ObservationIgnored private let blocked: @MainActor () -> Bool
 
-    /// `launcher` names the launcher a new install of the LaunchAgents uses.
+    /// The last pairing's follow-up did not run: macOS blocks the agent in Login Items.
+    public private(set) var followUpBlocked = false
+
+    /// `launcher` names the launcher a new install of the LaunchAgents uses; `blocked` is true while
+    /// macOS blocks the agent in Login Items.
     public init(
         status: StatusStore, runner: ActionRunner, recheck: Duration = RefreshCadence.toolsRescan,
-        launcher: @escaping @MainActor () -> LauncherChoice = { .keep }
+        launcher: @escaping @MainActor () -> LauncherChoice = { .keep },
+        blocked: @escaping @MainActor () -> Bool = { false }
     ) {
         self.status = status
         self.runner = runner
         self.recheck = recheck
         self.launcher = launcher
+        self.blocked = blocked
     }
 
     /// What Pair sends, once the code is a pairing code and the server is a URL.
@@ -92,10 +99,13 @@ public final class PairFlow {
 
     public var canPair: Bool { draft != nil && blocker == nil && !pairing }
 
-    /// What runs after a pairing that worked.
-    public var followUp: WmCommand {
+    /// What runs after a pairing that worked; nil while it would load the jobs behind the owner's
+    /// Login Items switch.
+    public var followUp: WmCommand? {
         let agent = status.wm?.jobs.agent
-        return ConnectFollowUp.next(jobs: agent, running: PairFollowUp.running(agent), launcher: launcher())
+        return ConnectFollowUp.next(
+            jobs: agent, running: PairFollowUp.running(agent), launcher: launcher(), blocked: blocked()
+        )
     }
 
     /// How pairing opens: with the Pair-again warning while this Mac is paired, else the sheet.
@@ -147,6 +157,7 @@ public final class PairFlow {
         }
         status.pairRunning = true
         failure = nil
+        followUpBlocked = false
         status.noteOwnerAction()
         let outcome = await client.run(.pair(code: draft.code, server: draft.server.absoluteString))
         status.pairRunning = false
@@ -165,7 +176,11 @@ public final class PairFlow {
     /// The install, start or restart that makes the agent use the new pairing, shown in the
     /// Connection tab.
     public func runFollowUp() async -> RunResult {
-        let command = followUp
+        guard let command = followUp else {
+            followUpBlocked = true
+            return RunResult(ok: false, exit: nil, message: LoginItemsText.blocked, refused: true)
+        }
+        followUpBlocked = false
         return await runner.run(command, key: .connection, title: PairFollowUp.title(command))
     }
 

@@ -11,7 +11,9 @@ enum DockMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.addItem(ActionItem("Open Panel") { commands.openPanel() })
-        let start = ActionItem("Start Agent", enabled: !commands.locked) { commands.startAgent() }
+        let start = ActionItem("Start Agent", enabled: !commands.locked && !commands.startBlocked) {
+            commands.startAgent()
+        }
         let stop = ActionItem("Stop Agent…", enabled: !commands.locked) { commands.stopAgent() }
         switch commands.agentItems {
         case .running: menu.addItem(stop)

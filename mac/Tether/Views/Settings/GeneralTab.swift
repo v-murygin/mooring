@@ -10,6 +10,7 @@ struct GeneralTab: View {
     @Environment(StatusStore.self) private var status
     @Environment(ToolsStore.self) private var tools
     @Environment(ActionRunner.self) private var runner
+    @Environment(LauncherStore.self) private var launcher
     @Environment(LoginItem.self) private var loginItem
 
     @State private var pendingRun: ConfirmedRun?
@@ -160,8 +161,8 @@ struct GeneralTab: View {
                     title: "Install the LaunchAgents"
                 )
             }
-            .disabled(runner.actionsLocked)
-            .lockedHelp(runner.lockReason)
+            .disabled(launcher.bootstrapReason(lockReason: runner.lockReason) != nil)
+            .lockedHelp(launcher.bootstrapReason(lockReason: runner.lockReason))
         case .done:
             EmptyView()
         }

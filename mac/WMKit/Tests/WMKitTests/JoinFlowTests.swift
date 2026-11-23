@@ -359,6 +359,31 @@ struct JoinFlowTests {
         #expect(runner.progress(for: .connection)?.title == "Install the LaunchAgents")
     }
 
+    @Test func aBlockedMacConnectsWithoutStartingTheAgent() async throws {
+        let fake = try fakeWm(join: #"cat "$DIR/join.jsonl""#) {
+            var jobs = $0["jobs"] as! [String: [String: Any]]
+            jobs["agent"]?["loaded"] = false
+            jobs["agent"]?["running"] = false
+            jobs["agent"]?["pid"] = NSNull()
+            $0["jobs"] = jobs
+        }
+        try streaming("join.jsonl", from: "wm-join-v1.jsonl", in: fake)
+        let client = WmClient(wm: fake.url, home: home, user: "owner", sshAuthSock: nil, timeout: { _ in .seconds(20) })
+        let status = StatusStore(stateDir: state.url, client: client, isAlive: { _ in true })
+        await status.refresh()
+        let runner = ActionRunner(status: status)
+        let flow = JoinFlow(status: status, runner: runner, computerName: { "MacBook" }, blocked: { true })
+        flow.reset()
+        #expect(flow.followUp == nil)
+
+        await flow.ask()
+
+        #expect(flow.state == .connected(name: "MacBook"))
+        #expect(flow.followUpBlocked)
+        #expect(!fake.calls().contains { $0.hasPrefix("ctl|") || $0.hasPrefix("install|") })
+        #expect(runner.progress(for: .connection) == nil)
+    }
+
     @Test func connectAgainShowsTheWarningFirst() async throws {
         let (paired, _, _) = await flow(try fakeWm(join: "exit 1"))
         let (notPaired, _, _) = await flow(try fakeWm(join: "exit 1") {

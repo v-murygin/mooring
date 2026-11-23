@@ -9,6 +9,7 @@ struct ConnectSheet: View {
     /// Closes this sheet and opens the Pair sheet.
     let pairWithCode: () -> Void
     @Environment(ActionRunner.self) private var runner
+    @Environment(LauncherStore.self) private var launcher
     @Environment(\.dismiss) private var dismiss
     @FocusState private var nameFocused: Bool
 
@@ -48,6 +49,9 @@ struct ConnectSheet: View {
                         RunProgressRow(key: .connection)
                     }
                     .padding(.leading, 38)
+                } else if flow.followUpBlocked, launcher.blocked {
+                    LoginItemsBlockedRow()
+                        .padding(.leading, 38)
                 }
             }
         case .denied:

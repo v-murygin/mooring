@@ -146,6 +146,10 @@ struct LauncherEligibilityTests {
         #expect(choice(applications, check: .fail("not signed"), wm: wm) == .keep)
         #expect(choice(applications, check: nil, wm: wm) == .keep)
         #expect(choice(applications, wm: try status("wm-status-0.5-v1.json")) == .keep)
+        #expect(LauncherEligibility.choice(
+            bundleURL: URL(fileURLWithPath: applications, isDirectory: true), home: home, translocated: false,
+            ownCheck: .pass, capabilities: Capabilities.from(wm), launcherOff: true
+        ) == .keep)
     }
 }
 
@@ -221,12 +225,8 @@ struct LoginItemsStatusTests {
             == "/Users/owner/Library/LaunchAgents/com.murygin.workflow-murygin.agent.plist")
     }
 
-    @Test func whileBlockedStartRepairInstallInstallWatchdogAndTheLoginItemsButtonsAreDisabled() {
+    @Test func whileBlockedTheReasonIsTheBlockWhateverElseRuns() {
         let help = "Turn Tether on in Login Items first."
-        #expect(LoginItemsGate.buttons == [
-            "Start", "Repair Install", "Install Watchdog", "Update Login Items…", "Use This Copy…",
-            "Start Without Tether…",
-        ])
         #expect(LoginItemsGate.reason(blocked: true, lockReason: nil) == help)
         #expect(LoginItemsGate.reason(blocked: true, lockReason: "An install of the agent is running") == help)
         #expect(LoginItemsGate.reason(blocked: false, lockReason: "An install of the agent is running")
@@ -286,20 +286,18 @@ struct LauncherStoreTests {
         }
     }
 
-    private func store(
-        _ fake: FakeWm, reader: Reader, check: CodeCheckResult = .pass, launcherOff: Bool = false
-    ) -> (LauncherStore, StatusStore) {
+    private func store(_ fake: FakeWm, reader: Reader, check: CodeCheckResult = .pass) -> (LauncherStore, StatusStore) {
         let client = WmClient(wm: fake.url, home: home, user: "owner", sshAuthSock: nil)
         let status = StatusStore(stateDir: state.url, client: client, isAlive: { _ in true })
         let store = LauncherStore(
             status: status, reader: reader, checker: Checker(answer: check),
-            bundleURL: URL(fileURLWithPath: applications, isDirectory: true), home: home, translocated: false,
-            launcherOff: { _ in launcherOff }
+            bundleURL: URL(fileURLWithPath: applications, isDirectory: true), home: home, translocated: false
         )
         return (store, status)
     }
 
-    private func wmShapeAgent() throws -> FakeWm {
+    /// Jobs that start tether directly, with the owner's saved choice as given.
+    private func wmShapeAgent(launcherOff: Bool?) throws -> FakeWm {
         var object = try ContractFiles.object("wm-status-v1.json")
         var jobs = object["jobs"] as! [String: [String: Any]]
         for key in ["agent", "watchdog"] {
@@ -307,28 +305,59 @@ struct LauncherStoreTests {
             jobs[key]?["launcher"] = NSNull()
         }
         object["jobs"] = jobs
+        object["launcher_off"] = launcherOff ?? NSNull()
+        if launcherOff == nil { object.removeValue(forKey: "launcher_off") }
         return try FakeWm(answering: String(decoding: try ContractFiles.json(object), as: UTF8.self))
     }
 
-    @Test func afterTheOwnerChoseStartWithoutTetherOnlyTheAgentTabOffersTheLauncher() async throws {
-        let fake = try wmShapeAgent()
-        let (store, status) = store(fake, reader: Reader(), launcherOff: true)
+    @Test func aStatusWithLauncherOffGetsNoBannerAndPairOrJoinInstallsKeepTheChoice() async throws {
+        let fake = try wmShapeAgent(launcherOff: true)
+        let (store, status) = store(fake, reader: Reader())
         await status.refresh()
         await store.checkOwnLauncher()
 
         #expect(store.launcherOff)
+        // The Agent tab keeps the way back; the menu stops asking.
         #expect(store.offer == .switchToLauncher)
         #expect(store.bannerOffer == .notOffered)
-        #expect(LauncherEligibility.bannerOffer(.switchToLauncher, launcherOff: false) == .switchToLauncher)
-        // Repair keeps whatever the owner chose: it names no launcher.
+        // A launcher flag would clear the owner's choice: a new install names none.
+        #expect(store.choice == .keep)
         #expect(AgentActions.repair(status.wm) == .install(watchdog: true, launcher: .keep))
     }
 
-    @Test func anAgentThatReportsNoSavedChoiceHasNone() async throws {
-        #expect(!LauncherStore.launcherOff(nil))
-        #expect(!LauncherStore.launcherOff(try ContractDecoder.make().decode(
-            WmStatus.self, from: ContractFiles.data("wm-status-v1.json")
-        )))
+    @Test func withoutASavedChoiceTheMenuOffersTheLauncher() async throws {
+        for launcherOff in [false, nil] as [Bool?] {
+            let fake = try wmShapeAgent(launcherOff: launcherOff)
+            let (store, status) = store(fake, reader: Reader())
+            await status.refresh()
+            await store.checkOwnLauncher()
+
+            #expect(!store.launcherOff)
+            #expect(store.bannerOffer == .switchToLauncher)
+            #expect(store.choice == .use(URL(fileURLWithPath: applicationsLauncher)))
+        }
+    }
+
+    @Test func whileBlockedEveryActionThatLoadsTheJobsWaitsAndStopAndRestartDoNot() async throws {
+        let fake = try FakeWm(answering: ContractFiles.text("wm-status-v1.json"))
+        let reader = Reader()
+        reader.answer = true
+        let (store, _) = store(fake, reader: reader)
+        #expect(store.blocked)
+
+        #expect(store.bootstrapReason(lockReason: nil) == "Turn Tether on in Login Items first.")
+        #expect(store.bootstrapReason(lockReason: "An install of the agent is running")
+            == "Turn Tether on in Login Items first.")
+        let own = URL(fileURLWithPath: applicationsLauncher)
+        for command in [
+            WmCommand.ctl(.start), .ctl(.update(tag: "v0.6.0")), .install(watchdog: true),
+            .install(watchdog: false, launcher: .use(own)), .install(watchdog: true, launcher: .noLauncher),
+        ] {
+            #expect(LoginItemsGate.loads(command), "\(command)")
+        }
+        for command in [WmCommand.ctl(.stop), .ctl(.restart), .status, .doctor, .tools] {
+            #expect(!LoginItemsGate.loads(command), "\(command)")
+        }
     }
 
     @Test func eachStatusRefreshReadsTheLoginItemsSwitchAgain() async throws {

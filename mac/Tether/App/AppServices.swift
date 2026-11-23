@@ -51,10 +51,12 @@ final class AppServices {
         codeChecker = environment.scenarioDir.map(ScenarioCodeChecker.init(scenario:)) ?? SecCodeChecker()
         launcher = Self.launcherStore(environment, status: status, checker: codeChecker)
         let launcher = launcher
-        pairFlow = PairFlow(status: status, runner: runner, launcher: { launcher.choice })
+        pairFlow = PairFlow(
+            status: status, runner: runner, launcher: { launcher.choice }, blocked: { launcher.blocked }
+        )
         joinFlow = JoinFlow(
             status: status, runner: runner, computerName: Self.computerName(environment),
-            launcher: { launcher.choice }
+            launcher: { launcher.choice }, blocked: { launcher.blocked }
         )
         renameFlow = RenameFlow(status: status)
         lid = Self.lidSleep(environment, status: status)

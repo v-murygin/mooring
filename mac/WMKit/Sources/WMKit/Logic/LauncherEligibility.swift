@@ -73,11 +73,13 @@ public enum LauncherEligibility {
     }
 
     /// What a new install after pairing or connecting names: this copy's launcher when it is eligible,
-    /// else what tether chooses itself.
+    /// else what tether chooses itself. A launcher flag clears the owner's saved choice to start tether
+    /// directly, so while `launcherOff` holds the install names none.
     public static func choice(
-        bundleURL: URL, home: URL, translocated: Bool, ownCheck: CodeCheckResult?, capabilities: Capabilities
+        bundleURL: URL, home: URL, translocated: Bool, ownCheck: CodeCheckResult?, capabilities: Capabilities,
+        launcherOff: Bool = false
     ) -> LauncherChoice {
-        isEligible(
+        !launcherOff && isEligible(
             bundleURL: bundleURL, home: home, translocated: translocated, ownCheck: ownCheck,
             capabilities: capabilities
         ) ? .use(launcher(in: bundleURL)) : .keep
@@ -167,10 +169,14 @@ public struct LoginItemsRow: Equatable, Sendable {
 /// The buttons that load the LaunchAgents wait while macOS blocks them, so the app never turns
 /// the jobs back on behind the owner's Login Items switch.
 public enum LoginItemsGate {
-    public static let buttons = [
-        "Start", "Repair Install", "Install Watchdog", LoginItemsButton.updateLoginItems.title,
-        LoginItemsButton.useThisCopy.title, LoginItemsButton.startWithoutTether.title,
-    ]
+    /// The command loads the jobs with `launchctl bootstrap`: a start, an update (it reloads an enabled
+    /// job that is not loaded) and every install. Stop never loads; restart refuses a job not loaded.
+    public static func loads(_ command: WmCommand) -> Bool {
+        switch command {
+        case .install, .ctl(.start), .ctl(.update): true
+        default: false
+        }
+    }
 
     /// Why such a button is off: the block, which outlasts any action, else the action on its way.
     public static func reason(blocked: Bool, lockReason: String?) -> String? {

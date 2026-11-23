@@ -6,4 +6,10 @@ public enum ConnectFollowUp {
         guard let jobs, jobs.plist else { return .install(watchdog: true, launcher: launcher) }
         return running ? .ctl(.restart) : .ctl(.start)
     }
+
+    /// As above; nil while macOS blocks the jobs in Login Items and the command would load them.
+    public static func next(jobs: JobState?, running: Bool, launcher: LauncherChoice, blocked: Bool) -> WmCommand? {
+        let command = next(jobs: jobs, running: running, launcher: launcher)
+        return blocked && LoginItemsGate.loads(command) ? nil : command
+    }
 }

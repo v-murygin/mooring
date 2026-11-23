@@ -90,7 +90,9 @@ public enum MenuBanners {
             ))
         }
         if let banner = versionBanner(wm: wm, agent: agent, availability: availability, app: version) {
-            banners.append(banner)
+            // An update reloads the jobs behind the owner's Login Items switch: the line stays, the item goes.
+            banners.append(loginItemsBlocked && banner.action == .settings(.agent, .updateAgent)
+                ? MenuBanner(message: banner.message) : banner)
         }
         if doctorErrors > 0 {
             banners.append(MenuBanner(

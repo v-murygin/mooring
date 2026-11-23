@@ -72,6 +72,53 @@ struct FollowUpLauncherTests {
         return (status, ActionRunner(status: status), fake)
     }
 
+    @Test func whileBlockedTheFollowUpNeverStartsOrInstalls() throws {
+        let job = try JSONSerialization.data(withJSONObject: [
+            "label": "com.murygin.workflow-murygin.agent", "plist": true, "plist_current": true, "loaded": false,
+            "running": false, "pid": NSNull(), "enabled": true,
+        ] as [String: Any])
+        let stopped = try ContractDecoder.make().decode(JobState.self, from: job)
+
+        #expect(ConnectFollowUp.next(jobs: stopped, running: false, launcher: .keep, blocked: true) == nil)
+        #expect(ConnectFollowUp.next(jobs: nil, running: false, launcher: .keep, blocked: true) == nil)
+        // Started from Terminal behind the switch, a running agent may restart: a restart never loads a job.
+        #expect(ConnectFollowUp.next(jobs: stopped, running: true, launcher: .keep, blocked: true) == .ctl(.restart))
+        #expect(ConnectFollowUp.next(jobs: stopped, running: false, launcher: .keep, blocked: false) == .ctl(.start))
+        #expect(PairFollowUp.note(nil) == "After pairing, turn Tether on in Login Items to start the agent.")
+    }
+
+    @Test func aBlockedPairingFinishesWithoutStartingTheAgent() async throws {
+        let fake = try FakeWm("""
+            case "$1" in
+              status) cat "$DIR/status.json" ;;
+              *) echo '{}' ;;
+            esac
+            """)
+        var object = try ContractFiles.object("wm-status-v1.json")
+        var jobs = object["jobs"] as! [String: [String: Any]]
+        jobs["agent"]?["loaded"] = false
+        jobs["agent"]?["running"] = false
+        jobs["agent"]?["pid"] = NSNull()
+        object["jobs"] = jobs
+        try fake.answer(String(decoding: try ContractFiles.json(object), as: UTF8.self), as: "status.json")
+        let client = WmClient(wm: fake.url, home: home, user: "owner", sshAuthSock: nil)
+        let status = StatusStore(stateDir: state.url, client: client, isAlive: { _ in true })
+        await status.refresh()
+        let runner = ActionRunner(status: status)
+        let pair = PairFlow(status: status, runner: runner, blocked: { true })
+        #expect(pair.followUp == nil)
+        #expect(!pair.followUpBlocked)
+
+        let result = await pair.runFollowUp()
+
+        #expect(!result.ok)
+        #expect(result.message == "macOS blocks Tether's background items: turn Tether on in System Settings > "
+            + "General > Login Items & Extensions")
+        #expect(pair.followUpBlocked)
+        #expect(!fake.calls().contains { $0.hasPrefix("ctl|") || $0.hasPrefix("install|") })
+        #expect(runner.progress(for: .connection) == nil)
+    }
+
     @Test func aNewInstallAfterPairingOrConnectingUsesThisCopysLauncherWhenEligible() async throws {
         let (status, runner, _) = try await status()
         let own = own

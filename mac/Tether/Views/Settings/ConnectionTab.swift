@@ -9,6 +9,7 @@ struct ConnectionTab: View {
     @Environment(JoinFlow.self) private var join
     @Environment(RenameFlow.self) private var rename
     @Environment(ActionRunner.self) private var runner
+    @Environment(LauncherStore.self) private var launcher
 
     @State private var asksPairAgain = false
     @State private var showsPairSheet = false
@@ -152,6 +153,10 @@ struct ConnectionTab: View {
                 Text(pairingNote(shown))
             }
             RunProgressRow(key: .connection)
+            // The pairing went through; starting the agent waits for the owner's Login Items switch.
+            if launcher.blocked, flow.followUpBlocked || join.followUpBlocked {
+                LoginItemsBlockedRow()
+            }
             HStack {
                 Spacer()
                 Button("Open This Machine in the Panel") { open(shown.machineURL) }

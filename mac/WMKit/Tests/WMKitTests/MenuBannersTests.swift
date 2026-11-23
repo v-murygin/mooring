@@ -368,6 +368,20 @@ struct MenuBannersTests {
         }
     }
 
+    @Test func whileBlockedTheVersionBannerOffersNoUpdate() throws {
+        var scene = Scene()
+        scene.app = SemVer(0, 6, 0)
+        let update = try scene.banners()
+        #expect(update.map(\.button) == ["Update Agent"])
+
+        scene.loginItemsBlocked = true
+        let banners = try scene.banners()
+
+        #expect(banners.count == 2)
+        #expect(banners[0].action == .openLoginItems)
+        #expect(banners[1] == MenuBanner(message: update[0].message))
+    }
+
     @Test func theLauncherBannerRanksAfterTheAgentProblems() throws {
         var scene = Scene()
         scene.state = .problem(.crashLoop)
