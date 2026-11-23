@@ -33,7 +33,10 @@ struct AppUpdaterTests {
         var sleeps: [Duration] { knobs.sleeps }
         var sleepsAllowed: Int { get { knobs.sleepsAllowed } set { knobs.sleepsAllowed = newValue } }
 
-        init(world: UpdateWorld, app: SemVer = SemVer(0, 5, 0), checker: FakeCodeChecker = FakeCodeChecker()) {
+        init(
+            world: UpdateWorld, app: SemVer = SemVer(0, 5, 0), checker: FakeCodeChecker = FakeCodeChecker(),
+            quitCheckLimit: Duration = .seconds(15)
+        ) {
             self.world = world
             self.checker = checker
             preferences = Preferences(defaults: defaults.defaults)
@@ -53,6 +56,7 @@ struct AppUpdaterTests {
                 locateGh: { knobs.ghFound ? world.gh : nil },
                 blocker: { knobs.blocker },
                 terminate: { events.lines.append("terminate") },
+                quitCheckLimit: quitCheckLimit,
                 sleep: { duration in
                     try await MainActor.run {
                         knobs.sleeps.append(duration)
@@ -866,6 +870,63 @@ struct AppUpdaterTests {
         rig.mounts = [mount.path]
         await rig.updater.launch()
         #expect(FileManager.default.fileExists(atPath: fresh.path))
+    }
+
+    // MARK: Quitting
+
+    /// Answers `pass` for the staged copy only after `delay`; every other path at once.
+    private static func slowOnStaged(_ delay: TimeInterval) -> @Sendable (URL) -> CodeCheckResult {
+        { url in
+            if url.lastPathComponent.hasPrefix(".Tether-update-") { Thread.sleep(forTimeInterval: delay) }
+            return .pass
+        }
+    }
+
+    @Test func quitWaitsAtMostTheCapThenQuitsWithoutTheSwap() async throws {
+        let rig = try Rig(world: UpdateWorld(), quitCheckLimit: .milliseconds(300))
+        try await rig.ready("0.6.1")
+        let before = rig.world.bundleDigest()
+        rig.checker.set(Self.slowOnStaged(3))
+        let clock = ContinuousClock()
+        let started = clock.now
+        await rig.updater.finishAtQuit()
+        #expect(clock.now - started < .seconds(2))
+        #expect(rig.events.lines.isEmpty)
+        #expect(rig.world.bundleDigest() == before)
+        #expect(rig.world.staged().isEmpty)
+        #expect(rig.preferences.appUpdatePending == nil)
+    }
+
+    @Test func aQuitDuringRelaunchWaitsForItsSwapAndLeavesTheQuitToTheQuit() async throws {
+        let checker = FakeCodeChecker()
+        let rig = try Rig(world: UpdateWorld(), checker: checker)
+        try await rig.ready("0.6.1")
+        let staged = try #require(rig.world.staged().first)
+        checker.set(Self.slowOnStaged(0.4))
+        rig.updater.relaunch()
+        #expect(rig.updater.finishesAtQuit)
+        await rig.updater.finishAtQuit()
+        #expect(rig.events.lines == ["swap \(staged.lastPathComponent) Tether.app", "notice 0.6.1", "relaunch 4242 Tether.app"])
+        #expect(rig.preferences.appUpdatePending == "0.6.1")
+        try await Task.sleep(for: .milliseconds(200))
+        // The app is quitting already: Relaunch does not ask for a second terminate.
+        #expect(!rig.events.lines.contains("terminate"))
+    }
+
+    @Test func relaunchDuringTheQuitCheckSwapsOnce() async throws {
+        let checker = FakeCodeChecker()
+        let rig = try Rig(world: UpdateWorld(), checker: checker)
+        try await rig.ready("0.6.1")
+        checker.set(Self.slowOnStaged(0.4))
+        let quit = Task { await rig.updater.finishAtQuit() }
+        try await waitUntil { if case .installing = rig.updater.state { true } else { false } }
+        #expect(rig.updater.finishesAtQuit)
+        rig.updater.relaunch()
+        await quit.value
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(rig.events.lines.filter { $0.hasPrefix("swap ") }.count == 1)
+        #expect(!rig.events.lines.contains { $0.hasPrefix("relaunch ") })
+        #expect(rig.preferences.appUpdatePending == "0.6.1")
     }
 }
 

@@ -98,6 +98,12 @@ public final class AppUpdater {
     /// The verified copy beside the app, while `state` is ready.
     @ObservationIgnored private var staged: URL?
     @ObservationIgnored private var download: Task<Void, Never>?
+    /// Relaunch's check and swap, on its way.
+    @ObservationIgnored private var installing: Task<Void, Never>?
+    /// Set once the app quits: the quit's own reply ends it, nothing asks to terminate again.
+    @ObservationIgnored private var quitting = false
+    /// How long a quit waits for the staged copy's check; past it the app quits without the swap.
+    @ObservationIgnored private let quitCheckLimit: Duration
 
     public init(
         setup: Setup,
@@ -105,9 +111,11 @@ public final class AppUpdater {
         locateGh: @escaping @MainActor () -> URL?,
         blocker: @escaping @MainActor () -> String?,
         terminate: @escaping @MainActor () -> Void,
+        quitCheckLimit: Duration = .seconds(15),
         now: @escaping () -> Date = Date.init,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
+        self.quitCheckLimit = quitCheckLimit
         self.setup = setup
         self.preferences = preferences
         self.locateGh = locateGh
@@ -486,9 +494,12 @@ public final class AppUpdater {
         readyAlert = nil
     }
 
-    /// Whether quitting now has a swap to finish first.
+    /// Whether quitting now has a swap to finish first: one staged, or Relaunch's on its way.
     public var finishesAtQuit: Bool {
-        if case .ready = state { true } else { false }
+        switch state {
+        case .ready, .installing: true
+        default: false
+        }
     }
 
     /// Checks the staged copy again and swaps it in, leaves the relaunch notice in case the app does
@@ -499,7 +510,7 @@ public final class AppUpdater {
         state = .installing(release)
         readyAlert = nil
         let notice = setup.notice
-        Task {
+        installing = Task {
             guard await install(release) else { return }
             await notice.schedule(version: release.version)
             do {
@@ -507,7 +518,7 @@ public final class AppUpdater {
             } catch {
                 Self.logger.error("the relaunch waiter did not start: \(error.localizedDescription)")
             }
-            terminate()
+            if !quitting { terminate() }
         }
     }
 
@@ -517,27 +528,43 @@ public final class AppUpdater {
         download?.cancel()
     }
 
-    /// At quit: a staged copy (Later) goes in place once it passes its check again; nothing else
-    /// runs.
+    /// At quit: a staged copy (Later) goes in place once it passes its check again, or Relaunch's
+    /// swap on its way finishes; nothing else runs. Either waits at most `quitCheckLimit`, then the
+    /// app quits without the swap and the next launch clears the copy.
     public func finishAtQuit() async {
+        quitting = true
         cancelForQuit()
-        if case .ready(let release) = state {
-            _ = await install(release)
+        switch state {
+        case .ready(let release):
+            // Relaunch now sees an install on its way and stays out.
+            state = .installing(release)
+            _ = await install(release, within: quitCheckLimit)
+        case .installing:
+            if let installing { _ = await Self.within(quitCheckLimit) { await installing.value } }
+        default:
+            break
         }
     }
 
-    private func install(_ release: AppRelease) async -> Bool {
+    private func install(_ release: AppRelease, within limit: Duration? = nil) async -> Bool {
         guard let staged else { return false }
         let manager = FileManager.default
         let folder = setup.bundle.deletingLastPathComponent().path
-        do {
-            try await checkStagedAgain(staged, release: release)
-        } catch {
+        let check: @MainActor @Sendable () async -> UpdateFailure? = { [self] in
+            do {
+                try await checkStagedAgain(staged, release: release)
+                return nil
+            } catch {
+                if case StepFailure.failed(let failure) = error { return failure }
+                return UpdateFailure(message: UpdateFailureText.notTrusted, release: release)
+            }
+        }
+        let checked: UpdateFailure?? = if let limit { await Self.within(limit, check) } else { await check() }
+        // Past the limit the check counts as failed: the copy is not swapped in.
+        let failure = checked ?? UpdateFailure(message: UpdateFailureText.notTrusted, release: release)
+        if let failure {
             try? manager.removeItem(at: staged)
             self.staged = nil
-            let failure = if case StepFailure.failed(let failure) = error { failure } else {
-                UpdateFailure(message: UpdateFailureText.notTrusted, release: release)
-            }
             state = .failed(failure)
             return false
         }
@@ -560,6 +587,33 @@ public final class AppUpdater {
         self.staged = nil
         preferences.appUpdatePending = release.version.description
         return true
+    }
+
+    /// `work`'s answer, or nil once `limit` has passed; work that cannot stop, such as a signature
+    /// check, goes on unwaited.
+    private static func within<T: Sendable>(
+        _ limit: Duration, _ work: @escaping @MainActor @Sendable () async -> T
+    ) async -> T? {
+        let once = Once<T?>()
+        return await withCheckedContinuation { continuation in
+            once.continuation = continuation
+            let job = Task { @MainActor in once.resume(await work()) }
+            Task { @MainActor in
+                try? await Task.sleep(for: limit)
+                job.cancel()
+                once.resume(nil)
+            }
+        }
+    }
+
+    @MainActor
+    private final class Once<T: Sendable> {
+        var continuation: CheckedContinuation<T, Never>?
+
+        func resume(_ value: T) {
+            continuation?.resume(returning: value)
+            continuation = nil
+        }
     }
 
     private static let logger = Logger(
