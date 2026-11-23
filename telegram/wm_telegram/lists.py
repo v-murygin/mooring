@@ -7,7 +7,7 @@ command: core's `command_not_done` notice arrives on its own.
 
 import re
 
-from . import machines_view, nav
+from . import machines_view, nav, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
@@ -77,7 +77,7 @@ def handle_switch_callback(ctx, callback: dict) -> None:
         try:
             text, markup = _switch(ctx, match[1], int(match[2]), int(match[3]))
         except CoreDown:
-            text, markup = "Core is unreachable - not switched", None
+            text, markup = f"{ui.CORE_DOWN} - not switched", None
         except CoreRefused as err:
             text, markup = f"Not switched: {esc(err.detail)}", None
     ctx.tg.edit_message(ctx.chat_id, callback["message"]["message_id"], text,

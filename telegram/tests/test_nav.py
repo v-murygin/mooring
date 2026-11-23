@@ -49,6 +49,8 @@ def encoded(s=7, mid=3, b="h", f="n", m=0, p=2, h="abcdef0123", c="r", n=1, k="d
         (nav.schedule_delete(t, p, confirm=True), "tdc", {"t": t, "p": p, "confirm": True}),
         (nav.schedule_presets(s, b), "ts", {"s": s, "b": b}),
         (nav.schedule_preset(s, "w"), "tsp", {"s": s, "k": "w"}),
+        (nav.command_details(t), "wo", {"id": t}),
+        (nav.event_details(t), "we", {"id": t}),
     ]
 
 
@@ -91,6 +93,7 @@ def test_every_encoder_stays_under_64_bytes_at_the_largest_ids():
     # ids: zero where an id is required, too long, past int4, signs, spaces, non-ASCII digits
     "s:0:h", "s:12345678901:h", "s:2147483648:h", "s:-1:h", "s:+1:h", "s: 1:h", "sc:١",
     "m:0", "wu:0", "hi:0:0123456789:0", "hg:0:0123456789",
+    "wo", "wo:", "wo:0", "wo:2147483648", "wo:1:2", "we:", "we:0", "we:x", "we:1:h",
     # back tokens
     "s:1:", "s:1:x", "s:1:hm", "s:1:lz.0.0", "s:1:la.0", "s:1:la.0.100", "s:1:m0",
     "s:1:m2147483648", "s:1:la.2147483648.0", "sx:1:la.0.0.0",
@@ -165,6 +168,11 @@ def test_new_callbacks_under_64_bytes():
     for data in (nav.archive(BIG, longest_back), nav.unarchive(BIG, longest_back),
                  nav.sessions("x", BIG, 99)):
         assert len(data.encode()) < nav.MAX_BYTES
+    # the Details of a watchdog notice: at most 13 bytes
+    assert nav.command_details(BIG) == f"wo:{BIG}" and len(nav.command_details(BIG)) == 13
+    assert nav.event_details(BIG) == f"we:{BIG}" and len(nav.event_details(BIG)) == 13
+    assert nav.parse(nav.command_details(BIG)) == nav.Route("wo", {"id": BIG})
+    assert nav.parse(nav.event_details(1)) == nav.Route("we", {"id": 1})
     assert nav.parse(nav.archive(BIG, longest_back)) == nav.Route(
         "sa", {"s": BIG, "b": longest_back})
     assert nav.FILTERS == "anriex"

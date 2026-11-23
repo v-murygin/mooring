@@ -81,12 +81,12 @@ def _session(ctx, s: int, not_done: str) -> tuple[dict | None, str]:
     try:
         return ctx.core.call("GET", f"/api/sessions/{s}").get("session") or {}, ""
     except CoreDown:
-        return None, f"Core is unreachable - {not_done}"
+        return None, f"{ui.CORE_DOWN} - {not_done}"
     except CoreRefused as err:
         if err.status == 404:
             return None, f"cs-{s} not found - {not_done}"
         if err.status >= 500:
-            return None, f"Core is unreachable - {not_done}"
+            return None, f"{ui.CORE_DOWN} - {not_done}"
         return None, ui.short(err.detail, ui.TOAST_CHARS)
 
 
@@ -139,7 +139,7 @@ def _tag(ctx, message: dict, mid: int, line: str) -> None:
         ctx.tg.send_message(ctx.chat_id, NOT_A_TAG, reply_to=message["message_id"])
         return
     machine = line.rsplit(f" (m{mid}) · update agent to tag", 1)[0]
-    ok, text = actions.watchdog(ctx, mid, "update", tag)
+    ok, text = actions.watchdog(ctx, mid, "update", machine, tag)
     reply = f"Update to {esc(tag)} sent to {esc(machine)}" if ok else esc(text)
     ctx.tg.send_message(ctx.chat_id, reply, reply_to=message["message_id"])
 

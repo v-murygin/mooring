@@ -48,7 +48,7 @@ def failure_text(result: str, name: str) -> str:
         return f"{esc(name)} is offline - no history"
     if result == "timeout":
         return f"{esc(name)} did not answer in 10 s"
-    return "Panel unreachable"
+    return "Tether's panel is unreachable"
 
 
 def find(items: list, h: str) -> dict | None:

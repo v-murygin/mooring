@@ -19,7 +19,7 @@ LABELS = {"n": "Needs input", "f": "Failed", "r": "Reports", "p": "Paused at lim
           "u": "Scheduled run missed"}
 # Mirrors core's tgsettings.NEVER_OFF.
 NEVER_OFF = frozenset({"needs_input", "failed", "machine_down"})
-CORE_DOWN = "Core is unreachable - settings unchanged"
+CORE_DOWN = f"{ui.CORE_DOWN} - settings unchanged"
 
 
 def _cycle(kind: str, level: str) -> str:
@@ -55,7 +55,7 @@ def render(answer: dict) -> tuple[str, dict]:
     else:
         quiet_text = "<b>Quiet hours</b> off"
     text = (f"<b>Settings</b>\n{quiet_text}\n\n<b>Notifications</b>\n"
-            "normal = as core sends it · silent = no sound · off = not sent")
+            "normal = as Tether sends it · silent = no sound · off = not sent")
     current = _preset_of(quiet)
     names = {0: "Off", 1: "22-08", 2: "23-07", 3: "00-08"}
     rows = [[ui.button(("• " if n == current else "") + name, nav.settings_quiet(n))

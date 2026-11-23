@@ -16,7 +16,7 @@ import time
 import urllib.error
 from collections.abc import Sequence
 
-from . import nav
+from . import nav, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
@@ -38,68 +38,67 @@ class GarbledAnswer(ValueError):
     that is not JSON, so `_is_refusal` does not count it against the row."""
 
 
-def _fact_line(fact) -> str:
-    """Render one fact as its own line.
-
-    Facts are written as "Label=value", so the label becomes a bold lead-in
-    rather than reaching the owner as a literal `Plan=`. A fact with no `=` is
-    emitted as plain prose - it has no label to promote.
-    """
+def _phrase(fact) -> str:
+    """One fact as a phrase of the context line. A row queued as "Label=value" reads
+    "Label value"."""
     label, sep, value = str(fact).partition("=")
-    if not sep:
-        return esc(fact)
-    return f"<b>{esc(label)}</b>\n{esc(value.strip())}"
+    return f"{label.strip()} {value.strip()}" if sep else str(fact)
 
 
-def _cut(fact, by: int, marker: str) -> str:
-    """Shorten one fact's VALUE by `by` characters and mark it.
-
-    Idempotent in the marker: a fact this has already cut gets the marker
-    stripped before the next cut, so repeated passes leave one marker and not a
-    row of them.
-    """
-    label, sep, value = str(fact).partition("=")
-    value = value.strip()
-    value = value.removesuffix(marker)
-    keep = max(0, len(value) - by)
-    return f"{label}{sep}{value[:keep].rstrip()}{marker}"
+def _render(title: str, text: str, quote: str, facts: list[str]) -> str:
+    """The headline in bold, the meaning, the quote as an expandable blockquote and the facts
+    as one italic line, a single line break between them. An empty block is left out."""
+    lines = [f"<b>{esc(title)}</b>"]
+    if text.strip():
+        lines.append(esc(text))
+    if quote.strip():
+        lines.append(f"<blockquote expandable>{esc(quote)}</blockquote>")
+    context = " · ".join(fact for fact in facts if fact.strip())
+    if context:
+        lines.append(f"<i>{esc(context)}</i>")
+    return "\n".join(lines)
 
 
 def build_message_text(title: str, text: str, facts: Sequence[str] = (),
-                       limit: int = MESSAGE_LIMIT) -> str:
+                       quote: str | None = None, limit: int = MESSAGE_LIMIT) -> str:
     """The message a notification becomes, guaranteed to fit `limit`. The cut is taken on the
-    fact values before they are escaped and wrapped, never on the rendered HTML, where it could
-    land inside a tag (a 400). The title and subject are trimmed last."""
-    facts = list(facts)
-    marker = _MARKER
+    values before they are escaped and wrapped, never on the rendered HTML, where it could land
+    inside a tag (a 400): the longest of the quote and the facts first, then the meaning, then
+    the headline."""
+    # title, text, quote, facts...
+    pieces = [str(title or ""), str(text or ""), str(quote or ""), *map(_phrase, facts)]
 
-    def render(current, subject):
-        blocks = [f"<b>{esc(title)}</b>", esc(subject)]
-        blocks.extend(_fact_line(fact) for fact in current)
-        # A blank line between blocks: Telegram renders no margins, so this is
-        # the only thing separating the title, the subject and each fact.
-        return "\n\n".join(blocks)
+    def render(values):
+        return _render(values[0], values[1], values[2], values[3:])
 
-    out = render(facts, text)
-    while len(out) > limit and facts:
-        longest = max(range(len(facts)),
-                      key=lambda i: len(str(facts[i]).partition("=")[2]))
-        value = str(facts[longest]).partition("=")[2].strip()
-        if len(value) <= len(marker):
+    while len(render(pieces)) > limit:
+        longer = [i for i in range(len(pieces)) if len(pieces[i]) > len(_MARKER)]
+        if not longer:
             break
-        # `over` plus the marker, because escaping expands what it replaces and
-        # the marker is added back. Each pass strictly shortens the longest
-        # value, so it terminates.
-        facts[longest] = _cut(facts[longest], (len(out) - limit) + len(marker), marker)
-        out = render(facts, text)
-    if len(out) > limit:
-        # Nothing left in the facts to give. Drop them and trim the subject -
-        # after which only the head carries a tag, so this cannot be malformed.
-        out = render([], text)
-        if len(out) > limit:
-            over = len(out) - limit + len(marker)
-            out = render([], text[:max(0, len(text) - over)].rstrip() + marker)
-    return out
+        rest = [i for i in longer if i >= 2]
+        i = max(rest, key=lambda i: len(pieces[i])) if rest else max(longer)
+        pieces[i] = _fit(pieces, i, render, limit)
+    return render(pieces)
+
+
+def _fit(pieces: list[str], i: int, render, limit: int) -> str:
+    """The longest cut of `pieces[i]` (one marker at its end) with which the message fits, or
+    the marker alone when none does."""
+    value = pieces[i].removesuffix(_MARKER)
+
+    def cut(keep: int) -> str:
+        return value[:keep].rstrip() + _MARKER
+
+    def fits(keep: int) -> bool:
+        return len(render(pieces[:i] + [cut(keep)] + pieces[i + 1:])) <= limit
+
+    low, high = 0, len(value) - 1
+    if not fits(low):
+        return _MARKER
+    while low < high:  # the rendered length only grows with `keep`
+        mid = (low + high + 1) // 2
+        low, high = (mid, high) if fits(mid) else (low, mid - 1)
+    return cut(low)
 
 
 def build_keyboard(buttons: list[dict], callbacks: list[dict],
@@ -118,38 +117,63 @@ def build_keyboard(buttons: list[dict], callbacks: list[dict],
     return {"inline_keyboard": rows} if rows else None
 
 
+REFUSED_BUTTONS = "Telegram refused this message's buttons, so their links are listed instead."
+
+
+def _message_id(result) -> int:
+    message_id = result.get("message_id") if isinstance(result, dict) else None
+    if not isinstance(message_id, int) or isinstance(message_id, bool):
+        raise GarbledAnswer("Telegram answered 200 without a message id")
+    return message_id
+
+
+def _post(tg, chat_id: int, row: dict, text: str, markup: dict | None,
+          link_preview: bool) -> int:
+    """Put one step of a thread in the chat; the id of the message it ended on. A first step,
+    a row of no thread and a step with no earlier message are sent. Progress and success edit
+    the thread's message (an edit makes no sound), sent silently in its place when Telegram
+    no longer lets it be edited; a failure deletes it and is sent, so it makes a sound."""
+    step, prior = row.get("thread_step"), row.get("thread_message_id")
+    silent = bool(row.get("silent"))
+    if prior is not None and step in ("progress", "final_ok"):
+        try:
+            # None is "message is not modified": the message already shows this step
+            tg.edit_message(chat_id, prior, text, reply_markup=markup)
+            return prior
+        except urllib.error.HTTPError as err:
+            if not ui.message_gone(err):
+                raise
+        silent = True
+    elif prior is not None and step == "final_fail":
+        tg.delete_message(chat_id, prior)  # False past 48 hours: it stays, the failure is sent
+    return _message_id(tg.send_message(chat_id, text, reply_markup=markup, silent=silent,
+                                       link_preview=link_preview))
+
+
 def deliver(core, tg, chat_id: int, row: dict) -> int | None:
-    """Send one claimed notification row; returns its Telegram message id. Raises only what the
-    send raises. A 400 for a row with buttons (e.g. BUTTON_URL_INVALID) is permanent, so the
-    message is sent once more without a keyboard, the URL buttons listed as facts."""
+    """Deliver one claimed notification row; returns the Telegram message id it ended on.
+    Raises only what Telegram raises. A 400 for a row with buttons (e.g. BUTTON_URL_INVALID)
+    is permanent, so the message goes once more without a keyboard, the URL buttons listed
+    under the meaning."""
     buttons = row.get("buttons") or []
     callbacks = row.get("callbacks") or []
-    facts = list(row.get("facts") or [])
+    markup = build_keyboard(buttons, callbacks, row.get("session_id"))
 
-    def send(facts, markup):
-        text = build_message_text(row.get("title"), row.get("text"), facts)
-        result = tg.send_message(
-            chat_id, text,
-            reply_markup=markup,
-            silent=bool(row.get("silent")),
-            # A row that brings its own links as buttons is an alert, and a
-            # preview card under it would only repeat one of them, larger.
-            link_preview=not buttons,
-        )
-        message_id = result.get("message_id") if isinstance(result, dict) else None
-        if not isinstance(message_id, int) or isinstance(message_id, bool):
-            raise GarbledAnswer("Telegram answered 200 without a message id")
-        return message_id
+    def post(text, markup):
+        message = build_message_text(row.get("title"), text, row.get("facts") or [],
+                                     quote=row.get("quote"))
+        # A row that brings its own links as buttons is an alert, and a preview card under
+        # it would only repeat one of them, larger.
+        return _post(tg, chat_id, row, message, markup, link_preview=not buttons)
 
     try:
-        return send(facts, build_keyboard(buttons, callbacks, row.get("session_id")))
+        return post(row.get("text"), markup)
     except urllib.error.HTTPError as err:
-        if err.code != 400 or build_keyboard(buttons, callbacks, row.get("session_id")) is None:
+        if err.code != 400 or markup is None:
             raise
-    facts.append("Note=Telegram refused this message's buttons, so their "
-                 "links are listed instead.")
-    facts.extend(f"Link={b['text']} - {b['url']}" for b in buttons)
-    return send(facts, None)
+    links = [f"{b['text']} - {b['url']}" for b in buttons]
+    text = "\n".join(line for line in (row.get("text"), REFUSED_BUTTONS, *links) if line)
+    return post(text, None)
 
 
 def _retry_after(err) -> float | None:
@@ -212,7 +236,7 @@ def delivery_loop(core, tg, chat_id: int, should_stop, sleep_fn=time.sleep,
         if row is None:
             sleep_fn(POLL_SECONDS)
             continue
-        nid = row.get("id")
+        nid, row_chat = row.get("id"), row.get("chat_id")
         try:
             message_id = deliver(core, tg, chat_id, row)
         except Exception as err:  # noqa: BLE001 - never crash the delivery thread
@@ -229,7 +253,7 @@ def delivery_loop(core, tg, chat_id: int, should_stop, sleep_fn=time.sleep,
                 # land leaves the row claimed until core's lease runs out.
                 failures.pop(nid)
                 try:
-                    core.refused(nid)
+                    core.refused(nid, row_chat)
                     log(f"outbox row #{nid} refused after {SEND_ATTEMPTS} refusals")
                 except (CoreDown, CoreRefused) as err2:
                     log(f"outbox refused mark failed for #{nid}: {type(err2).__name__}")
@@ -237,14 +261,14 @@ def delivery_loop(core, tg, chat_id: int, should_stop, sleep_fn=time.sleep,
                 # Nothing reached Telegram, so giving the row back cannot
                 # duplicate a message - it can only turn a loss into a retry.
                 try:
-                    core.release(nid)
+                    core.release(nid, row_chat)
                 except (CoreDown, CoreRefused) as err2:
                     log(f"outbox release failed for #{nid}: {type(err2).__name__}")
             sleep_fn(_retry_after(err) or POLL_SECONDS)
             continue
         failures.pop(nid, None)
         try:
-            core.delivered(nid, message_id)
+            core.delivered(nid, row_chat, message_id)
         except (CoreDown, CoreRefused) as err:
             # The message is already in the owner's chat. Releasing here
             # instead would resend it - logging and leaving the row claimed is

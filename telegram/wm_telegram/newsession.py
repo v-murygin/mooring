@@ -275,7 +275,7 @@ def handle_draft(ctx, message) -> None:
     try:
         machines = _machines(ctx)
     except (CoreDown, CoreRefused):
-        ctx.tg.send_message(ctx.chat_id, "Core is unreachable - nothing started",
+        ctx.tg.send_message(ctx.chat_id, f"{ui.CORE_DOWN} - nothing started",
                             reply_to=message["message_id"])
         return
     online = [m for m in machines if m.get("online")]
@@ -321,7 +321,7 @@ def handle_ns_callback(ctx, callback) -> None:
     try:
         machines = _machines(ctx)
     except (CoreDown, CoreRefused):
-        tg.edit_message(ctx.chat_id, card["message_id"], "Core is unreachable - nothing started")
+        tg.edit_message(ctx.chat_id, card["message_id"], f"{ui.CORE_DOWN} - nothing started")
         return
     mach = next((m for m in machines if m["id"] == state.machine and m.get("online")), None)
     past = state.page is not None or (state.history is not None and state.model is not None)
@@ -344,7 +344,7 @@ def _start(ctx, key, state: NsState, draft: str) -> None:
         tg.edit_message(ctx.chat_id, message_id, f"Not started: {esc(err.detail)}")
         return
     except CoreDown:
-        tg.edit_message(ctx.chat_id, message_id, "Not started: core is unreachable")
+        tg.edit_message(ctx.chat_id, message_id, f"Not started: {ui.CORE_DOWN}")
         return
     mach = next((m for m in machines if m["id"] == state.machine and m.get("online")), None)
     if mach is None:
@@ -392,7 +392,7 @@ def _start_past(ctx, key, mach: dict, state: NsState, draft: str) -> None:
         running = history.running_as(history.live_sessions(ctx, mach["id"]),
                                      item["claude_session_id"])
     except (CoreDown, CoreRefused):
-        tg.edit_message(ctx.chat_id, message_id, "Not started: core is unreachable")
+        tg.edit_message(ctx.chat_id, message_id, f"Not started: {ui.CORE_DOWN}")
         return
     if running is not None:  # a second Claude on one conversation would fork it
         tg.edit_message(ctx.chat_id, message_id,

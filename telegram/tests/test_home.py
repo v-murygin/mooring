@@ -105,7 +105,7 @@ def test_home_core_down_offers_retry(ctx, tg, fake_core):
     fake_core.stop()
     bot.handle_update(ctx, press())
     assert tg.calls == [
-        ("edit_message", {"chat_id": OWNER, "message_id": 9, "text": "Core is unreachable",
+        ("edit_message", {"chat_id": OWNER, "message_id": 9, "text": "Tether's server is unreachable",
                           "reply_markup": {"inline_keyboard": [
                               [{"text": "Retry", "callback_data": "h"}]]}}),
         ("answer_callback", {"callback_id": "cb1", "text": None}),
@@ -117,7 +117,7 @@ def test_home_core_refused_says_its_detail(ctx, tg, fake_core):
         (500, {"detail": "db <down>"}) if path == "/api/machines" else None)
     home.open(ctx)
     sent = tg.sent()[0]
-    assert sent["text"] == "Core refused: db &lt;down&gt;"
+    assert sent["text"] == "Not done: db &lt;down&gt;"
     assert sent["reply_markup"] == {"inline_keyboard": [[{"text": "Retry", "callback_data": "h"}]]}
 
 

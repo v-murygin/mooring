@@ -214,6 +214,8 @@ SCREEN_PRESSES = [
     (nav.watchdog(1, "r"), "machines"),
     (nav.watchdog(1, "t", confirm=True), "machines"),
     (nav.update_prompt(1), "machines"),
+    (nav.command_details(12), "machines"),
+    (nav.event_details(7), "machines"),
     (nav.history(0, 0), "history"),
     (nav.history_item(1, "0123456789", 2), "history"),
     (nav.history_go(1, "0123456789"), "history"),

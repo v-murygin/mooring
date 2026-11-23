@@ -270,6 +270,16 @@ def test_cancel_after_start_does_not_say_nothing_started(ctx, tg, world):
     assert card(tg)["text"] == "Started cs-9 on MacBook"
 
 
+def test_core_down_before_anything_starts_says_tethers_server(ctx, tg, world):
+    confirm = _to_confirm(ctx, tg)
+    world.stop()
+    press(ctx, confirm["Start"])
+    assert card(tg)["text"] == "Not started: Tether's server is unreachable"
+    newsession.handle_draft(ctx, draft_message())
+    assert tg.sent()[-1]["text"] == "Tether's server is unreachable - nothing started"
+    assert world.posts == []
+
+
 def test_core_down_on_the_start_post_says_it_may_have_started(ctx, tg, world, monkeypatch):
     confirm = _to_confirm(ctx, tg)
     real = ctx.core.call

@@ -209,11 +209,11 @@ def test_empty_filters_say_so(ctx, tg, fake_core, f, title, empty):
 def test_list_core_down_and_refused_offer_retry(ctx, tg, fake_core):
     fake_core.router = lambda method, path, body: (500, {"detail": "boom"})
     bot.handle_update(ctx, press("sl:i:0:3"))
-    assert edits(tg)[0]["text"] == "Core refused: boom"
+    assert edits(tg)[0]["text"] == "Not done: boom"
     assert data_rows(edits(tg)[0]["reply_markup"]) == [["sl:i:0:3", "h"]]
     fake_core.stop()
     bot.handle_update(ctx, press("sl:i:0:3"))
-    assert edits(tg)[1]["text"] == "Core is unreachable"
+    assert edits(tg)[1]["text"] == "Tether's server is unreachable"
     assert data_rows(edits(tg)[1]["reply_markup"]) == [["sl:i:0:3", "h"]]
     assert answers(tg) == [None, None]
 
@@ -382,7 +382,7 @@ def test_send_card_replies_under_the_notice_and_leaves_it(ctx, tg, fake_core):
     fake_core.stop()
     bot.handle_update(ctx, press("sc:42", message_id=77, cb_id="cb3"))
     assert names(tg)[2:] == ["answer_callback", "answer_callback"]
-    assert answers(tg)[1:] == ["cs-43 not found", "Core is unreachable"]
+    assert answers(tg)[1:] == ["cs-43 not found", "Tether's server is unreachable"]
 
 
 def test_open_card_from_a_deep_link_backs_to_home(ctx, tg, fake_core):
@@ -465,9 +465,9 @@ def test_stop_with_core_down_keeps_the_confirm(ctx, tg, fake_core):
     fake_core.stop()
     bot.handle_update(ctx, press("sxc:42:h"))
     assert tg.calls == [("answer_callback", {"callback_id": "cb1",
-                                             "text": "Core is unreachable - not stopped"})]
+                                             "text": "Tether's server is unreachable - not stopped"})]
     bot.handle_update(ctx, press("sx:42:h", cb_id="cb2"))
-    assert edits(tg)[0]["text"] == "Core is unreachable"
+    assert edits(tg)[0]["text"] == "Tether's server is unreachable"
     assert data_rows(edits(tg)[0]["reply_markup"]) == [["s:42:h", "h"]]
 
 

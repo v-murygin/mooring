@@ -54,6 +54,8 @@ _GRAMMAR = {prefix: re.compile(pattern, re.ASCII) for prefix, pattern in {
     "wd": rf"wd:(?P<mid>{_ID}):(?P<c>[{''.join(WATCHDOG)}])",
     "wdc": rf"wdc:(?P<mid>{_ID}):(?P<c>[{''.join(WATCHDOG)}])",
     "wu": rf"wu:(?P<mid>{_ID})",
+    "wo": rf"wo:(?P<id>{_ID})",
+    "we": rf"we:(?P<id>{_ID})",
     "hm": rf"hm:(?P<mid0>{_ID}):(?P<p>{_PAGE})",
     "hi": rf"hi:(?P<mid>{_ID}):(?P<h>{_HASH}):(?P<p>{_PAGE})",
     "hg": rf"hg:(?P<mid>{_ID}):(?P<h>{_HASH})",
@@ -178,6 +180,16 @@ def update_prompt(mid: int) -> str:
     return _out(f"wu:{mid}")
 
 
+def command_details(command_id: int) -> str:
+    """The raw output of a watchdog command, behind its failure notice."""
+    return _out(f"wo:{command_id}")
+
+
+def event_details(event_id: int) -> str:
+    """The raw output of a watchdog event, behind its notice."""
+    return _out(f"we:{event_id}")
+
+
 def switch_cancel(mid: int) -> str:
     """`swx:<mid>`: decoded by `lists`, not by `parse`."""
     return _out(f"swx:{mid}")
@@ -250,10 +262,10 @@ def _id(text: str, zero: bool = False) -> int:
 
 def parse(data: str) -> Route:
     """The route `data` names. `prefix` is the literal first field ("sxc", not "sx"); `args`
-    holds the typed fields: ints `s`, `m`, `p`, `mid`, `n`, `t` (a schedule id); strs `b`, `f`,
-    `h`, `c`, `k`, `model` (the model's word, only when the data names one); bool `enabled`
-    for `te`; `confirm` for the stop, watchdog, run-now and delete pairs. ValueError on anything
-    outside the grammar."""
+    holds the typed fields: ints `s`, `m`, `p`, `mid`, `n`, `t` (a schedule id), `id` (a watchdog
+    command or event); strs `b`, `f`, `h`, `c`, `k`, `model` (the model's word, only when the
+    data names one); bool `enabled` for `te`; `confirm` for the stop, watchdog, run-now and
+    delete pairs. ValueError on anything outside the grammar."""
     if not isinstance(data, str) or len(data.encode("utf-8")) >= MAX_BYTES:
         raise ValueError("not a screen button")
     prefix = data.split(":", 1)[0]
@@ -265,7 +277,7 @@ def parse(data: str) -> Route:
     for name, value in match.groupdict().items():
         if value is None:
             continue
-        if name in ("s", "mid", "t"):
+        if name in ("s", "mid", "t", "id"):
             args[name] = _id(value)
         elif name == "e":
             args["enabled"] = value == "1"

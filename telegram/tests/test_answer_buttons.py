@@ -54,7 +54,7 @@ BOOLEAN = {
 _ANSWERS = re.compile(r"/api/sessions/(\d+)/answers$")
 _REOPEN = re.compile(r"/api/sessions/(\d+)/answers/(\d+)/reopen$")
 _SESSION = re.compile(r"/api/sessions/(\d+)$")
-_MESSAGE = re.compile(r"/api/telegram/messages/(\d+)$")
+_MESSAGE = re.compile(r"/api/telegram/messages/(-?\d+)/(\d+)$")
 
 
 class AnswerCore(FakeCore):
@@ -99,7 +99,7 @@ class AnswerCore(FakeCore):
         if method == "GET" and _SESSION.search(path):
             return 200, self.frozen or self.snapshot()
         if method == "GET" and (m := _MESSAGE.search(path)):
-            prompt = self.prompts.get(int(m.group(1)))
+            prompt = self.prompts.get((int(m.group(1)), int(m.group(2))))
             if prompt is None:
                 return 404, {"detail": "not found"}
             return 200, {"session_id": prompt["session_id"], "origin": "platform",
@@ -109,7 +109,8 @@ class AnswerCore(FakeCore):
         if method == "POST" and path == "/api/telegram/prompts":
             if "prompts" in self.refusals:
                 return self.refusals["prompts"]
-            self.prompts[body["telegram_message_id"]] = body
+            # message ids are per chat: core keys a prompt by both
+            self.prompts[(body["chat_id"], body["telegram_message_id"])] = body
             return 201, {}
         if method == "POST" and (m := _REOPEN.search(path)):
             return 200, {"reopened": self._reopen(int(m.group(2)), body["generation"])}
@@ -244,8 +245,8 @@ def test_ask_user_question_buttons_plus_other_force_reply_reaches_the_free_text_
     assert prompt["text"] == "Type your answer"
     assert prompt["force_reply"] is True and prompt["reply_to"] == CARD
     prompt_id = 100  # FakeTelegram's first message id
-    assert core.prompts == {prompt_id: {"telegram_message_id": prompt_id, "session_id": SID,
-                                        "marker_id": 3}}
+    assert core.prompts == {(OWNER, prompt_id): {
+        "chat_id": OWNER, "telegram_message_id": prompt_id, "session_id": SID, "marker_id": 3}}
     assert core.answer_posts()[-1]["choice"] == "0"  # nothing consumed for the "other" press
     assert core.session["markers"] and panel.calls == []
     assert calls(tg, "answer_callback")[-1]["callback_id"] == "cb1"
@@ -315,7 +316,7 @@ def test_a_press_the_panel_could_not_look_up_in_core_says_core_and_keeps_the_but
         ctx, core, panel, tg):
     panel.script = [(502, {"reason": "core_unreachable"})]
     press(ctx, PERMISSION, "allow")
-    assert card_texts(tg) == [f"{CARD_TEXT}\n\nNot sent: core is unreachable"]
+    assert card_texts(tg) == [f"{CARD_TEXT}\n\nNot sent: Tether's server is unreachable"]
     assert len(core.reopen_posts()) == 1
     assert final_markup(tg) == keyboard(PERMISSION)
 
@@ -436,7 +437,7 @@ def test_core_down_on_a_press_is_said_and_nothing_is_typed(ctx, core, panel, tg)
     core.stop()
     press(ctx, PERMISSION, "allow")
     assert calls(tg, "answer_callback") == [{"callback_id": "cb1",
-                                             "text": "Core is unreachable - not sent"}]
+                                             "text": "Tether's server is unreachable - not sent"}]
     assert panel.calls == [] and calls(tg, "edit_reply_markup") == []
 
 
@@ -516,7 +517,7 @@ def test_a_core_5xx_on_a_press_keeps_the_keyboard_and_types_nothing(ctx, core, p
     core.refusals["answers"] = (503, {"ok": False, "db": "down"})
     press(ctx, PERMISSION, "allow")
     assert calls(tg, "answer_callback") == [{"callback_id": "cb1",
-                                             "text": "Core is unreachable - not sent"}]
+                                             "text": "Tether's server is unreachable - not sent"}]
     assert calls(tg, "edit_reply_markup") == [] and panel.calls == []
     assert len(core.reopen_posts()) == 1  # the answer is unknown: the marker is put back
 
@@ -547,7 +548,7 @@ def test_an_unrecorded_other_prompt_is_never_a_draft(ctx, core, panel, tg, monke
     core.load(QUESTION)
     core.refusals["prompts"] = (503, {"ok": False, "db": "down"})
     press(ctx, QUESTION, "other")
-    assert calls(tg, "answer_callback")[-1]["text"] == "Core is unreachable - not sent"
+    assert calls(tg, "answer_callback")[-1]["text"] == "Tether's server is unreachable - not sent"
     assert calls(tg, "edit_message") == [{
         "chat_id": OWNER, "message_id": 100, "text": PROMPT_NOT_RECORDED,
         "reply_markup": None}]

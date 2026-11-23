@@ -49,8 +49,8 @@ _OUTCOMES = {
     "not_typable": "This session cannot be typed into - open it in the panel",
     "dialog_open": "A dialog is open - use the buttons above, or answer in the panel",
     "dialog_changed": "The dialog on screen changed - answer in the panel",
-    "unreachable": "Panel unreachable - not sent",
-    "core_unreachable": "Core is unreachable - not sent",
+    "unreachable": "Tether's panel is unreachable - not sent",
+    "core_unreachable": f"{ui.CORE_DOWN} - not sent",
 }
 
 
@@ -95,7 +95,8 @@ def handle_reply(ctx, message: dict) -> None:
         ctx.tg.send_message(ctx.chat_id, reply_text, reply_to=message["message_id"])
 
     try:
-        target = ctx.core.call("GET", f"/api/telegram/messages/{original['message_id']}")
+        target = ctx.core.call(
+            "GET", f"/api/telegram/messages/{ctx.chat_id}/{original['message_id']}")
     except CoreRefused as err:
         if err.status != 404:
             answer(esc(answer_buttons.refusal_text(err)))

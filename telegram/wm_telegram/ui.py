@@ -19,7 +19,7 @@ log = logging.getLogger("wm-telegram")
 
 # Telegram refuses a toast above 200 characters.
 TOAST_CHARS = 200
-CORE_DOWN = "Core is unreachable"
+CORE_DOWN = "Tether's server is unreachable"
 # `/model` and `/effort` as the first word of any text the bot would hand to Claude, typed or as
 # a first prompt: either saves the Mac's default model or effort. `\s` and `strip`
 # cover any Unicode whitespace. The one place the rule lives; `replies` re-exports it.
@@ -48,7 +48,9 @@ def _busy(err) -> str:
         "Telegram is busy - try again in a moment")
 
 
-def _gone(err) -> bool:
+def message_gone(err) -> bool:
+    """Whether Telegram refused an edit because the message is gone or can no longer be
+    edited."""
     if not isinstance(err, urllib.error.HTTPError) or err.code != 400:
         return False
     description = error_description(err).lower()
@@ -68,7 +70,7 @@ def _write(ctx, message_id: int, text: str, markup: dict | None) -> int:
         ctx.tg.edit_message(ctx.chat_id, message_id, text, reply_markup=markup)
         return message_id
     except urllib.error.HTTPError as err:
-        if not _gone(err):
+        if not message_gone(err):
             raise
     return ctx.tg.send_message(ctx.chat_id, text, reply_markup=markup)["message_id"]
 
@@ -212,4 +214,4 @@ def core_down(retry_data: str) -> tuple[str, dict]:
 
 def refused(detail, retry_data: str) -> tuple[str, dict]:
     """The screen for a read core refused: its detail (escaped, cut), Retry, Home."""
-    return f"Core refused: {esc(short(detail, TOAST_CHARS))}", keyboard([_retry_row(retry_data)])
+    return f"Not done: {esc(short(detail, TOAST_CHARS))}", keyboard([_retry_row(retry_data)])

@@ -16,6 +16,7 @@ from fake_panel import FakePanel
 from wm_telegram import (
     answer_buttons,
     bot,
+    delivery,
     history,
     home,
     lists,
@@ -209,6 +210,11 @@ class Walk:
             _, markup = replies.ended_offer(self.sessions[0]["id"])
             self.tg.calls.append(("send_message", {"reply_markup": markup}))
             self.harvest("ended_offer")
+        # the Details under a failed watchdog command and a failed restart, as core writes them
+        for data in (nav.command_details(nav.ID_MAX), nav.event_details(nav.ID_MAX)):
+            markup = delivery.build_keyboard([], [{"text": "Details", "data": data}])
+            self.tg.calls.append(("send_message", {"reply_markup": markup}))
+            self.harvest("watchdog notice")
 
 
 @pytest.fixture

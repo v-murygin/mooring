@@ -27,7 +27,7 @@ class CoreRefused(Exception):
 
     def __init__(self, status, detail=""):
         self.status = status
-        self.detail = detail or f"core refused with {status}"
+        self.detail = detail or f"Tether's server refused with {status}"
         super().__init__(self.detail)
 
 
@@ -94,16 +94,26 @@ class Core:
             raise CoreDown(f"{method} {path}: malformed response") from err
 
     def claim(self) -> dict | None:
-        """The next undelivered notification row, claimed for this consumer."""
+        """The next undelivered notification, claimed for this consumer: one notice to one chat
+        (`chat_id`)."""
         return self.call("POST", "/api/outbox/claim").get("notification")
 
-    def delivered(self, notification_id: int, telegram_message_id: int | None) -> None:
+    def delivered(self, notification_id: int, chat_id: int,
+                  telegram_message_id: int | None) -> None:
         self.call("POST", f"/api/outbox/{notification_id}/delivered",
-                  {"telegram_message_id": telegram_message_id})
+                  {"chat_id": chat_id, "telegram_message_id": telegram_message_id})
 
-    def release(self, notification_id: int) -> None:
-        self.call("POST", f"/api/outbox/{notification_id}/release")
+    def release(self, notification_id: int, chat_id: int) -> None:
+        self.call("POST", f"/api/outbox/{notification_id}/release", {"chat_id": chat_id})
 
-    def refused(self, notification_id: int) -> None:
-        """Tell core Telegram refuses this row for good, so no claim offers it again."""
-        self.call("POST", f"/api/outbox/{notification_id}/refused")
+    def refused(self, notification_id: int, chat_id: int) -> None:
+        """Tell core Telegram refuses this delivery for good, so no claim offers it again."""
+        self.call("POST", f"/api/outbox/{notification_id}/refused", {"chat_id": chat_id})
+
+    def command_detail(self, command_id: int) -> str | None:
+        """The raw step log of one watchdog command."""
+        return self.call("GET", f"/api/watchdog/commands/{command_id}").get("detail")
+
+    def event_detail(self, event_id: int) -> str | None:
+        """The raw output of one watchdog event."""
+        return self.call("GET", f"/api/watchdog/events/{event_id}").get("detail")

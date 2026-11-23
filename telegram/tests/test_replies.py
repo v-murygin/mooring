@@ -23,7 +23,7 @@ class ScriptedCore(FakeCore):
 
     def lookup(self, telegram_message_id, *, session_id, origin="platform", state="running",
                needs_input_kind=None, open_markers=0, other_prompt=None):
-        self.reply("GET", f"/api/telegram/messages/{telegram_message_id}", 200, {
+        self.reply("GET", f"/api/telegram/messages/{OWNER}/{telegram_message_id}", 200, {
             "session_id": session_id, "origin": origin, "state": state,
             "needs_input_kind": needs_input_kind, "open_markers": open_markers,
             "other_prompt": other_prompt})
@@ -109,7 +109,7 @@ def test_reply_goes_to_the_input_route_and_says_sent_only_after_ack(ctx, core, p
     # The panel itself is down: never "offline", never "Sent".
     panel.stop()
     handle_reply(ctx, reply(to=555, text="go on"))
-    assert tg.sent()[-1]["text"] == "Panel unreachable - not sent"
+    assert tg.sent()[-1]["text"] == "Tether's panel is unreachable - not sent"
     assert not any(text.startswith("Sent") for text in answers(tg)[1:])
 
 
@@ -192,7 +192,7 @@ def test_a_non_reply_message_starts_a_draft(ctx, core, panel, tg, seen):
     bot.handle_update(ctx, {"update_id": 1, "message": {
         "message_id": 9, "chat": {"id": OWNER}, "from": {"id": OWNER},
         "text": "fix the login bug"}})
-    core.reply("GET", "/api/telegram/messages/777", 404, {"detail": "not found"})
+    core.reply("GET", f"/api/telegram/messages/{OWNER}/777", 404, {"detail": "not found"})
     handle_reply(ctx, reply(to=777, message_id=10))
     assert seen == [("draft", 9), ("draft", 10)]
     assert panel.calls == [] and tg.sent() == []
@@ -201,7 +201,7 @@ def test_a_non_reply_message_starts_a_draft(ctx, core, panel, tg, seen):
 def test_core_down_is_said_and_nothing_is_typed(ctx, core, panel, tg, seen):
     core.stop()
     handle_reply(ctx, reply())
-    assert answers(tg) == ["Core is unreachable - not sent"]
+    assert answers(tg) == ["Tether's server is unreachable - not sent"]
     assert panel.calls == [] and seen == []
 
 
@@ -244,11 +244,11 @@ def test_startup_and_quota_kinds_are_never_typed_into(ctx, core, panel, tg, kind
 
 
 def test_a_lookup_refusal_says_core_failed_or_why(ctx, core, panel, tg, seen):
-    core.reply("GET", "/api/telegram/messages/555", 503, {"ok": False, "db": "down"})
-    core.reply("GET", "/api/telegram/messages/556", 403, {"detail": "scope <owner>"})
+    core.reply("GET", f"/api/telegram/messages/{OWNER}/555", 503, {"ok": False, "db": "down"})
+    core.reply("GET", f"/api/telegram/messages/{OWNER}/556", 403, {"detail": "scope <owner>"})
     handle_reply(ctx, reply(to=555))
     handle_reply(ctx, reply(to=556))
-    assert answers(tg) == ["Core is unreachable - not sent", "Not sent: scope &lt;owner&gt;"]
+    assert answers(tg) == ["Tether's server is unreachable - not sent", "Not sent: scope &lt;owner&gt;"]
     assert panel.calls == [] and seen == []
 
 
@@ -276,8 +276,8 @@ def test_outcome_text_covers_every_result():
         "A dialog is open - use the buttons above, or answer in the panel")
     assert outcome_text("dialog_changed", 42, "Mac") == (
         "The dialog on screen changed - answer in the panel")
-    assert outcome_text("unreachable", 42, "Mac") == "Panel unreachable - not sent"
-    assert outcome_text("core_unreachable", 42, "Mac") == "Core is unreachable - not sent"
+    assert outcome_text("unreachable", 42, "Mac") == "Tether's panel is unreachable - not sent"
+    assert outcome_text("core_unreachable", 42, "Mac") == "Tether's server is unreachable - not sent"
 
 
 # --- the panel input client ---

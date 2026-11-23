@@ -7,7 +7,7 @@ is the caller's (`ui.once`): these post every time they are called.
 """
 
 from .core import CoreDown, CoreRefused
-from .ui import TOAST_CHARS, short
+from .ui import CORE_DOWN, TOAST_CHARS, short
 
 
 def _post(ctx, path: str, body: dict, sent: str, not_done: str) -> tuple[bool, str]:
@@ -16,7 +16,7 @@ def _post(ctx, path: str, body: dict, sent: str, not_done: str) -> tuple[bool, s
     except CoreRefused as err:
         return False, short(err.detail, TOAST_CHARS)
     except CoreDown:
-        return False, f"Core is unreachable - {not_done}"
+        return False, f"{CORE_DOWN} - {not_done}"
     return True, sent
 
 
@@ -41,8 +41,9 @@ def resume(ctx, s: int, message: str | None = None,
     return _post(ctx, f"/api/sessions/{s}/resume", body, "Resume sent", "not resumed")
 
 
-def watchdog(ctx, mid: int, command: str, tag: str | None = None) -> tuple[bool, str]:
+def watchdog(ctx, mid: int, command: str, machine_name: str,
+             tag: str | None = None) -> tuple[bool, str]:
     """`command` is the watchdog's word (`restart`, `start`, `stop`, `update` with `tag`)."""
     body = {"command": command} if tag is None else {"command": command, "tag": tag}
-    return _post(ctx, f"/api/machines/{mid}/watchdog/commands", body, "Sent to the watchdog",
-                 "not sent")
+    sent = short(f"Sent - {machine_name}'s watchdog picks it up shortly", TOAST_CHARS)
+    return _post(ctx, f"/api/machines/{mid}/watchdog/commands", body, sent, "not sent")

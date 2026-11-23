@@ -138,7 +138,7 @@ def test_switch_buttons_skip_the_active_account(ctx, core, tg):
     worlds.serve(core, [studio], [])
     bot.handle_update(ctx, press("m:1"))
     markup = last_edit(tg)["reply_markup"]
-    assert labels(markup)[1] == ["Switch to #1", "Switch to #3"]
+    assert labels(markup)[1] == ["Switch to user1", "Switch to user3"]
     assert data_of(markup)[2:4] == ["sw:1:1", "sw:1:3"]
     assert "sw:1:2" not in data_of(markup)
 
@@ -212,7 +212,7 @@ def test_watchdog_confirm_then_one_post(ctx, core, tg):
     bot.handle_update(ctx, press("wdc:1:r"))
     bot.handle_update(ctx, press("wdc:1:r"))
     assert posts(core) == [("/api/machines/1/watchdog/commands", {"command": "restart"})]
-    assert answers(tg) == ["Sent to the watchdog", "Already sent"]
+    assert answers(tg) == ["Sent - Mac Studio's watchdog picks it up shortly", "Already sent"]
     edits = [kw for name, kw in tg.calls if name == "edit_message"]
     assert len(edits) == 1 and edits[0]["text"].startswith("<b>Mac Studio</b> · online")
 
@@ -233,7 +233,7 @@ def test_a_second_restart_from_the_same_card_posts_again(ctx, core, tg):
     bot.handle_update(ctx, press("wdc:1:r"))
     bot.handle_update(ctx, press("wdc:1:r"))
     assert len(posts(core)) == 2
-    assert answers(tg).count("Sent to the watchdog") == 2
+    assert answers(tg).count("Sent - Mac Studio's watchdog picks it up shortly") == 2
     assert answers(tg).count("Already sent") == 2
 
 
@@ -245,6 +245,68 @@ def test_a_watchdog_refusal_is_toasted(ctx, core, tg):
     assert last_edit(tg)["text"].startswith("<b>Mac Studio</b>")  # the card is back
     bot.handle_update(ctx, press("wdc:1:r"))  # a refused press is not a sent one
     assert len(posts(core)) == 2 and answers(tg)[-1] == "this machine has no watchdog"
+
+
+def test_switch_buttons_name_the_account_as_the_owner_calls_it(ctx, core, tg):
+    studio = worlds.machine(1, "Mac Studio", accounts=(1, 2, 3, 4), active=1)
+    others = studio["accounts"]["accounts"]
+    others[1].update(alias=" work ", email="jo@example.com")
+    others[2].update(alias=None, email="sam.lee@example.com")
+    others[3].update(alias="", email=None)
+    worlds.serve(core, [studio], [])
+    bot.handle_update(ctx, press("m:1"))
+    markup = last_edit(tg)["reply_markup"]
+    assert labels(markup)[1:3] == [["Switch to work", "Switch to sam.lee"],
+                                   ["Switch to account 4"]]
+    assert data_of(markup)[2:5] == ["sw:1:2", "sw:1:3", "sw:1:4"]
+
+
+def test_a_confirm_core_cannot_answer_posts_nothing(ctx, core, tg):
+    core.stop()
+    bot.handle_update(ctx, press("wdc:1:r"))
+    assert last_edit(tg)["text"] == "Tether's server is unreachable"
+    assert data_of(last_edit(tg)["reply_markup"]) == ["wd:1:r", "h"]
+
+
+def test_a_confirm_for_a_machine_core_no_longer_lists_posts_nothing(ctx, core, tg):
+    watchdog_world(core, [worlds.machine(1, "Mac Studio", has_watchdog=True)])
+    bot.handle_update(ctx, press("wdc:8:r"))
+    assert posts(core) == [] and last_edit(tg)["text"] == "Machine not found"
+
+
+DETAIL = "step 1: uv tool install rc=1\n" + "x" * 4000 + "\n<error> & done"
+
+
+@pytest.mark.parametrize("data, path", [("wo:12", "/api/watchdog/commands/12"),
+                                        ("we:7", "/api/watchdog/events/7")])
+def test_details_reply_has_the_last_3000_chars_escaped_in_pre(ctx, core, tg, data, path):
+    core.reply("GET", path, 200, {"detail": DETAIL})
+    bot.handle_update(ctx, press(data, message_id=31))
+    assert [(m, p) for m, p, _ in core.calls] == [("GET", path)]
+    assert answers(tg) == [None]
+    sent = tg.sent()
+    assert len(sent) == 1 and sent[0]["reply_to"] == 31
+    tail = DETAIL[-3000:].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    assert sent[0]["text"] == f"<b>Details</b>\n<pre>{tail}</pre>"
+    assert sent[0]["text"].endswith("&lt;error&gt; &amp; done</pre>")
+
+
+@pytest.mark.parametrize("answer", [(404, {"detail": "not found"}), (200, {"detail": None}),
+                                    (200, {"detail": "  "})], ids=["404", "null", "blank"])
+def test_unknown_id_toast(ctx, core, tg, answer):
+    core.reply("GET", "/api/watchdog/commands/12", *answer)
+    bot.handle_update(ctx, press("wo:12"))
+    assert answers(tg) == ["These details are no longer kept"]
+    assert tg.sent() == []
+
+
+def test_details_core_cannot_answer_is_toasted(ctx, core, tg):
+    core.reply("GET", "/api/watchdog/events/7", 403, {"detail": "scope <read>"})
+    bot.handle_update(ctx, press("we:7"))
+    core.stop()
+    bot.handle_update(ctx, press("we:7"))
+    assert answers(tg) == ["Not done: scope <read>", "Tether's server is unreachable"]
+    assert tg.sent() == []
 
 
 def test_update_sends_the_tag_prompt(ctx, core, tg):
@@ -267,7 +329,7 @@ def test_core_down_on_the_card_offers_retry(ctx, core, tg):
     core.stop()
     bot.handle_update(ctx, press("m:1"))
     edit = last_edit(tg)
-    assert edit["text"] == "Core is unreachable"
+    assert edit["text"] == "Tether's server is unreachable"
     assert data_of(edit["reply_markup"]) == ["m:1", "h"]
     bot.handle_update(ctx, press("ml"))
     assert data_of(last_edit(tg)["reply_markup"]) == ["ml", "h"]
@@ -279,7 +341,7 @@ def test_a_refused_read_is_said(ctx, core, tg):
     core.reply("GET", "/api/machines", 500, {"detail": "db <down>"})
     bot.handle_update(ctx, press("m:1"))
     edit = last_edit(tg)
-    assert edit["text"] == "Core refused: db &lt;down&gt;"
+    assert edit["text"] == "Not done: db &lt;down&gt;"
     assert data_of(edit["reply_markup"]) == ["m:1", "h"]
 
 

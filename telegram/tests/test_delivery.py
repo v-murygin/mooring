@@ -7,6 +7,7 @@ nothing here reaches api.telegram.org.
 import http.client
 import io
 import json
+import re
 import urllib.error
 
 import pytest
@@ -20,8 +21,9 @@ LONG = "x" * 6000
 
 
 def row(nid=7, **fields):
-    base = {"id": nid, "title": "T", "text": "x", "facts": [], "buttons": [],
-            "callbacks": [], "silent": False}
+    base = {"id": nid, "chat_id": CHAT_ID, "title": "T", "text": "x", "facts": [],
+            "buttons": [], "callbacks": [], "silent": False, "quote": None, "thread_step": None,
+            "thread_message_id": None}
     base.update(fields)
     return base
 
@@ -55,6 +57,12 @@ def run(fake_core, tg, passes=1, log=None, core=None):
     return sleeps
 
 
+def acked(nid, message_id):
+    """The delivered ack of row `nid` that ended on `message_id`."""
+    return ("POST", f"/api/outbox/{nid}/delivered",
+            {"chat_id": CHAT_ID, "telegram_message_id": message_id})
+
+
 def paths(fake_core):
     return [(m, p) for m, p, _ in fake_core.calls]
 
@@ -64,7 +72,7 @@ def paths(fake_core):
 def test_a_platform_row_is_claimed_delivered_with_its_message_id(fake_core, tg):
     serve(fake_core, row(7))
     sleeps = run(fake_core, tg)
-    assert ("POST", "/api/outbox/7/delivered", {"telegram_message_id": 100}) in fake_core.calls
+    assert acked(7, 100) in fake_core.calls
     assert sleeps == [delivery.SEND_GAP_SECONDS]
     assert fake_core.headers[0]["Authorization"] == "Bearer tok"
 
@@ -79,7 +87,7 @@ def test_a_failed_send_releases_the_row(fake_core, tg):
     serve(fake_core, row(7))
     tg.fail_with = urllib.error.URLError("down")
     run(fake_core, tg)
-    assert ("POST", "/api/outbox/7/release", None) in fake_core.calls
+    assert ("POST", "/api/outbox/7/release", {"chat_id": CHAT_ID}) in fake_core.calls
     assert not any(p.endswith("/delivered") for _, p in paths(fake_core))
 
 
@@ -110,9 +118,9 @@ def test_a_permanently_refused_row_does_not_block_the_next_one(fake_core, tg):
     run(fake_core, tg, passes=delivery.SEND_ATTEMPTS + 1, log=log)
     releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
     assert releases == ["/api/outbox/7/release"] * (delivery.SEND_ATTEMPTS - 1)
-    assert ("POST", "/api/outbox/8/delivered", {"telegram_message_id": 100}) in fake_core.calls
+    assert acked(8, 100) in fake_core.calls
     assert [c for c in fake_core.calls if c[1].endswith("/refused")] == [
-        ("POST", "/api/outbox/7/refused", None)
+        ("POST", "/api/outbox/7/refused", {"chat_id": CHAT_ID})
     ]
     assert any("#7 refused after" in line for line in log)
 
@@ -124,7 +132,7 @@ def test_a_refused_mark_that_fails_is_logged_and_the_loop_goes_on(fake_core, tg)
     log = []
     run(fake_core, tg, passes=delivery.SEND_ATTEMPTS + 1, log=log)
     assert any(line.startswith("outbox refused mark failed for #7") for line in log)
-    assert ("POST", "/api/outbox/8/delivered", {"telegram_message_id": 100}) in fake_core.calls
+    assert acked(8, 100) in fake_core.calls
 
 
 def test_a_success_resets_the_failure_count(fake_core, tg):
@@ -154,7 +162,7 @@ def test_an_outage_of_many_failed_sends_then_recovery_delivers_the_row(fake_core
     run(fake_core, tg, passes=len(failures) + 1, log=log)
     releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
     assert releases == ["/api/outbox/7/release"] * len(failures)
-    assert ("POST", "/api/outbox/7/delivered", {"telegram_message_id": 100}) in fake_core.calls
+    assert acked(7, 100) in fake_core.calls
     assert not any("refused after" in line for line in log)
     assert not any(p.endswith("/refused") for _, p in paths(fake_core))
 
@@ -182,7 +190,7 @@ def test_a_chat_wide_or_garbled_failure_then_recovery_delivers_the_row_and_never
     run(fake_core, tg, passes=n + 1, log=log)
     releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
     assert releases == ["/api/outbox/7/release"] * n
-    assert ("POST", "/api/outbox/7/delivered", {"telegram_message_id": 100}) in fake_core.calls
+    assert acked(7, 100) in fake_core.calls
     assert not any(p.endswith("/refused") for _, p in paths(fake_core))
 
 
@@ -203,7 +211,7 @@ def test_a_200_without_a_result_is_released_uncounted_then_delivered(fake_core, 
     releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
     assert releases == ["/api/outbox/7/release"] * n
     assert log[0] == "outbox send failed for #7, will retry: GarbledAnswer"
-    assert ("POST", "/api/outbox/7/delivered", {"telegram_message_id": 100 + n}) in fake_core.calls
+    assert acked(7, 100 + n) in fake_core.calls
     assert not any(p.endswith("/refused") for _, p in paths(fake_core))
 
 
@@ -227,7 +235,7 @@ def test_a_400_chat_not_found_is_chat_wide_and_never_marks_the_row(fake_core, tg
     run(fake_core, tg, passes=n + 1, log=log)
     releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
     assert releases == ["/api/outbox/7/release"] * n
-    assert ("POST", "/api/outbox/7/delivered", {"telegram_message_id": 100}) in fake_core.calls
+    assert acked(7, 100) in fake_core.calls
     assert not any(p.endswith("/refused") for _, p in paths(fake_core))
     assert not any("refused" in line for line in log)
 
@@ -235,6 +243,117 @@ def test_a_400_chat_not_found_is_chat_wide_and_never_marks_the_row(fake_core, tg
 @pytest.mark.parametrize("err", _transient_failures())
 def test_transport_chat_wide_and_garbled_failures_are_not_refusals(err):
     assert not delivery._is_refusal(err)
+
+
+# --- one message per action ---
+
+GONE = b'{"ok":false,"description":"Bad Request: message to edit not found"}'
+CANT_EDIT = b'{"ok":false,"description":"Bad Request: message can\'t be edited"}'
+
+
+def step(nid, name, prior=55, **fields):
+    return row(nid, thread_step=name, thread_message_id=prior, **fields)
+
+
+def calls(tg, *names):
+    return [(name, kw) for name, kw in tg.calls if name in names]
+
+
+def test_first_sends(fake_core, tg):
+    serve(fake_core, step(7, "first", prior=None, title="Updating MacBook to 0.6.0"))
+    run(fake_core, tg)
+    assert [name for name, _ in tg.calls] == ["send_message"]
+    assert tg.sent()[0]["silent"] is False
+    assert acked(7, 100) in fake_core.calls
+
+
+@pytest.mark.parametrize("name", ["progress", "final_ok", "final_fail"])
+def test_a_step_with_no_message_to_change_sends(fake_core, tg, name):
+    serve(fake_core, step(7, name, prior=None))
+    run(fake_core, tg)
+    assert [n for n, _ in tg.calls] == ["send_message"]
+    assert acked(7, 100) in fake_core.calls
+
+
+@pytest.mark.parametrize("name", ["progress", "final_ok"])
+def test_progress_and_ok_edit(fake_core, tg, name):
+    serve(fake_core, step(7, name, title="MacBook updated to 0.6.0",
+                          text="The agent runs the new version."))
+    run(fake_core, tg)
+    assert tg.calls == [("edit_message", {
+        "chat_id": CHAT_ID, "message_id": 55, "reply_markup": None,
+        "text": "<b>MacBook updated to 0.6.0</b>\nThe agent runs the new version."})]
+    assert acked(7, 55) in fake_core.calls
+
+
+@pytest.mark.parametrize("description", [GONE, CANT_EDIT], ids=["not-found", "cannot-edit"])
+@pytest.mark.parametrize("name", ["progress", "final_ok"])
+def test_edit_refused_falls_back_to_send(fake_core, tg, name, description):
+    serve(fake_core, step(7, name))
+    tg.edit_fail_next(http_error(400, description), 1)
+    run(fake_core, tg)
+    assert [n for n, _ in tg.calls] == ["edit_message", "send_message"]
+    # an edit makes no sound, so neither does the send that stands in for it
+    assert tg.sent()[0]["silent"] is True
+    assert acked(7, 100) in fake_core.calls
+
+
+def test_an_edit_failing_otherwise_is_released_like_a_failed_send(fake_core, tg):
+    serve(fake_core, step(7, "progress"))
+    tg.edit_fail_next(urllib.error.URLError("down"), 1)
+    run(fake_core, tg)
+    assert [n for n, _ in tg.calls] == ["edit_message"]
+    assert ("POST", "/api/outbox/7/release", {"chat_id": CHAT_ID}) in fake_core.calls
+
+
+def test_not_modified_counts_as_delivered(fake_core, tg):
+    serve(fake_core, step(7, "final_ok"))
+    real_edit = tg.edit_message
+
+    def not_modified(*args, **kwargs):
+        real_edit(*args, **kwargs)
+        # what TelegramApi.edit_message answers to "message is not modified"
+
+    tg.edit_message = not_modified
+    run(fake_core, tg)
+    assert [n for n, _ in tg.calls] == ["edit_message"]
+    assert acked(7, 55) in fake_core.calls
+
+
+def test_fail_deletes_then_sends(fake_core, tg):
+    serve(fake_core, step(7, "final_fail", title="MacBook was not updated to 0.6.0",
+                          callbacks=[{"text": "Details", "data": "wo:12"}]))
+    run(fake_core, tg)
+    assert [n for n, _ in tg.calls] == ["delete_message", "send_message"]
+    assert tg.calls[0][1] == {"chat_id": CHAT_ID, "message_id": 55}
+    sent = tg.sent()[0]
+    assert sent["silent"] is False
+    assert sent["reply_markup"] == {"inline_keyboard": [
+        [{"text": "Details", "callback_data": "wo:12"}]]}
+    assert acked(7, 100) in fake_core.calls
+
+
+def test_delete_refused_just_sends(fake_core, tg):
+    serve(fake_core, step(7, "final_fail"))
+    tg.delete_ok = False
+    run(fake_core, tg)
+    assert [n for n, _ in tg.calls] == ["delete_message", "send_message"]
+    assert acked(7, 100) in fake_core.calls
+
+
+def test_a_silent_failure_stays_silent(fake_core, tg):
+    serve(fake_core, step(7, "final_fail", silent=True))
+    run(fake_core, tg)
+    assert tg.sent()[0]["silent"] is True
+
+
+def test_the_delivered_row_records_the_message_it_ended_on(fake_core, tg):
+    serve(fake_core, step(7, "first", prior=None), step(8, "progress", prior=100),
+          step(9, "final_ok", prior=101))
+    tg.edit_fail_next(http_error(400, GONE), 1)
+    run(fake_core, tg, passes=3)
+    assert [c for c in fake_core.calls if c[1].endswith("/delivered")] == [
+        acked(7, 100), acked(8, 101), acked(9, 101)]
 
 
 # --- keyboard ---
@@ -284,8 +403,10 @@ def test_a_refused_button_url_is_resent_without_buttons(fake_core, tg):
     assert second["reply_markup"] is None
     assert ("Telegram refused this message's buttons, so their links are listed instead."
             in second["text"])
-    assert "<b>Link</b>\nOpen - https://localhost/x" in second["text"]
-    assert ("POST", "/api/outbox/7/delivered", {"telegram_message_id": 100}) in fake_core.calls
+    assert second["text"].endswith(
+        "\nTelegram refused this message's buttons, so their links are listed instead."
+        "\nOpen - https://localhost/x")
+    assert acked(7, 100) in fake_core.calls
 
 
 def test_a_400_on_a_row_without_buttons_is_released(fake_core, tg):
@@ -293,7 +414,7 @@ def test_a_400_on_a_row_without_buttons_is_released(fake_core, tg):
     tg.fail_with = http_error(400)
     run(fake_core, tg)
     assert len(tg.sent()) == 1
-    assert ("POST", "/api/outbox/7/release", None) in fake_core.calls
+    assert ("POST", "/api/outbox/7/release", {"chat_id": CHAT_ID}) in fake_core.calls
 
 
 def test_a_row_with_buttons_has_no_link_preview(fake_core, tg):
@@ -325,27 +446,60 @@ def test_the_message_goes_to_the_owner_chat_as_html(fake_core, tg):
 
 # --- text ---
 
-def test_a_fact_with_no_equals_is_plain_prose(fake_core, tg):
-    serve(fake_core, row(7, title="t", text="b", facts=["just a sentence"]))
-    run(fake_core, tg)
-    assert tg.sent()[0]["text"].endswith("\n\njust a sentence")
+def test_blocks_on_single_line_breaks():
+    out = build_message_text("Fix login bug needs your OK", "Claude wants to use Bash.",
+                             ["MacBook"])
+    assert out == "<b>Fix login bug needs your OK</b>\nClaude wants to use Bash.\n<i>MacBook</i>"
 
 
-def test_a_hostile_title_and_fact_are_escaped(fake_core, tg):
-    serve(fake_core, row(7, title="<b>pwn</b>", text="a & b",
+def test_an_empty_meaning_line_is_left_out():
+    assert build_message_text("Daily review started", "", ["MacBook"]) == (
+        "<b>Daily review started</b>\n<i>MacBook</i>")
+    assert build_message_text("Agent restarted on MacBook", None) == (
+        "<b>Agent restarted on MacBook</b>")
+
+
+def test_context_line_is_italic_phrases():
+    out = build_message_text("Daily review did not run", "MacBook was offline at 09:00.",
+                             ["MacBook", "Mon 09:00"])
+    assert out.endswith("\n<i>MacBook · Mon 09:00</i>")
+    assert out.count("<i>") == 1
+
+
+def test_legacy_label_value_facts_read_label_value():
+    out = build_message_text("MacBook is not responding", "No heartbeat.",
+                             ["Last heartbeat=Sun Nov 22 10:42", "Age=15 min"])
+    assert out == ("<b>MacBook is not responding</b>\nNo heartbeat.\n"
+                   "<i>Last heartbeat Sun Nov 22 10:42 · Age 15 min</i>")
+
+
+def test_a_quote_is_an_expandable_blockquote_under_the_meaning():
+    out = build_message_text("Fix login bug has a question", "", ["MacBook"],
+                             quote="Which database?\nPostgres or SQLite")
+    assert out == ("<b>Fix login bug has a question</b>\n"
+                   "<blockquote expandable>Which database?\nPostgres or SQLite</blockquote>\n"
+                   "<i>MacBook</i>")
+
+
+def test_a_hostile_title_text_quote_and_fact_are_escaped(fake_core, tg):
+    serve(fake_core, row(7, title="<b>pwn</b>", text="a & b", quote="</blockquote><x>",
                          facts=["<i>L</i>=<script>x</script>"]))
     run(fake_core, tg)
     text = tg.sent()[0]["text"]
-    assert "<script>" not in text
+    assert "<script>" not in text and "<x>" not in text
     assert "&lt;b&gt;pwn&lt;/b&gt;" in text
     assert "a &amp; b" in text
-    assert "<b>&lt;i&gt;L&lt;/i&gt;</b>\n&lt;script&gt;x&lt;/script&gt;" in text
+    assert "<blockquote expandable>&lt;/blockquote&gt;&lt;x&gt;</blockquote>" in text
+    assert "<i>&lt;i&gt;L&lt;/i&gt; &lt;script&gt;x&lt;/script&gt;</i>" in text
 
 
-def test_rendered_text_carries_the_title_and_one_block_per_fact(fake_core, tg):
-    serve(fake_core, row(7, title="Done", text="body", facts=["Plan=p", "Risk=r"]))
+def test_a_row_renders_its_quote_and_facts(fake_core, tg):
+    serve(fake_core, row(7, title="Fix login bug is done", text="", quote="All green",
+                         facts=["MacBook"]))
     run(fake_core, tg)
-    assert tg.sent()[0]["text"] == "<b>Done</b>\n\nbody\n\n<b>Plan</b>\np\n\n<b>Risk</b>\nr"
+    assert tg.sent()[0]["text"] == ("<b>Fix login bug is done</b>\n"
+                                    "<blockquote expandable>All green</blockquote>\n"
+                                    "<i>MacBook</i>")
 
 
 # --- failure rules ---
@@ -357,7 +511,7 @@ def test_an_ack_failure_leaves_the_row_claimed_rather_than_releasing_it(
     serve(fake_core, row(7))
     core = Core(fake_core.url, "tok")
 
-    def down(_nid, _mid):
+    def down(_nid, _chat, _mid):
         raise CoreDown("POST /api/outbox/7/delivered: connection refused")
 
     monkeypatch.setattr(core, "delivered", down)
@@ -373,7 +527,7 @@ def test_a_release_failure_after_a_failed_send_is_logged_and_the_loop_sleeps(
     serve(fake_core, row(7))
     core = Core(fake_core.url, "tok")
 
-    def down(_nid):
+    def down(_nid, _chat):
         raise CoreDown("POST /api/outbox/7/release: connection refused")
 
     monkeypatch.setattr(core, "release", down)
@@ -437,8 +591,19 @@ def test_a_string_chat_id_is_coerced_once(fake_core, tg):
 
 # --- the size guard ---
 
+_TAG = re.compile(r"<(/?)(b|i|blockquote)(?: expandable)?>")
+
+
 def _balanced(text):
-    return text.count("<b>") == text.count("</b>")
+    """Every tag the renderer writes is closed, in order, and nothing else looks like a tag."""
+    stack = []
+    for match in _TAG.finditer(text):
+        if match[1]:
+            if not stack or stack.pop() != match[2]:
+                return False
+        else:
+            stack.append(match[2])
+    return not stack and _TAG.sub("", text).count("<") == 0
 
 
 def test_an_ordinary_message_is_not_touched():
@@ -483,6 +648,29 @@ def test_the_guard_holds_at_any_size():
             [f"Plan={'p' * 2400 * multiplier}", f"Risk={'r' * 1300}"])
         assert len(out) <= delivery.MESSAGE_LIMIT, multiplier
         assert _balanced(out), multiplier
+
+
+def test_quote_with_angle_brackets_and_4000_chars_stays_balanced_and_escaped():
+    quote = "<tag> & " * 500
+    out = build_message_text("Fix login bug is done", "", ["MacBook"], quote=quote)
+    assert len(out) <= delivery.MESSAGE_LIMIT
+    assert _balanced(out)
+    body = out.split("<blockquote expandable>", 1)[1].split("</blockquote>", 1)[0]
+    assert body.startswith("&lt;tag&gt; &amp; ") and body.endswith("(cut)")
+    # the cut keeps as much as fits, not what the escaping would have cost
+    assert len(out) > delivery.MESSAGE_LIMIT - 20
+    assert out.endswith("</blockquote>\n<i>MacBook</i>")
+
+
+@pytest.mark.parametrize("size", [1, 100, 4000, 4096, 5000, 20000])
+def test_4096_still_holds(size):
+    big = "<&>" * size
+    for title, text, facts, quote in [
+            ("t", big, [], None), ("t", "s", [f"Plan={big}"], big),
+            ("t", big, [big, big], big), (big, big, [big], big)]:
+        out = build_message_text(title, text, facts, quote=quote)
+        assert len(out) <= delivery.MESSAGE_LIMIT, size
+        assert _balanced(out), size
 
 
 def test_a_custom_limit_is_honoured():

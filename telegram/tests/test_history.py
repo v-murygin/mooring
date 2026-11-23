@@ -263,7 +263,7 @@ def test_continue_when_the_item_vanished_says_so(ctx, tg, panel, world):
 @pytest.mark.parametrize("answer, text", [
     ((503, {"reason": "offline"}), "Mac Studio is offline - no history"),
     ((504, {"reason": "timeout"}), "Mac Studio did not answer in 10 s"),
-    ((401, {"reason": "unauthorized"}), "Panel unreachable"),
+    ((401, {"reason": "unauthorized"}), "Tether's panel is unreachable"),
 ])
 def test_offline_timeout_and_unreachable_are_said(ctx, tg, panel, world, answer, text):
     panel.status[1] = answer
@@ -287,7 +287,7 @@ def test_offline_timeout_and_unreachable_are_said(ctx, tg, panel, world, answer,
 def test_a_stopped_panel_is_unreachable(ctx, tg, panel):
     panel.stop()
     press(ctx, "hm:1:0")
-    assert screen(tg)["text"] == "Panel unreachable"
+    assert screen(tg)["text"] == "Tether's panel is unreachable"
 
 
 def test_core_down_on_the_continue_post_says_it_may_have_started(ctx, tg, panel, world,
@@ -325,7 +325,7 @@ def test_a_refused_continue_says_why_and_can_be_tried_again(ctx, tg, panel, worl
 def test_core_down_on_a_read_offers_retry(ctx, tg, panel, world):
     world.stop()
     press(ctx, "hm:1:0")
-    assert screen(tg)["text"] == "Core is unreachable"
+    assert screen(tg)["text"] == "Tether's server is unreachable"
     assert rows(screen(tg)["reply_markup"]) == [[("Retry", "hm:1:0"), ("Home", "h")]]
     assert answers(tg) == [None]
     command(ctx, "/history")

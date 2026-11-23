@@ -228,13 +228,13 @@ def test_building_blocks(ctx):
 
 def test_core_down_and_refused_offer_retry_and_home():
     text, markup = ui.core_down("sl:n:0:0")
-    assert text == "Core is unreachable"
+    assert text == "Tether's server is unreachable"
     assert markup == {"inline_keyboard": [[{"text": "Retry", "callback_data": "sl:n:0:0"},
                                            {"text": "Home", "callback_data": "h"}]]}
     assert ui.core_down("h")[1] == {"inline_keyboard": [[{"text": "Retry",
                                                           "callback_data": "h"}]]}
     text, markup = ui.refused("bad <thing>" + "x" * 300, "m:1")
-    assert text.startswith("Core refused: bad &lt;thing&gt;x") and text.endswith("...")
+    assert text.startswith("Not done: bad &lt;thing&gt;x") and text.endswith("...")
     assert markup["inline_keyboard"][0][0] == {"text": "Retry", "callback_data": "m:1"}
 
 
@@ -268,9 +268,10 @@ def test_actions_post_once_and_say_cores_answer(world, fake_core):
     assert actions.resume(world, 42, model="sonnet") == (True, "Resume sent")
     assert actions.resume(world, 42, "go on", model="opus") == (True, "Resume sent")
     assert actions.resume(world, 43) == (False, "The session is still running")
-    assert actions.watchdog(world, 1, "restart") == (True, "Sent to the watchdog")
-    assert actions.watchdog(world, 1, "update", "v0.2.2") == (True, "Sent to the watchdog")
-    assert actions.watchdog(world, 1, "update", "bad") == (
+    sent = "Sent - MacBook's watchdog picks it up shortly"
+    assert actions.watchdog(world, 1, "restart", "MacBook") == (True, sent)
+    assert actions.watchdog(world, 1, "update", "MacBook", "v0.2.2") == (True, sent)
+    assert actions.watchdog(world, 1, "update", "MacBook", "bad") == (
         False, "update needs a tag like v0.2.0")
     assert [(path, body) for method, path, body in fake_core.calls if method == "POST"] == [
         ("/api/sessions/43/stop", {}),
@@ -286,9 +287,10 @@ def test_actions_post_once_and_say_cores_answer(world, fake_core):
         ("/api/machines/1/watchdog/commands", {"command": "update", "tag": "bad"}),
     ]
     fake_core.stop()
-    assert actions.stop(world, 43) == (False, "Core is unreachable - not stopped")
-    assert actions.resume(world, 42) == (False, "Core is unreachable - not resumed")
-    assert actions.watchdog(world, 1, "stop") == (False, "Core is unreachable - not sent")
+    assert actions.stop(world, 43) == (False, "Tether's server is unreachable - not stopped")
+    assert actions.resume(world, 42) == (False, "Tether's server is unreachable - not resumed")
+    assert actions.watchdog(world, 1, "stop", "MacBook") == (
+        False, "Tether's server is unreachable - not sent")
 
 
 def test_the_fixture_world_answers_like_core(world, fake_core):

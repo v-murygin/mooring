@@ -1,8 +1,9 @@
 """machines_view.py - the Machines list, the Machine card and the agent watchdog controls.
 
-Prefixes: `ml m wd wdc wu`. Every press re-reads core: nothing here keeps state. A watchdog
-command is asked first (`wd`) and posted once per card (`wdc`); Update asks for its tag with
-a force-reply prompt, whose reply is routed by `prompts`.
+Prefixes: `ml m wd wdc wu wo we`. Every press re-reads core: nothing here keeps state. A
+watchdog command is asked first (`wd`) and posted once per card (`wdc`); Update asks for its tag
+with a force-reply prompt, whose reply is routed by `prompts`. Details under a watchdog notice
+(`wo` a command, `we` an event) replies with its raw output, read from core.
 
 `render_list` / `render_card` return `(text, markup)` and are also what the account Switch
 flow in `lists` ends on.
@@ -24,6 +25,8 @@ OFFLINE_HELP = (
     "2. Restarted? After a reboot the agent starts only after you log in at the Mac (FileVault).",
 )
 WATCHDOG_ALIVE = "Watchdog alive - Restart below"
+DETAILS_GONE = "These details are no longer kept"
+DETAILS_CHARS = 3000
 
 
 def _noun(count: int, word: str) -> str:
@@ -170,6 +173,14 @@ def _auto(machine: dict) -> str:
     return "cswap auto -" if auto is None else f"cswap auto {'on' if auto else 'off'}"
 
 
+def account_name(account: dict) -> str:
+    """An account as the owner calls it: its alias, else the email's local part, else
+    `account 2`."""
+    alias = (account.get("alias") or "").strip()
+    local = (account.get("email") or "").partition("@")[0].strip()
+    return alias or local or f"account {account.get('number')}"
+
+
 def _head(machine: dict) -> str:
     since = ui.age(machine.get("last_seen_at"))
     seen = "never seen" if since == "-" else "seen now" if since == "now" else f"seen {since} ago"
@@ -182,9 +193,10 @@ def _buttons(machine: dict) -> dict | None:
     rows = [[ui.button("Sessions here", nav.sessions("a", mid, 0)),
              ui.button("History", nav.history(mid, 0))]]
     accounts = machine.get("accounts") or {}
-    others = [a["number"] for a in accounts.get("accounts") or []
+    others = [a for a in accounts.get("accounts") or []
               if not a.get("active") and isinstance(a.get("number"), int)]
-    switch = [ui.button(f"Switch to #{n}", f"sw:{mid}:{n}") for n in others]
+    switch = [ui.button(f"Switch to {ui.short(account_name(a), NAME_BUTTON)}",
+                        f"sw:{mid}:{a['number']}") for a in others]
     rows += [switch[i:i + 2] for i in range(0, len(switch), 2)]
     if machine.get("has_watchdog"):
         online = bool(machine.get("online"))
@@ -270,7 +282,17 @@ def _confirm(ctx, callback: dict, mid: int, c: str) -> None:
     if not ui.once(f"wdc:{c}", ctx.chat_id, message_id):
         ctx.tg.answer_callback(callback["id"], "Already sent")
         return
-    ok, toast = actions.watchdog(ctx, mid, nav.WATCHDOG[c])
+    try:  # the toast names the machine
+        machine = next((m for m in _machines(ctx) if m.get("id") == mid), None)
+    except (CoreDown, CoreRefused) as err:
+        ui.release(f"wdc:{c}", ctx.chat_id, message_id)  # nothing was sent
+        ui.show(ctx, callback, *_failed(err, nav.watchdog(mid, c)))
+        return
+    if machine is None:
+        ui.release(f"wdc:{c}", ctx.chat_id, message_id)
+        ui.show(ctx, callback, *_gone())
+        return
+    ok, toast = actions.watchdog(ctx, mid, nav.WATCHDOG[c], machine.get("name"))
     if not ok:  # nothing was sent: the next try is a first press, not a double tap
         ui.release(f"wdc:{c}", ctx.chat_id, message_id)
     text, markup = render_card(ctx, mid)
@@ -292,6 +314,25 @@ def _update(ctx, callback: dict, mid: int) -> None:
                  machine_name=machine.get("name"))
 
 
+def _details(ctx, callback: dict, route) -> None:
+    read = ctx.core.command_detail if route.prefix == "wo" else ctx.core.event_detail
+    try:
+        detail = read(route.args["id"])
+    except CoreDown:
+        ctx.tg.answer_callback(callback["id"], ui.CORE_DOWN)
+        return
+    except CoreRefused as err:
+        ctx.tg.answer_callback(callback["id"], DETAILS_GONE if err.status == 404
+                               else ui.short(f"Not done: {err.detail}", ui.TOAST_CHARS))
+        return
+    if not isinstance(detail, str) or not detail.strip():
+        ctx.tg.answer_callback(callback["id"], DETAILS_GONE)
+        return
+    ctx.tg.answer_callback(callback["id"])
+    ui.reply_card(ctx, callback["message"]["message_id"],
+                  f"<b>Details</b>\n<pre>{esc(detail[-DETAILS_CHARS:])}</pre>")
+
+
 def handle(ctx, callback: dict, route) -> None:
     args = route.args
     if route.prefix == "ml":
@@ -304,5 +345,7 @@ def handle(ctx, callback: dict, route) -> None:
         (_confirm if args["confirm"] else _ask)(ctx, callback, args["mid"], args["c"])
     elif route.prefix == "wu":
         _update(ctx, callback, args["mid"])
+    elif route.prefix in ("wo", "we"):
+        _details(ctx, callback, route)
     else:
         ctx.tg.answer_callback(callback["id"], "Unknown button")

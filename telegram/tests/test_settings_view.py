@@ -73,7 +73,7 @@ def test_settings_render_quiet_and_every_kind(core, ctx, tg):
     settings_view.open(ctx)
     sent = tg.sent()[0]
     assert "<b>Quiet hours</b> 22:00-08:00 New York · quiet now" in sent["text"]
-    assert "normal = as core sends it" in sent["text"]
+    assert "normal = as Tether sends it" in sent["text"]
     rows = sent["reply_markup"]["inline_keyboard"]
     assert [b["text"] for b in rows[0]] == ["Off", "• 22-08", "23-07", "00-08"]
     assert [b["callback_data"] for b in rows[0]] == ["cf:q:0", "cf:q:1", "cf:q:2", "cf:q:3"]
@@ -143,6 +143,7 @@ def test_core_down_leaves_settings_unchanged(core, ctx, tg):
     bot.handle_update(ctx, press("cf:k:r"))
     bot.handle_update(ctx, press("cf:q:1"))
     assert answers(tg) == [settings_view.CORE_DOWN, settings_view.CORE_DOWN]
+    assert settings_view.CORE_DOWN == "Tether's server is unreachable - settings unchanged"
     assert not [1 for name, _kw in tg.calls if name == "edit_message"]
     bot.handle_update(ctx, press("cf"))
     edit = last_edit(tg)

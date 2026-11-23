@@ -104,6 +104,13 @@ def test_a_refused_switch_says_why(ctx, core, tg):
     assert len([1 for method, _, _ in core.calls if method == "POST"]) == 1
 
 
+def test_a_switch_core_cannot_answer_says_tethers_server(ctx, core, tg):
+    core.stop()
+    bot.handle_update(ctx, press("swc:1:3"))
+    edit = [kw for name, kw in tg.calls if name == "edit_message"][-1]
+    assert edit["text"] == "Tether's server is unreachable - not switched"
+
+
 def test_a_malformed_switch_button_is_refused(ctx, core, tg):
     for data in ("sw:x:1", "swc:1", "sw:1:2:3", "swz"):
         bot.handle_update(ctx, press(data))

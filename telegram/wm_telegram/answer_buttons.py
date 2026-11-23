@@ -11,13 +11,13 @@ import http.client
 import logging
 import re
 
-from . import replies
+from . import replies, ui
 from .core import CoreDown, CoreRefused
 from .delivery import MESSAGE_LIMIT
 from .tgapi import esc
 
 NOT_OPEN = "This question is no longer open"
-CORE_DOWN = "Core is unreachable - not sent"
+CORE_DOWN = f"{ui.CORE_DOWN} - not sent"
 UNKNOWN = "Unknown button"
 TYPE_YOUR_ANSWER = "Type your answer"
 PROMPT_NOT_RECORDED = "This prompt was not recorded - press Other... again"
@@ -114,7 +114,7 @@ def _machine(session: dict) -> str:
 def _not_sent(result: str, session_id: int, machine: str) -> str:
     """`Not sent: <outcome_text>` without its own trailing "- not sent" (HTML)."""
     text = replies.outcome_text(result, session_id, machine).removesuffix(_NOT_SENT_SUFFIX)
-    if result != "offline":  # an offline text starts with the machine's own name
+    if result not in ("offline", "unreachable", "core_unreachable"):  # these start with a name
         text = text[:1].lower() + text[1:]
     return f"Not sent: {text}"
 
@@ -171,8 +171,8 @@ def handle_answer_callback(ctx, callback: dict) -> None:
                                      reply_to=card_id)
         try:
             ctx.core.call("POST", "/api/telegram/prompts", {
-                "telegram_message_id": prompt["message_id"], "session_id": session_id,
-                "marker_id": marker_id})
+                "chat_id": ctx.chat_id, "telegram_message_id": prompt["message_id"],
+                "session_id": session_id, "marker_id": marker_id})
         except (CoreDown, CoreRefused):
             # Unrecorded, the prompt's reply finds no session (replies reads PROMPT_TEXTS).
             _tg_safe(ctx.tg.edit_message, ctx.chat_id, prompt["message_id"], PROMPT_NOT_RECORDED)
