@@ -295,8 +295,8 @@ struct AgentTab: View {
     }
 
     private func ctl(_ action: CtlAction, from origin: CtlOrigin = .run) async {
-        if let reason = action == .start ? bootstrapReason : lockReason {
-            ctlResult = CtlResult(ok: false, text: reason, followUp: nil, origin: origin)
+        if let lockReason {
+            ctlResult = CtlResult(ok: false, text: lockReason, followUp: nil, origin: origin)
             return
         }
         ctlResult = nil

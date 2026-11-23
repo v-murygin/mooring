@@ -338,6 +338,44 @@ struct LauncherStoreTests {
         }
     }
 
+    @Test func whileBlockedEveryStartUpdateAndInstallIsRefusedInOnePlaceAndRestartStillRuns() async throws {
+        let fake = try FakeWm("""
+            case "$1" in
+              status) cat "$DIR/status.json" ;;
+              ctl) cat "$DIR/ctl.json" ;;
+              install) echo installed ;;
+            esac
+            """)
+        try fake.answer(try ContractFiles.text("wm-status-v1.json"), as: "status.json")
+        try fake.answer(try ContractFiles.text("wm-ctl-v1.json"), as: "ctl.json")
+        let reader = Reader()
+        reader.answer = true
+        let (store, status) = store(fake, reader: reader)
+        let runner = ActionRunner(status: status)
+        #expect(store.blocked)
+        let help = "Turn Tether on in Login Items first."
+
+        // The Doctor's Start and Clear and Start, the menu's and the Agent tab's all reach this call.
+        let start = await status.ctl(.start)
+        #expect(start == .refused(help))
+        #expect(start.reply(CtlAnswer.self).message == help)
+        let update = await runner.run(.ctl(.update(tag: "v0.6.0")), key: .agent(.updateAgent), title: "Update")
+        #expect(update == RunResult(ok: false, exit: nil, message: help, refused: true))
+        let repair = await runner.run(.install(watchdog: true), key: .agent(.repair), title: "Repair")
+        #expect(repair.refused)
+        #expect(runner.progress(for: .agent(.repair))?.resultLine == help)
+        #expect(!fake.calls().contains { $0.hasPrefix("ctl|start") || $0.hasPrefix("ctl|update") || $0.hasPrefix("install|") })
+
+        let restart = await status.ctl(.restart)
+        #expect(restart.reply(CtlAnswer.self).message == nil)
+        #expect(fake.calls().contains("ctl|restart|--json|"))
+
+        reader.lock.withLock { reader.answer = false }
+        store.refresh()
+        _ = await status.ctl(.start)
+        #expect(fake.calls().contains("ctl|start|--json|"))
+    }
+
     @Test func whileBlockedEveryActionThatLoadsTheJobsWaitsAndStopAndRestartDoNot() async throws {
         let fake = try FakeWm(answering: ContractFiles.text("wm-status-v1.json"))
         let reader = Reader()

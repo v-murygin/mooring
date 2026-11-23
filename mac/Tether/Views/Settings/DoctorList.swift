@@ -154,8 +154,8 @@ struct DoctorList: View {
                 switch target {
                 case .ctl(let action):
                     Button(title) { press(action, check: check.id) }
-                        .disabled(runner.actionsLocked)
-                        .lockedHelp(runner.lockReason)
+                        .disabled(reason(action) != nil)
+                        .lockedHelp(reason(action))
                 case .open(let tab, let action):
                     // The tab that owns the action runs it, with its own confirm and lock; the doctor
                     // runs again when this pane shows again.
@@ -170,6 +170,11 @@ struct DoctorList: View {
         case .info?, nil:
             EmptyView()
         }
+    }
+
+    /// Why a fix waits: another action, or for a start the Login Items block too.
+    private func reason(_ action: CtlAction) -> String? {
+        status.refusal(for: .ctl(action)) ?? runner.lockReason
     }
 
     private var restartAsks: Bool {

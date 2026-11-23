@@ -33,6 +33,7 @@ public final class LauncherStore {
         ownLauncher = LauncherEligibility.launcher(in: bundleURL)
         refresh()
         status.onRefresh { [weak self] in self?.refresh() }
+        status.refusesLoading { [weak self] in self?.blocked == true ? LoginItemsText.turnOnFirst : nil }
     }
 
     public func refresh() {

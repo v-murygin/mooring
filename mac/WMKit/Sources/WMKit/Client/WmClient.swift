@@ -190,7 +190,7 @@ public actor WmClient {
         switch outcome {
         case .answer(_, let exit):
             logger.debug("wm \(name, privacy: .public): exit \(exit)")
-        case .preContract, .usage, .notFound, .cancelled:
+        case .preContract, .usage, .notFound, .cancelled, .refused:
             logger.info("wm \(name, privacy: .public): \(outcome.problem ?? "", privacy: .public)")
         case .timedOut, .launchFailed, .malformed:
             logger.error("wm \(name, privacy: .public): \(outcome.problem ?? "", privacy: .public)")

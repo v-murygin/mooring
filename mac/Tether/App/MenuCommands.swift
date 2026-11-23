@@ -242,7 +242,7 @@ final class MenuCommands {
     )
 
     private func run(_ action: CtlAction) {
-        guard !locked, !(action == .start && startBlocked) else { return }
+        guard !locked else { return }
         failure = nil
         Task {
             let reply = await status.ctl(action).reply(CtlAnswer.self)

@@ -106,6 +106,7 @@ public final class StatusStore {
     @ObservationIgnored private var filesAreNewer = false
     @ObservationIgnored private var hadAgentFile = false
     @ObservationIgnored private var refreshObservers: [@MainActor () -> Void] = []
+    @ObservationIgnored private var loadingRefusal: @MainActor () -> String? = { nil }
 
     /// `relocate` looks for wm again while there is no client, so a wm installed while the
     /// app runs is found.
@@ -160,6 +161,17 @@ public final class StatusStore {
         await refresh(fresh: true)
     }
 
+    /// `reason` says why no command that loads the jobs may run now (nil: it may). Every start,
+    /// update and install passes this one gate, through `ctl` and `ActionRunner.run`.
+    public func refusesLoading(_ reason: @escaping @MainActor () -> String?) {
+        loadingRefusal = reason
+    }
+
+    /// Why `command` may not run now; nil for one that does not load the jobs.
+    public func refusal(for command: WmCommand) -> String? {
+        LoginItemsGate.loads(command) ? loadingRefusal() : nil
+    }
+
     /// Runs `action` after every `wm status`, whether it answered or not.
     public func onRefresh(_ action: @escaping @MainActor () -> Void) {
         refreshObservers.append(action)
@@ -190,6 +202,7 @@ public final class StatusStore {
     /// Start, Stop, Restart or Update, then a fresh `wm status`.
     public func ctl(_ action: CtlAction) async -> WmOutcome {
         guard let client = wmClient() else { return .notFound }
+        if let reason = refusal(for: .ctl(action)) { return .refused(reason) }
         noteOwnerAction()
         ctlRunning = action
         let outcome = await client.run(.ctl(action))

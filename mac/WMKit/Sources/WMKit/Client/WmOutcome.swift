@@ -16,6 +16,8 @@ public enum WmOutcome: Equatable, Sendable {
     case cancelled
     /// The output is not what the command answers: not JSON, or too much of it.
     case malformed(String)
+    /// The app did not run the command; the text says why.
+    case refused(String)
 
     /// The text the app shows when wm gave no answer.
     public var problem: String? {
@@ -28,6 +30,7 @@ public enum WmOutcome: Equatable, Sendable {
         case .launchFailed(let reason): "tether could not start: \(reason)"
         case .cancelled: "Stopped by you"
         case .malformed(let reason): "tether gave an answer the app cannot read: \(reason)"
+        case .refused(let reason): reason
         }
     }
 

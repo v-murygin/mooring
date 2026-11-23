@@ -103,7 +103,8 @@ public final class ActionRunner {
                 ? RunResult(ok: false, exit: nil, message: reason, refused: true)
                 : refuse(command, key: key, title: title, reason)
         }
-        if let refusal = VersionCheck.refusal(command, availability: status.availability) {
+        if let refusal = VersionCheck.refusal(command, availability: status.availability)
+            ?? status.refusal(for: command) {
             return refuse(command, key: key, title: title, refusal)
         }
         guard let client = status.wmClient() else {
