@@ -168,13 +168,21 @@ def _flaky(fail_times):
     return held, attempts
 
 
+def _linked(*chat_ids):
+    from wm_telegram.link import LinkedChats
+
+    linked = LinkedChats(None)
+    linked.update([{"chat_id": chat_id, "muted": False} for chat_id in chat_ids])
+    return linked
+
+
 def test_failing_first_attempt_then_success_registers_once():
     sys.path.insert(0, str(TG_DIR))
     from wm_telegram import main as tg_main
 
     tg, attempts = _flaky(1)
     stop, log = _Stop(), []
-    tg_main.register_commands_until_ok(tg, 42, stop, log=log.append)
+    tg_main.register_commands_until_ok(tg, _linked(42), 42, stop, log=log.append)
     assert len(attempts) == 2
     assert stop.waits == [5]
     assert log == ["telegram setMyCommands failed: URLError"]
@@ -186,7 +194,7 @@ def test_repeated_failures_back_off_then_every_five_minutes():
 
     tg, attempts = _flaky(100)
     stop = _Stop(stop_after=4)
-    tg_main.register_commands_until_ok(tg, 42, stop, log=[].append)
+    tg_main.register_commands_until_ok(tg, _linked(42), 42, stop, log=[].append)
     assert stop.waits == [5, 30, 300, 300]
     assert len(attempts) == 4
 
@@ -197,7 +205,7 @@ def test_success_stops_the_retries():
 
     tg, attempts = _flaky(0)
     stop = _Stop()
-    tg_main.register_commands_until_ok(tg, 42, stop, log=[].append)
+    tg_main.register_commands_until_ok(tg, _linked(42), 42, stop, log=[].append)
     assert len(attempts) == 1
     assert stop.waits == []
 
@@ -209,8 +217,26 @@ def test_a_menu_waits_for_a_bot():
 
     stop = _Stop(stop_after=2)
     log = []
-    tg_main.register_commands_until_ok(BotHolder(), 42, stop, log=log.append)
+    tg_main.register_commands_until_ok(BotHolder(), _linked(42), 42, stop, log=log.append)
     assert stop.waits == [5, 30] and log == []
+
+
+def test_a_menu_stops_retrying_once_its_chat_is_unlinked():
+    sys.path.insert(0, str(TG_DIR))
+    from wm_telegram import main as tg_main
+
+    tg, attempts = _flaky(100)
+    linked = _linked(42)
+
+    class Unlinking(_Stop):
+        def wait(self, seconds):
+            if len(self.waits) == 1:  # the owner unlinks the chat in the panel
+                linked.update([])
+            return super().wait(seconds)
+
+    stop = Unlinking()
+    tg_main.register_commands_until_ok(tg, linked, 42, stop, log=[].append)
+    assert stop.waits == [5, 30] and len(attempts) == 2
 
 
 def test_env_pair_optional(monkeypatch, tmp_path, caplog):
@@ -227,6 +253,15 @@ def test_env_pair_optional(monkeypatch, tmp_path, caplog):
     assert tg_main.env_pair({**ENV, "WM_TELEGRAM_CHAT_ID": "1"}) is None
     with pytest.raises(ValueError):
         tg_main.env_pair({**ENV, **PAIR, "WM_TELEGRAM_CHAT_ID": "x"})
+    pasted = {"WM_TELEGRAM_BOT_TOKEN": f" {TOKEN}\n", "WM_TELEGRAM_CHAT_ID": " 1\n"}
+    assert tg_main.env_pair({**ENV, **pasted}) == (TOKEN, 1)
+    lines = []
+    for half in ({"WM_TELEGRAM_BOT_TOKEN": TOKEN}, {"WM_TELEGRAM_CHAT_ID": "1"},
+                 {"WM_TELEGRAM_BOT_TOKEN": TOKEN, "WM_TELEGRAM_CHAT_ID": "  "}):
+        assert tg_main.env_pair({**ENV, **half}, log=lines.append) is None
+    assert lines == [("only one of WM_TELEGRAM_BOT_TOKEN and WM_TELEGRAM_CHAT_ID is set: "
+                      "both are ignored")] * 3
+    assert tg_main.env_pair(ENV, log=lines.append) is None and len(lines) == 3
 
     # started with no pair and no bot in core: it runs, idles and stops on SIGTERM
     caplog.set_level(logging.INFO, logger="wm-telegram")

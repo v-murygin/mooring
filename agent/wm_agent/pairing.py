@@ -60,12 +60,13 @@ def main(argv: list[str]) -> int:
     except CoreUnreachable as error:
         return _fail(args.json, "unreachable", server=server, detail=str(error))
     if status != 200:
-        return _fail(args.json, "refused", server=server, status=status,
+        return _fail(args.json, "refused", server=server, action="pairing", status=status,
                      detail=answer.get("detail", ""))
     machine_id, token = answer.get("machine_id"), answer.get("token")
     if (not isinstance(machine_id, int) or isinstance(machine_id, bool)
             or not isinstance(token, str) or not token):
-        return _fail(args.json, "bad_answer", server=server)
+        return _fail(args.json, "bad_answer", server=server, action="pairing",
+                     outcome="nothing was saved")
     save_credentials(server, machine_id, token)
     if args.json:
         return cliout.emit_ok({"machine_id": machine_id, "server": server,

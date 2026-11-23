@@ -44,11 +44,14 @@ def missing_env(environ):
     return [key for key in REQUIRED_ENV if not environ.get(key)]
 
 
-def env_pair(environ) -> tuple[str, int] | None:
-    """The env's bot token and chat id when both are set, else None. Raises ValueError for a
-    chat id that is no integer."""
-    token, chat = environ.get(ENV_TOKEN), environ.get(ENV_CHAT)
+def env_pair(environ, log=log.warning) -> tuple[str, int] | None:
+    """The env's bot token and chat id when both are set, without surrounding whitespace, else
+    None; one line when only one of them is set. Raises ValueError for a chat id that is no
+    integer."""
+    token, chat = (environ.get(ENV_TOKEN) or "").strip(), (environ.get(ENV_CHAT) or "").strip()
     if not token or not chat:
+        if token or chat:
+            log(f"only one of {ENV_TOKEN} and {ENV_CHAT} is set: both are ignored")
         return None
     return token, int(chat)
 
@@ -86,13 +89,15 @@ def register_commands(tg, chat_id: int, log=log.info) -> bool:
 
 
 def register_commands_until_ok(
-    holder, chat_id: int, stop_event, log=log.info, delays=RETRY_DELAYS, every=RETRY_EVERY_SECONDS
+    holder, linked, chat_id: int, stop_event, log=log.info, delays=RETRY_DELAYS,
+    every=RETRY_EVERY_SECONDS,
 ) -> None:
     """Register the chat's menu through the holder's bot, retrying with backoff until it
-    succeeds once or `stop_event` is set; with no bot yet an attempt waits its turn. Runs off
-    the delivery and polling threads, so a dead network never blocks them."""
+    succeeds once, `stop_event` is set or the chat is no longer linked; with no bot yet an
+    attempt waits its turn. Runs off the delivery and polling threads, so a dead network never
+    blocks them."""
     waits = iter(delays)
-    while not stop_event.is_set():
+    while not stop_event.is_set() and linked.contains(chat_id, refresh=False):
         tg = holder.client()
         if tg is not None and register_commands(tg, chat_id, log):
             return
@@ -146,7 +151,7 @@ def main() -> int:
 
     def new_chat(chat_id):
         threading.Thread(target=register_commands_until_ok,
-                         args=(holder, chat_id, stop_event, log.info),
+                         args=(holder, linked, chat_id, stop_event, log.info),
                          name="commands", daemon=True).start()
 
     linked = LinkedChats(core, on_new=new_chat)

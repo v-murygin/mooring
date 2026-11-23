@@ -398,17 +398,17 @@ def test_a_written_notice_stores_its_quote(conn):
 
 
 DIRTY = (
-    "launchctl bootstrap gui/501 /Users/owner/Library/LaunchAgents/x.plist: rc=5 (see "
+    "launchctl bootstrap gui/501 /Users/ann/Library/LaunchAgents/x.plist: rc=5 (see "
     "https://example.com/help) for cs-42 #12 at ~/.local/state, git@github.com:o/r.git\n"
     "second line"
 )
 
 
 def test_plain_line_drops_urls_paths_codes_labels_and_ids():
-    assert notify.plain_line("No such folder: /Users/owner/src/app.") == "No such folder"
+    assert notify.plain_line("No such folder: /Users/ann/src/app.") == "No such folder"
     assert notify.plain_line("uv tool install rc=1") == "uv tool install"
     assert notify.plain_line("exit code 3 from the hook") == "from the hook"
-    assert notify.plain_line("/Users/owner/x\nThe disk is full.") == "The disk is full."
+    assert notify.plain_line("/Users/ann/x\nThe disk is full.") == "The disk is full."
     assert notify.plain_line("https://example.com/a\n~/x rc=2") == ""
     assert notify.plain_line("Use start/stop and 50/50 odds.") == "Use start/stop and 50/50 odds."
     assert notify.plain_line(None) == "" and len(notify.plain_line("word " * 100)) <= 160
@@ -418,7 +418,7 @@ def test_plain_line_keeps_a_lone_slash_command():
     assert notify.plain_line("run claude /login") == "run claude /login"
     assert notify.plain_line("Not signed in: run /login, then try again.") == (
         "Not signed in: run /login, then try again.")
-    assert notify.plain_line("run claude /login in /Users/owner/src") == "run claude /login in"
+    assert notify.plain_line("run claude /login in /Users/ann/src") == "run claude /login in"
 
 
 def test_supplied_detail_never_brings_a_code_id_url_or_path(monkeypatch):

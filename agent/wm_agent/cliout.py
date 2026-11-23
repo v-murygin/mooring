@@ -3,8 +3,13 @@
 Success is `{"v": 1, "ok": true, ...}`; failure is `{"v": 1, "ok": false, "error": {"code",
 "message"}, ...}`. The app shows `message` verbatim and keys its buttons on `code`."""
 import json
+import logging
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
+
+from wm_agent import paths
 
 ERRORS: dict[str, str] = {
     "root": "tether must not run as root",
@@ -35,8 +40,8 @@ ERRORS: dict[str, str] = {
     "bad_server": "The server must be https://..., or http://127.0.0.1:<port> or "
                   "http://localhost:<port>",
     "unreachable": "Cannot reach {server}: {detail}",
-    "refused": "Pairing refused by {server} (HTTP {status}): {detail}",
-    "bad_answer": "Unexpected pairing answer from {server}: nothing was saved",
+    "refused": "{server} refused the {action} (HTTP {status}): {detail}",
+    "bad_answer": "{server} gave an unexpected answer to the {action}: {outcome}",
     "bad_launcher": "Not a Tether launcher: {path} ({reason})",
     "cswap_missing": "cswap is not installed",
     "bad_account": "No cswap account {n}; known: {known}",
@@ -101,3 +106,24 @@ def emit_line(obj: dict) -> None:
 
 def json_mode(argv: list[str]) -> bool:
     return "--json" in argv
+
+
+@contextmanager
+def agent_log(log: logging.Logger) -> Iterator[None]:
+    """A command's own log lines go to the agent's log file, beside the agent's own lines."""
+    try:
+        paths.state_dir().mkdir(parents=True, exist_ok=True)
+        handler = logging.FileHandler(paths.state_dir() / "agent.log")
+    except OSError:
+        yield
+        return
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    level = log.level
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    try:
+        yield
+    finally:
+        log.removeHandler(handler)
+        log.setLevel(level)
+        handler.close()

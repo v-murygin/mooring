@@ -34,6 +34,8 @@ CANCEL_TIMEOUT = 2
 # Core keeps a request pending 10 minutes and an approved one claimable 10 more: past this,
 # measured on the monotonic clock from the create, no request of this run can still connect.
 GIVE_UP_SECONDS = 20 * 60
+# What the `refused` and `bad_answer` messages call this command's request.
+ACTION = "connect request"
 
 
 class _Stopped(BaseException):
@@ -86,6 +88,10 @@ def _done(emit, machine_id=None, name=None, replaced=None, code=None, **fields) 
     return 1 if code else 0
 
 
+def _bad_answer(server: str) -> dict:
+    return {"server": server, "action": ACTION, "outcome": "nothing was saved"}
+
+
 def _is_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
@@ -106,10 +112,10 @@ def _create(client, server: str, name: str, secret_sha256: str):
     if status >= 500:
         return {"code": "unreachable", "server": server, "detail": f"HTTP {status}"}
     if status != 201:
-        return {"code": "refused", "server": server, "status": status,
+        return {"code": "refused", "server": server, "action": ACTION, "status": status,
                 "detail": answer.get("detail", "")}
     if not isinstance(answer.get("id"), str) or not isinstance(answer.get("expires_at"), str):
-        return {"code": "bad_answer", "server": server}
+        return {"code": "bad_answer", **_bad_answer(server)}
     return answer
 
 
@@ -199,14 +205,14 @@ def _wait(client, server, emit, request_id, secret, replaced, signals, *, poll_e
             return _done(emit, code="join_expired")
         if state == "cancelled":
             return _done(emit, code="cancelled")
-        return _done(emit, code="bad_answer", server=server)
+        return _done(emit, code="bad_answer", **_bad_answer(server))
 
 
 def _connected(emit, server: str, answer: dict, replaced) -> int:
     machine_id, name, token = answer.get("machine_id"), answer.get("name"), answer.get("token")
     if (not _is_int(machine_id) or not isinstance(name, str)
             or not isinstance(token, str) or not token):
-        return _done(emit, code="bad_answer", server=server)
+        return _done(emit, code="bad_answer", **_bad_answer(server))
     pairing.save_credentials(server, machine_id, token)
     log.info("join: approved as machine %s", machine_id)
     return _done(emit, machine_id=machine_id, name=name, replaced=replaced)
@@ -260,4 +266,5 @@ def main(argv: list[str]) -> int:
             return cliout.emit_fail("bad_server", exit_code=2)
         print(cliout.message("bad_server") + f"; got {args.server}", file=sys.stderr)
         return 2
-    return run(server, args.name, emit=cliout.emit_line if args.json else human(args.name))
+    with cliout.agent_log(log):
+        return run(server, args.name, emit=cliout.emit_line if args.json else human(args.name))

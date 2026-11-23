@@ -2,8 +2,6 @@
 import argparse
 import logging
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 
 from wm_agent import cliout, paths, tools
@@ -51,26 +49,6 @@ def switch(number: int, *, cswap=None, marker: Path | None = None) -> dict:
     return {"v": 1, "ok": True, "account": number, "changed": True}
 
 
-@contextmanager
-def _agent_log() -> Iterator[None]:
-    """The run's log line goes to the agent's log file, beside the agent's own lines."""
-    try:
-        paths.state_dir().mkdir(parents=True, exist_ok=True)
-        handler = logging.FileHandler(paths.state_dir() / "agent.log")
-    except OSError:
-        yield
-        return
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
-    level = log.level
-    log.addHandler(handler)
-    log.setLevel(logging.INFO)
-    try:
-        yield
-    finally:
-        log.removeHandler(handler)
-        log.setLevel(level)
-
-
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="tether accounts")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -78,7 +56,7 @@ def main(argv: list[str]) -> int:
     switch_parser.add_argument("number", type=int)
     switch_parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
-    with _agent_log():
+    with cliout.agent_log(log):
         answer = switch(args.number)
     if args.json:
         cliout.emit_line(answer)

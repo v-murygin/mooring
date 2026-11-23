@@ -153,7 +153,8 @@ def test_another_refusal_on_create_carries_cores_detail():
     assert code == 1
     assert done_error(lines) == {
         "code": "refused",
-        "message": f"Pairing refused by {SERVER} (HTTP 400): name must be a non-empty string"}
+        "message": f"{SERVER} refused the connect request (HTTP 400): name must be a non-empty "
+                   "string"}
 
 
 @pytest.mark.parametrize("create, polls", [
@@ -167,7 +168,9 @@ def test_another_refusal_on_create_carries_cores_detail():
 ])
 def test_a_garbled_answer_saves_nothing(create, polls):
     code, lines = run(FakeJoinCore(create=create, polls=polls))
-    assert code == 1 and done_error(lines)["code"] == "bad_answer"
+    assert code == 1 and done_error(lines) == {
+        "code": "bad_answer",
+        "message": f"{SERVER} gave an unexpected answer to the connect request: nothing was saved"}
     assert not paths.credentials_path().exists()
 
 
@@ -326,6 +329,17 @@ def test_main_streams_json_lines_for_a_good_server(capsys, monkeypatch):
                     "emit": cliout.emit_line}
     assert join.main(["--server", SERVER, "--name", "MacBook"]) == 0
     assert seen["emit"] is not cliout.emit_line
+
+
+def test_main_writes_its_log_lines_to_the_agent_log(monkeypatch, capsys):
+    real_run, clock, core = join.run, FakeClock(), FakeJoinCore(polls=[APPROVED])
+    monkeypatch.setattr(join, "run", lambda server, name, *, emit: real_run(
+        server, name, emit=emit, client_factory=core.client, sleep=clock.sleep, secret=SECRET,
+        monotonic=clock.monotonic))
+    assert join.main(["--server", SERVER, "--name", "MacBook", "--json"]) == 0
+    text = (paths.state_dir() / "agent.log").read_text()
+    assert "join: request made" in text and "join: approved as machine 5" in text
+    assert TOKEN not in text and SECRET_TEXT not in text
 
 
 def test_join_is_an_added_command():

@@ -148,7 +148,7 @@ struct PairFlowTests {
 
     @Test func aPairingTheServerRefusesKeepsTheSheetWithItsMessage() async throws {
         let fake = try fakeWm(pairExit: 1)
-        let refused = "Pairing refused by https://agents.murygin.app (HTTP 403): Pair code not valid"
+        let refused = "https://agents.murygin.app refused the pairing (HTTP 403): Pair code not valid"
         let answer = #"{"v":1,"ok":false,"error":{"code":"refused","message":"\#(refused)"}}"#
         try fake.answer(answer, as: "pair.json")
         let (flow, _, _) = await flow(fake)

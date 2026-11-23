@@ -157,6 +157,17 @@ def test_refresh_before_refuse_accepts_a_chat_linked_a_moment_ago(world, tg, mon
     assert opened == [STRANGER] * 2 and core_paths(world) == ["/api/telegram/config"]
 
 
+def test_a_flood_from_strangers_costs_one_core_read_per_floor(world, tg):
+    for stranger in range(1000, 1100):
+        dispatch(world, message("hello", chat=stranger))
+    assert core_paths(world) == ["/api/telegram/config"]
+    assert len(tg.sent()) == 100  # each stranger still gets the not-linked line once
+    world["clock"].now += link.LOOKUP_FLOOR_SECONDS
+    world["config"].chats.append({"chat_id": 1000, "muted": False})
+    assert world["linked"].contains(1000)
+    assert core_paths(world) == ["/api/telegram/config"] * 2
+
+
 def test_each_linked_chat_is_served_in_its_own_chat(world, tg):
     world["config"].chats.append({"chat_id": STRANGER, "muted": True})
     world["linked"].refresh()

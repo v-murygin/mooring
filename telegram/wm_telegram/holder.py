@@ -114,7 +114,7 @@ class Follower:
         if config.get("configured"):
             self._idle_logged = False
             if config.get("version") != self._checked or self._due():
-                self._check_saved(config.get("bot_id"))
+                self._check_saved(config.get("bot_id"), config.get("version"))
             self._linked.update(chats)
             self._linked.use_env_chat(None)
         elif not config.get("ever_configured") and self._env is not None:
@@ -131,7 +131,7 @@ class Follower:
     def _checked_now(self, version) -> None:
         self._checked, self._next_check = version, self._clock() + CHECK_SECONDS
 
-    def _check_saved(self, bot_id) -> None:
+    def _check_saved(self, bot_id, config_version) -> None:
         """The panel's token: read, checked with getMe, in use when Telegram accepts it."""
         try:
             answer = self._core.bot_token()
@@ -145,6 +145,8 @@ class Follower:
             self._log(f"telegram token read failed: {type(err).__name__}")
             return
         token, version = answer.get("token"), answer.get("version")
+        if version != config_version:  # saved again between the two reads: the next turn rereads
+            return
         verdict = self._verify(token, bot_id, version)
         if verdict is None:  # Telegram did not answer: the next turn tries again
             return

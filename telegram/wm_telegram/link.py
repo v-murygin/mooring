@@ -25,6 +25,9 @@ RATE_TEXT = "A code was sent a moment ago - use that one, or try again in a few 
 NOT_LINKED = "This chat is not linked to Tether. Send /start to get a link code."
 NOT_LINKED_TOAST = "This chat is not linked to Tether"
 NOT_LINKED_EVERY_SECONDS = 3600
+# At most one look-up in core for unknown chats in this window: a flood of messages from
+# strangers costs no more core reads than one.
+LOOKUP_FLOOR_SECONDS = 5
 
 
 def chat_title(chat: dict) -> str:
@@ -50,13 +53,19 @@ class LinkedChats:
         self._env_chat: int | None = None
         self._ids: set[int] = set()
         self._told: dict[int, float] = {}
+        self._looked_up_at: float | None = None
 
     def contains(self, chat_id: int, refresh: bool = True) -> bool:
         """Whether `chat_id` is linked; an unknown chat is looked up in core once more first
-        unless `refresh` is False."""
+        unless `refresh` is False or another unknown chat was looked up within
+        LOOKUP_FLOOR_SECONDS."""
+        now = self._clock()
         with self._lock:
             if chat_id in self._ids or not refresh:
                 return chat_id in self._ids
+            if self._looked_up_at is not None and now - self._looked_up_at < LOOKUP_FLOOR_SECONDS:
+                return False
+            self._looked_up_at = now
         self.refresh()
         with self._lock:
             return chat_id in self._ids
@@ -75,10 +84,6 @@ class LinkedChats:
 
     def use_env_chat(self, chat_id: int | None) -> None:
         self._apply(env_chat=chat_id)
-
-    def chats(self) -> list[dict]:
-        with self._lock:
-            return [dict(chat) for chat in self._chats]
 
     def _apply(self, **change) -> None:
         with self._lock:

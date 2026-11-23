@@ -36,8 +36,8 @@ class Bots:
 
     def __init__(self, me):
         self.me = me
-        self.chat = {"id": OWNER, "type": "private", "first_name": "Vlad", "last_name": "M",
-                     "username": "vlad"}
+        self.chat = {"id": OWNER, "type": "private", "first_name": "Ann", "last_name": "Lee",
+                     "username": "ann"}
         self.made = []
 
     def __call__(self, token):
@@ -153,6 +153,30 @@ def test_a_new_token_of_the_same_bot_keeps_the_offset(fake_core, clock):
     assert [kw["offset"] for name, kw in held.client().calls if name == "get_updates"] == [11]
 
 
+def test_a_bot_switched_between_the_config_and_the_token_reads_waits_for_the_next_turn(
+        fake_core, clock):
+    config = BotConfig(token=TOKEN_A, chats=[OWNER])
+    bots = Bots({TOKEN_A: me(7000001, "abot"), TOKEN_B: me(7000002, "bbot")})
+    log = []
+    follow, held, _ = follower(fake_core, config, bots, clock, log)
+    switch = {"armed": True}
+
+    def route(method, path, body):
+        answer = config.route(method, path, body)
+        if (method, path) == ("GET", "/api/telegram/config") and switch.pop("armed", False):
+            config.save(TOKEN_B, chats=[OWNER])  # the owner switches bots in the panel
+        return answer
+
+    fake_core.router = route
+    follow.turn()
+    assert held.client() is None
+    assert config.statuses == [] and bots.getme_calls() == 0 and log == []
+    clock.now += holder.CONFIG_SECONDS
+    follow.turn()
+    assert (held.client().token, held.bot_id, held.version) == (TOKEN_B, 7000002, 2)
+    assert config.statuses == [{"ok": True, "username": "bbot", "error": None, "version": 2}]
+
+
 def test_getme_id_must_equal_bot_id(fake_core, clock):
     config = BotConfig(token=TOKEN_A, chats=[OWNER])
     bots = Bots({TOKEN_A: me(9999999, "someone")})
@@ -237,6 +261,19 @@ def test_a_removed_bot_stops_both_loops_and_logs_once(fake_core, clock):
     assert log == ["no bot configured"]
 
 
+def test_a_token_core_can_no_longer_read_stops_the_bot_at_the_same_version(fake_core, clock):
+    config = BotConfig(token=TOKEN_A, chats=[OWNER])
+    bots = Bots({TOKEN_A: me(7000001, "abot")})
+    log = []
+    follow, held, _ = follower(fake_core, config, bots, clock, log)
+    follow.turn()
+    assert held.client() is not None
+    config.token, config.ever_configured = None, True  # core lost its key: same row, same version
+    follow.turn()
+    assert config.version == 1 and held.client() is None
+    assert log == ["no bot configured"]
+
+
 def test_refused_token_retries_getme_every_10_min(fake_core, clock):
     config = BotConfig(token=TOKEN_A, chats=[OWNER])
     bots = Bots({TOKEN_A: refused(TOKEN_A)})
@@ -273,7 +310,7 @@ def test_import_exactly_once_and_never_after_ever_configured(fake_core, clock):
     follow, held, linked = follower(fake_core, config, bots, clock, [], env=(TOKEN_A, OWNER))
     follow.turn()
     assert config.imports == [{"token": TOKEN_A, "chat_id": OWNER,
-                               "chat_title": "Vlad M (@vlad)"}]
+                               "chat_title": "Ann Lee (@ann)"}]
     for _ in range(3):
         clock.now += holder.CHECK_SECONDS
         follow.turn()

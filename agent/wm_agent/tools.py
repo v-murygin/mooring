@@ -523,27 +523,6 @@ def _print_rows(rows: list[dict]) -> None:
             print(f"  {action['label']}: {action['display']}{note}")
 
 
-@contextmanager
-def _agent_log() -> Iterator[None]:
-    """The run's one log line goes to the agent's log file, beside the agent's own lines."""
-    try:
-        paths.state_dir().mkdir(parents=True, exist_ok=True)
-        handler = logging.FileHandler(paths.state_dir() / "agent.log")
-    except OSError:
-        yield
-        return
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
-    level = log.level
-    log.addHandler(handler)
-    log.setLevel(logging.INFO)
-    try:
-        yield
-    finally:
-        log.removeHandler(handler)
-        log.setLevel(level)
-        handler.close()
-
-
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="tether tools")
     parser.add_argument("--json", action="store_true")
@@ -558,7 +537,7 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     as_json = cliout.json_mode(argv)
     if args.command == "run":
-        with _agent_log():
+        with cliout.agent_log(log):
             return run_action(args.tool, args.action,
                               emit=cliout.emit_line if as_json else _print_event,
                               live_sessions=_live_sessions, resolve=argv_for)

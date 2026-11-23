@@ -375,10 +375,10 @@ def test_name_limit_counts_code_points(conn):
 def test_rename_log_line_names_no_name(conn, caplog):
     machine_id, token = _paired(conn, "MacBook")
     with caplog.at_level(logging.INFO, logger="wm-core"):
-        assert call(conn, "PATCH", "/api/machine/name", token, {"name": "Vlads Mac"})[0] == 200
+        assert call(conn, "PATCH", "/api/machine/name", token, {"name": "Ann's Mac"})[0] == 200
     messages = [r.getMessage() for r in caplog.records]
     assert f"machine {machine_id} renamed by machine:{machine_id}" in messages
-    assert not any("Vlads Mac" in m or "MacBook" in m for m in messages)
+    assert not any("Ann's Mac" in m or "MacBook" in m for m in messages)
 
 
 def test_heartbeat_answer_carries_the_name(conn):

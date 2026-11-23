@@ -4,6 +4,8 @@ import subprocess
 from pathlib import Path
 
 NAME = "mury" + "gin"
+# The owner's first name: no file carries it, so it has no allowlist.
+FIRST_NAME = "vl" + "ad"
 ROOT = Path(__file__).resolve().parents[1]
 MAC_BUILD = ("mac", "build")
 
@@ -33,7 +35,7 @@ LEGACY: tuple[tuple[str, re.Pattern], ...] = (
         r"|Workflow <NAME>\.app")),
 )
 
-NAME_RX = re.compile(NAME, re.IGNORECASE)
+NAME_RX = re.compile(f"{NAME}|{FIRST_NAME}", re.IGNORECASE)
 
 
 def candidate_files(root: Path) -> list[Path]:
@@ -98,6 +100,14 @@ def test_guard_catches_content_and_path_names(tmp_path):
     (repo / "perm.txt").write_text(f"host agents.{NAME}.app\n")
     (repo / "legacy.txt").write_text(f"~/.config/workflow-{NAME}\n")
     assert sorted(offending(repo)) == ["a.txt:1", f"{NAME}-dir/b.txt"]
+
+
+def test_guard_catches_the_first_name_too(tmp_path):
+    repo = _git_repo(tmp_path)
+    (repo / "chat.py").write_text(f'TITLE = "{FIRST_NAME.title()} (@{FIRST_NAME})"\n')
+    (repo / "home.txt").write_text(f"/Users/{FIRST_NAME}/src\n")
+    (repo / "fine.txt").write_text("Ann Lee (@ann)\n")
+    assert sorted(offending(repo)) == ["chat.py:1", "home.txt:1"]
 
 
 def test_exceptions_remove_only_their_match(tmp_path):

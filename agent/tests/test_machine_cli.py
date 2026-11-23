@@ -2,7 +2,7 @@ import json
 import logging
 
 from tests import contract
-from wm_agent import machine_cli
+from wm_agent import machine_cli, paths
 from wm_agent.config import Credentials, save_credentials
 from wm_agent.http import CoreClient, CoreUnreachable
 
@@ -47,8 +47,8 @@ def test_409_is_name_taken():
 def test_401_403_refused():
     for status in (401, 403):
         answer = machine_cli.rename("A", client=FakeCore((status, {"detail": "no"})))
-        assert answer["error"]["code"] == "refused"
-        assert f"HTTP {status}" in answer["error"]["message"]
+        assert answer["error"] == {
+            "code": "refused", "message": f"{SERVER} refused the rename (HTTP {status}): no"}
 
 
 def test_unreachable():
@@ -58,8 +58,11 @@ def test_unreachable():
 
 
 def test_other_answers_are_bad_answer():
-    assert machine_cli.rename("A", client=FakeCore((500, {})))["error"]["code"] == "bad_answer"
-    assert machine_cli.rename("A", client=FakeCore((200, {})))["error"]["code"] == "bad_answer"
+    for answer in ((500, {}), (200, {})):
+        assert machine_cli.rename("A", client=FakeCore(answer))["error"] == {
+            "code": "bad_answer",
+            "message": f"{SERVER} gave an unexpected answer to the rename: check the name in "
+                       "the panel"}
 
 
 def test_not_paired(capsys):
@@ -85,3 +88,6 @@ def test_token_never_in_stdout_or_the_log(monkeypatch, capsys, caplog):
     assert TOKEN not in out.out + out.err + caplog.text
     first = json.loads(out.out.splitlines()[0])
     assert first == {"v": 1, "ok": True, "machine_id": 3, "name": "MacBook"}
+    log_text = (paths.state_dir() / "agent.log").read_text()
+    assert log_text.count("machine rename: done") == 2
+    assert TOKEN not in log_text and "MacBook" not in log_text

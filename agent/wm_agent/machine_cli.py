@@ -32,11 +32,12 @@ def rename(name: str, *, client=None) -> dict:
     if status == 409:
         return _failure("name_taken")
     if status in (401, 403):
-        return _failure("refused", server=client.server, status=status,
+        return _failure("refused", server=client.server, action="rename", status=status,
                         detail=str(body.get("detail", "")))
     machine_id, new_name = body.get("machine_id"), body.get("name")
     if (status != 200 or type(machine_id) is not int or not isinstance(new_name, str)):
-        return _failure("bad_answer", server=client.server)
+        return _failure("bad_answer", server=client.server, action="rename",
+                        outcome="check the name in the panel")
     log.info("machine rename: done")
     return {"v": 1, "ok": True, "machine_id": machine_id, "name": new_name}
 
@@ -48,7 +49,8 @@ def main(argv: list[str]) -> int:
     rename_parser.add_argument("name")
     rename_parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
-    answer = rename(args.name)
+    with cliout.agent_log(log):
+        answer = rename(args.name)
     if args.json:
         cliout.emit_line(answer)
     elif answer["ok"]:
