@@ -134,3 +134,22 @@ class FakeClock:
 
     def monotonic(self) -> float:
         return self.now
+
+
+class LatestFetcher:
+    """A stand-in for `tools._http_get`: answers by URL, records every call. A value is the
+    body (bytes or text), an exception to raise, or a callable taking the URL."""
+
+    def __init__(self, answers: dict | None = None):
+        self.answers = dict(answers or {})
+        self.calls: list[dict] = []
+
+    def __call__(self, url: str, *, user_agent: str, timeout: float, limit: int) -> bytes:
+        self.calls.append({"url": url, "user_agent": user_agent, "timeout": timeout,
+                           "limit": limit})
+        answer = self.answers[url]
+        if callable(answer):
+            answer = answer(url)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer.encode() if isinstance(answer, str) else answer

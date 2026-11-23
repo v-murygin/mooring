@@ -86,3 +86,12 @@ def fake_battery(monkeypatch):
     reading = SimpleNamespace(percent=100, secsleft=-2, power_plugged=True)
     monkeypatch.setattr(psutil, "sensors_battery", lambda: reading)
     return reading
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """No test asks the internet for a version: a test that checks installs its own fetcher."""
+    def refuse(url, **_):
+        raise AssertionError(f"network refused in tests: {url}")
+
+    monkeypatch.setattr(tools, "_http_get", refuse)

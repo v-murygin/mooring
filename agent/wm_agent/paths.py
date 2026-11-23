@@ -52,6 +52,10 @@ def owner_marker_path() -> Path:
     return state_dir() / "watchdog.owner"
 
 
+def tools_latest_path() -> Path:
+    return state_dir() / "tools-latest.json"
+
+
 def control_lock_path() -> Path:
     return state_dir() / "control.lock"
 

@@ -5,6 +5,8 @@ catalog command with no terminal and no way to ask for a password, streams its o
 Lines, and keeps that output out of every log."""
 import argparse
 import concurrent.futures
+import http.client
+import json
 import logging
 import os
 import queue
@@ -14,12 +16,15 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from wm_agent import cliout, control_lock, paths, statefile, tmux, watchdog
+from wm_agent.cli import agent_version
 from wm_agent.cswap import Cswap, CswapError
 from wm_agent.install import launchd_path_env
 
@@ -42,10 +47,15 @@ KILL_GRACE_SECONDS = 5.0
 # After the child exits, how long a leftover process may keep the output pipe open.
 DRAIN_SECONDS = 2.0
 LINE_CHARS = 2000
+# One version check: its own timeout and the most bytes read from an answer.
+LATEST_TIMEOUT_SECONDS = 5.0
+LATEST_LIMIT_BYTES = 2 * 1024 * 1024
 
 _POLL_SECONDS = 0.1
 _READ_LIMIT = 1 << 20
 _VERSION = re.compile(r"\d+(?:\.\d+)+[a-z]?")
+_LATEST_VALUE = re.compile(r"\d+(?:\.\d+)+[a-z]?")
+_KEY = re.compile(r"(\d+(?:\.\d+)*)([a-z]?)(?:_\d+)?")
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[@-_]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
@@ -122,6 +132,8 @@ CATALOG = (
           found=False),
     Entry("gh", "install", "run", ("<brew>", "install", "gh"), "brew install gh", found=False,
           needs="brew"),
+    Entry("gh", "update", "run", ("<brew>", "upgrade", "gh"), "brew upgrade gh", found=True,
+          managed_by="brew", needs="brew"),
     Entry("gh", "signin", "copy", (), "gh auth login", found=True),
     Entry("brew", "install", "copy", (), f'/bin/bash -c "$(curl -fsSL {_BREW_SCRIPT})"',
           _BREW_SCRIPT, found=False),
@@ -244,6 +256,10 @@ def _actions(tool: Tool, rows: Mapping[str, dict]) -> list[dict]:
     out = []
     for action_id, label in LABELS.items():
         entry, why = _choose(tool.id, action_id, rows)
+        if entry is None and action_id == "update" and rows[tool.id].get("update") == "available":
+            # A newer version exists but this Mac cannot update it: show the reason.
+            entry = next((e for e in CATALOG if e.tool == tool.id and e.action == "update"), None)
+            why = _why_not_offered([entry], rows[tool.id]) if entry else ""
         if entry is not None:
             out.append({"id": action_id, "label": label, "kind": entry.kind,
                         "runnable": not why, "display": entry.display,
@@ -252,17 +268,162 @@ def _actions(tool: Tool, rows: Mapping[str, dict]) -> list[dict]:
     return out
 
 
-def discover(*, home: Path | None = None, path_env: str | None = None,
-             run=watchdog.run) -> list[dict]:
-    """Every tool's row: where it is, its version, who installed it and what can be done."""
-    home = home or Path.home()
-    path_env = launchd_path_env() if path_env is None else path_env
+def _base_rows(home: Path, path_env: str, run) -> list[dict]:
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(TOOLS)) as pool:
-        rows = list(pool.map(lambda tool: _row(tool, home, path_env, run), TOOLS))
+        return list(pool.map(lambda tool: _row(tool, home, path_env, run), TOOLS))
+
+
+def _finish(rows: list[dict], cache: dict | None) -> list[dict]:
     by_id = {row["id"]: row for row in rows}
+    apply_latest(rows, cache)
     for tool, row in zip(TOOLS, rows, strict=True):
         row["actions"] = _actions(tool, by_id)
     return rows
+
+
+_DISK = object()
+
+
+def discover(*, home: Path | None = None, path_env: str | None = None,
+             run=watchdog.run, cache=_DISK) -> list[dict]:
+    """Every tool's row: where it is, its version, who installed it, what is the newest version
+    the last check found (read from disk, no network) and what can be done."""
+    home = home or Path.home()
+    path_env = launchd_path_env() if path_env is None else path_env
+    rows = _base_rows(home, path_env, run)
+    return _finish(rows, read_latest_cache() if cache is _DISK else cache)
+
+
+# One GET per tool, by who installed it; "*" matches any installer.
+@dataclass(frozen=True)
+class Source:
+    url: str
+    field: tuple[str, ...] | None  # None: the answer is plain text, the version itself
+
+
+_BREW_API = "https://formulae.brew.sh/api/formula/{}.json"
+LATEST_SOURCES: dict[tuple[str, str], Source] = {
+    ("claude", "*"): Source("https://downloads.claude.ai/claude-code-releases/latest", None),
+    ("cswap", "uv"): Source("https://pypi.org/pypi/claude-swap/json", ("info", "version")),
+    ("tmux", "brew"): Source(_BREW_API.format("tmux"), ("versions", "stable")),
+    ("uv", "brew"): Source(_BREW_API.format("uv"), ("versions", "stable")),
+    ("uv", "script"): Source("https://api.github.com/repos/astral-sh/uv/releases/latest",
+                             ("tag_name",)),
+    ("gh", "brew"): Source(_BREW_API.format("gh"), ("versions", "stable")),
+}
+
+
+def source_for(row: Mapping) -> Source | None:
+    """Where the newest version of an installed tool is published; None when it is not
+    checked (not installed, or no source for how it was installed)."""
+    if not row["found"]:
+        return None
+    return (LATEST_SOURCES.get((row["id"], row["managed_by"]))
+            or LATEST_SOURCES.get((row["id"], "*")))
+
+
+def version_key(text: str | None) -> tuple | None:
+    """A sortable key for a version, None when it is not one. `3.5` < `3.5a` < `3.6`; a
+    Homebrew revision (`3.5_1`) is dropped."""
+    match = _KEY.fullmatch(text or "")
+    if match is None:
+        return None
+    numbers = [int(part) for part in match.group(1).split(".")]
+    while len(numbers) > 1 and numbers[-1] == 0:
+        numbers.pop()
+    return tuple(numbers), match.group(2)
+
+
+class _HttpsOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.lower().startswith("https://"):
+            raise urllib.error.URLError("redirect away from https")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _http_get(url: str, *, user_agent: str, timeout: float, limit: int) -> bytes:
+    """The body of an HTTPS answer, at most `limit` bytes (more is an error)."""
+    if not url.startswith("https://"):
+        raise ValueError("not https")
+    request = urllib.request.Request(url, headers={"User-Agent": user_agent})
+    with urllib.request.build_opener(_HttpsOnly).open(request, timeout=timeout) as answer:
+        body = answer.read(limit + 1)
+    if len(body) > limit:
+        raise ValueError("too large")
+    return body
+
+
+def _version_from(source: Source, body: bytes) -> str:
+    if len(body) > LATEST_LIMIT_BYTES:
+        raise ValueError("too large")
+    value = body.decode("utf-8")
+    if source.field is not None:
+        value = json.loads(value)
+        for key in source.field:
+            value = value[key]
+    if not isinstance(value, str) or not _LATEST_VALUE.fullmatch(value.strip()):
+        raise ValueError("not a version")
+    return value.strip()
+
+
+def _latest_entry(row: dict, source: Source, fetcher) -> dict:
+    try:
+        body = fetcher(source.url, user_agent=f"tether/{agent_version()}",
+                       timeout=LATEST_TIMEOUT_SECONDS, limit=LATEST_LIMIT_BYTES)
+        return {"version": _version_from(source, body), "error": None}
+    except (OSError, http.client.HTTPException, TimeoutError) as error:
+        detail = "no answer"
+        log.info("latest %s: %s", row["id"], error)
+    except (ValueError, KeyError, TypeError):
+        detail = "unexpected answer"
+    message = cliout.message("latest_failed", tool=row["name"], detail=detail)
+    return {"version": None, "error": {"code": "latest_failed", "message": message}}
+
+
+def check_latest(rows: list[dict], *, now: Callable[[], float] = time.time) -> dict:
+    """Ask every checkable tool's source in parallel, write the cache and return it. One
+    source failing leaves the others' answers."""
+    fetcher = _http_get
+    jobs = {row["id"]: (row, source) for row in rows if (source := source_for(row))}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(jobs))) as pool:
+        futures = {tool_id: pool.submit(_latest_entry, row, source, fetcher)
+                   for tool_id, (row, source) in jobs.items()}
+        entries = {tool_id: future.result() for tool_id, future in futures.items()}
+    cache = {"v": 1, "checked_at": statefile.utc(now()), "tools": entries}
+    statefile.write_json(paths.tools_latest_path(), cache)
+    return cache
+
+
+def read_latest_cache() -> dict | None:
+    """The cache as written; None when it is missing, unreadable or not this format."""
+    cache = statefile.read_json(paths.tools_latest_path())
+    if (cache is None or cache.get("v") != 1 or not isinstance(cache.get("checked_at"), str)
+            or not isinstance(cache.get("tools"), dict)):
+        return None
+    return cache
+
+
+def _verdict(installed: str | None, entry: dict) -> str:
+    latest = entry.get("version")
+    if entry.get("error") is not None or version_key(latest) is None:
+        return "unknown"
+    have = version_key(installed)
+    if have is None:
+        return "unknown"
+    return "available" if version_key(latest) > have else "current"
+
+
+def apply_latest(rows: list[dict], cache: dict | None) -> None:
+    """Set each row's `latest` and `update` from the cache: both null for a tool that is not
+    checked or has no entry."""
+    for row in rows:
+        entry = cache["tools"].get(row["id"]) if cache and source_for(row) else None
+        if not isinstance(entry, dict):
+            row["latest"] = row["update"] = None
+            continue
+        row["latest"] = {"version": entry.get("version"), "checked_at": cache["checked_at"],
+                         "error": entry.get("error")}
+        row["update"] = _verdict(row["version"], entry)
 
 
 def _argv(entry: Entry, rows: Mapping[str, dict]) -> list[str] | None:
@@ -518,6 +679,11 @@ def _print_rows(rows: list[dict]) -> None:
                   f"({row['managed_by']})")
         else:
             print(f"{row['name']}: not found")
+        if row["update"] == "available":
+            print(f"  Update available: {row['version']} -> {row['latest']['version']}")
+        elif row["update"] == "unknown":
+            print(f"  Newest version unknown: {row['latest']['error']['message']}"
+                  if row["latest"]["error"] else "  Newest version unknown")
         for action in row["actions"]:
             note = f" ({action['unavailable']})" if action["unavailable"] else ""
             print(f"  {action['label']}: {action['display']}{note}")
@@ -531,6 +697,8 @@ def main(argv: list[str]) -> int:
     run_parser.add_argument("tool")
     run_parser.add_argument("action")
     run_parser.add_argument("--json", action="store_true")
+    latest_parser = commands.add_parser("latest")
+    latest_parser.add_argument("--json", action="store_true")
     prepare_parser = commands.add_parser("prepare")
     prepare_parser.add_argument("tool", choices=["cswap"])
     prepare_parser.add_argument("--json", action="store_true")
@@ -550,9 +718,17 @@ def main(argv: list[str]) -> int:
         else:
             print(answer["error"]["message"], file=sys.stderr)
         return 0 if answer["ok"] else 1
-    rows = discover()
+    if args.command == "latest":
+        with cliout.agent_log(log):
+            base = _base_rows(Path.home(), launchd_path_env(), watchdog.run)
+            cache = check_latest(base)
+            rows = _finish(base, cache)
+    else:
+        cache = read_latest_cache()
+        rows = discover(cache=cache)
     if as_json:
-        return cliout.emit_ok({"busy": control_lock.holder(), "latest_checked_at": None,
+        return cliout.emit_ok({"busy": control_lock.holder(),
+                               "latest_checked_at": cache["checked_at"] if cache else None,
                                "tools": rows})
     _print_rows(rows)
     return 0

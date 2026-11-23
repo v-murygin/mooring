@@ -31,6 +31,7 @@ ADDED_COMMANDS: tuple[str, ...] = (
     "accounts switch",
     "join",
     "machine rename",
+    "tools latest",
 )
 
 # One line per command, for `wm --help` and each command's own `-h`/`--help`.

@@ -234,6 +234,11 @@ COPY = "copy the command and run it in Terminal"
     pytest.param({}, "cswap", "install", 0, None,
                  ("no_action", "cswap (claude-swap): install is not available here - needs uv"),
                  id="cswap-install-needs-uv"),
+    pytest.param({"brew": BREW, "gh": ("/opt/homebrew/bin/gh", "brew")}, "gh", "update", 0,
+                 ["/opt/homebrew/bin/brew", "upgrade", "gh"], None, id="gh-update-brew"),
+    pytest.param({"gh": ("/usr/local/bin/gh", "unknown")}, "gh", "update", 0, None,
+                 ("no_action", ("GitHub CLI: update is not available here - it was not "
+                                "installed by Homebrew")), id="gh-update-not-from-homebrew"),
     pytest.param({"uv": UV}, "cswap", "install", 0,
                  ["/Users/owner/.local/bin/uv", "tool", "install", "claude-swap[menubar]"], None,
                  id="cswap-install-with-uv"),
