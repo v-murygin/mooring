@@ -1074,6 +1074,15 @@ def _refused(command, verb):
     return arrange
 
 
+def _step_hangs(command, verb, *, loaded=True, disabled=False):
+    def arrange(launchd, core, receipt):
+        launchd.loaded, launchd.disabled = loaded, disabled
+        launchd.pid = 4242 if loaded else None
+        launchd.hang = verb
+        core.commands.append({"id": 30, "command": command})
+    return arrange
+
+
 FAILURES = [
     pytest.param(_bad_tag, "That is not a release tag.", id="bad_tag"),
     pytest.param(_no_source, "The Mac cannot tell where the agent was installed from.",
@@ -1091,6 +1100,14 @@ FAILURES = [
                  id="restart_refused"),
     pytest.param(_refused("stop", "disable"), "macOS refused to stop the agent.",
                  id="stop_refused"),
+    pytest.param(_refused("start", "kickstart"), "macOS refused to start the agent.",
+                 id="start_refused"),
+    pytest.param(_step_hangs("restart", "kickstart"), "launchd on MacBook did not answer.",
+                 id="hung_kickstart"),
+    pytest.param(_step_hangs("start", "bootstrap", loaded=False), "launchd on MacBook did not answer.",
+                 id="hung_bootstrap"),
+    pytest.param(_step_hangs("stop", "bootout"), "launchd on MacBook did not answer.",
+                 id="hung_bootout"),
 ]
 
 
@@ -1100,7 +1117,7 @@ def test_summary_for_each_failure(launchd, core, clock, receipt, execs, arrange,
     arrange(launchd, core, receipt)
     dog = make(clock, launchd, core)
     if expected == "launchd on MacBook did not answer.":
-        dog.run = hung(launchd, "print")
+        dog.run = hung(launchd, getattr(launchd, "hang", "print"))
     dog.run_pass()
     result = _result(core, 30)[0]
     assert result["status"] == "failed"

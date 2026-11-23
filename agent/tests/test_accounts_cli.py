@@ -70,7 +70,7 @@ def test_unknown_number_is_bad_account_with_the_list(marker):
 
 
 def test_cswap_missing(marker, monkeypatch):
-    monkeypatch.setattr(tools, "_locate", lambda *args: None)
+    monkeypatch.setattr(tools, "find_cswap", lambda: None)
     answer = accounts_cli.switch(2, marker=marker)
     assert answer["error"] == {"code": "cswap_missing", "message": "cswap is not installed"}
     assert not marker.exists()

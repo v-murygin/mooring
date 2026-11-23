@@ -6,9 +6,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from wm_agent import cliout, paths, tools, watchdog
+from wm_agent import cliout, paths, tools
 from wm_agent.cswap import Cswap, CswapError
-from wm_agent.install import launchd_path_env
 
 log = logging.getLogger("wm.accounts")
 
@@ -18,7 +17,7 @@ def _failure(code: str, **fields) -> dict:
 
 
 def _cswap() -> Cswap | None:
-    path = tools._locate("cswap", Path.home(), launchd_path_env(), watchdog.run)
+    path = tools.find_cswap()
     return None if path is None else Cswap(path)
 
 

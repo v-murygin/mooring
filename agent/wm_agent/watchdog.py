@@ -437,9 +437,27 @@ class Watchdog:
         wm = shutil.which("tether") or shutil.which("wm") or str(Path(sys.argv[0]).resolve())
         os.execv(wm, [wm, "watchdog"])
 
-    def _launchctl_error(self, name: str, detail: str) -> str:
-        """The code of a failed start, stop or restart, read from its step log."""
-        if NO_ANSWER in detail:
+    @contextmanager
+    def _noting_timeouts(self) -> Iterator[list[bool]]:
+        """While it holds, a launchctl step that timed out leaves a mark in the yielded list."""
+        timed_out: list[bool] = []
+        original = self.run
+
+        def noting(argv, *args, **kwargs):
+            answer = original(argv, *args, **kwargs)
+            if argv[0] == "launchctl" and answer[0] == TIMED_OUT:
+                timed_out.append(True)
+            return answer
+
+        self.run = noting
+        try:
+            yield timed_out
+        finally:
+            self.run = original
+
+    def _launchctl_error(self, name: str, detail: str, timed_out: bool) -> str:
+        """The code of a failed start, stop or restart."""
+        if timed_out:
             return "launchd_unanswered"
         if NOT_LOADED in detail:
             return "not_loaded"
@@ -553,9 +571,10 @@ class Watchdog:
             if handler is None:
                 ok, detail = False, f"unknown command {name!r}"
             else:
-                ok, detail = handler()
+                with self._noting_timeouts() as timed_out:
+                    ok, detail = handler()
                 if not ok:
-                    error = self._launchctl_error(name, detail)
+                    error = self._launchctl_error(name, detail, bool(timed_out))
         except Exception as raised:
             log.exception("owner command #%s (%s) failed", command_id, name)
             ok, detail, error = False, f"{name} raised {raised!r}", None

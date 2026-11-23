@@ -465,6 +465,10 @@ def _failure(code: str, **fields) -> dict:
     return {"v": 1, "ok": False, "error": {"code": code, "message": cliout.message(code, **fields)}}
 
 
+def find_cswap() -> str | None:
+    return _locate("cswap", Path.home(), launchd_path_env(), watchdog.run)
+
+
 def prepare_cswap(*, managername: Callable[[], str] = _managername,
                   cswap: Cswap | None = None) -> dict:
     """List cswap's accounts from this login session, giving a Keychain prompt time to be
@@ -472,7 +476,7 @@ def prepare_cswap(*, managername: Callable[[], str] = _managername,
     if managername() != "Aqua":
         return _failure("not_console")
     if cswap is None:
-        path = _locate("cswap", Path.home(), launchd_path_env(), watchdog.run)
+        path = find_cswap()
         if path is None:
             return _failure("cswap_failed", detail="cswap not installed")
         cswap = Cswap(path, timeout=PREPARE_TIMEOUT_SECONDS)
