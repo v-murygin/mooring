@@ -20,14 +20,34 @@ public final class SettingsRouter {
     public var tab: SettingsTab
     public var pendingAction: SettingsAction?
     public var pendingURL: URL?
+    /// A sheet holds its tab: a route waits until `release()`, and a link stays pending.
+    public private(set) var held = false
+    private var deferred: (tab: SettingsTab, action: SettingsAction?)?
 
     public init(tab: SettingsTab = .general) {
         self.tab = tab
     }
 
     public func open(_ tab: SettingsTab, action: SettingsAction? = nil) {
+        guard !held else {
+            deferred = (tab, action)
+            return
+        }
         self.tab = tab
         pendingAction = action
+    }
+
+    /// Keeps the tab and its sheet in place; leaving it would close the sheet under the owner.
+    public func hold() {
+        held = true
+    }
+
+    /// Lets routes through again; the last one that waited runs now.
+    public func release() {
+        held = false
+        guard let deferred else { return }
+        self.deferred = nil
+        open(deferred.tab, action: deferred.action)
     }
 
     public func takeAction() -> SettingsAction? {
@@ -36,6 +56,7 @@ public final class SettingsRouter {
     }
 
     public func takeURL() -> URL? {
+        guard !held else { return nil }
         defer { pendingURL = nil }
         return pendingURL
     }

@@ -6,7 +6,10 @@ import Observation
 @MainActor
 @Observable
 public final class RenameFlow {
-    public var text = ""
+    /// A new name makes the last failure stale.
+    public var text = "" {
+        didSet { if text != oldValue { failure = nil } }
+    }
     /// The name the sheet opened with.
     public private(set) var current: String?
     /// core's or tether's reason the last Rename failed, shown under the field.

@@ -53,10 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DockMenu.make(services)
     }
 
-    /// A connect request on its way is withdrawn first, so the panel stops listing it.
+    /// A connect request on its way is withdrawn first, so the panel stops listing it; one approved
+    /// meanwhile finishes its follow-up first.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let join = services.joinFlow
-        guard join.asking else { return .terminateNow }
+        guard join.isRunning else { return .terminateNow }
         Task {
             await join.withdraw()
             sender.reply(toApplicationShouldTerminate: true)

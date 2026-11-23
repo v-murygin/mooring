@@ -79,6 +79,9 @@ struct RenameTests {
         #expect(flow.text == "Studio")
         #expect(flow.shownName(reading: "MacBook") == "MacBook")
         #expect(fake.calls().contains("machine|rename|Studio|--json|"))
+        flow.text = "Studio 2"
+        #expect(flow.failure == nil)
+        #expect(flow.canRename)
     }
 
     @Test func successShowsTheAnswersNameAtOnce() async throws {

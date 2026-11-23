@@ -39,6 +39,53 @@ struct SettingsRouterTests {
         #expect(router.takeURL() == nil)
     }
 
+    @Test func aHeldTabKeepsItsPlaceUntilReleasedThenTheLastRouteRuns() {
+        let router = SettingsRouter(tab: .connection)
+        router.hold()
+
+        router.open(.agent)
+        router.open(.diagnostics, action: .repair)
+
+        #expect(router.tab == .connection)
+        #expect(router.pendingAction == nil)
+        router.release()
+        #expect(router.tab == .diagnostics)
+        #expect(router.pendingAction == .repair)
+    }
+
+    @Test func aPairingRoutedWhileHeldWaitsForTheRelease() {
+        let router = SettingsRouter(tab: .connection)
+        router.hold()
+
+        router.open(.connection, action: .pairAgain)
+
+        #expect(router.pendingAction == nil)
+        router.release()
+        #expect(router.takeAction() == .pairAgain)
+    }
+
+    @Test func aLinkThatArrivesWhileHeldStaysPendingUntilTheRelease() {
+        let router = SettingsRouter(tab: .connection)
+        let url = URL(string: "tether://pair?server=https%3A%2F%2Fagents.murygin.app&code=ABCD2345")!
+        router.hold()
+
+        router.pendingURL = url
+
+        #expect(router.takeURL() == nil)
+        #expect(router.pendingURL == url)
+        router.release()
+        #expect(router.takeURL() == url)
+    }
+
+    @Test func aReleaseWithNothingRoutedLeavesTheTab() {
+        let router = SettingsRouter(tab: .connection)
+        router.hold()
+        router.release()
+
+        #expect(router.tab == .connection)
+        #expect(router.pendingAction == nil)
+    }
+
     @Test func everyTabHasAStableRawValue() {
         #expect(SettingsTab.allCases.map(\.rawValue) == [
             "general", "agent", "connection", "accounts", "power", "tools", "diagnostics",

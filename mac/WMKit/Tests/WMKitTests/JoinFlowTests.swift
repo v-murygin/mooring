@@ -11,6 +11,10 @@ struct JoinFlowTests {
     private let cancelledLine = #"{"t": "done", "ok": false, "machine_id": null, "name": null, "#
         + #""replaced_machine_id": null, "error": {"code": "cancelled", "message": "Stopped by you"}}"#
 
+    private let expiredLine = #"{"t": "done", "ok": false, "machine_id": null, "name": null, "#
+        + #""replaced_machine_id": null, "error": {"code": "join_expired", "#
+        + #""message": "Nobody approved the request in time - ask again"}}"#
+
     /// A wm that answers status and ctl from files beside it, prints a line for install, and
     /// runs `join` as `joinBody`.
     private func fakeWm(join joinBody: String, edit: (inout [String: Any]) -> Void = { _ in }) throws -> FakeWm {
@@ -140,9 +144,7 @@ struct JoinFlowTests {
         #expect(flow.state.defaultButton == .done)
         #expect(JoinText.denied == "The request was denied in the panel.")
 
-        let expired = #"{"t": "done", "ok": false, "machine_id": null, "name": null, "replaced_machine_id": null, "#
-            + #""error": {"code": "join_expired", "message": "Nobody approved the request in time - ask again"}}"#
-        try fake.answer(try line("wm-join-v1.jsonl", 0) + "\n" + expired + "\n", as: "join.jsonl")
+        try fake.answer(try line("wm-join-v1.jsonl", 0) + "\n" + expiredLine + "\n", as: "join.jsonl")
         await flow.ask()
         #expect(flow.state == .expired)
         #expect(flow.state.defaultButton == .askAgain)
@@ -219,6 +221,100 @@ struct JoinFlowTests {
         #expect(!flow.asking)
         #expect(flow.state == .editing)
         await run.value
+    }
+
+    @Test func onlyTheFirstDoneLineCountsAndNothingAfterItMovesTheState() async throws {
+        let fake = try fakeWm(join: #"cat "$DIR/join.jsonl""#)
+        let denied = try line("wm-join-denied-v1.jsonl", 1)
+        try fake.answer([try line("wm-join-v1.jsonl", 0), denied, try line("wm-join-v1.jsonl", 0),
+                         try line("wm-join-v1.jsonl", 3)].joined(separator: "\n") + "\n", as: "join.jsonl")
+        let (flow, _, _) = await flow(fake)
+
+        await flow.ask()
+
+        #expect(flow.state == .denied)
+        #expect(!fake.calls().contains { $0.hasPrefix("ctl|") })
+    }
+
+    @Test func theAppsOwnTimeOutSaysSoInsteadOfStoppedByYou() async throws {
+        let fake = try fakeWm(join: """
+                trap 'echo '"'"'\(cancelledLine)'"'"'; exit 1' TERM
+                echo '\(try line("wm-join-v1.jsonl", 0))'
+                sleep 30 & wait
+            """)
+        let client = WmClient(wm: fake.url, home: home, user: "owner", sshAuthSock: nil, timeout: { _ in .seconds(1) })
+        let status = StatusStore(stateDir: state.url, client: client, isAlive: { _ in true })
+        await status.refresh()
+        let flow = JoinFlow(status: status, runner: ActionRunner(status: status), computerName: { "MacBook" })
+        flow.reset()
+
+        await flow.ask()
+
+        #expect(flow.state == .failed("tether did not answer in 1 s"))
+    }
+
+    @Test func askAgainWaitsWhileAnotherActionHoldsTheAgent() async throws {
+        let fake = try fakeWm(join: #"cat "$DIR/join.jsonl""#)
+        try fake.answer(try line("wm-join-v1.jsonl", 0) + "\n" + expiredLine + "\n", as: "join.jsonl")
+        let (flow, status, runner) = await flow(fake)
+        await flow.ask()
+        #expect(flow.state == .expired)
+        #expect(flow.canAskAgain)
+        try fake.write("""
+            case "$1" in
+              status) cat "$DIR/status.json" ;;
+              install) sleep 1; echo installed ;;
+              join) cat "$DIR/join.jsonl" ;;
+            esac
+            """)
+
+        let install = Task { await runner.run(.install(watchdog: true), key: .agent(.repair), title: "Repair the install") }
+        #expect(await eventually { runner.isBusy })
+        #expect(!flow.canAskAgain)
+        await flow.askAgain()
+
+        #expect(fake.calls().filter { $0.hasPrefix("join|") }.count == 1)
+        #expect(flow.state == .expired)
+        _ = await install.value
+        #expect(!status.pairRunning)
+        #expect(flow.canAskAgain)
+    }
+
+    @Test func aCancelThatMeetsTheApprovalStillConnectsAndRestarts() async throws {
+        let fake = try fakeWm(join: """
+                trap 'echo '"'"'\(try line("wm-join-v1.jsonl", 3))'"'"'; exit 0' TERM
+                echo '\(try line("wm-join-v1.jsonl", 0))'
+                sleep 30 & wait
+            """)
+        let (flow, _, runner) = await flow(fake)
+        let run = Task { await flow.ask() }
+        #expect(await eventually { if case .waiting = flow.state { true } else { false } })
+
+        await flow.withdraw()
+
+        #expect(flow.state == .connected(name: "MacBook"))
+        // The quit path waits for the restart too, so the agent never keeps the old pairing.
+        #expect(fake.calls().contains("ctl|restart|--json|"))
+        #expect(runner.progress(for: .connection)?.end == .done)
+        #expect(!flow.isRunning)
+        await run.value
+    }
+
+    @Test func eachOutcomeIsAnnouncedOnce() {
+        let waiting = JoinState.waiting(fingerprint: "BRW6-K5HH", endsAt: Date(), reachable: true)
+        let lost = JoinState.waiting(fingerprint: "BRW6-K5HH", endsAt: Date(), reachable: false)
+        let host = "agents.murygin.app"
+
+        #expect(JoinText.announcement(from: .editing, to: waiting, host: host) == "Code B R W 6, K 5 H H")
+        #expect(JoinText.announcement(from: waiting, to: lost, host: host)
+            == "Cannot reach agents.murygin.app - still trying")
+        #expect(JoinText.announcement(from: lost, to: waiting, host: host) == nil)
+        #expect(JoinText.announcement(from: waiting, to: .connected(name: "MacBook"), host: host)
+            == "Connected as MacBook")
+        #expect(JoinText.announcement(from: waiting, to: .denied, host: host) == JoinText.denied)
+        #expect(JoinText.announcement(from: waiting, to: .expired, host: host) == JoinText.expired)
+        #expect(JoinText.announcement(from: .editing, to: .failed("Not a server"), host: host) == "Not a server")
+        #expect(JoinText.announcement(from: waiting, to: .editing, host: host) == nil)
     }
 
     @Test func theFollowUpIsInstallWithTheLauncherChoiceWhenTheAgentPlistIsMissingElseRestartOrStart() throws {

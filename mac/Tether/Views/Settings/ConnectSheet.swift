@@ -22,6 +22,11 @@ struct ConnectSheet: View {
         .padding(20)
         .frame(width: 460)
         .onDisappear { flow.cancel() }
+        .onChange(of: flow.state) { old, new in
+            if let text = JoinText.announcement(from: old, to: new, host: flow.requestHost) {
+                AccessibilityNotification.Announcement(text).post()
+            }
+        }
     }
 
     @ViewBuilder
@@ -182,7 +187,8 @@ struct ConnectSheet: View {
         }
         Button(main.title) { press(main) }
             .keyboardShortcut(.defaultAction)
-            .disabled(main == .askToConnect && !flow.canAsk)
+            .disabled((main == .askToConnect && !flow.canAsk) || (main == .askAgain && !flow.canAskAgain))
+            .help(main == .askAgain ? flow.blocker ?? "" : "")
     }
 
     private func press(_ button: JoinButton) {

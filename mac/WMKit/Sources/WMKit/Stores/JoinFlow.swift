@@ -83,6 +83,20 @@ public enum JoinText {
     }
 
     /// The code one symbol at a time, for VoiceOver.
+    /// What VoiceOver says when the sheet's state changes; nil when nothing new happened.
+    public static func announcement(from old: JoinState, to new: JoinState, host: String) -> String? {
+        switch (old, new) {
+        case (.waiting(_, _, true), .waiting(_, _, false)): unreachable(host: host)
+        case (.waiting, .waiting): nil
+        case (_, .waiting(let fingerprint, _, _)): "Code " + spelled(fingerprint)
+        case (_, .connected(let name)): connected(name: name)
+        case (_, .denied): denied
+        case (_, .expired): expired
+        case (_, .failed(let message)), (_, .unsupported(let message)): message
+        case (_, .editing): nil
+        }
+    }
+
     public static func spelled(_ fingerprint: String) -> String {
         fingerprint.split(separator: "-")
             .map { $0.map(String.init).joined(separator: " ") }
@@ -102,6 +116,8 @@ public final class JoinFlow {
     public var otherServer = AppIdentity.builtInServer.absoluteString
     /// A `tether join` is on its way.
     public private(set) var asking = false
+    /// The join or the follow-up after it is on its way.
+    public private(set) var isRunning = false
     /// The server and name of the last request.
     public private(set) var requestServer: URL?
     public private(set) var requestName: String?
@@ -187,20 +203,26 @@ public final class JoinFlow {
         await start(server: server, name: name)
     }
 
+    /// Ask Again is on once a request ended and nothing else holds the agent.
+    public var canAskAgain: Bool {
+        requestServer != nil && requestName != nil && blocker == nil && !isRunning
+    }
+
     /// Asks again with the values of the request that ended.
     public func askAgain() async {
-        guard let requestServer, let requestName else { return }
+        guard canAskAgain, let requestServer, let requestName else { return }
         await start(server: requestServer, name: requestName)
     }
 
     /// Runs `tether join` to its end; on approval the agent starts again with the new pairing.
     public func start(server: URL, name: String) async {
-        guard !asking else { return }
+        guard !isRunning else { return }
         guard let client = status.wmClient() else {
             state = .failed(WmOutcome.notFound.problem ?? "")
             return
         }
         let command = WmCommand.join(server: server, name: name)
+        isRunning = true
         asking = true
         cancelling = false
         requestServer = server
@@ -212,6 +234,9 @@ public final class JoinFlow {
         var end: WmOutcome = .cancelled
         for await item in client.stream(command) {
             switch item {
+            // The first done line is the answer; nothing after it counts.
+            case .join where last != nil:
+                break
             case .join(.request(_, let fingerprint, let expiresAt, let named)):
                 requestServer = URL(string: named) ?? server
                 state = .waiting(fingerprint: fingerprint, endsAt: expiresAt, reachable: true)
@@ -231,12 +256,13 @@ public final class JoinFlow {
         state = ended(last, end, name: name)
         asking = false
         stop = nil
-        endWaiters.forEach { $0.resume() }
-        endWaiters = []
         if case .connected = state {
             let followUp = followUp
             await runner.run(followUp, key: .connection, title: PairFollowUp.title(followUp))
         }
+        isRunning = false
+        endWaiters.forEach { $0.resume() }
+        endWaiters = []
     }
 
     /// Stops the request: SIGTERM, and tether withdraws it from the panel.
@@ -246,9 +272,10 @@ public final class JoinFlow {
         Task { await stop() }
     }
 
-    /// Cancels the request and waits until tether has withdrawn it.
+    /// Cancels the request and waits until tether has withdrawn it. A request approved meanwhile
+    /// ends connected, and this waits for its follow-up too, so the agent never keeps the old pairing.
     public func withdraw() async {
-        guard asking else { return }
+        guard isRunning else { return }
         cancel()
         await withCheckedContinuation { endWaiters.append($0) }
     }
@@ -256,6 +283,8 @@ public final class JoinFlow {
     private func ended(_ last: JoinEvent?, _ end: WmOutcome, name: String) -> JoinState {
         if case .done(let ok, _, let named, let error)? = last {
             if ok { return .connected(name: named ?? name) }
+            // The app stopped it after its time-out: tether's done line would say "Stopped by you".
+            if case .timedOut = end { return .failed(end.problem ?? "") }
             switch error?.code {
             case "join_denied": return .denied
             case "join_expired": return .expired

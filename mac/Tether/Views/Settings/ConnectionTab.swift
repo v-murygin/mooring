@@ -64,6 +64,11 @@ struct ConnectionTab: View {
         } message: { warning in
             Text(warning)
         }
+        // While the Connect sheet is open, routes and links wait: leaving the tab would close the
+        // sheet and with it the request the owner is about to approve.
+        .onChange(of: showsConnectSheet) { _, shown in
+            if shown { router.hold() }
+        }
         .sheet(isPresented: $showsConnectSheet, onDismiss: connectSheetClosed) {
             ConnectSheet(flow: join) {
                 pairsInstead = true
@@ -231,7 +236,7 @@ struct ConnectionTab: View {
     }
 
     private func startPairing() {
-        guard !choosing else { return }
+        guard !choosing, !showsConnectSheet else { return }
         choosing = true
         Task {
             let start = await flow.start()
@@ -260,9 +265,12 @@ struct ConnectionTab: View {
     /// A Mac that connected starts its agent again from the sheet itself; Pair with a Code Instead…
     /// opens the Pair sheet straight away, past the warning the owner has already read.
     private func connectSheetClosed() {
-        guard pairsInstead else { return }
-        pairsInstead = false
-        showsPairSheet = true
+        router.release()
+        if pairsInstead {
+            pairsInstead = false
+            showsPairSheet = true
+        }
+        takeLink()
     }
 
     /// The code goes with the sheet; after a pairing that worked the agent starts again.
