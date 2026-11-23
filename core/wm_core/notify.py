@@ -92,11 +92,13 @@ def first_line(text, limit: int = REASON_CHARS) -> str:
 
 
 # What a meaning line never shows, even when an agent or core puts it in a detail: URLs and
-# scp-style remotes, file paths, exit codes, session labels, ids, launchctl.
+# scp-style remotes, file paths, exit codes, session labels, ids, launchctl. A lone `/word` is a
+# slash command ("run claude /login"), not a path.
 _NOISE = re.compile(
     r"\b[a-z][a-z0-9+.-]*://\S*"
     r"|\b[\w.-]+@[\w.-]+:\S*"
-    r"|(?<![\w.])(?:~|\.{1,2})?/[^\s,;'\"()]*"
+    r"|(?<![\w.])(?:~|\.{1,2})/[^\s,;'\"()]*"
+    r"|(?<![\w.])/[^\s,;'\"()/]+/[^\s,;'\"()]*"
     r"|\brc\s*[=:]?\s*-?\d+"
     r"|\bexit (?:code|status) -?\d+"
     r"|\bcs-[\w-]*"

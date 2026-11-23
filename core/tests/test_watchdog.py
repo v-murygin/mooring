@@ -12,7 +12,7 @@ from conftest import TEST_DSN
 from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, assert_other_machine_refused, call, make_machine
 from psycopg.rows import dict_row
 
-from wm_core import http, scheduler, tgsettings, watchdog
+from wm_core import http, outbox, push, scheduler, tgsettings, watchdog
 
 CLAIM = "/api/machine/watchdog/commands/claim"
 BEAT = "/api/machine/watchdog/heartbeat"
@@ -897,7 +897,9 @@ def test_final_fail_has_a_details_button_under_64_bytes(conn):
     assert len(f"wo:{2**31 - 1}".encode()) == 13
 
 
-def test_only_the_done_step_of_a_command_is_silent(conn):
+def test_a_command_pushes_its_request_and_its_end_but_not_its_progress(conn):
+    push.upsert_subscription(conn, {"endpoint": "https://push.example.com/1",
+                                    "keys": {"p256dh": "B" * 87, "auth": "a" * 22}})
     mid, _ = wd(conn)
     done = ask(conn, mid)["command"]["id"]
     watchdog.claim(conn, mid)
@@ -906,9 +908,9 @@ def test_only_the_done_step_of_a_command_is_silent(conn):
     watchdog.claim(conn, mid)
     watchdog.finish(conn, mid, failed, "failed", None)
     conn.commit()
-    rows = conn.execute("SELECT thread_step, silent FROM notifications ORDER BY id").fetchall()
-    conn.rollback()
-    assert [(r["thread_step"], r["silent"]) for r in rows] == [
-        ("first", False), ("progress", False), ("final_ok", True),
-        ("first", False), ("progress", False), ("final_fail", False),
-    ]
+    pushed = []
+    while (row := outbox.push_claim(conn, http.utcnow())["notification"]) is not None:
+        pushed.append(row["thread_step"])
+        outbox.mark_pushed(conn, row["id"], [], [], [], http.utcnow())
+        conn.commit()
+    assert pushed == ["first", "final_ok", "first", "final_fail"]

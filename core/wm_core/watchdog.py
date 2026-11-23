@@ -180,7 +180,6 @@ def _command_changed(conn, row, actor, type_):
         command_id=row["id"],
         payload={"command": row["command"], "status": row["status"], "detail": row["detail"]},
         thread=(f"watchdog:command:{row['id']}", _THREAD_STEPS[type_]),
-        silent=type_ == "done",
         details="command" if type_ == "failed" and _has_output(row["detail"]) else None,
     )
 

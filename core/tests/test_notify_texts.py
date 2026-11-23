@@ -414,6 +414,13 @@ def test_plain_line_drops_urls_paths_codes_labels_and_ids():
     assert notify.plain_line(None) == "" and len(notify.plain_line("word " * 100)) <= 160
 
 
+def test_plain_line_keeps_a_lone_slash_command():
+    assert notify.plain_line("run claude /login") == "run claude /login"
+    assert notify.plain_line("Not signed in: run /login, then try again.") == (
+        "Not signed in: run /login, then try again.")
+    assert notify.plain_line("run claude /login in /Users/owner/src") == "run claude /login in"
+
+
 def test_supplied_detail_never_brings_a_code_id_url_or_path(monkeypatch):
     built = [
         notify.needs_input(view(), "notify", DIRTY, "e-1"),
