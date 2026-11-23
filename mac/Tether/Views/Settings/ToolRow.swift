@@ -72,7 +72,7 @@ struct ToolRowView: View {
                     secondLine(state, progress)
                 }
                 Spacer(minLength: 12)
-                trailing(state, key: key)
+                trailing(state, key: key, progress: progress)
             }
             if showsOutput, let progress, !progress.isRunning {
                 ToolOutputDisclosure(lines: progress.transcript)
@@ -200,16 +200,15 @@ struct ToolRowView: View {
     // MARK: Trailing
 
     @ViewBuilder
-    private func trailing(_ state: ToolRowState, key: RunKey?) -> some View {
+    private func trailing(_ state: ToolRowState, key: RunKey?, progress: RunProgress?) -> some View {
         HStack(spacing: 8) {
             switch state {
             case .running:
-                if let key, runner.running == key, runner.canStop {
+                if let key, runner.offersStop(for: key) {
                     Button("Stop") { runner.stop() }
                 }
-            case .finished(_, let end):
-                // A refusal ran nothing, so it has no output to show.
-                if end != .refused {
+            case .finished:
+                if progress?.offersOutput == true {
                     Button(showsOutput ? "Hide Output" : "Show Output") {
                         withAnimation(reduceMotion ? nil : .default) { showsOutput.toggle() }
                     }
