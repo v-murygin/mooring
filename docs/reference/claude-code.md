@@ -108,7 +108,7 @@ The agent uses the `--settings` form for every start, resume, fork and scheduled
 
 ## Transcripts
 
-A transcript is a JSONL file at `~/.claude/projects/<folder>/<session id>.jsonl`, where `<folder>` is the working folder with every `/` and `.` replaced by `-`. A subagent has `<session>/subagents/agent-<agentId>.jsonl` and `agent-<agentId>.meta.json` (`agentType`, `toolUseId`, `description`, `model`, `finished` and more). A session in a git worktree has the worktree's own transcript folder, not the repository's, and `--resume <id>` from the worktree finds it.
+A transcript is a JSONL file at `~/.claude/projects/<folder>/<session id>.jsonl`, where `<folder>` is the working folder with every `/` and `.` replaced by `-`. A subagent has `<session>/subagents/agent-<agentId>.jsonl` and `agent-<agentId>.meta.json` (`agentType`, `toolUseId`, `description`, `model`, `finished` and more). A teammate's meta file has `name`, `teamName` and `taskKind: in_process_teammate` and no `toolUseId`; the `Agent` call that started it carries the same `name` in `input.name`, in the lead's transcript or in the file of the subagent that called it. A session in a git worktree has the worktree's own transcript folder, not the repository's, and `--resume <id>` from the worktree finds it.
 
 Entry shapes the chat reader depends on:
 
