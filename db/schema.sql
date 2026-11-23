@@ -381,3 +381,5 @@ DO $$ BEGIN
     ALTER TABLE telegram_prompts ADD PRIMARY KEY (chat_id, telegram_message_id);
   END IF;
 END $$;
+-- A chat's deliveries, for the panel's "refusing" check.
+CREATE INDEX IF NOT EXISTS idx_deliveries_chat ON notification_deliveries (chat_id, notification_id);

@@ -111,11 +111,13 @@ def _thread_message_id(conn, thread_key: str | None, chat_id: int) -> int | None
 
 def mark_delivered(conn, notification_id: int, chat_id: int, telegram_message_id: int | None,
                    now) -> bool:
-    """Idempotent: a second ack changes nothing. False only when the delivery does not
-    exist."""
+    """Idempotent: a second ack changes nothing. A delivery dropped while its send was out (a
+    mute, an unlink) still records the message it ended on. False only when the delivery does
+    not exist."""
     conn.execute(
-        "UPDATE notification_deliveries SET delivered_at = %s, telegram_message_id = %s "
-        "WHERE notification_id = %s AND chat_id = %s AND delivered_at IS NULL",
+        "UPDATE notification_deliveries SET delivered_at = COALESCE(delivered_at, %s), "
+        "telegram_message_id = %s WHERE notification_id = %s AND chat_id = %s "
+        "AND (delivered_at IS NULL OR (suppressed_at IS NOT NULL AND telegram_message_id IS NULL))",
         (now, telegram_message_id, notification_id, chat_id),
     )
     return _exists(conn, notification_id, chat_id)

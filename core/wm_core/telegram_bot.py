@@ -145,7 +145,10 @@ def save(conn, body: dict, now) -> dict:
         raise http.HttpError(400, "username must be a Telegram username")
     _require_key()
     old = _row(conn, lock=True)
-    if old is not None and old["bot_id"] != bot_id:
+    if old is None:
+        # the first bot, set up here: no import will ever give old prompts a chat
+        deliveries.settle_prompts(conn, None)
+    elif old["bot_id"] != bot_id:
         _drop_chats(conn)
     conn.execute(
         "INSERT INTO telegram_bot (id, state, source, bot_id, username, token_enc, token_sha256, "

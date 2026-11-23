@@ -5,7 +5,7 @@ import psycopg
 import pytest
 from helpers import BOT_TOKEN, PANEL_TOKEN, SECRET_KEY, TELEGRAM_TOKEN, call, save_bot
 
-from wm_core import db, deliveries, telegram_bot, telegram_chats
+from wm_core import db, deliveries, http, outbox, telegram_bot, telegram_chats
 
 OTHER_TOKEN = "987654321:BBHotherTokenValue_9876543210-zyxwvut"
 
@@ -230,3 +230,154 @@ def test_import_backfills_undelivered_notices_and_prompts(conn):
                 {"token": BOT_TOKEN, "chat_id": chat, "chat_title": "Owner"})[0] == 200
     assert chats_of(conn, waiting) == [chat]
     assert deliveries.backfill(conn, chat) == 0
+
+
+def test_a_drop_locks_in_id_order_so_it_never_deadlocks_a_thread_claim(conn, _database):
+    linked(conn, 1001)
+    key = "watchdog:command:7"
+    steps = [notice(conn, kind="watchdog", thread_key=key, thread_step=s)
+             for s in ("first", "progress", "final_ok")]
+    # a released send moves the first step's row behind the others on disk
+    for stamp in ("now()", "NULL"):
+        conn.execute(f"UPDATE notification_deliveries SET claimed_at = {stamp} "
+                     "WHERE notification_id = %s", (steps[0],))
+        conn.commit()
+    claiming = psycopg.connect(_database, row_factory=psycopg.rows.dict_row)
+    muting = psycopg.connect(_database, row_factory=psycopg.rows.dict_row)
+    # a plan that visits rows in heap order, as a large share of open rows gets
+    muting.execute("SET enable_indexscan = off")
+    muting.execute("SET enable_bitmapscan = off")
+    muting.commit()
+    out = {}
+
+    def mute():
+        try:
+            telegram_chats.set_muted(muting, 1001, True)
+            muting.commit()
+            out["mute"] = "ok"
+        except psycopg.Error as err:
+            muting.rollback()
+            out["mute"] = type(err).__name__
+
+    try:
+        claiming.execute(
+            "SELECT 1 FROM notification_deliveries WHERE notification_id = %s FOR UPDATE",
+            (steps[0],))
+        muter = threading.Thread(target=mute)
+        muter.start()
+        time.sleep(0.3)
+        try:
+            newest = outbox._newest_step(claiming, key, 1001, http.utcnow())
+            claiming.commit()
+            out["claim"] = newest
+        except psycopg.Error as err:
+            claiming.rollback()
+            out["claim"] = type(err).__name__
+        muter.join(10)
+    finally:
+        claiming.close()
+        muting.close()
+    assert out == {"claim": steps[-1], "mute": "ok"}
+    assert open_deliveries(conn) == []
+
+
+def test_a_bot_switch_during_a_link_drops_the_linked_notice(conn, _database):
+    assert save_bot(conn)[0] == 200
+    _, minted = call(conn, "POST", "/api/telegram/link-codes", TELEGRAM_TOKEN,
+                     {"chat_id": 1001, "title": "Owner"})
+    linking = psycopg.connect(_database, row_factory=psycopg.rows.dict_row)
+    out = {}
+
+    def switch():
+        with psycopg.connect(_database, row_factory=psycopg.rows.dict_row) as other:
+            telegram_bot.save(other, {"token": OTHER_TOKEN, "bot_id": 987654321,
+                                      "username": "newbot"}, http.utcnow())
+            other.commit()
+            out["switch"] = "ok"
+
+    try:
+        telegram_chats.link(linking, minted["code"], http.utcnow())
+        switcher = threading.Thread(target=switch)
+        switcher.start()
+        time.sleep(0.3)
+        linking.commit()
+        switcher.join(5)
+    finally:
+        linking.close()
+    assert out == {"switch": "ok"}
+    assert conn.execute("SELECT count(*) AS n FROM telegram_chats").fetchone()["n"] == 0
+    conn.rollback()
+    assert open_deliveries(conn) == []
+
+
+def _prompts_key(conn) -> str:
+    row = conn.execute(
+        "SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint "
+        "WHERE conrelid = 'telegram_prompts'::regclass AND contype = 'p'"
+    ).fetchone()
+    conn.rollback()
+    return row["d"]
+
+
+def _live_prompts(conn, sid: int) -> None:
+    """Prompts as a live database holds them before the import: keyed on the message alone."""
+    conn.execute("ALTER TABLE telegram_prompts DROP CONSTRAINT telegram_prompts_pkey")
+    conn.execute("ALTER TABLE telegram_prompts ALTER COLUMN chat_id DROP NOT NULL")
+    conn.execute("ALTER TABLE telegram_prompts ADD PRIMARY KEY (telegram_message_id)")
+    conn.execute("INSERT INTO telegram_prompts (telegram_message_id, session_id, marker_id) "
+                 "VALUES (501, %s, 3)", (sid,))
+    conn.commit()
+
+
+def test_the_import_moves_the_prompts_key_at_once(conn):
+    _live_prompts(conn, _session(conn))
+    assert call(conn, "POST", "/api/telegram/import", TELEGRAM_TOKEN,
+                {"token": BOT_TOKEN, "chat_id": 5550001, "chat_title": "Owner"})[0] == 201
+    assert _prompts_key(conn) == "PRIMARY KEY (chat_id, telegram_message_id)"
+    db.apply_schema(conn)
+    assert _prompts_key(conn) == "PRIMARY KEY (chat_id, telegram_message_id)"
+
+
+def test_a_first_bot_saved_in_the_panel_drops_chatless_prompts_and_moves_the_key(conn):
+    sid = _session(conn)
+    _live_prompts(conn, sid)
+    assert save_bot(conn)[0] == 200
+    assert _prompts_key(conn) == "PRIMARY KEY (chat_id, telegram_message_id)"
+    assert conn.execute("SELECT count(*) AS n FROM telegram_prompts").fetchone()["n"] == 0
+    conn.rollback()
+    # a later save keeps the prompts of linked chats
+    linked(conn, 1001)
+    conn.execute("INSERT INTO telegram_prompts (chat_id, telegram_message_id, session_id, "
+                 "marker_id) VALUES (1001, 7, %s, 1)", (sid,))
+    conn.commit()
+    assert save_bot(conn)[0] == 200
+    assert conn.execute("SELECT count(*) AS n FROM telegram_prompts").fetchone()["n"] == 1
+    conn.rollback()
+
+
+def test_the_test_message_is_one_notice_to_every_unmuted_chat(conn):
+    linked(conn, 1001)
+    linked(conn, 1002)
+    linked(conn, 1003, muted=True)
+    assert call(conn, "POST", "/api/telegram/test", PANEL_TOKEN) == (200, {"chats": 2})
+    rows = conn.execute("SELECT id, chat_id, title FROM notifications").fetchall()
+    conn.rollback()
+    assert [(r["chat_id"], r["title"]) for r in rows] == [(None, "Tether test message")]
+    assert chats_of(conn, rows[0]["id"]) == [1001, 1002]
+
+
+def test_a_send_already_out_when_its_chat_was_muted_keeps_its_message_id(conn):
+    linked(conn, 1001)
+    nid = notice(conn)
+    assert claim_all(conn) == [(nid, 1001)]
+    assert call(conn, "PATCH", "/api/telegram/chats/1001", PANEL_TOKEN, {"muted": True})[0] == 200
+    status, body = call(conn, "POST", f"/api/outbox/{nid}/delivered", TELEGRAM_TOKEN,
+                        {"chat_id": 1001, "telegram_message_id": 4242})
+    assert status == 200 and body["notification"]["telegram_message_id"] == 4242
+    assert suppressed(conn, nid, 1001)
+    # a second ack still changes nothing
+    call(conn, "POST", f"/api/outbox/{nid}/delivered", TELEGRAM_TOKEN,
+         {"chat_id": 1001, "telegram_message_id": 1})
+    row = conn.execute("SELECT telegram_message_id FROM notification_deliveries").fetchone()
+    conn.rollback()
+    assert row["telegram_message_id"] == 4242

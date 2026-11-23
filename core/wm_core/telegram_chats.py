@@ -104,7 +104,9 @@ def link(conn, raw_code, now) -> dict:
         _failed.append(now)
     code = machines.normalize_code(raw_code)
     row = None
-    if len(code) == machines.PAIR_CODE_LEN and set(code) <= set(machines.PAIR_ALPHABET):
+    # the bot read FOR SHARE: a switch to another bot waits for this link, then drops it too
+    well_formed = len(code) == machines.PAIR_CODE_LEN and set(code) <= set(machines.PAIR_ALPHABET)
+    if well_formed and telegram_bot.active(conn) is not None:
         row = conn.execute(
             "DELETE FROM telegram_link_codes WHERE code_sha256 = %s AND expires_at > %s "
             "RETURNING chat_id, title",
@@ -165,10 +167,11 @@ def unlink(conn, chat_id: int) -> bool:
 
 
 def send_test(conn) -> int:
-    """One test notice to each linked chat that is not muted; how many."""
+    """One test notice to every linked chat that is not muted (one notice, so one web push); how
+    many chats."""
     targets = deliveries.targets(conn)
-    for chat_id in targets:
-        notice_to(conn, chat_id, *TEST_NOTICE)
+    if targets:
+        db.insert_notification(conn, *TEST_NOTICE, source="telegram")
     return len(targets)
 
 

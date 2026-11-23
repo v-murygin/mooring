@@ -256,3 +256,10 @@ def test_schema_applies_twice_and_moves_the_prompts_key(conn):
 
 def test_a_fresh_database_keys_prompts_on_chat_and_message(conn):
     assert _prompts_key(conn) == "PRIMARY KEY (chat_id, telegram_message_id)"
+
+
+def test_deliveries_are_indexed_by_chat(conn):
+    index = conn.execute(
+        "SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_deliveries_chat'"
+    ).fetchone()
+    assert index is not None and "(chat_id, notification_id)" in index["indexdef"]

@@ -38,11 +38,13 @@ def make(conn, notification_id: int, chat_id: int | None) -> int:
 
 def drop_open(conn, chat_id: int | None) -> int:
     """Mark the chat's undelivered deliveries delivered and suppressed (None: every chat's); the
-    number dropped."""
+    number dropped. Locks in id order, the order every claim takes."""
     return conn.execute(
         "UPDATE notification_deliveries SET delivered_at = now(), suppressed_at = now() "
-        "WHERE delivered_at IS NULL AND refused_at IS NULL "
-        "AND (%(chat)s::bigint IS NULL OR chat_id = %(chat)s)",
+        "WHERE (notification_id, chat_id) IN (SELECT notification_id, chat_id "
+        "FROM notification_deliveries WHERE delivered_at IS NULL AND refused_at IS NULL "
+        "AND (%(chat)s::bigint IS NULL OR chat_id = %(chat)s) "
+        "ORDER BY notification_id, chat_id FOR UPDATE)",
         {"chat": chat_id},
     ).rowcount
 
@@ -50,7 +52,7 @@ def drop_open(conn, chat_id: int | None) -> int:
 def backfill(conn, chat_id: int) -> int:
     """The env chat imported into a database that sent to it before chats existed: the notices
     still undelivered get a delivery to it, the ones already sent record their message id (so a
-    reply to them still finds its session), and the prompts get its chat. The number of
+    reply to them still finds its session), and the prompts get its chat and their key. The number of
     undelivered notices it now gets."""
     conn.execute(
         "INSERT INTO notification_deliveries (notification_id, chat_id, telegram_message_id, "
@@ -68,8 +70,25 @@ def backfill(conn, chat_id: int) -> int:
         "ON CONFLICT DO NOTHING",
         {"chat": chat_id},
     ).rowcount
-    conn.execute("UPDATE telegram_prompts SET chat_id = %s WHERE chat_id IS NULL", (chat_id,))
+    settle_prompts(conn, chat_id)
     return made
+
+
+def settle_prompts(conn, chat_id: int | None) -> None:
+    """Give every prompt without a chat to `chat_id` (None: delete them, no chat can claim them
+    any more), then key the prompts on the chat and the message, as the schema does at a
+    start."""
+    if chat_id is None:
+        conn.execute("DELETE FROM telegram_prompts WHERE chat_id IS NULL")
+    else:
+        conn.execute("UPDATE telegram_prompts SET chat_id = %s WHERE chat_id IS NULL", (chat_id,))
+    key = conn.execute(
+        "SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint "
+        "WHERE conname = 'telegram_prompts_pkey'"
+    ).fetchone()
+    if key is not None and key["d"] == "PRIMARY KEY (telegram_message_id)":
+        conn.execute("ALTER TABLE telegram_prompts DROP CONSTRAINT telegram_prompts_pkey")
+        conn.execute("ALTER TABLE telegram_prompts ADD PRIMARY KEY (chat_id, telegram_message_id)")
 
 
 def refusing(conn, chat_id: int) -> bool:
