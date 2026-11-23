@@ -1,31 +1,64 @@
 # AGENTS.md
 
-## Rules
+Tether runs and watches Claude Code sessions on your Macs from a web panel and a Telegram bot.
+People start at [README.md](README.md); every doc is listed in [docs/README.md](docs/README.md).
+This file is the only agent instruction file in the repository.
 
-- core is the only Postgres client; telegram, panel and agent reach it over HTTP.
-- The boundary: `tests/test_boundary.py` must pass before every commit; its patterns are the boundary test's FORBIDDEN list, and no file here spells them out.
-- The name guard: `tests/test_names.py` must pass before every commit; its allowlist only shrinks.
-- No secrets in the repo, a log line, a fixture or a Postgres row other than sha256 columns and the one AES-256-GCM ciphertext column `telegram_bot.token_enc`, whose key lives only in core's env (`WM_SECRET_KEY`); only `core/wm_core/secrets.py` encrypts or decrypts.
-- Pane bytes and transcript content are never logged, never sent to core and never stored. A hook record carries only allowlisted fields.
-- Tests never touch the real machine: not `~/.claude`, `~/Library/LaunchAgents`, `~/.config/workflow-murygin`, `~/.local/state/workflow-murygin`, cswap state or the default tmux socket. The agent's isolation fixture redirects these; tmux runs only on a private `wm-test-*` socket; `tmux`, `cswap`, `claude` and `launchctl` are fakes. Never run `claude` or `cswap` in a test.
-- Swift tests run fake wm, gh, hdiutil, spctl, ditto, a fake code checker and a fake AppleScript runner; never the real ones, launchctl or codesign.
-- Never open mac/Tether.xcodeproj in Xcode while an agent edits mac/ (an open Xcode writes its own copy of the project file over the agent's).
-- Databases fail, never skip: a conftest that needs Postgres errors when `WM_TEST_DSN` is unreachable.
-- Short dash `-` only; no em-dash or en-dash anywhere.
-- No Prettier, anywhere (it rewrites whole files).
-- Python is formatted for ruff with line length 100.
-- No AI attribution lines in commits.
-- Backlog: GitHub Issues with labels idea / bug / later - see Brain dev/backlog-github-issues
+## Components
 
-## Tests
+Read a component's README before you change, run or test code there; it has the exact commands.
 
-Start a database first: `scripts/test_db.sh start wm-<task>-pg <port>` (stop with `scripts/test_db.sh stop wm-<task>-pg <port>`). DSN: `postgresql://postgres:test@127.0.0.1:<port>/postgres`.
+- `core/` - HTTP API and scheduler, the only Postgres client: [core/README.md](core/README.md)
+- `agent/` - the `tether` CLI, the launchd agent and the watchdog: [agent/README.md](agent/README.md)
+- `panel/` - FastAPI shim and socket relay: [panel/README.md](panel/README.md); the web app in `panel/web/`: [panel/web/README.md](panel/web/README.md)
+- `telegram/` - the bot and notification delivery: [telegram/README.md](telegram/README.md)
+- `mac/` - Tether.app, the WMKit package and the agent launcher: [mac/README.md](mac/README.md)
+- `db/schema.sql` - the Postgres schema; core applies it at start
+- `tests/` - repo-wide checks: boundary, names, versions, docs
 
-- core: `cd core && WM_TEST_DSN=<dsn> uv run pytest <node ids> -q`
-- agent: `cd agent && WM_TEST_TMUX_SOCKET=wm-test-<task> uv run pytest <node ids> -q` (the tmux socket name must start with `wm-test-`; the integration tests under `agent/tests/integration` also read `WM_TEST_DSN`, `WM_IT_CORE_PORT` and `WM_IT_TMUX_SOCKET`)
-- telegram / panel: `cd <component> && uv run pytest <node ids> -q`
-- web: `cd panel/web && npx vitest run <files>`; type check `npx tsc -b --force`; lint `npx oxlint`
-- boundary and versions: `uv run --with pytest pytest tests/test_boundary.py tests/test_versions.py -q`
-- ruff: `cd <component> && uv run ruff check <package> tests` (core: `wm_core`, agent: `wm_agent`)
-- WMKit (the Mac app's Swift package): `swift test --package-path mac/WMKit --scratch-path mac/build/<task>-spm [--filter <Suite>]`; warnings as errors: `swift build --package-path mac/WMKit --scratch-path mac/build/<task>-spm -Xswiftc -warnings-as-errors`
-- Mac app: `xcodebuild -project mac/Tether.xcodeproj -scheme Tether -configuration Debug -derivedDataPath mac/build/<task>-dd build`; the signed Release build without notarization: `scripts/build_mac_app.sh --preflight` (releases: [docs/deploy.md](docs/deploy.md), section 9)
+How the parts talk: [docs/architecture.md](docs/architecture.md). Local runs, the test database and the test isolation: [docs/development.md](docs/development.md).
+
+## Always
+
+- Only core talks to Postgres; telegram, panel and agent reach it over HTTP.
+- Tests never touch the real machine: not `~/.claude`, `~/Library/LaunchAgents`, `~/.config/workflow-murygin`, `~/.local/state/workflow-murygin`, cswap state or the default tmux socket. Real tmux runs only on a private `wm-test-*` socket; `tmux`, `cswap`, `claude` and `launchctl` are fakes.
+- Swift tests run fakes only: wm, gh, hdiutil, spctl, ditto, the code checker and the AppleScript runner; never the real ones, launchctl or codesign.
+- A test that needs Postgres errors when `WM_TEST_DSN` is unreachable; it never skips.
+- A change to behaviour, a command, config or an API updates its doc in the same commit.
+
+## Ask first
+
+- Schema changes in `db/schema.sql`.
+- Release steps ([docs/release.md](docs/release.md)), deploys, and anything that touches production or a real Mac's agent, LaunchAgents or tmux.
+
+## Never
+
+- Secrets in code, docs, fixtures, logs or Postgres rows, other than sha256 columns and the one encrypted column `telegram_bot.token_enc`; only `core/wm_core/secrets.py` encrypts or decrypts. Why: [docs/security.md](docs/security.md).
+- Log, store or send pane bytes or transcript content; a hook record carries only allowlisted fields.
+- Run `claude` or `cswap` in a test.
+- Edit `mac/` while `mac/Tether.xcodeproj` is open in Xcode: Xcode writes its own copy of the project file over yours.
+- Add a CLAUDE.md or CLAUDE.local.md; this file is the only agent file.
+- AI attribution lines in commits.
+
+## Done means
+
+1. The targeted tests of what you changed, with the commands in the component README.
+2. The repo-wide checks pass: `uv run --with pytest pytest tests/ -q` (boundary, names, versions, docs).
+3. The lint and type check of each component you touched pass (component README).
+
+## Test database
+
+```bash
+scripts/test_db.sh start wm-<name>-pg <port>   # Postgres 17 in Docker; the name matches ^wm-[a-z0-9-]+$
+scripts/test_db.sh stop wm-<name>-pg <port>
+```
+
+DSN: `postgresql://postgres:test@127.0.0.1:<port>/postgres`, passed as `WM_TEST_DSN`.
+
+## Conventions no tool enforces
+
+- Short dash `-` only, never an en or em dash, in code as in docs.
+- No Prettier anywhere: it rewrites whole files.
+- Docs describe the product as it is, in present tense; no history.
+- Name guards: new text never names the predecessor project or the owner; the `tests/test_names.py` allowlists only shrink.
+- Backlog and labels: [docs/development.md](docs/development.md#issues-and-labels).

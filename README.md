@@ -1,44 +1,86 @@
 # Tether
 
-Tether is one panel and a Telegram bot over the Claude Code sessions on every paired Mac and account. From either front the owner starts, watches, chats with, types into, stops and resumes sessions, answers their questions, and is told when one needs input, ends or is lost.
+Tether runs and watches Claude Code sessions on your Macs from a web panel and a Telegram bot. Each Mac runs an agent that keeps its sessions in tmux and reports to a small self-hosted server. From a browser or a phone you start, watch, chat with, answer and stop those sessions, and you are told when one needs input, ends or is lost.
 
 What it does:
 
-- Start, resume, stop and fork sessions (also in their own git worktree, removed automatically a day after they end when clean), and archive the finished ones.
-- Chat with a session and type into its terminal; send images and files from the phone; see its git Changes; switch its permission mode live and change its model by a confirmed restart; read its context gauge and todo bar; autocomplete `/` commands, skills and `@` files.
-- Be told in Telegram and, optionally, by web push on the phone when a session needs input, ends or is lost; see which sessions are unread; keep drafts per session; Mermaid diagrams in the chat; a Cmd+K palette and shortcuts.
-- Scheduled sessions on a recurrence, with catch-up for a sleeping Mac.
-- Offline-machine help with the exact commands to run.
-- Tether for Mac, a menu bar app per machine (the web front is Tether Panel): the agent's health and connection at a glance, Start, Stop and Restart without the panel, keep-awake while sessions run, tool checks, installs and updates, the active account, renaming, connecting without a code, its own updates, and pairing from a panel link.
+- Starts, resumes, stops and forks sessions on any paired Mac and account, also in their own git worktree, and archives finished ones.
+- Shows each session as a chat and as a live terminal, with its git changes, context gauge and todo bar; takes images and files from the phone.
+- Tells you in Telegram, and optionally by web push, when a session needs input, ends or is lost; questions are answered from either place.
+- Runs scheduled sessions on a recurrence, with catch-up for a Mac that was asleep.
+- Ships Tether for Mac, a menu bar app that shows the agent's health and controls it without the panel.
 
+## How it fits together
+
+```mermaid
+flowchart LR
+  owner(["Owner: browser or phone"])
+  tgapi(["Telegram Bot API"])
+  pushsvc(["Browser push service"])
+  access["Cloudflare Access"]
+
+  subgraph server["Coolify server"]
+    panel["panel<br/>web app, browser API, sockets"]
+    core["core<br/>HTTP API, scheduler"]
+    telegram["telegram<br/>bot, outbox delivery"]
+    pg[("Postgres")]
+  end
+
+  subgraph mac["Each Mac"]
+    app["Tether.app<br/>menu bar app"]
+    agent["agent<br/>tether CLI, daemon, watchdog"]
+    tmux["tmux sessions<br/>running Claude Code"]
+  end
+
+  owner --> access --> panel
+  owner <--> tgapi
+  panel --> core
+  panel --> pushsvc
+  telegram --> core
+  telegram --> panel
+  telegram <--> tgapi
+  core --> pg
+  agent -->|"/api, machine token"| core
+  agent <-->|"/ws/agent socket"| panel
+  agent --> tmux
+  app -->|"tether CLI, JSON"| agent
 ```
-core/            HTTP API + scheduler, the only Postgres client
-telegram/        outbox delivery + the Telegram bot front
-panel/wm_panel/  FastAPI shim + terminal/chat relay
-panel/web/       React SPA (Sessions, Machines, Schedules, New session, Settings, Health)
-agent/           uv project: the `tether` CLI (also installed as `wm`), the agent daemon, the watchdog
-mac/             the Mac menu bar app (Xcode project + the WMKit Swift package)
-db/schema.sql    the Postgres schema
-scripts/test_db.sh   throwaway Postgres container for tests
-scripts/build_mac_app.sh   the Mac app's signed and notarized release build
-tests/           repo-wide checks (the boundary test)
-```
 
-## Development quick start
+Only core talks to Postgres. The panel, the bot and every agent reach it over HTTP with their own tokens. The full picture, with data flows and trust boundaries, is in [docs/architecture.md](docs/architecture.md).
 
-Python 3.13 and `uv` for core, telegram, panel and agent; Node and `npm ci` in `panel/web`.
+## Components
 
-```bash
-scripts/test_db.sh start wm-dev-pg 56200        # Postgres 17 in Docker; name must match ^wm-[a-z0-9-]+$
-cd core && WM_TEST_DSN=postgresql://postgres:test@127.0.0.1:56200/postgres uv run pytest -q
-scripts/test_db.sh stop wm-dev-pg 56200
-```
+| Path | What it is | README |
+|---|---|---|
+| `core/` | HTTP API and scheduler, the only Postgres client | [core/README.md](core/README.md) |
+| `agent/` | The `tether` CLI, the launchd agent daemon and the watchdog | [agent/README.md](agent/README.md) |
+| `panel/` | FastAPI shim that serves the web app and relays its API and sockets | [panel/README.md](panel/README.md) |
+| `panel/web/` | The React web app, Tether Panel | [panel/web/README.md](panel/web/README.md) |
+| `telegram/` | The Telegram bot and notification delivery | [telegram/README.md](telegram/README.md) |
+| `mac/` | Tether.app, the WMKit Swift package and the agent launcher | [mac/README.md](mac/README.md) |
+| `db/schema.sql` | The Postgres schema; core applies it at start | - |
+| `scripts/` | `test_db.sh` (throwaway Postgres for tests) and `build_mac_app.sh` (the Mac app release build) | - |
+| `tests/` | Repo-wide checks: boundary, names, versions and docs | - |
 
-The test command of every component, the lint and type checks and the repo rules are in [AGENTS.md](AGENTS.md).
+## Quick start
 
-## Where to read next
+To use Tether, the server side has to be deployed once ([docs/deploy.md](docs/deploy.md)). Then, on each Mac:
 
-- [docs/deploy.md](docs/deploy.md) - the Coolify, GitHub and Cloudflare setup and the environment of each app.
-- [docs/operations.md](docs/operations.md) - installing the agent on a Mac, pairing, updating, logs, troubleshooting.
-- [docs/spike/results.md](docs/spike/results.md) - what was measured against a real Claude Code before the design was fixed.
-- [panel/web/THIRD_PARTY.md](panel/web/THIRD_PARTY.md) and [agent/THIRD_PARTY.md](agent/THIRD_PARTY.md) - ported code and its licenses.
+1. In the panel, open Machines > Add machine and copy the three commands it shows.
+2. Install the agent with uv, pair it with the code and run `tether install`.
+
+Every step, with the exact commands, is in [docs/guides/install.md](docs/guides/install.md).
+
+To work on the code, start with [docs/development.md](docs/development.md).
+
+## Documentation
+
+All docs are listed in [docs/README.md](docs/README.md): guides for using Tether, deploy and release, concepts and reference. Coding agents read [AGENTS.md](AGENTS.md).
+
+## Status
+
+Version 0.6.0. The five component versions (agent, core, panel, telegram and the Mac app) move in lockstep, and `tests/test_versions.py` checks that they match. Releases are published on [GitHub Releases](https://github.com/v-murygin/tether/releases). Tether is a private project with a single owner; issues are tracked on GitHub ([labels](docs/development.md#issues-and-labels)).
+
+## Third-party code
+
+Ported code and fonts, with their licenses: [panel/web/THIRD_PARTY.md](panel/web/THIRD_PARTY.md) and [agent/THIRD_PARTY.md](agent/THIRD_PARTY.md).
