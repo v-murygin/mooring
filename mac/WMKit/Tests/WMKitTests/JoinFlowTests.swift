@@ -375,13 +375,13 @@ struct JoinFlowTests {
     }
 
     @Test func theNameIsPrefilledWithTheComputerName() async throws {
-        let (flow, _, _) = await flow(try fakeWm(join: "exit 1"), computerName: "Vlad's MacBook Pro")
+        let (flow, _, _) = await flow(try fakeWm(join: "exit 1"), computerName: "Alex's MacBook Pro")
 
-        #expect(flow.name == "Vlad's MacBook Pro")
+        #expect(flow.name == "Alex's MacBook Pro")
         flow.name = "Studio"
         flow.usesOtherServer = true
         flow.reset()
-        #expect(flow.name == "Vlad's MacBook Pro")
+        #expect(flow.name == "Alex's MacBook Pro")
         #expect(!flow.usesOtherServer)
         #expect(flow.server == server)
     }
