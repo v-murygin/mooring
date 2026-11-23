@@ -154,6 +154,14 @@ class TelegramApi:
             "scope": {"type": "chat", "chat_id": chat_id},
         })
 
+    def get_me(self) -> dict:
+        """The bot this token belongs to: `{id, is_bot, username, ...}`."""
+        return self._post("getMe", {})
+
+    def get_chat(self, chat_id) -> dict:
+        """One chat as Telegram describes it: `{id, type, first_name, last_name, username}`."""
+        return self._post("getChat", {"chat_id": chat_id})
+
     def answer_callback(self, callback_id, text=None) -> None:
         """Close out a tapped button. Telegram spins the button until this
         lands, so it is sent on every path, including refusals."""

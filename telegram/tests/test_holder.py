@@ -1,0 +1,364 @@
+"""The bot the service runs follows core: the token swap, its check with getMe, the status
+report, idling with no bot, the one-time import of the env pair and the heartbeat."""
+
+import io
+import json
+import threading
+import urllib.error
+
+import pytest
+from conftest import FakeTelegram
+from fake_core import BotConfig
+
+from wm_telegram import bot, delivery, holder
+from wm_telegram import main as tg_main
+from wm_telegram.bot import BotContext
+from wm_telegram.core import Core
+from wm_telegram.holder import BotHolder, Follower
+from wm_telegram.link import LinkedChats
+
+OWNER = 42
+TOKEN_A = "7000001:" + "A" * 35
+TOKEN_A2 = "7000001:" + "C" * 35
+TOKEN_B = "7000002:" + "B" * 35
+
+
+def refused(token, code=401):
+    """What urllib raises for a Telegram refusal: the URL carries the token."""
+    body = json.dumps({"ok": False, "error_code": code, "description": "Unauthorized"})
+    return urllib.error.HTTPError(f"https://api.telegram.org/bot{token}/getMe", code,
+                                  "Unauthorized", None, io.BytesIO(body.encode()))
+
+
+class Bots:
+    """Telegram for every token: `me[token]` is what getMe answers (a dict, or an exception it
+    raises); each client made is kept in `made`."""
+
+    def __init__(self, me):
+        self.me = me
+        self.chat = {"id": OWNER, "type": "private", "first_name": "Vlad", "last_name": "M",
+                     "username": "vlad"}
+        self.made = []
+
+    def __call__(self, token):
+        client = BotTelegram(token, self)
+        self.made.append(client)
+        return client
+
+    def getme_calls(self):
+        return sum(1 for c in self.made for name, _ in c.calls if name == "get_me")
+
+
+class BotTelegram(FakeTelegram):
+    def __init__(self, token, bots):
+        super().__init__()
+        self.token, self._bots = token, bots
+
+    def get_me(self):
+        self.calls.append(("get_me", {}))
+        answer = self._bots.me[self.token]
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    def get_chat(self, chat_id):
+        self.calls.append(("get_chat", {"chat_id": chat_id}))
+        return self._bots.chat
+
+
+def me(bot_id, username):
+    return {"id": bot_id, "is_bot": True, "first_name": "Bot", "username": username}
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+def follower(fake_core, config, bots, clock, log, env=None):
+    fake_core.router = config.route
+    core = Core(fake_core.url, "t", timeout=2)
+    held = BotHolder(make_client=bots)
+    linked = LinkedChats(core)
+    return Follower(core, held, linked, env=env, make_client=bots, clock=clock,
+                    log=log.append), held, linked
+
+
+def private(update_id, text, chat=OWNER):
+    return {"update_id": update_id, "message": {
+        "message_id": update_id, "chat": {"id": chat, "type": "private"}, "from": {"id": chat},
+        "text": text}}
+
+
+def test_version_change_swaps_the_token_and_resets_the_offset(fake_core, clock):
+    config = BotConfig(token=TOKEN_A, chats=[OWNER])
+    bots = Bots({TOKEN_A: me(7000001, "abot"), TOKEN_B: me(7000002, "bbot")})
+    log = []
+    follow, held, linked = follower(fake_core, config, bots, clock, log)
+    follow.turn()
+    first = held.client()
+    assert (first.token, held.bot_id, held.version) == (TOKEN_A, 7000001, 1)
+    first.updates = [private(10, "/help")]
+
+    turns = {"n": 0}
+
+    def stop():
+        turns["n"] += 1
+        if turns["n"] == 3:  # the owner saves another bot's token in the panel
+            config.save(TOKEN_B, chats=[OWNER])
+            follow.turn()
+        return turns["n"] > 3
+
+    ctx = BotContext(core=follow._core, tg=None, chat_id=0, panel=None,
+                     panel_url="https://panel.example")
+    bot.poll_loop(ctx, held, linked, stop, log=log.append)
+    second = held.client()
+    assert (second.token, held.bot_id, held.version) == (TOKEN_B, 7000002, 2)
+    assert [kw["offset"] for name, kw in first.calls if name == "get_updates"] == [None, 11]
+    assert [kw["offset"] for name, kw in second.calls if name == "get_updates"] == [None]
+    assert [(kw["chat_id"], kw["text"]) for kw in first.sent()] == [(OWNER, bot.HELP)]
+    assert config.statuses == [
+        {"ok": True, "username": "abot", "error": None, "version": 1},
+        {"ok": True, "username": "bbot", "error": None, "version": 2},
+    ]
+
+
+def test_a_new_token_of_the_same_bot_keeps_the_offset(fake_core, clock):
+    config = BotConfig(token=TOKEN_A, chats=[OWNER])
+    bots = Bots({TOKEN_A: me(7000001, "abot"), TOKEN_A2: me(7000001, "abot")})
+    follow, held, linked = follower(fake_core, config, bots, clock, [])
+    follow.turn()
+    first = held.client()
+    first.updates = [private(10, "/help")]
+    turns = {"n": 0}
+
+    def stop():
+        turns["n"] += 1
+        if turns["n"] == 2:  # revoked in BotFather, the new token pasted
+            config.save(TOKEN_A2)
+            follow.turn()
+        return turns["n"] > 2
+
+    ctx = BotContext(core=follow._core, tg=None, chat_id=0, panel=None, panel_url="https://p")
+    bot.poll_loop(ctx, held, linked, stop, log=[].append)
+    assert held.client().token == TOKEN_A2
+    assert [kw["offset"] for name, kw in held.client().calls if name == "get_updates"] == [11]
+
+
+def test_getme_id_must_equal_bot_id(fake_core, clock):
+    config = BotConfig(token=TOKEN_A, chats=[OWNER])
+    bots = Bots({TOKEN_A: me(9999999, "someone")})
+    follow, held, _ = follower(fake_core, config, bots, clock, [])
+    follow.turn()
+    assert held.client() is None
+    assert config.statuses == [{"ok": False, "username": None,
+                                "error": holder.OTHER_BOT, "version": 1}]
+
+
+def test_status_reported_without_the_token(fake_core, clock):
+    config = BotConfig(token=TOKEN_A, chats=[OWNER])
+    bots = Bots({TOKEN_A: refused(TOKEN_A)})
+    log = []
+    follow, _, _ = follower(fake_core, config, bots, clock, log)
+    follow.turn()
+    bots.me[TOKEN_A] = me(7000001, "abot")
+    clock.now += holder.CHECK_SECONDS
+    follow.turn()
+    assert config.statuses == [
+        {"ok": False, "username": None, "error": "Telegram refuses this token", "version": 1},
+        {"ok": True, "username": "abot", "error": None, "version": 1},
+    ]
+    secret = TOKEN_A.split(":", 1)[1]
+    written = json.dumps(config.statuses) + "\n".join(log)
+    assert secret not in written and "/bot" not in written
+
+
+def test_status_reported_every_10_minutes_while_running(fake_core, clock):
+    config = BotConfig(token=TOKEN_A, chats=[OWNER])
+    bots = Bots({TOKEN_A: me(7000001, "abot")})
+    follow, held, _ = follower(fake_core, config, bots, clock, [])
+    follow.turn()
+    client = held.client()
+    clock.now += holder.CHECK_SECONDS - 1
+    follow.turn()
+    assert len(config.statuses) == 1
+    clock.now += 1
+    follow.turn()
+    assert len(config.statuses) == 2 and bots.getme_calls() == 2
+    assert held.client() is client  # the same token: the running client is kept
+
+
+def test_no_bot_idles_and_logs_once(fake_core, clock, tg):
+    config = BotConfig()
+    log = []
+    follow, held, linked = follower(fake_core, config, Bots({}), clock, log)
+    for _ in range(3):
+        follow.turn()
+        clock.now += holder.CHECK_SECONDS
+    assert held.client() is None
+    assert log == ["no bot configured"]
+    assert config.statuses == []
+
+    sleeps = []
+    ctx = BotContext(core=follow._core, tg=None, chat_id=0, panel=None, panel_url="https://p")
+    turns = iter([False, False, True])
+    bot.poll_loop(ctx, held, linked, lambda: next(turns), log=log.append, sleep=sleeps.append)
+    assert sleeps == [bot.IDLE_SECONDS] * 2
+
+    claims = len(fake_core.calls)
+    delivered = []
+    delivery.delivery_loop(follow._core, held, lambda: len(delivered) >= 2,
+                           sleep_fn=delivered.append, log=log.append)
+    assert delivered == [delivery.POLL_SECONDS] * 2
+    assert len(fake_core.calls) == claims  # nothing claimed with no bot to send it
+
+
+def test_a_removed_bot_stops_both_loops_and_logs_once(fake_core, clock):
+    config = BotConfig(token=TOKEN_A, chats=[OWNER])
+    bots = Bots({TOKEN_A: me(7000001, "abot")})
+    log = []
+    follow, held, linked = follower(fake_core, config, bots, clock, log)
+    follow.turn()
+    assert held.client() is not None
+    config.token, config.version, config.chats = None, 2, []
+    config.ever_configured = True
+    follow.turn()
+    follow.turn()
+    assert held.client() is None
+    assert not linked.contains(OWNER, refresh=False)
+    assert log == ["no bot configured"]
+
+
+def test_refused_token_retries_getme_every_10_min(fake_core, clock):
+    config = BotConfig(token=TOKEN_A, chats=[OWNER])
+    bots = Bots({TOKEN_A: refused(TOKEN_A)})
+    follow, held, _ = follower(fake_core, config, bots, clock, [])
+    follow.turn()
+    for step in (30, 300, holder.CHECK_SECONDS - 1):
+        clock.now = 1000.0 + step
+        follow.turn()
+    assert bots.getme_calls() == 1 and held.client() is None
+    bots.me[TOKEN_A] = me(7000001, "abot")
+    clock.now = 1000.0 + holder.CHECK_SECONDS
+    follow.turn()
+    assert bots.getme_calls() == 2
+    assert held.client().token == TOKEN_A
+
+
+def test_a_getme_telegram_does_not_answer_is_tried_again_next_turn(fake_core, clock):
+    config = BotConfig(token=TOKEN_A, chats=[OWNER])
+    bots = Bots({TOKEN_A: urllib.error.URLError("down")})
+    log = []
+    follow, held, _ = follower(fake_core, config, bots, clock, log)
+    follow.turn()
+    assert held.client() is None and config.statuses == []
+    bots.me[TOKEN_A] = me(7000001, "abot")
+    clock.now += holder.CONFIG_SECONDS
+    follow.turn()
+    assert held.client().token == TOKEN_A
+    assert log[0] == "telegram getMe failed: URLError"
+
+
+def test_import_exactly_once_and_never_after_ever_configured(fake_core, clock):
+    config = BotConfig()
+    bots = Bots({TOKEN_A: me(7000001, "abot")})
+    follow, held, linked = follower(fake_core, config, bots, clock, [], env=(TOKEN_A, OWNER))
+    follow.turn()
+    assert config.imports == [{"token": TOKEN_A, "chat_id": OWNER,
+                               "chat_title": "Vlad M (@vlad)"}]
+    for _ in range(3):
+        clock.now += holder.CHECK_SECONDS
+        follow.turn()
+    assert len(config.imports) == 1
+    assert (held.client().token, held.version) == (TOKEN_A, 1)
+    assert linked.contains(OWNER, refresh=False)
+
+    removed = BotConfig(ever_configured=True)
+    log = []
+    follow, held, linked = follower(fake_core, removed, bots, clock, log, env=(TOKEN_A, OWNER))
+    for _ in range(3):
+        follow.turn()
+        clock.now += holder.CHECK_SECONDS
+    assert removed.imports == [] and held.client() is None
+    assert not linked.contains(OWNER, refresh=False)
+    assert log == ["no bot configured"]
+
+
+def test_an_import_core_refuses_runs_on_the_env_pair_and_tries_again_later(fake_core, clock):
+    config = BotConfig()
+    config.import_answer = (503, {"detail": "This server cannot keep a bot token"})
+    bots = Bots({TOKEN_A: me(7000001, "abot")})
+    log = []
+    follow, held, linked = follower(fake_core, config, bots, clock, log, env=(TOKEN_A, OWNER))
+    follow.turn()
+    assert (held.client().token, held.bot_id, held.version) == (TOKEN_A, 7000001, 0)
+    assert linked.contains(OWNER, refresh=False)
+    assert config.statuses == [{"ok": True, "username": "abot", "error": None,
+                                "version": None}]
+    clock.now += holder.CONFIG_SECONDS
+    follow.turn()
+    assert len(config.imports) == 1
+    clock.now += holder.CHECK_SECONDS
+    follow.turn()
+    assert len(config.imports) == 2
+    assert "telegram import refused: 503" in log
+
+
+def test_an_env_token_telegram_refuses_is_not_imported(fake_core, clock):
+    config = BotConfig()
+    bots = Bots({TOKEN_A: refused(TOKEN_A)})
+    follow, held, linked = follower(fake_core, config, bots, clock, [], env=(TOKEN_A, OWNER))
+    follow.turn()
+    assert config.imports == [] and held.client() is None
+    assert not linked.contains(OWNER, refresh=False)
+    assert config.statuses == [{"ok": False, "username": None,
+                                "error": "Telegram refuses this token", "version": None}]
+
+
+def test_heartbeat_file_turns_while_idle(fake_core, tmp_path, monkeypatch):
+    fake_core.router = BotConfig().route
+    core = Core(fake_core.url, "t", timeout=2)
+    held = BotHolder(make_client=Bots({}))
+    linked = LinkedChats(core)
+    follow = Follower(core, held, linked, log=[].append)
+    stop = threading.Event()
+    beats = {}
+    monkeypatch.setattr(bot, "IDLE_SECONDS", 0.01)
+    ctx = BotContext(core=core, tg=None, chat_id=0, panel=None, panel_url="https://p")
+    threads = [
+        threading.Thread(target=bot.poll_loop, daemon=True, name="telegram",
+                         args=(ctx, held, linked, tg_main.turning(beats, "telegram", stop))),
+        threading.Thread(target=delivery.delivery_loop, daemon=True, name="delivery",
+                         args=(core, held, tg_main.turning(beats, "delivery", stop)),
+                         kwargs={"sleep_fn": lambda _s: stop.wait(0.01)}),
+        threading.Thread(target=follow.run, daemon=True, name="config",
+                         args=(tg_main.turning(beats, "config", stop), lambda _s: stop.wait(0.01))),
+    ]
+    for thread in threads:
+        thread.start()
+    heartbeat = tmp_path / "alive"
+    result = {}
+    supervisor = threading.Thread(target=lambda: result.update(code=tg_main.supervise(
+        threads, beats, stop, str(heartbeat), sleep=lambda _s: stop.wait(0.01))))
+    supervisor.start()
+    for _ in range(200):
+        if heartbeat.exists():
+            break
+        stop.wait(0.01)
+    stop.set()
+    supervisor.join(5)
+    for thread in threads:
+        thread.join(5)
+    assert heartbeat.exists()
+    assert result == {"code": 0}
+    assert held.client() is None
+    assert not any(path == "/api/outbox/claim" for _, path, _ in fake_core.calls)
+

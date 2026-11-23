@@ -1,4 +1,4 @@
-"""Update routing, the owner rule, the poll loop and the Bot API payloads."""
+"""Update routing, the chat rule, the poll loop and the Bot API payloads."""
 
 import http.client
 import io
@@ -24,6 +24,8 @@ from wm_telegram import (
     tgapi,
 )
 from wm_telegram.bot import BotContext
+from wm_telegram.holder import BotHolder
+from wm_telegram.link import LinkedChats
 
 OWNER = 42
 
@@ -66,14 +68,14 @@ def handlers(monkeypatch):
 
 
 def message(text="hello", chat=OWNER, **extra):
-    return {"update_id": 1, "message": {"message_id": 5, "chat": {"id": chat},
+    return {"update_id": 1, "message": {"message_id": 5, "chat": {"id": chat, "type": "private"},
                                         "from": {"id": OWNER}, "text": text, **extra}}
 
 
 def callback(data, chat=OWNER, actor=OWNER):
     return {"update_id": 2, "callback_query": {
         "id": "cb1", "data": data, "from": {"id": actor},
-        "message": {"message_id": 9, "chat": {"id": chat}}}}
+        "message": {"message_id": 9, "chat": {"id": chat, "type": "private"}}}}
 
 
 # --- the owner rule ---
@@ -299,7 +301,27 @@ def run_loop(ctx, log, passes=1):
         state["n"] += 1
         return state["n"] > passes
 
-    bot.poll_loop(ctx, stop, log=log.append)
+    held = BotHolder(make_client=lambda _token: ctx.tg)
+    held.swap("7000001:" + "A" * 35, 7000001, 1)
+    linked = LinkedChats(None)
+    linked.update([{"chat_id": OWNER, "muted": False}])
+    bot.poll_loop(ctx, held, linked, stop, log=log.append)
+
+
+def test_the_poll_loop_serves_through_the_holders_bot(ctx, tg, monkeypatch):
+    seen = []
+    monkeypatch.setattr(sessions_view, "open", lambda c, *a: seen.append((c.chat_id, c.bot_id)))
+    tg.updates = [message("/sessions")]
+    run_loop(ctx, [])
+    assert seen == [(OWNER, 7000001)]
+
+
+def test_an_unlinked_chat_in_the_poll_loop_reaches_no_screen(ctx, tg, monkeypatch):
+    seen = []
+    monkeypatch.setattr(sessions_view, "open", lambda c, *a: seen.append(c))
+    tg.updates = [message("/sessions", chat=999)]  # sent by OWNER into another chat
+    run_loop(ctx, [])
+    assert seen == [] and tg.sent() == []
 
 
 def test_a_handler_error_is_logged_without_the_message_text(ctx, tg, monkeypatch):
@@ -489,6 +511,12 @@ def test_any_other_edit_error_is_raised(monkeypatch):
     monkeypatch.setattr(api, "_post", post)
     with pytest.raises(urllib.error.HTTPError):
         api.edit_message(1, 2, "x")
+
+
+def test_get_me_and_get_chat_payloads(api):
+    api.get_me()
+    api.get_chat(42)
+    assert api.posts == [("getMe", {}), ("getChat", {"chat_id": 42})]
 
 
 def test_answer_callback_carries_the_text_only_when_given(api):

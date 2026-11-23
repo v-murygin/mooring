@@ -1,4 +1,4 @@
-"""The delivery loop: core's notification outbox -> the owner's chat.
+"""The delivery loop: core's notification outbox -> the chat of each delivery.
 
 Core is a real loopback double (`fake_core`); Telegram is the `tg` recorder, so
 nothing here reaches api.telegram.org.
@@ -12,11 +12,13 @@ import urllib.error
 
 import pytest
 
-from wm_telegram import delivery
+from wm_telegram import delivery, tgapi
 from wm_telegram.core import Core, CoreDown
 from wm_telegram.delivery import build_keyboard, build_message_text
+from wm_telegram.holder import BotHolder
 
 CHAT_ID = 449918
+OTHER_CHAT = 31337
 LONG = "x" * 6000
 
 
@@ -45,11 +47,18 @@ def http_error(code, body=b"{}"):
                                   "err", None, io.BytesIO(body))
 
 
+def holding(tg):
+    """A holder whose bot is the `tg` recorder."""
+    held = BotHolder(make_client=lambda _token: tg)
+    held.swap("7000001:" + "A" * 35, 7000001, 1)
+    return held
+
+
 def run(fake_core, tg, passes=1, log=None, core=None):
     """Run the loop for `passes` sleeps; returns the recorded sleeps."""
     sleeps = []
     delivery.delivery_loop(
-        core or Core(fake_core.url, "tok"), tg, CHAT_ID,
+        core or Core(fake_core.url, "tok"), holding(tg),
         lambda: len(sleeps) >= passes,
         sleep_fn=sleeps.append,
         log=(log.append if log is not None else lambda _m: None),
@@ -57,10 +66,10 @@ def run(fake_core, tg, passes=1, log=None, core=None):
     return sleeps
 
 
-def acked(nid, message_id):
+def acked(nid, message_id, chat=CHAT_ID):
     """The delivered ack of row `nid` that ended on `message_id`."""
     return ("POST", f"/api/outbox/{nid}/delivered",
-            {"chat_id": CHAT_ID, "telegram_message_id": message_id})
+            {"chat_id": chat, "telegram_message_id": message_id})
 
 
 def paths(fake_core):
@@ -150,7 +159,7 @@ def _transient_failures():
     return [urllib.error.URLError("down"), TimeoutError("timed out"),
             ConnectionResetError("reset"), http.client.IncompleteRead(b""),
             http_error(502), http_error(503), http_error(429, b"not json"),
-            http_error(401), http_error(403), http_error(404),
+            http_error(401), http_error(404),
             json.JSONDecodeError("garbled", "<html>", 0)]
 
 
@@ -178,10 +187,10 @@ def test_a_transient_failure_between_refusals_is_not_counted(fake_core, tg):
     assert "#7 refused after" in log[-1]
 
 
-@pytest.mark.parametrize("err", [http_error(401), http_error(403),
+@pytest.mark.parametrize("err", [http_error(401), http_error(404),
                                  json.JSONDecodeError("garbled", "<html>", 0)],
-                         ids=["401", "403", "garbled-200"])
-def test_a_chat_wide_or_garbled_failure_then_recovery_delivers_the_row_and_never_marks_it(
+                         ids=["401", "404", "garbled-200"])
+def test_a_bot_wide_or_garbled_failure_then_recovery_delivers_the_row_and_never_marks_it(
         fake_core, tg, err):
     n = delivery.SEND_ATTEMPTS * 3
     serve(fake_core, *[row(7)] * (n + 1))
@@ -216,6 +225,7 @@ def test_a_200_without_a_result_is_released_uncounted_then_delivered(fake_core, 
 
 
 CHAT_NOT_FOUND = b'{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}'
+BLOCKED = b'{"ok":false,"description":"Forbidden: bot was blocked by the user"}'
 
 
 @pytest.mark.parametrize("err", [
@@ -223,26 +233,81 @@ CHAT_NOT_FOUND = b'{"ok":false,"error_code":400,"description":"Bad Request: chat
     http_error(400, b'{"ok":false,"description":"Bad Request: message is too long"}'),
     http_error(400, b"not json"), http_error(413, CHAT_NOT_FOUND)])
 def test_a_4xx_and_an_error_on_the_row_are_refusals(err):
-    assert delivery._is_refusal(err)
+    assert delivery._verdict(err) == "count"
 
 
-def test_a_400_chat_not_found_is_chat_wide_and_never_marks_the_row(fake_core, tg):
-    assert not delivery._is_refusal(http_error(400, CHAT_NOT_FOUND))
-    n = delivery.SEND_ATTEMPTS * 3
-    serve(fake_core, *[row(7)] * (n + 1))
-    tg._failures = [http_error(400, CHAT_NOT_FOUND) for _ in range(n)]
+@pytest.mark.parametrize("err", [
+    http_error(403, BLOCKED), http_error(403), http_error(400, CHAT_NOT_FOUND)],
+    ids=["blocked", "403", "not-found"])
+def test_a_chat_telegram_refuses_refuses_its_delivery_at_once(fake_core, tg, err):
+    assert delivery._verdict(err) == "refuse"
+    serve(fake_core, row(7), row(8))
+    tg.fail_next(err, 1)
     log = []
-    run(fake_core, tg, passes=n + 1, log=log)
-    releases = [p for _, p in paths(fake_core) if p.endswith("/release")]
-    assert releases == ["/api/outbox/7/release"] * n
-    assert acked(7, 100) in fake_core.calls
+    run(fake_core, tg, passes=2, log=log)
+    assert [c for c in fake_core.calls if c[1].endswith(("/refused", "/release"))] == [
+        ("POST", "/api/outbox/7/refused", {"chat_id": CHAT_ID})]
+    assert acked(8, 100) in fake_core.calls
+    assert log[0] == f"outbox row #7 refused: Telegram refuses the chat (HTTPError {err.code})"
+
+
+@pytest.mark.parametrize("err", [http_error(400, CHAT_NOT_FOUND), http_error(403)],
+                         ids=["not-found", "blocked"])
+def test_a_chat_refused_on_the_edit_path_refuses_at_once(fake_core, tg, err):
+    # the edit reads the 400 body for "not modified" before the loop looks at it
+    serve(fake_core, step(7, "progress"))
+    tg.edit_fail_next(err, 1)
+    run(fake_core, tg)
+    assert [c for c in fake_core.calls if c[1].endswith(("/refused", "/release"))] == [
+        ("POST", "/api/outbox/7/refused", {"chat_id": CHAT_ID})]
+
+
+def test_a_chat_not_found_on_the_real_edit_path_reads_the_body_once(monkeypatch):
+    api = tgapi.TelegramApi("t")
+
+    def post(method, payload):
+        raise http_error(400, CHAT_NOT_FOUND)
+
+    monkeypatch.setattr(api, "_post", post)
+    with pytest.raises(urllib.error.HTTPError) as raised:
+        api.edit_message(CHAT_ID, 55, "x")
+    assert delivery._verdict(raised.value) == "refuse"
+
+
+def test_a_blocked_chat_never_stops_another_chat_receiving(fake_core, tg):
+    blocked = http_error(403, BLOCKED)
+    serve(fake_core, row(7), row(7, chat_id=OTHER_CHAT), row(8), row(8, chat_id=OTHER_CHAT))
+    real_send = tg.send_message
+
+    def send_message(chat_id, *args, **kwargs):
+        if chat_id == CHAT_ID:
+            tg.calls.append(("send_message", {"chat_id": chat_id}))
+            raise blocked
+        return real_send(chat_id, *args, **kwargs)
+
+    tg.send_message = send_message
+    run(fake_core, tg, passes=4)
+    answers = ("/refused", "/release", "/delivered")
+    assert [c for c in fake_core.calls if c[1].endswith(answers)] == [
+        ("POST", "/api/outbox/7/refused", {"chat_id": CHAT_ID}),
+        acked(7, 100, chat=OTHER_CHAT),
+        ("POST", "/api/outbox/8/refused", {"chat_id": CHAT_ID}),
+        acked(8, 101, chat=OTHER_CHAT),
+    ]
+
+
+def test_refusals_are_counted_per_delivery(fake_core, tg):
+    n = delivery.SEND_ATTEMPTS
+    pairs = [row(7), row(7, chat_id=OTHER_CHAT)] * (n - 1)
+    serve(fake_core, *pairs)
+    tg.fail_next(http_error(400), len(pairs))
+    run(fake_core, tg, passes=len(pairs))
     assert not any(p.endswith("/refused") for _, p in paths(fake_core))
-    assert not any("refused" in line for line in log)
 
 
 @pytest.mark.parametrize("err", _transient_failures())
-def test_transport_chat_wide_and_garbled_failures_are_not_refusals(err):
-    assert not delivery._is_refusal(err)
+def test_transport_bot_wide_and_garbled_failures_are_not_refusals(err):
+    assert delivery._verdict(err) == "release"
 
 
 # --- one message per action ---
@@ -436,7 +501,7 @@ def test_a_silent_row_is_sent_without_a_sound(fake_core, tg):
     assert tg.sent()[0]["silent"] is True
 
 
-def test_the_message_goes_to_the_owner_chat_as_html(fake_core, tg):
+def test_the_message_goes_to_its_chat_as_html(fake_core, tg):
     serve(fake_core, row(7))
     run(fake_core, tg)
     sent = tg.sent()[0]
@@ -471,6 +536,14 @@ def test_legacy_label_value_facts_read_label_value():
                              ["Last heartbeat=Sun Nov 22 10:42", "Age=15 min"])
     assert out == ("<b>MacBook is not responding</b>\nNo heartbeat.\n"
                    "<i>Last heartbeat Sun Nov 22 10:42 · Age 15 min</i>")
+    out = build_message_text("Daily review did not run", "", [
+        "Machine=Mini=Office", "Due=Mon 09:00", "Downtime=3 min"])
+    assert out.endswith("<i>Machine Mini=Office · Due Mon 09:00 · Downtime 3 min</i>")
+
+
+@pytest.mark.parametrize("fact", ["Mini=Office", "a=b", "Office Mac = 2", "machine=x"])
+def test_an_equals_sign_inside_a_phrase_stays(fact):
+    assert build_message_text("T", "", [fact]).endswith(f"<i>{fact}</i>")
 
 
 def test_a_quote_is_an_expandable_blockquote_under_the_meaning():
@@ -483,14 +556,15 @@ def test_a_quote_is_an_expandable_blockquote_under_the_meaning():
 
 def test_a_hostile_title_text_quote_and_fact_are_escaped(fake_core, tg):
     serve(fake_core, row(7, title="<b>pwn</b>", text="a & b", quote="</blockquote><x>",
-                         facts=["<i>L</i>=<script>x</script>"]))
+                         facts=["<i>L</i>=<script>x</script>", "Machine=<b>M</b>"]))
     run(fake_core, tg)
     text = tg.sent()[0]["text"]
     assert "<script>" not in text and "<x>" not in text
     assert "&lt;b&gt;pwn&lt;/b&gt;" in text
     assert "a &amp; b" in text
     assert "<blockquote expandable>&lt;/blockquote&gt;&lt;x&gt;</blockquote>" in text
-    assert "<i>&lt;i&gt;L&lt;/i&gt; &lt;script&gt;x&lt;/script&gt;</i>" in text
+    assert ("<i>&lt;i&gt;L&lt;/i&gt;=&lt;script&gt;x&lt;/script&gt; · "
+            "Machine &lt;b&gt;M&lt;/b&gt;</i>") in text
 
 
 def test_a_row_renders_its_quote_and_facts(fake_core, tg):
@@ -581,12 +655,28 @@ def test_log_lines_never_carry_the_message_text(fake_core, tg):
     assert log and not any("SECRET" in line for line in log)
 
 
-def test_a_string_chat_id_is_coerced_once(fake_core, tg):
+def test_each_delivery_goes_to_its_chat(fake_core, tg):
+    serve(fake_core, row(7), row(7, chat_id=OTHER_CHAT),
+          step(8, "progress", prior=55), step(8, "progress", prior=66, chat_id=OTHER_CHAT),
+          step(9, "final_fail", prior=55), step(9, "final_fail", prior=66, chat_id=OTHER_CHAT))
+    run(fake_core, tg, passes=6)
+    assert [(name, kw["chat_id"], kw.get("message_id")) for name, kw in tg.calls] == [
+        ("send_message", CHAT_ID, None), ("send_message", OTHER_CHAT, None),
+        ("edit_message", CHAT_ID, 55), ("edit_message", OTHER_CHAT, 66),
+        ("delete_message", CHAT_ID, 55), ("send_message", CHAT_ID, None),
+        ("delete_message", OTHER_CHAT, 66), ("send_message", OTHER_CHAT, None),
+    ]
+    assert [c for c in fake_core.calls if c[1].endswith("/delivered")] == [
+        acked(7, 100), acked(7, 101, chat=OTHER_CHAT), acked(8, 55),
+        acked(8, 66, chat=OTHER_CHAT), acked(9, 102), acked(9, 103, chat=OTHER_CHAT)]
+
+
+def test_no_bot_claims_nothing(fake_core, tg):
     serve(fake_core, row(7))
-    delivery.delivery_loop(Core(fake_core.url, "tok"), tg, str(CHAT_ID),
-                           lambda: bool(tg.sent()), sleep_fn=lambda _s: None,
-                           log=lambda _m: None)
-    assert tg.sent()[0]["chat_id"] == CHAT_ID
+    sleeps = []
+    delivery.delivery_loop(Core(fake_core.url, "tok"), BotHolder(), lambda: len(sleeps) >= 1,
+                           sleep_fn=sleeps.append, log=lambda _m: None)
+    assert sleeps == [delivery.POLL_SECONDS] and fake_core.calls == []
 
 
 # --- the size guard ---
@@ -679,12 +769,12 @@ def test_a_custom_limit_is_honoured():
 
 
 def test_retry_after_reads_only_a_429_body():
-    assert delivery._retry_after(http_error(429, json.dumps(
+    assert tgapi.retry_after(http_error(429, json.dumps(
         {"parameters": {"retry_after": 3}}).encode())) == 3
-    assert delivery._retry_after(http_error(500, b'{"parameters":{"retry_after":3}}')) is None
-    assert delivery._retry_after(ValueError("x")) is None
+    assert tgapi.retry_after(http_error(500, b'{"parameters":{"retry_after":3}}')) is None
+    assert tgapi.retry_after(ValueError("x")) is None
 
 
 @pytest.mark.parametrize("body", [b"", b"[]", b'{"parameters":{"retry_after":"x"}}'])
 def test_retry_after_ignores_a_malformed_body(body):
-    assert delivery._retry_after(http_error(429, body)) is None
+    assert tgapi.retry_after(http_error(429, body)) is None

@@ -1,8 +1,11 @@
-"""delivery.py - the notification outbox's one consumer, and the only holder of the bot token.
+"""delivery.py - the notification outbox's one consumer. A claim is one delivery: one notice to
+one linked chat, sent through the bot the holder runs at that turn.
 
 - A failed send is logged and the claim RELEASED: nothing was sent, so nothing duplicates. A
-  failure about the bot, the chat or the transport never counts against the row; a row Telegram
-  refuses SEND_ATTEMPTS times in a row is marked refused, so it cannot block the rows behind it.
+  failure about the bot or the transport never counts against the row; a row Telegram refuses
+  SEND_ATTEMPTS times in a row is marked refused, so it cannot block the rows behind it. A chat
+  Telegram will not deliver to (the user blocked the bot, the chat is gone) refuses that delivery
+  at once, so it cannot be claimed first again and hold up the other chats.
 - A sent row whose ack fails stays claimed, NEVER released (the lease expiry costs at most one
   late second copy).
 - A core that cannot answer the claim is retried with backoff; nothing raises into the thread.
@@ -11,14 +14,13 @@ Log lines carry ids and exception type names, never titles or text.
 """
 
 import http.client
-import json
 import time
 import urllib.error
 from collections.abc import Sequence
 
 from . import nav, ui
 from .core import CoreDown, CoreRefused
-from .tgapi import esc
+from .tgapi import error_description, esc, retry_after
 
 # Telegram's own cap on sendMessage `text`. Past it the API answers 400.
 MESSAGE_LIMIT = 4096
@@ -35,14 +37,18 @@ _MARKER = " ... (cut)"
 
 class GarbledAnswer(ValueError):
     """A 200 from Telegram without a usable `result`. A ValueError, like a body
-    that is not JSON, so `_is_refusal` does not count it against the row."""
+    that is not JSON, so `_verdict` does not count it against the row."""
+
+
+# The labels of the facts rows were queued with before they became phrases ("Age=15 min").
+LEGACY_LABELS = frozenset({"Machine", "Last heartbeat", "Age", "Downtime", "Due"})
 
 
 def _phrase(fact) -> str:
-    """One fact as a phrase of the context line. A row queued as "Label=value" reads
-    "Label value"."""
+    """One fact as a phrase of the context line. A row queued as "Label=value" with one of the
+    LEGACY_LABELS reads "Label value"; any other "=" is part of the phrase."""
     label, sep, value = str(fact).partition("=")
-    return f"{label.strip()} {value.strip()}" if sep else str(fact)
+    return f"{label} {value.strip()}" if sep and label in LEGACY_LABELS else str(fact)
 
 
 def _render(title: str, text: str, quote: str, facts: list[str]) -> str:
@@ -150,11 +156,12 @@ def _post(tg, chat_id: int, row: dict, text: str, markup: dict | None,
                                        link_preview=link_preview))
 
 
-def deliver(core, tg, chat_id: int, row: dict) -> int | None:
-    """Deliver one claimed notification row; returns the Telegram message id it ended on.
-    Raises only what Telegram raises. A 400 for a row with buttons (e.g. BUTTON_URL_INVALID)
-    is permanent, so the message goes once more without a keyboard, the URL buttons listed
-    under the meaning."""
+def deliver(core, tg, row: dict) -> int | None:
+    """Deliver one claimed delivery to its chat (`row["chat_id"]`); returns the Telegram message
+    id it ended on. Raises only what Telegram raises. A 400 for a row with buttons (e.g.
+    BUTTON_URL_INVALID) is permanent, so the message goes once more without a keyboard, the URL
+    buttons listed under the meaning."""
+    chat_id = row["chat_id"]
     buttons = row.get("buttons") or []
     callbacks = row.get("callbacks") or []
     markup = build_keyboard(buttons, callbacks, row.get("session_id"))
@@ -169,64 +176,54 @@ def deliver(core, tg, chat_id: int, row: dict) -> int | None:
     try:
         return post(row.get("text"), markup)
     except urllib.error.HTTPError as err:
-        if err.code != 400 or markup is None:
+        if err.code != 400 or markup is None or _chat_gone(err):
             raise
     links = [f"{b['text']} - {b['url']}" for b in buttons]
     text = "\n".join(line for line in (row.get("text"), REFUSED_BUTTONS, *links) if line)
     return post(text, None)
 
 
-def _retry_after(err) -> float | None:
-    """Telegram's `parameters.retry_after` seconds when `err` is a 429 that
-    carries it, else None."""
-    if not isinstance(err, urllib.error.HTTPError) or err.code != 429:
-        return None
-    try:
-        body = json.loads(err.read().decode("utf-8", "replace"))
-        seconds = body["parameters"]["retry_after"]
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None
-    return seconds if isinstance(seconds, (int, float)) and seconds > 0 else None
+# 4xx answers about the bot, never about one row or one chat: a revoked token (401) or one
+# Telegram does not know (404). Every chat would hit them in turn.
+BOT_WIDE_CODES = frozenset({401, 404})
 
 
-# 4xx answers about the bot or the chat, never about one row: a revoked token
-# (401), a bot the owner blocked (403), a chat that does not exist (404, or a 400
-# whose description says so, `_chat_not_found`).
-CHAT_WIDE_CODES = frozenset({401, 403, 404})
-
-
-def _chat_not_found(err) -> bool:
-    """Whether a 400 is Telegram's "Bad Request: chat not found": a wrong
-    WM_TELEGRAM_CHAT_ID, which every row would hit in turn."""
-    if err.code != 400:
+def _chat_gone(err) -> bool:
+    """Whether Telegram will not deliver to this chat at all: a 403 (the user blocked the bot,
+    or it was removed) or a 400 "chat not found"."""
+    if not isinstance(err, urllib.error.HTTPError):
         return False
-    try:
-        body = json.loads(err.read().decode("utf-8", "replace"))
-    except (OSError, ValueError, AttributeError):
-        return False
-    description = body.get("description") if isinstance(body, dict) else None
-    return isinstance(description, str) and "chat not found" in description.lower()
+    return err.code == 403 or (
+        err.code == 400 and "chat not found" in error_description(err).lower())
 
 
-def _is_refusal(err) -> bool:
-    """Whether a failed send says the row itself is unsendable: a 4xx other than 429 and
-    CHAT_WIDE_CODES, or an unexpected error. A transport failure, a 5xx, a 429, a chat-wide 4xx
-    and a garbled 200 are about the moment or the chat, so an incident never marks every row
-    refused in turn."""
+def _verdict(err) -> str:
+    """What a failed send means for its delivery. "refuse": the chat refuses it, mark it refused
+    now. "count": the row itself is unsendable (a 4xx other than 429 and BOT_WIDE_CODES, or an
+    unexpected error), refused after SEND_ATTEMPTS in a row. "release": a transport failure, a
+    5xx, a 429, a bot-wide 4xx or a garbled 200 is about the moment or the bot, so an incident
+    never marks every row refused in turn."""
     if isinstance(err, urllib.error.HTTPError):
-        return (400 <= err.code < 500 and err.code != 429 and err.code not in CHAT_WIDE_CODES
-                and not _chat_not_found(err))
-    return not isinstance(err, (OSError, http.client.HTTPException, ValueError))
+        if _chat_gone(err):
+            return "refuse"
+        if 400 <= err.code < 500 and err.code != 429 and err.code not in BOT_WIDE_CODES:
+            return "count"
+        return "release"
+    return "release" if isinstance(err, (OSError, http.client.HTTPException, ValueError)) \
+        else "count"
 
 
-def delivery_loop(core, tg, chat_id: int, should_stop, sleep_fn=time.sleep,
-                  log=print) -> None:
-    """Drain the notification outbox into the owner's chat until should_stop(). One row per
-    claim: 1 s after a send, POLL_SECONDS (or a 429's `retry_after`) after an empty or failed
-    claim or a failed send, so an outage never becomes a spin."""
-    chat_id = int(chat_id)
-    failures: dict[int, int] = {}
+def delivery_loop(core, holder, should_stop, sleep_fn=time.sleep, log=print) -> None:
+    """Drain the notification outbox through the holder's bot, each delivery to its own chat,
+    until should_stop(). One row per claim: 1 s after a send, POLL_SECONDS (or a 429's
+    `retry_after`) after an empty or failed claim or a failed send, so an outage never becomes a
+    spin. With no bot nothing is claimed."""
+    failures: dict[tuple, int] = {}
     while not should_stop():
+        tg = holder.client()
+        if tg is None:
+            sleep_fn(POLL_SECONDS)
+            continue
         try:
             row = core.claim()
         except (CoreDown, CoreRefused) as err:
@@ -237,24 +234,31 @@ def delivery_loop(core, tg, chat_id: int, should_stop, sleep_fn=time.sleep,
             sleep_fn(POLL_SECONDS)
             continue
         nid, row_chat = row.get("id"), row.get("chat_id")
+        key = (nid, row_chat)
         try:
-            message_id = deliver(core, tg, chat_id, row)
+            message_id = deliver(core, tg, row)
         except Exception as err:  # noqa: BLE001 - never crash the delivery thread
-            if _is_refusal(err):
-                failures[nid] = failures.get(nid, 0) + 1
-                log(f"outbox send refused for #{nid} ({failures[nid]}/{SEND_ATTEMPTS}): "
+            verdict = _verdict(err)
+            if verdict == "refuse":
+                failures.pop(key, None)
+                log(f"outbox row #{nid} refused: Telegram refuses the chat "
+                    f"({type(err).__name__} {err.code})")
+            elif verdict == "count":
+                failures[key] = failures.get(key, 0) + 1
+                log(f"outbox send refused for #{nid} ({failures[key]}/{SEND_ATTEMPTS}): "
                     f"{type(err).__name__}")
             else:
                 log(f"outbox send failed for #{nid}, will retry: {type(err).__name__}")
-            if failures.get(nid, 0) >= SEND_ATTEMPTS:
-                # Telegram refuses this row for good. Marked refused, core's claim
+            if verdict == "refuse" or failures.get(key, 0) >= SEND_ATTEMPTS:
+                # Telegram refuses this delivery for good. Marked refused, core's claim
                 # skips it, so it cannot block the rows behind it; it stays
                 # counted in /api/health outbox_undelivered. A mark that does not
                 # land leaves the row claimed until core's lease runs out.
-                failures.pop(nid)
+                failures.pop(key, None)
                 try:
                     core.refused(nid, row_chat)
-                    log(f"outbox row #{nid} refused after {SEND_ATTEMPTS} refusals")
+                    if verdict == "count":
+                        log(f"outbox row #{nid} refused after {SEND_ATTEMPTS} refusals")
                 except (CoreDown, CoreRefused) as err2:
                     log(f"outbox refused mark failed for #{nid}: {type(err2).__name__}")
             else:
@@ -264,13 +268,14 @@ def delivery_loop(core, tg, chat_id: int, should_stop, sleep_fn=time.sleep,
                     core.release(nid, row_chat)
                 except (CoreDown, CoreRefused) as err2:
                     log(f"outbox release failed for #{nid}: {type(err2).__name__}")
-            sleep_fn(_retry_after(err) or POLL_SECONDS)
+            # a refusal was Telegram's answer about one chat: the next delivery need not wait
+            sleep_fn(SEND_GAP_SECONDS if verdict == "refuse" else retry_after(err) or POLL_SECONDS)
             continue
-        failures.pop(nid, None)
+        failures.pop(key, None)
         try:
             core.delivered(nid, row_chat, message_id)
         except (CoreDown, CoreRefused) as err:
-            # The message is already in the owner's chat. Releasing here
+            # The message is already in the chat. Releasing here
             # instead would resend it - logging and leaving the row claimed is
             # the only safe answer to an ack that did not land.
             log(f"outbox ack failed for #{nid}: {type(err).__name__}")

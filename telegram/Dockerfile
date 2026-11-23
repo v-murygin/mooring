@@ -13,7 +13,7 @@ USER appuser
 
 # No EXPOSE: this container listens on nothing. It makes outbound calls only -
 # to api.telegram.org, to core and to the panel on the Coolify network.
-# The bot's own liveness, not core's: main.py touches the file while both workers turn
-# their loops, so a core database blip does not mark this container unhealthy.
+# The bot's own liveness, not core's: main.py touches the file while every worker turns
+# its loop, a bot or none, so a core database blip does not mark this container unhealthy.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["python", "-c", "import os, sys, time; sys.exit(time.time() - os.path.getmtime('/tmp/wm-telegram.alive') > 60)"]
 CMD ["python", "-m", "wm_telegram.main"]

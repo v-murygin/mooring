@@ -285,3 +285,67 @@ class Schedules:
             del self.rows[view["id"]]
             return 204, {}
         return None
+
+
+# --- the bot and its chats ---------------------------------------------------------------------
+
+CODE = "BRW6-K5HH"
+
+
+class BotConfig:
+    """core's routes the telegram service follows the panel through: the config, the token, the
+    env import, the status report and the link codes. A test changes the fields between turns.
+    `imports`, `statuses` and `codes` record every write. `ever_configured` None follows
+    `configured` (the row exists while a bot does)."""
+
+    def __init__(self, token=None, version=None, chats=(), ever_configured=None):
+        self.token = token
+        self.version = version if version is not None else (1 if token else 0)
+        self.chats = [{"chat_id": c, "muted": False} for c in chats]
+        self.ever_configured = ever_configured
+        self.import_answer = None   # (status, obj) that replaces the import's own answer
+        self.code_answer = None     # (status, obj) that replaces a minted code
+        self.imports, self.statuses, self.codes = [], [], []
+
+    def save(self, token, chats=None):
+        """The panel saved `token`: the version goes up; another bot drops every chat."""
+        if self.bot_id is not None and token.split(":", 1)[0] != str(self.bot_id):
+            self.chats = []
+        self.token, self.version = token, self.version + 1
+        if chats is not None:
+            self.chats = [{"chat_id": c, "muted": False} for c in chats]
+
+    @property
+    def bot_id(self):
+        return int(self.token.split(":", 1)[0]) if self.token else None
+
+    def config(self):
+        ever = self.ever_configured if self.ever_configured is not None else bool(self.token)
+        return {"version": self.version, "configured": self.token is not None,
+                "ever_configured": ever, "bot_id": self.bot_id, "chats": list(self.chats)}
+
+    def route(self, method, path, body):
+        if (method, path) == ("GET", "/api/telegram/config"):
+            return 200, self.config()
+        if (method, path) == ("GET", "/api/telegram/bot/token"):
+            if self.token is None:
+                return 404, {"detail": "No readable bot token"}
+            return 200, {"version": self.version, "token": self.token}
+        if (method, path) == ("POST", "/api/telegram/import"):
+            self.imports.append(body)
+            if self.import_answer is not None:
+                return self.import_answer
+            if self.config()["ever_configured"]:
+                return 409, {"detail": "A bot is already configured"}
+            self.token, self.version = body["token"], 1
+            self.chats = [{"chat_id": body["chat_id"], "muted": False}]
+            return 201, {"bot_id": self.bot_id, "chat_id": body["chat_id"]}
+        if (method, path) == ("POST", "/api/telegram/status"):
+            self.statuses.append(body)
+            return 200, {"status": body}
+        if (method, path) == ("POST", "/api/telegram/link-codes"):
+            self.codes.append(body)
+            if self.code_answer is not None:
+                return self.code_answer
+            return 201, {"code": CODE, "expires_at": in_seconds(600)}
+        return None

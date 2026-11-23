@@ -110,6 +110,30 @@ class Core:
         """Tell core Telegram refuses this delivery for good, so no claim offers it again."""
         self.call("POST", f"/api/outbox/{notification_id}/refused", {"chat_id": chat_id})
 
+    def telegram_config(self) -> dict:
+        """What the service follows: `{version, configured, ever_configured, bot_id, chats}`."""
+        return self.call("GET", "/api/telegram/config")
+
+    def bot_token(self) -> dict:
+        """`{version, token}` of the bot saved in the panel; 404 when there is none to read."""
+        return self.call("GET", "/api/telegram/bot/token")
+
+    def import_bot(self, token: str, chat_id: int, chat_title: str) -> dict:
+        """The env pair handed to core once, on the first start of an install that has one."""
+        return self.call("POST", "/api/telegram/import",
+                         {"token": token, "chat_id": chat_id, "chat_title": chat_title})
+
+    def report_status(self, ok: bool, username: str | None, error: str | None,
+                      version: int | None) -> None:
+        """The last getMe check, for the panel. `error` is a short reason, never the token."""
+        self.call("POST", "/api/telegram/status",
+                  {"ok": ok, "username": username, "error": error, "version": version})
+
+    def link_code(self, chat_id: int, title: str) -> dict:
+        """A one-time code for an unlinked chat, `{code, expires_at}`; 429 when one was sent a
+        moment ago or the chat is past its hourly cap."""
+        return self.call("POST", "/api/telegram/link-codes", {"chat_id": chat_id, "title": title})
+
     def command_detail(self, command_id: int) -> str | None:
         """The raw step log of one watchdog command."""
         return self.call("GET", f"/api/watchdog/commands/{command_id}").get("detail")

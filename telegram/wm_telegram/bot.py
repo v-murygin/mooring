@@ -1,7 +1,8 @@
-"""bot.py - the owner's side of the chat: update routing and the poll loop.
+"""bot.py - the linked chats' side of the bot: update routing and the poll loop.
 
-Only the owner is served: a message or a callback_query whose chat id OR from.id differs
-from the owner's is dropped in silence.
+Only private chats are served, and a linked one fully: an update whose chat is no private chat,
+or whose sender is not that chat's user, is dropped in silence. An unlinked private chat gets
+only what `link` gives it.
 
 This is the ONLY getUpdates consumer in the system: a second one would steal
 updates that this loop then never sees.
@@ -11,12 +12,13 @@ import http.client
 import re
 import time
 import urllib.error
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import (
     answer_buttons,
     history,
     home,
+    link,
     lists,
     machines_view,
     nav,
@@ -31,7 +33,7 @@ from .core import Core
 from .panel_input import PanelInput
 from .tgapi import TelegramApi
 
-# The command menu (setMyCommands, the owner's chat only), in menu order.
+# The command menu (setMyCommands, per linked chat), in menu order.
 COMMANDS = (
     ("home", "Counts and shortcuts"),
     ("inbox", "Sessions that need input"),
@@ -59,6 +61,8 @@ HELP = (
 )
 
 UNKNOWN = "Unknown button"
+# The poll loop's wait while there is no bot to poll.
+IDLE_SECONDS = 5
 # `/start s42` and `/start m1`: the deep-link payloads that open a card.
 _START_CARD = re.compile(r"([sm])(\d{1,10})", re.ASCII)
 
@@ -66,6 +70,7 @@ _START_CARD = re.compile(r"([sm])(\d{1,10})", re.ASCII)
 @dataclass
 class BotContext:
     core: Core
+    # The bot of this turn and the chat of this update: the poll loop sets both.
     tg: TelegramApi
     chat_id: int
     panel: "PanelInput | None"
@@ -75,8 +80,26 @@ class BotContext:
     bot_id: int = 0
 
 
+def private_chat(update: dict) -> int | None:
+    """The chat id of an update from a private chat whose sender is that chat's own user, else
+    None: groups, supergroups and channels, and anything that is no message or press."""
+    callback = update.get("callback_query")
+    if callback:
+        chat = (callback.get("message") or {}).get("chat") or {}
+        actor = callback.get("from") or {}
+    else:
+        message = update.get("message") or update.get("edited_message")
+        if not message:
+            return None
+        chat, actor = message.get("chat") or {}, message.get("from") or {}
+    chat_id = chat.get("id")
+    if chat.get("type") != "private" or not isinstance(chat_id, int) or isinstance(chat_id, bool):
+        return None
+    return chat_id if actor.get("id") == chat_id else None
+
+
 def is_owner(update: dict, chat_id: int) -> bool:
-    """Whether `update` comes from the owner's chat."""
+    """Whether `update` comes from the chat `chat_id`, sent by that chat's own user."""
     callback = update.get("callback_query")
     if callback:
         chat = (callback.get("message") or {}).get("chat") or {}
@@ -186,8 +209,32 @@ def _command(ctx, message: dict, text: str) -> None:
         ctx.tg.send_message(ctx.chat_id, HELP)
 
 
+def dispatch(ctx: BotContext, linked, update: dict) -> None:
+    """Route one update in its own chat: a linked chat's to `handle_update`, an unlinked private
+    chat's to `link`. A message from an unknown chat looks the linked set up once more first; a
+    press does not, so it never reaches core."""
+    chat_id = private_chat(update)
+    if chat_id is None:
+        return
+    ctx = replace(ctx, chat_id=chat_id)
+    callback = update.get("callback_query")
+    message = update.get("message")
+    if linked.contains(chat_id, refresh=False):
+        handle_update(ctx, update)
+    elif callback:
+        link.refuse_callback(ctx, callback)
+    elif not message:  # an edit
+        return
+    elif linked.contains(chat_id):
+        handle_update(ctx, update)
+    elif (message.get("text") or "").startswith("/") and _command_name(message["text"]) == "start":
+        link.send_code(ctx, message["chat"])
+    else:
+        link.refuse_message(ctx, linked)
+
+
 def handle_update(ctx: BotContext, update: dict) -> None:
-    """Route one update. Anything not from the owner is dropped in silence."""
+    """Route one update of the chat `ctx.chat_id`. Anything else is dropped in silence."""
     if not is_owner(update, ctx.chat_id):
         return
     callback = update.get("callback_query")
@@ -214,21 +261,30 @@ def handle_update(ctx: BotContext, update: dict) -> None:
     newsession.handle_draft(ctx, message)
 
 
-def poll_loop(ctx: BotContext, should_stop, log=print) -> None:
-    """Long-poll getUpdates and route owner updates until should_stop().
+def poll_loop(ctx: BotContext, holder, linked, should_stop, log=print, sleep=None) -> None:
+    """Long-poll getUpdates through the holder's bot and route each update until should_stop().
 
-    Transport errors (a long poll cut mid-body raises http.client's
-    IncompleteRead, not an OSError) back off 5s and continue; a
-    handler-erroring update is logged (update id and exception type, never its
-    text) and skipped - the poll thread must never crash.
+    The bot is read at the top of each turn: with none the loop waits IDLE_SECONDS, and the
+    offset starts over when the bot is another bot (a long poll in flight ends within its own
+    timeout). Transport errors (a long poll cut mid-body raises http.client's IncompleteRead,
+    not an OSError) back off 5s and continue; a handler-erroring update is logged (update id and
+    exception type, never its text) and skipped - the poll thread must never crash.
     """
-    offset = None
+    sleep = sleep or time.sleep
+    offset, polled_bot = None, None
     while not should_stop():
+        tg, bot_id = holder.current()
+        if tg is None:
+            sleep(IDLE_SECONDS)
+            continue
+        if bot_id != polled_bot:
+            offset, polled_bot = None, bot_id
+        turn = replace(ctx, tg=tg, bot_id=bot_id)
         try:
-            updates = ctx.tg.get_updates(offset)
+            updates = tg.get_updates(offset)
         except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as err:
             log(f"telegram poll error: {type(err).__name__}")
-            time.sleep(5)
+            sleep(5)
             continue
         for update in updates:
             update_id = update.get("update_id") if isinstance(update, dict) else None
@@ -237,6 +293,6 @@ def poll_loop(ctx: BotContext, should_stop, log=print) -> None:
                     # Advance past this update independent of whether handling
                     # succeeds, so one poison update is never re-fetched forever.
                     offset = update_id + 1
-                handle_update(ctx, update)
+                dispatch(turn, linked, update)
             except Exception as err:  # noqa: BLE001 - never crash the poll thread
                 log(f"telegram handler error on update {update_id}: {type(err).__name__}")
