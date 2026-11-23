@@ -330,3 +330,74 @@ def test_main_streams_json_lines_for_a_good_server(capsys, monkeypatch):
 
 def test_join_is_an_added_command():
     assert "join" in cli.ADDED_COMMANDS
+
+
+def sigterm():
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+def test_a_signal_once_the_token_is_in_hand_still_ends_connected(monkeypatch):
+    config.save_credentials(Credentials("https://old.example.test", 4, "old-token"))
+    real_save = join.pairing.save_credentials
+
+    def save_while_signalled(*args):
+        sigterm()
+        path = real_save(*args)
+        sigterm()
+        return path
+
+    monkeypatch.setattr(join.pairing, "save_credentials", save_while_signalled)
+    core = FakeJoinCore(polls=[APPROVED])
+    code, lines = run(core)
+    assert code == 0
+    assert lines[-1] == {"t": "done", "ok": True, "machine_id": 5, "name": "MacBook",
+                         "replaced_machine_id": 4, "error": None}
+    assert core.calls("/api/machines/join/cancel") == []
+    assert config.load_credentials() == Credentials(SERVER, 5, TOKEN)
+
+
+def test_a_signal_during_the_create_cancels_the_request_it_made():
+    def created_while_signalled():
+        sigterm()
+        return (201, dict(FakeJoinCore.CREATED))
+
+    core = FakeJoinCore(create=created_while_signalled)
+    code, lines = run(core)
+    assert code == 1 and [line["t"] for line in lines] == ["done"]
+    assert done_error(lines)["code"] == "cancelled"
+    assert [call["body"] for call in core.calls("/api/machines/join/cancel")] == [
+        {"id": FakeJoinCore.CREATED["id"], "secret": SECRET_TEXT}]
+    assert core.calls("/api/machines/join/poll") == []
+
+
+def test_a_signal_during_a_failed_create_ends_cancelled_without_a_cancel():
+    def refused_while_signalled():
+        sigterm()
+        return (429, {})
+
+    core = FakeJoinCore(create=refused_while_signalled)
+    code, lines = run(core)
+    assert code == 1 and done_error(lines)["code"] == "cancelled"
+    assert core.calls("/api/machines/join/cancel") == []
+
+
+def test_a_second_signal_while_stopping_is_ignored():
+    def interrupted():
+        sigterm()
+        return PENDING
+
+    def cancel_while_signalled():
+        sigterm()
+        return (200, {"ok": True})
+
+    lines = []
+
+    def emit(line):
+        if line["t"] == "done":
+            sigterm()
+        lines.append(line)
+
+    core = FakeJoinCore(polls=[interrupted], cancel=cancel_while_signalled)
+    code, _ = run(core, emit=emit)
+    assert code == 1 and done_error(lines)["code"] == "cancelled"
+    assert len(core.calls("/api/machines/join/cancel")) == 1

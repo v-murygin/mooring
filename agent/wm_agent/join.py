@@ -49,18 +49,31 @@ def fingerprint(secret_sha256: str) -> str:
     return f"{symbols[:4]}-{symbols[4:]}"
 
 
+class _Signals:
+    """The first SIGTERM or SIGINT marks the run stopped, and interrupts it unless `held`;
+    every later one is ignored, so stopping itself cannot be interrupted."""
+
+    def __init__(self):
+        self.stopped = False
+        self.held = False
+
+    def handle(self, *_) -> None:
+        if self.stopped:
+            return
+        self.stopped = True
+        if not self.held:
+            raise _Stopped
+
+
 @contextmanager
-def _stop_on_signals() -> Iterator[None]:
+def _stop_on_signals() -> Iterator[_Signals]:
+    signals = _Signals()
     if threading.current_thread() is not threading.main_thread():
-        yield
+        yield signals
         return
-
-    def stop(*_):
-        raise _Stopped
-
-    previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT)}
+    previous = {sig: signal.signal(sig, signals.handle) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
-        yield
+        yield signals
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
@@ -119,18 +132,24 @@ def run(server: str, name: str, *, emit: Callable[[dict], None],
     previous = load_credentials()
     replaced = previous.machine_id if previous else None
     request_id = None
-    with _stop_on_signals():
+    with _stop_on_signals() as signals:
         try:
+            # Held: core may store the request before a signal lands, and only its id cancels it.
+            signals.held = True
             created = _create(client, server, name, secret_sha256)
+            request_id = created.get("id")
+            signals.held = False
+            if signals.stopped:
+                raise _Stopped
             if "code" in created:
                 return _done(emit, **created)
-            request_id = created["id"]
             log.info("join: request made")
             emit({"t": "request", "id": request_id, "fingerprint": fingerprint(secret_sha256),
                   "expires_at": created["expires_at"], "server": server})
-            return _wait(client, server, emit, request_id, secret, replaced,
+            return _wait(client, server, emit, request_id, secret, replaced, signals,
                          poll_every=_poll_every(created), sleep=sleep, monotonic=monotonic)
         except (_Stopped, KeyboardInterrupt):
+            signals.stopped = True
             if request_id is not None:
                 _cancel(client, request_id, secret)
             return _done(emit, code="cancelled")
@@ -140,7 +159,7 @@ def _secret_text(secret: bytes) -> str:
     return base64.urlsafe_b64encode(secret).rstrip(b"=").decode()
 
 
-def _wait(client, server, emit, request_id, secret, replaced, *, poll_every, sleep,
+def _wait(client, server, emit, request_id, secret, replaced, signals, *, poll_every, sleep,
           monotonic) -> int:
     started = monotonic()
     body = {"id": request_id, "secret": _secret_text(secret)}
@@ -168,6 +187,8 @@ def _wait(client, server, emit, request_id, secret, replaced, *, poll_every, sle
         if state == "pending":
             continue
         if state == "approved":
+            # The token is in hand: the run is committed and ends with what it saved.
+            signals.held = True
             return _connected(emit, server, answer, replaced)
         if state == "denied":
             log.info("join: denied")
@@ -195,7 +216,7 @@ def _cancel(client, request_id: str, secret: bytes) -> None:
         client.request("POST", "/api/machines/join/cancel",
                        {"id": request_id, "secret": _secret_text(secret)}, retry=False,
                        timeout=CANCEL_TIMEOUT)
-    except (CoreUnreachable, _Stopped, KeyboardInterrupt):
+    except (CoreUnreachable, KeyboardInterrupt):
         pass
 
 
