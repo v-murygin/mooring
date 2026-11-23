@@ -179,10 +179,11 @@ struct PowerTab: View {
                 Text(LidText.row(state))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                if state == .awake {
+                if state != .sleeps {
                     Button(LidText.undoButton) { Task { await lid.undo() } }
-                        .disabled(lid.working)
-                } else {
+                        .disabled(!state.canUndo || lid.working)
+                }
+                if state != .awake {
                     Button(LidText.enableButton) { Task { await askToEnable() } }
                         .disabled(!state.canEnable || lid.working)
                         .help(state == .unknown ? LidText.unknownHelp : "")
@@ -205,7 +206,7 @@ struct PowerTab: View {
     private func askToEnable() async {
         lid.askToEnable()
         guard lid.confirming else { return }
-        if LidConfirmAlert.run() {
+        if LidConfirmAlert.make(LidText.confirm).run() {
             await lid.confirmEnable()
         } else {
             lid.cancelConfirm()

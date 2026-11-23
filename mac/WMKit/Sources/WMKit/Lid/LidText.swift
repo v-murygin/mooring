@@ -36,8 +36,6 @@ public enum LidText {
         public let text: String
         public let actionTitle: String
         public let cancelTitle: String
-        /// Return cancels; the owner reads before pressing.
-        public let defaultIsCancel: Bool
     }
 
     /// The only explanation the owner gets: macOS then shows its own generic prompt.
@@ -50,13 +48,14 @@ public enum LidText {
             changes only this one sleep setting.
             """,
         actionTitle: "Continue",
-        cancelTitle: "Cancel",
-        defaultIsCancel: true
+        cancelTitle: "Cancel"
     )
 
     public static func changeFailed(_ message: String) -> String {
         "Could not change the setting: " + message
     }
+
+    public static let unreadable = "Could not read the setting afterwards."
 
     public static func notChanged(_ said: String) -> String {
         said.isEmpty ? "The setting did not change." : "The setting did not change: " + said

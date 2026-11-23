@@ -93,7 +93,7 @@ final class AppServices {
             sleepDisabled: { status.wm?.power?.sleepDisabled }, runner: runner,
             reread: {
                 await status.refreshAfterAction()
-                return status.wm?.power?.sleepDisabled
+                return status.wmProblem == nil ? status.wm?.power?.sleepDisabled : nil
             }
         )
     }

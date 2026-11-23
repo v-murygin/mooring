@@ -19,8 +19,14 @@ public final class LidSleep {
     /// The confirm is up; the system prompt comes only after it is accepted.
     public private(set) var confirming = false
     public private(set) var working = false
-    /// Why the last change did not happen; nil after a cancel or a success.
-    public private(set) var message: String?
+    /// Why the last change did not happen; nil after a cancel or a success, and once the
+    /// live setting is no longer the one it was shown for.
+    public var message: String? {
+        guard let shown, shown.state == state else { return nil }
+        return shown.text
+    }
+
+    private var shown: (text: String, state: LidState)?
 
     @ObservationIgnored private let sleepDisabled: @MainActor () -> Bool?
     @ObservationIgnored private let reread: @MainActor () async -> Bool?
@@ -46,7 +52,7 @@ public final class LidSleep {
 
     public func askToEnable() {
         guard state.canEnable, !working else { return }
-        message = nil
+        shown = nil
         confirming = true
     }
 
@@ -67,18 +73,26 @@ public final class LidSleep {
         await change(LidScripts.enableSleep, wanted: false)
     }
 
+    private func show(_ text: String) {
+        shown = (text, state)
+    }
+
     private func change(_ script: String, wanted: Bool) async {
         guard !working else { return }
         working = true
-        message = nil
+        shown = nil
         let result = await runner.run(script)
         switch result {
         case .cancelled:
             break
         case .failed(let text):
-            message = LidText.changeFailed(text)
+            show(LidText.changeFailed(text))
         case .done(let said):
-            if await reread() != wanted { message = LidText.notChanged(said) }
+            switch await reread() {
+            case wanted?: break
+            case nil: show(LidText.unreadable)
+            case _?: show(LidText.notChanged(said))
+            }
         }
         working = false
     }

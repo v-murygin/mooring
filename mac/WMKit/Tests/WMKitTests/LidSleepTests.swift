@@ -165,7 +165,37 @@ struct LidSleepTests {
             """)
         #expect(confirm.actionTitle == "Continue")
         #expect(confirm.cancelTitle == "Cancel")
-        #expect(confirm.defaultIsCancel)
+    }
+
+    @Test func theBuiltAlertMakesCancelTheDefaultAndOnlyCancelAnswersEscape() {
+        let built = LidConfirmAlert.make(LidText.confirm)
+        let buttons = built.alert.buttons
+        #expect(buttons.map(\.title) == ["Cancel", "Continue"])
+        #expect(buttons[0].keyEquivalent == "\r")
+        #expect(buttons[1].keyEquivalent.isEmpty)
+        #expect(built.alert.messageText == LidText.confirm.title)
+        #expect(built.alert.informativeText == LidText.confirm.text)
+        #expect(built.isEscape(keyCode: 53))
+        #expect(!built.isEscape(keyCode: 36))
+        #expect(built.cancel === buttons[0])
+    }
+
+    @Test func aStaleErrorClearsWhenTheLiveStateChanges() async {
+        let world = World(false)
+        let lid = make(world, RecordingAdminRunner(.failed("No")))
+        lid.askToEnable()
+        await lid.confirmEnable()
+        #expect(lid.message != nil)
+        world.disabled = true
+        #expect(lid.message == nil)
+    }
+
+    @Test func aFailedRereadSaysTheSettingCouldNotBeRead() async {
+        let lid = LidSleep(
+            sleepDisabled: { true }, runner: RecordingAdminRunner(), reread: { nil }
+        )
+        await lid.undo()
+        #expect(lid.message == "Could not read the setting afterwards.")
     }
 
     @Test func theClosedDisplayLinkIsTheAppleArticle() {
