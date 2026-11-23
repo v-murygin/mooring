@@ -9,6 +9,7 @@ import stat
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import ClassVar
 
 _TEMPLATE = '''#!{python}
 import json, os, sys, time
@@ -75,3 +76,61 @@ def install_caffeinate(bin_dir: Path, log: Path) -> Path:
     path.write_text(_CAFFEINATE.format(python=sys.executable))
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return path
+
+
+class FakeJoinCore:
+    """Core's connect-request routes as `tether join` calls them. `create` answers the create;
+    `polls` answer the polls in order, the last one repeating; `cancel` answers a cancel. An
+    answer is `(status, body)`, an exception to raise, or a callable that returns either.
+    `sent` records every call."""
+
+    CREATED: ClassVar[dict] = {"id": "6f2c4e1a-8b3d-4f5e-9a7c-1d2e3f4a5b6c",
+                               "fingerprint": "BRW6-K5HH",
+                               "expires_at": "2026-11-22T10:52:00+00:00", "poll_seconds": 3}
+
+    def __init__(self, create=None, polls=((200, {"state": "pending"}),),
+                 cancel=(200, {"ok": True})):
+        self.create = (201, dict(self.CREATED)) if create is None else create
+        self.polls = list(polls)
+        self.cancel = cancel
+        self.sent: list[dict] = []
+        self.servers: list[str] = []
+
+    def client(self, server: str) -> "FakeJoinCore":
+        self.servers.append(server)
+        return self
+
+    def request(self, method, path, body=None, *, retry=True, timeout=None):
+        self.sent.append({"method": method, "path": path, "body": body, "retry": retry,
+                          "timeout": timeout})
+        if path == "/api/machines/join":
+            answer = self.create
+        elif path == "/api/machines/join/poll":
+            answer = self.polls.pop(0) if len(self.polls) > 1 else self.polls[0]
+        elif path == "/api/machines/join/cancel":
+            answer = self.cancel
+        else:
+            raise AssertionError(f"unexpected call {method} {path}")
+        if callable(answer):
+            answer = answer()
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    def calls(self, path: str) -> list[dict]:
+        return [call for call in self.sent if call["path"] == path]
+
+
+class FakeClock:
+    """`sleep` records each wait and moves `monotonic` on by it."""
+
+    def __init__(self):
+        self.now = 1000.0
+        self.sleeps: list[float] = []
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+    def monotonic(self) -> float:
+        return self.now

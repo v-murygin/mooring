@@ -3,16 +3,24 @@ import argparse
 import socket
 import sys
 import urllib.parse
+from pathlib import Path
 
-from wm_agent import cliout
+from wm_agent import cliout, config
 from wm_agent.cli import agent_version
-from wm_agent.config import Credentials, load_credentials, save_credentials
+from wm_agent.config import Credentials, load_credentials
 from wm_agent.http import CoreClient, CoreUnreachable
+from wm_agent.paths import credentials_path
 
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
 
 
-def _server_url(raw: str) -> str | None:
+def save_credentials(server: str, machine_id: int, token: str) -> Path:
+    """The one writer of this Mac's credentials, for `tether pair` and `tether join`: 0600."""
+    config.save_credentials(Credentials(server, machine_id, token))
+    return credentials_path()
+
+
+def server_url(raw: str) -> str | None:
     """`https://<host>`, or `http://127.0.0.1:<port>` / `http://localhost:<port>`, without
     a trailing `/`; None for anything else."""
     url = raw.rstrip("/")
@@ -41,7 +49,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--server", required=True)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
-    server = _server_url(args.server)
+    server = server_url(args.server)
     if server is None:
         return _fail(args.json, "bad_server", exit_code=2, note=f"; got {args.server}")
     previous = load_credentials()
@@ -58,7 +66,7 @@ def main(argv: list[str]) -> int:
     if (not isinstance(machine_id, int) or isinstance(machine_id, bool)
             or not isinstance(token, str) or not token):
         return _fail(args.json, "bad_answer", server=server)
-    save_credentials(Credentials(server, machine_id, token))
+    save_credentials(server, machine_id, token)
     if args.json:
         return cliout.emit_ok({"machine_id": machine_id, "server": server,
                                "replaced_machine_id": previous.machine_id if previous else None})

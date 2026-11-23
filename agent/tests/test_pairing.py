@@ -139,3 +139,19 @@ def test_pair_json_never_prints_the_token(core, capsys, caplog):
     assert code == 0 and answer["replaced_machine_id"] == 4
     assert TOKEN not in json.dumps(answer) + caplog.text
     assert "old-token" not in json.dumps(answer)
+
+
+def test_pair_saves_through_the_shared_helper(core, monkeypatch):
+    saved = []
+    monkeypatch.setattr(pairing, "save_credentials",
+                        lambda *args: saved.append(args) or paths.credentials_path())
+    assert pairing.main(["ABCD2345", "--server", "https://agents.example.test"]) == 0
+    assert saved == [("https://agents.example.test", 12, TOKEN)]
+    assert not paths.credentials_path().exists()
+
+
+def test_the_shared_helper_writes_0600_and_answers_the_path():
+    path = pairing.save_credentials("https://agents.example.test", 9, TOKEN)
+    assert path == paths.credentials_path()
+    assert config.load_credentials() == Credentials("https://agents.example.test", 9, TOKEN)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
