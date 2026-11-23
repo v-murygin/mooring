@@ -127,7 +127,7 @@ Terminal output is lossy by design. Chat, history and query answers are lossless
 |---|---|---|
 | `out` | `session`, `b64`, optional `viewer` | Pane bytes, base64. With `viewer` it is a replay for one tab; without, it goes to every viewer |
 | `ack` | `ack`, `ok`, optional `reason`, `mode`, `path` | The answer to a `keys`, `mode` or upload frame that carried an `ack` |
-| `chat` | `session`, `viewer`, `file`, `entries` | Transcript lines. `file` is `{main: <id>}` or `{subagent, tool_use_id, agent_type}`; each entry is `{start, end, line}`, the byte range and the raw JSON line. A frame holds at most 256 KiB of lines |
+| `chat` | `session`, `viewer`, `file`, `entries` | Transcript lines. `file` is `{main: <id>}` or `{subagent, tool_use_id, agent_type}`; each entry is `{start, end, line}`, the byte range and the raw JSON line. A frame holds at most 256 KiB of lines. A frame for `{main: <id>}` with an empty `entries` list ends the replay of a `chat-attach` |
 | `history` | `viewer`, `items` | At most 50 conversations, each `{claude_session_id, cwd, title, last_at}` |
 | `answer` | `id`, `ok`, `data` or `reason` | The answer to a `query` |
 
@@ -146,7 +146,13 @@ The `mode` ack also carries the `mode` the screen shows at the end. The agent sw
 
 ### Chat
 
-A viewer attaches with `chat-attach`. The agent finds the conversation's transcript, which must lie under Claude Code's `projects` folder after resolving links and be a regular file, and sends its lines as `chat` frames: all of it for a null `since`, otherwise from the offsets in `since`. It then tails the file and any subagent files, sending new lines every 0.25 seconds. A reconnect clears every attachment: the panel asks each chat viewer to attach again, with the `since` it holds. A chat frame the panel cannot send closes that viewer with code 1013, and the browser resumes from its own offsets.
+A viewer attaches with `chat-attach`. The agent finds the conversation's transcript, which must lie under Claude Code's `projects` folder after resolving links and be a regular file, and replays its lines as `chat` frames: from the offsets in `since` for each file `since` names, otherwise the file's last 200 lines. One replay reads at most 4 MiB across all files; what it did not reach follows as ordinary frames.
+
+The replay sends a subagent file that `since` does not name only when it belongs to the main lines replayed: its meta file's `toolUseId` is the id of a `Task` or `Agent` call among them, or, when the meta names no call, the file was modified at or after the first of those lines with a `timestamp`. On a resume (`since` names the main file), a tool result among the replayed lines also counts for its call. Any other subagent file is not read. It is sent, from its last 200 lines, once it changes after the attach or once a later main line holds its call.
+
+The replay ends with one `chat` frame for the main file, `{main: <id>}`, with `entries: []`. It is sent after every successful attach, also when the replay had no lines, so an empty `entries` list for `main` after an attach means the replay is done: a viewer that has no lines by then has an empty conversation. An attach whose transcript cannot be found or read sends no frames at all.
+
+Then the agent tails the main file and the subagent files it follows, sending new lines every 0.25 seconds, and follows a subagent file that appears after the attach from its first line. A reconnect clears every attachment: the panel asks each chat viewer to attach again, with the `since` it holds. A chat frame the panel cannot send closes that viewer with code 1013, and the browser resumes from its own offsets.
 
 ### Queries
 

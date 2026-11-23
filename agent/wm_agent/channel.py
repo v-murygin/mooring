@@ -66,10 +66,12 @@ TOKEN_HEADER = "X-WM-Machine-Token"
 # of at most this.
 PROGRESS_STEP_SECONDS = 5.0
 
-# How many reliable frames may wait for the socket. Small, because the producer blocks
-# when it is full: that is how a transcript tailer reads more slowly instead of losing
-# entries.
-CHAT_QUEUE_MAX_FRAMES = 4
+# How many reliable frames, and how many bytes of them, may wait for the socket. Small,
+# because the producer blocks when it is full: that is how a transcript tailer reads more
+# slowly instead of losing entries. The byte bound holds memory; the frame count lets the
+# many small frames of a replay leave in one flush. An empty queue takes any one frame.
+CHAT_QUEUE_MAX_FRAMES = 64
+CHAT_QUEUE_MAX_BYTES = 1024 * 1024
 
 
 def encode_out(session, data, viewer=None):
@@ -143,6 +145,7 @@ class Channel:
         # already-encoded frames that must not be lost (chat, history): a full queue blocks
         # `send_reliable`; cleared on every new connection, whose `on_open` restarts the producer
         self._reliable = collections.deque()
+        self._reliable_bytes = 0
         self._reliable_room = threading.Condition(self._lock)
         self._open_fn = None
         self._state_fn = None
@@ -215,13 +218,21 @@ class Channel:
             while True:
                 if not self._open.is_set():
                     return False
-                if len(self._reliable) < CHAT_QUEUE_MAX_FRAMES:
+                if self._reliable_has_room(len(frame)):
                     self._reliable.append(frame)
+                    self._reliable_bytes += len(frame)
                     return True
                 left = deadline - time.monotonic()
                 if left <= 0:
                     return False
                 self._reliable_room.wait(left)
+
+    def _reliable_has_room(self, size):
+        """Under `_reliable_room`."""
+        if not self._reliable:
+            return True
+        return (len(self._reliable) < CHAT_QUEUE_MAX_FRAMES
+                and self._reliable_bytes + size <= CHAT_QUEUE_MAX_BYTES)
 
     def on_open(self, fn):
         """Register the function this class's own thread calls on every new connection,
@@ -363,6 +374,7 @@ class Channel:
         with self._reliable_room:
             frames = list(self._reliable)
             self._reliable.clear()
+            self._reliable_bytes = 0
             self._reliable_room.notify_all()
         return frames
 
@@ -427,6 +439,7 @@ class Channel:
     def _note_open(self):
         with self._reliable_room:
             self._reliable.clear()
+            self._reliable_bytes = 0
         self._open.set()
         self._handler_failed = False
         if self._failures:

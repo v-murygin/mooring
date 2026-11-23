@@ -4,6 +4,11 @@ Per file: a byte-offset cursor and a partial-line buffer, so only complete lines
 twice; a file shorter than its cursor starts again at 0. Lines are shrunk (oversized tool results
 cut, base64 images replaced) while `start` and `end` stay true file offsets. Transcript text is
 never logged.
+
+A replay sends only the subagent files that belong to the main lines it sends: the ones whose
+Task or Agent call is among them, or, when the meta file names no call, the ones written since
+the first of them. The others wait, unread, until they change or a later main line names their
+call.
 """
 import errno
 import json
@@ -11,8 +16,9 @@ import logging
 import os
 import re
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 log = logging.getLogger("wm.transcript")
@@ -27,6 +33,8 @@ PASS_MAX_BYTES = 4 * 1024 * 1024
 TAIL_BLOCK = 64 * 1024
 META_MAX_BYTES = 64 * 1024
 _AGENT_PREFIX = "agent-"
+# The tools whose `tool_use` starts a subagent; its id is the meta file's `toolUseId`.
+_SUBAGENT_TOOLS = frozenset({"Task", "Agent"})
 _SESSION_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]*")
 
 
@@ -235,6 +243,58 @@ def shrink(line: str) -> str:
     return _dumps(entry) if changed else line
 
 
+def _blocks(line: str) -> list:
+    try:
+        entry = json.loads(line)
+    except (ValueError, RecursionError):
+        return []
+    message = entry.get("message") if isinstance(entry, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    return content if isinstance(content, list) else []
+
+
+def subagent_calls(entries: list[Entry], answers: bool = False) -> set[str]:
+    """The ids of the Task and Agent calls in `entries`; with `answers`, also the id of
+    every call whose result they carry."""
+    ids = set()
+    for entry in entries:
+        if '"tool_use"' not in entry.line and not (answers and '"tool_result"' in entry.line):
+            continue
+        for block in _blocks(entry.line):
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use" and block.get("name") in _SUBAGENT_TOOLS:
+                call = block.get("id")
+            elif answers and block.get("type") == "tool_result":
+                call = block.get("tool_use_id")
+            else:
+                continue
+            if isinstance(call, str):
+                ids.add(call)
+    return ids
+
+
+def first_time(entries: list[Entry]) -> float | None:
+    """The `timestamp` of the first entry that has one, as epoch seconds."""
+    for entry in entries:
+        if '"timestamp"' not in entry.line:
+            continue
+        try:
+            value = json.loads(entry.line).get("timestamp")
+            return datetime.fromisoformat(value).timestamp()
+        except (ValueError, RecursionError, AttributeError, TypeError):
+            continue
+    return None
+
+
+def _stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_size, st.st_mtime_ns
+
+
 def _start_offset(path: Path, offset) -> int:
     size = _size(path) or 0
     if isinstance(offset, int) and not isinstance(offset, bool) and 0 <= offset <= size:
@@ -249,7 +309,9 @@ class Tailer:
     """Follows one session: its newest main file and that file's subagents.
 
     A file `readable` refuses is never opened. One call reads at most PASS_MAX_BYTES across all
-    files; a file the budget did not reach keeps its cursor for a later `poll`."""
+    files; a file the budget did not reach keeps its cursor for a later `poll`. A subagent
+    file `replay` left out is dormant: no cursor, only its size and mtime then and the call
+    its meta named."""
 
     def __init__(self, resolve_main: Callable[[], Path | None],
                  readable: Callable[[Path], bool]):
@@ -260,12 +322,11 @@ class Tailer:
         self._draining: list[tuple[FileCursor, int]] = []   # older files, read to a set end once
         self._descriptors: dict[Path, dict] = {}
         self._turn = 0                                      # the subagent file `poll` starts at
+        self._dormant: dict[str, tuple[Path, tuple[int, int] | None, str | None]] = {}
 
-    def _discover(self, main: Path, known: dict[str, FileCursor] | None = None
-                  ) -> dict[str, Path]:
+    def _discover(self, main: Path, known: Collection[str] = ()) -> dict[str, Path]:
         """`discover`, less what `readable` refuses; a file in `known` is not asked
         again (its reads go through `_read_at`, which never follows a link)."""
-        known = known or {}
         return {key: path for key, path in discover(main).items()
                 if key in known or self._readable(path)}
 
@@ -322,11 +383,33 @@ class Tailer:
             log.debug("transcript tail failed: %s %s", path, type(exc).__name__)
             return 0
 
+    @staticmethod
+    def _belongs(path: Path, call: str | None, calls: set[str], since: float | None) -> bool:
+        """Whether a subagent file belongs to the replayed main lines: its `call` is among
+        `calls`, or its meta names none and it was written at or after `since`."""
+        if call is not None:
+            return call in calls
+        if since is None:
+            return False
+        try:
+            return os.stat(path).st_mtime >= since
+        except OSError:
+            return False
+
+    def _wake(self, calls: set[str]) -> None:
+        """Dormant files that changed since the replay, or whose call is in `calls`, get a
+        cursor at their last REPLAY_ENTRIES lines."""
+        for key, (path, stamp, call) in list(self._dormant.items()):
+            if (call is not None and call in calls) or _stamp(path) != stamp:
+                del self._dormant[key]
+                self._cursors[key] = FileCursor(path, self._tail_start(path))
+
     def replay(self, since: dict[str, int] | None) -> Batch:
         main = self._resolve_main()
         self._main = main
         self._cursors = {}
         self._draining = []
+        self._dormant = {}
         if main is None:
             return []
         since = since or {}
@@ -342,32 +425,44 @@ class Tailer:
                     out.append((path, entries))
                     self._drain_later(cursor)
         main_key = _key_of(main)
-        ordered = [(main_key, current[main_key])] if main_key in current else []
-        ordered += self._newest_first({k: p for k, p in current.items() if k != main_key})
-        for key, path in ordered:
-            # A file absent from `since` starts at its last REPLAY_ENTRIES lines.
-            offset = (_start_offset(path, since[key]) if key in since
-                      else self._tail_start(path))
-            cursor = FileCursor(path, offset)
-            entries, used = self._read(cursor, min(REPLAY_MAX_BYTES, budget))
-            budget -= used
-            self._cursors[key] = cursor
-            out.append((path, entries))
+        calls: set[str] = set()
+        shown_since = None
+        if main_key in current:
+            entries, budget = self._replay_file(main_key, current[main_key], since, budget, out)
+            # On a resume the viewer holds the earlier lines, so a result names a call it shows.
+            calls = subagent_calls(entries, answers=main_key in since)
+            shown_since = first_time(entries)
+        for key, path in self._newest_first({k: p for k, p in current.items() if k != main_key}):
+            call = self._describe(path)["tool_use_id"]
+            if key in since or self._belongs(path, call, calls, shown_since):
+                _, budget = self._replay_file(key, path, since, budget, out)
+            else:
+                self._dormant[key] = (path, _stamp(path), call)
         return self._shrunk(out)
+
+    def _replay_file(self, key: str, path: Path, since: dict, budget: int,
+                     out: list[tuple[Path, list[Entry]]]) -> tuple[list[Entry], int]:
+        """Reads one file for `replay` into `out`; its entries and the budget left. A file
+        absent from `since` starts at its last REPLAY_ENTRIES lines."""
+        offset = _start_offset(path, since[key]) if key in since else self._tail_start(path)
+        cursor = FileCursor(path, offset)
+        entries, used = self._read(cursor, min(REPLAY_MAX_BYTES, budget))
+        self._cursors[key] = cursor
+        out.append((path, entries))
+        return entries, budget - used
 
     def poll(self, max_bytes: int) -> Batch:
         main = self._resolve_main()
         if main is not None and main != self._main:
             if self._main is not None:
-                for key, path in self._discover(self._main, self._cursors).items():
-                    self._cursors.setdefault(key, FileCursor(path))
+                self._follow_new_files()
                 for cursor in self._cursors.values():
                     self._drain_later(cursor)
             self._main = main
+            self._dormant = {}
             self._cursors = {key: FileCursor(path) for key, path in self._discover(main).items()}
         elif self._main is not None:
-            for key, path in self._discover(self._main, self._cursors).items():
-                self._cursors.setdefault(key, FileCursor(path))
+            self._follow_new_files()
         budget = PASS_MAX_BYTES
         out: list[tuple[Path, list[Entry]]] = []
         still = []
@@ -384,6 +479,9 @@ class Tailer:
             entries, used = self._read(cursor, min(max_bytes, budget))
             budget -= used
             out.append((cursor.path, entries))
+            self._wake(subagent_calls(entries))
+        elif self._dormant:
+            self._wake(set())
         others = [c for key, c in self._cursors.items() if key != main_key]
         if others:
             first = self._turn % len(others)
@@ -396,6 +494,14 @@ class Tailer:
                 budget -= used
                 out.append((cursor.path, entries))
         return self._shrunk(out)
+
+    def _follow_new_files(self) -> None:
+        """A cursor from 0 for every file of the followed main found since; never for a
+        dormant one."""
+        known = self._cursors.keys() | self._dormant.keys()
+        for key, path in self._discover(self._main, known).items():
+            if key not in self._dormant:
+                self._cursors.setdefault(key, FileCursor(path))
 
     def _shrunk(self, batch: list[tuple[Path, list[Entry]]]) -> Batch:
         return [(self._describe(path), [Entry(e.start, e.end, shrink(e.line)) for e in entries])

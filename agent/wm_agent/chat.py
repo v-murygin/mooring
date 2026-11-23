@@ -2,7 +2,9 @@
 
 `on_frame` runs on the channel thread and only queues; `run`'s loop reads transcripts and history.
 Up frames go through `Channel.send_reliable`: a refused frame stays pending and is sent first next
-pass. A pass sends at most FRAMES_PER_PASS frames per attachment, with progress after each.
+pass. A pass sends at most FRAMES_PER_PASS frames per attachment, with progress after each; while
+an attach's replay is pending, REPLAY_FRAMES_PER_PASS, so the first draw arrives whole. The replay
+ends with a frame for the main file with no entries: the viewer's "replay done".
 
 An attachment needs a UUID `claude_session_id` whose main file lies, after `realpath`, under
 `<config dir>/projects`; its tailer reads only what `_readable` accepts. Nothing here logs
@@ -35,6 +37,8 @@ CHAT_POLL_SECONDS = 0.25
 CHAT_FRAME_MAX_BYTES = 256 * 1024
 SEND_TIMEOUT_SECONDS = 5.0
 FRAMES_PER_PASS = 8
+# The replay is already read and bounded by the tailer's pass budget; this only paces sending it.
+REPLAY_FRAMES_PER_PASS = 256
 HISTORY_LIMIT = 50
 HISTORY_KEYS = ("claude_session_id", "cwd", "title", "last_at")
 MAX_VIEWER_CHARS = 128
@@ -56,6 +60,7 @@ class _Attachment:
         self.path: Path | None = None
         self.tailer: transcript.Tailer | None = None
         self.pending: collections.deque[str] = collections.deque()
+        self.replaying = False
 
 
 class ChatService:
@@ -141,6 +146,8 @@ class ChatService:
             if att.path is not None:
                 att.tailer = self._tailer_factory(lambda: att.path, _readable)
                 att.pending.extend(_frames(session, viewer, att.tailer.replay(since)))
+                att.pending.append(_frame(session, viewer, {"main": att.path.stem}, []))
+                att.replaying = True
         except Exception as error:  # noqa: BLE001 - a failed attach drops only itself
             log.warning("chat attach for session %s failed: %s", att.session_id,
                         type(error).__name__)
@@ -155,9 +162,11 @@ class ChatService:
 
     def _advance(self, key: tuple[str, str], att: _Attachment,
                  on_progress: Callable[[], None]) -> bool:
-        """Send what is pending, else poll and send: at most FRAMES_PER_PASS frames, the
-        rest next pass. False when a send was refused."""
+        """Send what is pending, else poll and send: at most FRAMES_PER_PASS frames
+        (REPLAY_FRAMES_PER_PASS while the replay is pending), the rest next pass. False when a
+        send was refused."""
         if not att.pending:
+            att.replaying = False
             path = self._resolve(att)
             if path is None:
                 self._drop(key, att)
@@ -165,7 +174,7 @@ class ChatService:
             att.path = path
             att.pending.extend(_frames(att.session, att.viewer,
                                        att.tailer.poll(CHAT_FRAME_MAX_BYTES)))
-        for _ in range(FRAMES_PER_PASS):
+        for _ in range(REPLAY_FRAMES_PER_PASS if att.replaying else FRAMES_PER_PASS):
             if not att.pending:
                 break
             with self._lock:
