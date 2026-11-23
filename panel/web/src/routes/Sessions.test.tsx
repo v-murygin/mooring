@@ -27,7 +27,7 @@ vi.mock('@/api/machines', async (importOriginal) => ({
   listMachines,
 }))
 
-import { Sessions } from './Sessions'
+import { Sessions, SessionsPane } from './Sessions'
 
 let store: Map<string, string>
 // Node's own `localStorage` global shadows jsdom's and is unusable here.
@@ -311,5 +311,58 @@ describe('Sessions', () => {
   it('the search box carries the hook the / shortcut uses', async () => {
     render(<MemoryRouter><Sessions /></MemoryRouter>)
     expect(screen.getByRole('searchbox', { name: 'Search sessions' })).toHaveAttribute('id', 'sessions-search')
+  })
+
+  describe('machine groups fold', () => {
+    const twoMachines = () => listSessions.mockResolvedValue([
+      row({ id: 70, title: 'Studio one', state: 'idle', display_state: 'idle' }),
+      row({ id: 71, title: 'Studio two' }),
+      row({ id: 72, title: 'Book one', machine_id: 1, machine_name: 'book' }),
+      row({ id: 73, title: 'Asking one', state: 'needs_input', display_state: 'needs_input' }),
+    ])
+
+    it('a header toggles its list and shows the row count while folded', async () => {
+      twoMachines()
+      render(<MemoryRouter><Sessions /></MemoryRouter>)
+      const header = await screen.findByRole('button', { name: 'studio' })
+      expect(header).toHaveAttribute('aria-expanded', 'true')
+      const listId = header.getAttribute('aria-controls') as string
+      fireEvent.click(header)
+      expect(header).toHaveAttribute('aria-expanded', 'false')
+      expect(document.getElementById(listId)).toHaveAttribute('hidden')
+      expect(screen.queryByRole('link', { name: 'Studio one' })).toBeNull()
+      expect(screen.getByRole('button', { name: /^studio\s?2$/ })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Book one' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /^studio\s?2$/ }))
+      expect(screen.getByRole('link', { name: 'Studio one' })).toBeInTheDocument()
+    })
+
+    it('stays folded after a remount', async () => {
+      twoMachines()
+      const first = render(<MemoryRouter><Sessions /></MemoryRouter>)
+      fireEvent.click(await screen.findByRole('button', { name: 'studio' }))
+      first.unmount()
+      render(<MemoryRouter><Sessions /></MemoryRouter>)
+      expect(await screen.findByRole('button', { name: /^studio\s?2$/ })).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByRole('link', { name: 'Studio one' })).toBeNull()
+      expect(await screen.findByRole('link', { name: 'Book one' })).toBeInTheDocument()
+    })
+
+    it('Needs you has no fold button', async () => {
+      twoMachines()
+      render(<MemoryRouter><Sessions /></MemoryRouter>)
+      await screen.findByRole('link', { name: 'Asking one' })
+      expect(screen.queryByRole('button', { name: /Needs you/ })).toBeNull()
+    })
+
+    it('the group of the open session is expanded even when stored as folded', async () => {
+      twoMachines()
+      store.set('wm.sessions.collapsed', JSON.stringify([1, 2]))
+      render(<MemoryRouter><SessionsPane variant="sidebar" currentId={71} /></MemoryRouter>)
+      expect(await screen.findByRole('link', { name: 'Studio two' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'studio' })).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByRole('button', { name: /^book\s?1$/ })).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByRole('link', { name: 'Book one' })).toBeNull()
+    })
   })
 })

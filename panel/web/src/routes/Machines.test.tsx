@@ -196,6 +196,19 @@ describe('Machines', () => {
     expect(screen.getAllByRole('button', { name: 'Rename' })).toHaveLength(1)
   })
 
+  it('the machine page draws Past conversations once while the clock re-renders it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      stub()
+      renderMachines('/machines?machine=4')
+      await screen.findByRole('heading', { level: 1, name: 'studio' })
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+      expect(screen.getAllByRole('button', { name: 'Show past conversations' })).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('past conversations open on request', async () => {
     const fetchMock = stub()
     renderMachines('/machines?machine=4')

@@ -182,7 +182,7 @@ function MachineDetail({ machine, refresh }: { machine: Machine; refresh: () => 
         </div>
       </div>
 
-      <MachineName key={machine.id} machine={machine} onRenamed={refresh} />
+      <MachineName machine={machine} onRenamed={refresh} />
 
       {!machine.online && <OfflineHelp machine={machine} variant="inline" />}
 
@@ -198,11 +198,11 @@ function MachineDetail({ machine, refresh }: { machine: Machine; refresh: () => 
         <Item title="Running sessions" detail={String(machine.non_ended_sessions)} />
       </ItemGroup>
 
-      <PastConversations key={machine.id} machineId={machine.id} />
+      <PastConversations machineId={machine.id} />
 
       {machine.has_watchdog && <WatchdogSection machine={machine} />}
 
-      <Details key={machine.id} machine={machine} refresh={refresh} />
+      <Details machine={machine} refresh={refresh} />
     </>
   )
 }
@@ -242,7 +242,7 @@ export function Machines() {
         <PageShell underBar>
           <div className="flex flex-col gap-6">
             {banners}
-            <MachineDetail machine={machine} refresh={refresh} />
+            <MachineDetail key={machine.id} machine={machine} refresh={refresh} />
           </div>
         </PageShell>
       </>

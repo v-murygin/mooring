@@ -615,6 +615,11 @@ place with core's order kept inside each group - "Needs you" first, then one
 group per machine in order of first appearance under a thin machine header. An
 empty group is not drawn.
 
+A machine header is a button (`aria-expanded`, `aria-controls`, a chevron) that
+folds its group's list. A folded header shows the group's row count. The folded
+machine ids are kept per browser in `localStorage` (`wm.sessions.collapsed`). "Needs
+you" never folds, and the group that holds the open session is always expanded.
+
 ---
 
 ## 8. Accessibility
