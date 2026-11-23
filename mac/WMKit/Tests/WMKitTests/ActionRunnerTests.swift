@@ -280,6 +280,67 @@ struct ActionRunnerTests {
         #expect(fake.calls().filter { $0.hasPrefix("status|") }.count == 2)
     }
 
+    @Test func aRefusedRunIsNotHandedOn() async throws {
+        let fake = try FakeWm("""
+            case "$1" in
+              ctl) sleep 1; echo '{"v":1,"ok":true,"action":"restart","detail":""}' ;;
+              install) echo installed ;;
+              *) echo '{}' ;;
+            esac
+            """)
+        let handed = Handed()
+        let (runner, status) = runner(fake) { command, result in
+            handed.runs.append((command, result, false))
+        }
+        let restart = Task { await status.ctl(.restart) }
+        #expect(await eventually { status.ctlRunning == .restart })
+
+        let refused = await runner.run(.install(watchdog: true), key: repair, title: "Repair the install")
+
+        #expect(refused.refused)
+        #expect(handed.runs.isEmpty)
+        _ = await restart.value
+    }
+
+    @Test func aStoppedRunIsHandedOnAsStopped() async throws {
+        let fake = try installWm("echo started; sleep 30 & wait")
+        let handed = Handed()
+        let (runner, _) = runner(fake) { command, result in
+            handed.runs.append((command, result, false))
+        }
+        let run = Task { await runner.run(.install(watchdog: true), key: repair, title: "Repair the install") }
+        #expect(await eventually { runner.progress(for: repair)?.lines == ["started"] })
+
+        runner.stop()
+        _ = await run.value
+
+        #expect(handed.runs.count == 1)
+        #expect(handed.runs.first?.command == .install(watchdog: true))
+        #expect(handed.runs.first?.result.stopped == true)
+    }
+
+    @Test func anOutputLineLeavesTheLockUntouched() async throws {
+        let fake = try installWm("echo first; sleep 0.3; echo second; sleep 0.3; echo third")
+        let (runner, _) = runner(fake)
+        let run = Task { await runner.run(.install(watchdog: true), key: repair, title: "Repair the install") }
+        #expect(await eventually { runner.progress(for: repair)?.lines == ["first"] })
+        let changed = Changed()
+
+        withObservationTracking {
+            _ = runner.lockReason
+            _ = runner.actionsLocked
+            _ = runner.canStop
+            _ = runner.isBusy
+        } onChange: {
+            changed.set()
+        }
+        #expect(await eventually { runner.progress(for: repair)?.lines.count == 2 })
+
+        #expect(!changed.value)
+        _ = await run.value
+        #expect(changed.value)
+    }
+
     @Test func aCtlOnItsWayLocksTheActions() async throws {
         let fake = try FakeWm("""
             case "$1" in

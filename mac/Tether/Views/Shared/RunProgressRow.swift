@@ -29,12 +29,13 @@ struct RunProgressRow: View {
         HStack(spacing: 8) {
             ProgressView()
                 .controlSize(.small)
-            Text(progress.lastLine ?? "")
-                .font(.callout.monospaced())
+            // An output line in the terminal's font; before the first one, what runs.
+            Text(progress.runningLine)
+                .font(progress.lastLine == nil ? .callout : .callout.monospaced())
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .help(progress.lastLine ?? "")
+                .help(progress.runningLine)
             Spacer(minLength: 12)
             TimelineView(.periodic(from: progress.startedAt, by: 1)) { context in
                 let elapsed = progress.elapsed(now: context.date)
@@ -47,9 +48,12 @@ struct RunProgressRow: View {
             }
             if runner.running == key, runner.canStop {
                 Button("Stop") { runner.stop() }
+                    .help("Stop: " + progress.title)
             }
         }
+        // Entering the group names the run, so Stop inside it reads as stopping that run.
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(progress.title)
     }
 
     private func ended(_ progress: RunProgress) -> some View {

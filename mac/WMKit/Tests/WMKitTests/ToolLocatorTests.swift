@@ -35,6 +35,35 @@ struct ToolLocatorTests {
         #expect(ToolLocator.locate(names: [], home: home) { _ in true } == nil)
     }
 
+    @Test func anExecutableFolderIsNotATool() throws {
+        let home = TempFolder()
+        let bin = home.url.appending(path: ".local/bin", directoryHint: .isDirectory)
+        let name = "wm-test-tool-\(UUID().uuidString)"
+        let folder = bin.appending(path: name, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+
+        #expect(!ToolLocator.isExecutableFile(folder))
+        #expect(ToolLocator.locate(names: [name], home: home.url) == nil)
+    }
+
+    @Test func anExecutableFileIsATool() throws {
+        let home = TempFolder()
+        let bin = home.url.appending(path: ".local/bin", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let name = "wm-test-tool-\(UUID().uuidString)"
+        let tool = bin.appending(path: name)
+        try "#!/bin/sh\n".write(to: tool, atomically: true, encoding: .utf8)
+        let plain = bin.appending(path: name + "-plain")
+        try "text".write(to: plain, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: plain.path)
+
+        #expect(ToolLocator.isExecutableFile(tool))
+        #expect(!ToolLocator.isExecutableFile(plain))
+        #expect(ToolLocator.locate(names: [name], home: home.url)?.path == tool.path)
+    }
+
     @Test func theSearchIsTheLaunchdPathList() {
         #expect(
             ToolLocator.directories(home: home).joined(separator: ":") == WmLocator.launchdPath(home: home)

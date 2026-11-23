@@ -86,6 +86,19 @@ struct RunProgressTests {
         #expect(progress.transcript.count == 202)
     }
 
+    @Test func aRunningRowNamesTheRunUntilAnOutputLineArrives() {
+        var progress = RunProgress(
+            title: "Update the agent to v0.6.0", command: .ctl(.update(tag: "v0.6.0")), startedAt: start
+        )
+        #expect(progress.runningLine == "Update the agent to v0.6.0")
+
+        progress.append("   ")
+        #expect(progress.runningLine == "Update the agent to v0.6.0")
+
+        progress.append("installed v0.6.0")
+        #expect(progress.runningLine == "installed v0.6.0")
+    }
+
     @Test func aRunWithoutAStartEventHasNoDollarLine() {
         var progress = RunProgress(title: "Repair the install", command: .install(watchdog: true), startedAt: start)
         progress.append("installed")

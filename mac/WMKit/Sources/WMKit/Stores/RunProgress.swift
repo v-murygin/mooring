@@ -52,6 +52,9 @@ public struct RunProgress: Equatable, Sendable {
         lines.last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
+    /// What a running row says: the newest output line, else what runs.
+    public var runningLine: String { lastLine ?? title }
+
     /// The time from the start to the end, or to `now` while it runs.
     public func elapsed(now: Date) -> Duration {
         .seconds(max(0, (endedAt ?? now).timeIntervalSince(startedAt)).rounded(.down))

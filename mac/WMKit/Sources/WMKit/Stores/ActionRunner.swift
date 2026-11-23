@@ -45,6 +45,8 @@ public final class ActionRunner {
 
     /// The row whose run is on its way.
     public private(set) var running: RunKey?
+    /// The command of that run, kept apart from its progress, which changes with every line.
+    private var runningCommand: WmCommand?
     private var runs: [RunKey: RunProgress] = [:]
     /// The rows in the order their last run started, oldest first.
     private var order: [RunKey] = []
@@ -83,7 +85,7 @@ public final class ActionRunner {
 
     /// What holds the agent now, in words; nil while nothing does.
     public var lockReason: String? {
-        if let running, let command = runs[running]?.command { return BusyReason.of(command) }
+        if let runningCommand { return BusyReason.of(runningCommand) }
         if let ctl = status.ctlRunning { return BusyReason.of(ctl) }
         if status.accessChecking { return BusyReason.cswapCheck }
         if status.pairRunning { return BusyReason.pairing }
@@ -109,11 +111,13 @@ public final class ActionRunner {
         begin(RunProgress(title: title, command: command, startedAt: now()), key: key)
         self.client = client
         running = key
+        runningCommand = command
         status.noteOwnerAction()
         let outcome = command.streams
             ? await stream(command, key: key, client)
             : await once(command, key: key, client)
         running = nil
+        runningCommand = nil
         self.client = nil
         runs[key]?.finish(outcome, at: now())
         await status.refreshAfterAction()
@@ -123,15 +127,12 @@ public final class ActionRunner {
 
     /// Only a streamed command can be stopped; one JSON answer, such as `wm ctl update`, runs to
     /// its end so the agent is never left half installed.
-    public var canStop: Bool {
-        guard let running else { return false }
-        return runs[running]?.command.streams == true
-    }
+    public var canStop: Bool { runningCommand?.streams == true }
 
     /// Stops the run on its way: SIGTERM through the client, SIGKILL after the grace time.
     public func stop() {
-        guard canStop, let running, let command = runs[running]?.command, let client else { return }
-        let joinKey = command.joinKey
+        guard canStop, let runningCommand, let client else { return }
+        let joinKey = runningCommand.joinKey
         Task { await client.cancel(joinKey: joinKey) }
     }
 

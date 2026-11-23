@@ -24,6 +24,14 @@ public enum ToolLocator {
 
     /// The locator with the real file system.
     public static func locate(names: [String], home: URL) -> URL? {
-        locate(names: names, home: home) { FileManager.default.isExecutableFile(atPath: $0.path) }
+        locate(names: names, home: home, isExecutable: isExecutableFile)
+    }
+
+    /// An executable file; a folder has execute bits too, but nothing can run it.
+    public static func isExecutableFile(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+            && !isDirectory.boolValue
+            && FileManager.default.isExecutableFile(atPath: url.path)
     }
 }
