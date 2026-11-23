@@ -30,7 +30,9 @@ public enum RelaunchWaiter {
             )
         }
         let arguments = argv.map { strdup($0) } + [nil]
-        let environment = [strdup("PATH=/usr/bin:/bin:/usr/sbin:/sbin"), nil]
+        let environment = [
+            strdup("PATH=/usr/bin:/bin:/usr/sbin:/sbin"), strdup("HOME=" + NSHomeDirectory()), nil,
+        ]
         defer { (arguments + environment).forEach { free($0) } }
         var child: pid_t = 0
         let status = posix_spawn(&child, argv[0], &actions, &attributes, arguments, environment)

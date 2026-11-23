@@ -55,17 +55,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// A connect request on its way is withdrawn first, so the panel stops listing it; one approved
-    /// meanwhile finishes its follow-up first. Then an app update staged with Later goes in place.
+    /// meanwhile finishes its follow-up first. Then an app update staged with Later is checked again
+    /// and goes in place.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let join = services.joinFlow
         let updater = services.updater
-        guard join.isRunning else {
-            updater.finishAtQuit()
+        guard join.isRunning || updater.finishesAtQuit else {
+            updater.cancelForQuit()
             return .terminateNow
         }
         Task {
             await join.withdraw()
-            updater.finishAtQuit()
+            await updater.finishAtQuit()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

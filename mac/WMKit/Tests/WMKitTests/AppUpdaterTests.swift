@@ -564,7 +564,7 @@ struct AppUpdaterTests {
         let rig = try Rig(world: UpdateWorld())
         try await rig.ready("0.6.1")
         let staged = try #require(rig.world.staged().first)
-        rig.updater.finishAtQuit()
+        await rig.updater.finishAtQuit()
         #expect(rig.events.lines == ["swap \(staged.lastPathComponent) Tether.app"])
         #expect(rig.world.staged().isEmpty)
         #expect(rig.preferences.appUpdatePending == "0.6.1")
@@ -577,7 +577,7 @@ struct AppUpdaterTests {
         try rig.world.publish("0.6.1")
         await rig.updater.check(manual: true)
         let before = rig.world.bundleDigest()
-        rig.updater.finishAtQuit()
+        await rig.updater.finishAtQuit()
         #expect(rig.events.lines.isEmpty)
         #expect(rig.world.bundleDigest() == before)
     }
@@ -588,6 +588,7 @@ struct AppUpdaterTests {
         // The app was moved away meanwhile: nothing to swap with.
         try FileManager.default.removeItem(at: rig.world.bundle)
         rig.updater.relaunch()
+        try await waitUntil { if case .failed = rig.updater.state { true } else { false } }
         guard case .failed(let failure) = rig.updater.state else {
             Issue.record("\(rig.updater.state)")
             return
@@ -665,7 +666,7 @@ struct AppUpdaterTests {
             (.needsGh(UpdateFailureText.ghMissing), UpdateFailureText.ghMissing, .openTools),
         ]
         for (state, line, button) in rows {
-            #expect(state.line(app: app) == line)
+            #expect(state.line(app: app, now: at.addingTimeInterval(60)) == line)
             #expect(state.button == button)
         }
         #expect(AppUpdateState.downloading(release, bytes: 10).button == .stop)
@@ -691,6 +692,180 @@ struct AppUpdaterTests {
         #expect(banners.contains(MenuBanner(
             message: "Tether 0.6.1 is available", button: "Update Tether", action: .settings(.general, .updateApp)
         )))
+    }
+
+    // MARK: The staged copy at the swap
+
+    enum Tamper: String, CaseIterable, Sendable {
+        /// A file inside changed, which breaks the seal.
+        case changedFile
+        /// The folder was replaced by a link to another copy.
+        case symlink
+        /// Others can write into it.
+        case mode
+    }
+
+    private static func tamper(_ how: Tamper, _ rig: Rig, _ staged: URL) throws {
+        let manager = FileManager.default
+        switch how {
+        case .changedFile:
+            try Data("another launcher".utf8).write(to: staged.appending(path: "Contents/MacOS/Tether"))
+            rig.checker.set { url in
+                url.lastPathComponent.hasPrefix(".Tether-update-") ? .fail("a sealed resource is missing or invalid") : .pass
+            }
+        case .symlink:
+            let elsewhere = rig.world.root.url.appending(path: "elsewhere", directoryHint: .isDirectory)
+            try manager.moveItem(at: staged, to: elsewhere)
+            try manager.createSymbolicLink(at: staged, withDestinationURL: elsewhere)
+        case .mode:
+            try manager.setAttributes([.posixPermissions: 0o777], ofItemAtPath: staged.path)
+        }
+    }
+
+    @Test(arguments: Tamper.allCases)
+    func aStagedCopyChangedAfterLaterIsNotSwappedInAtQuit(how: Tamper) async throws {
+        let rig = try Rig(world: UpdateWorld())
+        try await rig.ready("0.6.1")
+        let staged = try #require(rig.world.staged().first)
+        let before = rig.world.bundleDigest()
+        try Self.tamper(how, rig, staged)
+
+        await rig.updater.finishAtQuit()
+
+        #expect(rig.events.lines.isEmpty, "\(how)")
+        #expect(rig.world.bundleDigest() == before)
+        #expect(rig.world.staged().isEmpty)
+        #expect(rig.preferences.appUpdatePending == nil)
+        #expect(rig.updater.state.line(app: SemVer(0, 5, 0)) == UpdateFailureText.notTrusted)
+    }
+
+    @Test func aStagedCopyChangedAfterLaterIsNotSwappedInByRelaunch() async throws {
+        let rig = try Rig(world: UpdateWorld())
+        try await rig.ready("0.6.1")
+        let staged = try #require(rig.world.staged().first)
+        let before = rig.world.bundleDigest()
+        let checksBefore = rig.checker.checked.count
+        try Self.tamper(.changedFile, rig, staged)
+
+        rig.updater.relaunch()
+        try await waitUntil { if case .failed = rig.updater.state { true } else { false } }
+
+        #expect(rig.checker.checked.count == checksBefore + 1)
+        #expect(rig.events.lines.isEmpty)
+        #expect(rig.world.bundleDigest() == before)
+        #expect(rig.world.staged().isEmpty)
+    }
+
+    @Test func relaunchIsRefusedWhileAnotherActionRuns() async throws {
+        let rig = try Rig(world: UpdateWorld())
+        try await rig.ready("0.6.1")
+        #expect(rig.updater.showsReadyAlert)
+        rig.blocker = "An install of the agent is running"
+        // The alert waits until nothing else runs; the row's Relaunch says why it is off.
+        #expect(!rig.updater.showsReadyAlert)
+        #expect(rig.updater.blockedReason == "Another action is running")
+        rig.updater.relaunch()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(rig.events.lines.isEmpty)
+        #expect(rig.updater.state == .ready(Self.release("0.6.1")))
+        #expect(rig.world.staged().count == 1)
+        rig.blocker = nil
+        #expect(rig.updater.showsReadyAlert)
+    }
+
+    // MARK: Smaller cases
+
+    @Test func aDownloadFolderThatCannotBeMadeSaysSoWithTryAgain() async throws {
+        let rig = try Rig(world: UpdateWorld())
+        try rig.world.publish("0.6.1")
+        await rig.updater.check(manual: true)
+        // A file where the cache folder should be.
+        try FileManager.default.removeItem(at: rig.world.cache)
+        try Data("x".utf8).write(to: rig.world.cache)
+        await rig.updater.download()
+        guard case .failed(let failure) = rig.updater.state else {
+            Issue.record("\(rig.updater.state)")
+            return
+        }
+        #expect(failure.message.hasPrefix("Cannot write the download folder: "))
+        #expect(failure.message.hasSuffix("."))
+        #expect(!failure.byHand)
+        #expect(failure.release == Self.release("0.6.1"))
+        #expect(rig.updater.state.button == .tryAgain)
+    }
+
+    @Test func signedOutDuringTheDownloadOffersOpenTools() async throws {
+        let rig = try Rig(world: UpdateWorld())
+        try rig.world.publish("0.6.1")
+        await rig.updater.check(manual: true)
+        try rig.world.answer("download.exit", "4")
+        await rig.updater.download()
+        #expect(rig.updater.state == .needsGh(UpdateFailureText.signedOut))
+        #expect(rig.updater.state.button == .openTools)
+        #expect(rig.world.downloads().isEmpty)
+    }
+
+    @Test func aNewerReleaseClearsTheReadyAlertOfTheOlderCopy() async throws {
+        let rig = try Rig(world: UpdateWorld())
+        try await rig.ready("0.6.1")
+        #expect(rig.updater.readyAlert == Self.release("0.6.1"))
+        try rig.world.publish("0.6.2")
+        await rig.updater.check(manual: false)
+        #expect(rig.updater.readyAlert == nil)
+        #expect(!rig.updater.showsReadyAlert)
+    }
+
+    @Test func aCheckOnAnotherDayNamesTheDay() {
+        let now = Date(timeIntervalSince1970: 1_795_400_000)
+        let earlier = now.addingTimeInterval(-3 * 86_400)
+        #expect(AppUpdateState.upToDate(checkedAt: earlier).line(app: SemVer(0, 6, 0), now: now)
+            == "Tether is up to date (checked \(Ages.moment(earlier, now: now)))")
+        #expect(Ages.moment(earlier, now: now) != Ages.clock(earlier))
+        let today = now.addingTimeInterval(-60)
+        #expect(AppUpdateState.upToDate(checkedAt: today).line(app: SemVer(0, 6, 0), now: now)
+            == "Tether is up to date (checked \(Ages.clock(today)))")
+    }
+
+    enum ImageApp: String, CaseIterable, Sendable {
+        case symlink, otherName, file
+    }
+
+    @Test(arguments: ImageApp.allCases)
+    func theImageMustHoldARealTetherApp(kind: ImageApp) async throws {
+        let rig = try Rig(world: UpdateWorld())
+        try rig.world.publish("0.6.1")
+        let manager = FileManager.default
+        let app = rig.world.image.appending(path: "Tether.app")
+        switch kind {
+        case .symlink:
+            let real = rig.world.root.url.appending(path: "real.app", directoryHint: .isDirectory)
+            try manager.moveItem(at: app, to: real)
+            try manager.createSymbolicLink(at: app, withDestinationURL: real)
+        case .otherName:
+            try manager.moveItem(at: app, to: rig.world.image.appending(path: "Teth3r.app"))
+        case .file:
+            try manager.removeItem(at: app)
+            try Data("x".utf8).write(to: app)
+        }
+        await rig.updater.check(manual: true)
+        await rig.updater.download()
+        #expect(rig.updater.state.line(app: SemVer(0, 5, 0)) == UpdateFailureText.notOneApp, "\(kind)")
+        #expect(rig.checker.checked.isEmpty)
+        #expect(!rig.world.calls().contains { $0.hasPrefix("ditto|") })
+    }
+
+    @Test func aCopyStagedWhileTheSweepWaitsOnAMountIsKept() async throws {
+        let world = try UpdateWorld()
+        let download = world.cache.appending(path: "update-0.6.1-\(UUID().uuidString)")
+        let mount = download.appending(path: "dmg.q7I6Jl")
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        let fresh = world.apps.appending(path: ".Tether-update-\(UUID().uuidString)")
+        // The detach takes long enough for an update to stage a copy meanwhile.
+        try world.answer("detach.mkdir", fresh.path)
+        let rig = Rig(world: world)
+        rig.mounts = [mount.path]
+        await rig.updater.launch()
+        #expect(FileManager.default.fileExists(atPath: fresh.path))
     }
 }
 

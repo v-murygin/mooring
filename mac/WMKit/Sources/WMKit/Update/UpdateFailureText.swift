@@ -14,6 +14,10 @@ public enum UpdateFailureText {
     public static let busy = "Another action is running"
     public static let unreadable = "GitHub CLI gave an answer Tether cannot read."
 
+    public static func cannotWriteDownload(_ reason: String) -> String {
+        "Cannot write the download folder: \(reason.hasSuffix(".") ? String(reason.dropLast()) : reason)."
+    }
+
     public static func noAssets(tag: String) -> String {
         "Release \(tag) has no Tether download."
     }

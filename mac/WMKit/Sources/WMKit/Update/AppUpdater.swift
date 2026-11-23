@@ -267,6 +267,8 @@ public final class AppUpdater {
 
     private enum StepFailure: Error {
         case failed(UpdateFailure)
+        /// gh is missing or signed out: the fix is in Tools.
+        case needsGh(String)
         case cancelled
     }
 
@@ -277,9 +279,13 @@ public final class AppUpdater {
         )
         var stagedCopy: URL?
         do {
-            try FileManager.default.createDirectory(
-                at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
-            )
+            do {
+                try FileManager.default.createDirectory(
+                    at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+                )
+            } catch {
+                throw fail(UpdateFailureText.cannotWriteDownload(error.localizedDescription), release)
+            }
             try await fetchAssets(release, gh: gh, into: folder)
             state = .verifying(release)
             let dmg = folder.appending(path: release.dmg)
@@ -304,17 +310,10 @@ public final class AppUpdater {
         } catch {
             try? FileManager.default.removeItem(at: folder)
             if let stagedCopy { try? FileManager.default.removeItem(at: stagedCopy) }
-            if case StepFailure.failed(let failure) = error {
-                state = .failed(failure)
-            } else if Task.isCancelled || (error as? StepFailure) != nil {
-                state = .available(release)
-            } else {
-                state = .failed(UpdateFailure(
-                    message: UpdateFailureText.cannotReplace(
-                        folder: setup.cache.path, reason: error.localizedDescription
-                    ),
-                    release: release
-                ))
+            switch error as? StepFailure {
+            case .failed(let failure)?: state = .failed(failure)
+            case .needsGh(let text)?: state = .needsGh(text)
+            case .cancelled?, nil: state = .available(release)
             }
         }
     }
@@ -337,9 +336,10 @@ public final class AppUpdater {
             timeout: .seconds(600)
         )
         if result.cancelled || Task.isCancelled { throw StepFailure.cancelled }
-        if let failed = Self.ghFailure(result, release: release) {
-            if case .failed(let failure) = failed { throw StepFailure.failed(failure) }
-            throw StepFailure.failed(UpdateFailure(message: failed.line(app: setup.app), release: release))
+        switch Self.ghFailure(result, release: release) {
+        case .failed(let failure)?: throw StepFailure.failed(failure)
+        case .needsGh(let text)?: throw StepFailure.needsGh(text)
+        default: return
         }
     }
 
@@ -402,11 +402,30 @@ public final class AppUpdater {
         }
     }
 
+    /// The image holds one app, a real `Tether.app` folder: `ditto` and the swap only ever see a
+    /// real bundle, never a link or a file.
     private func oneApp(on mount: URL) throws -> URL {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: mount.path)) ?? []
-        let apps = names.filter { $0.hasSuffix(".app") }
-        guard apps.count == 1 else { throw fail(UpdateFailureText.notOneApp, currentRelease) }
-        return mount.appending(path: apps[0], directoryHint: .isDirectory)
+        let app = mount.appending(path: "Tether.app", directoryHint: .isDirectory)
+        guard names.filter({ $0.hasSuffix(".app") }) == ["Tether.app"], Self.isRealFolder(app) else {
+            throw fail(UpdateFailureText.notOneApp, currentRelease)
+        }
+        return app
+    }
+
+    private static func isRealFolder(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
+    }
+
+    /// The staged copy is still the one checked: a real folder of this user that only this user can
+    /// reach into, sealed by Tether's Developer ID with the release's version and bundle id.
+    private func checkStagedAgain(_ copy: URL, release: AppRelease) async throws {
+        var info = stat()
+        guard lstat(copy.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == getuid(),
+              info.st_mode & 0o777 == 0o700
+        else { throw fail(UpdateFailureText.notTrusted, release) }
+        try await checkApp(copy, release: release)
     }
 
     /// Tether's Developer ID and identifier in the signature, notarized for Gatekeeper, and the
@@ -452,22 +471,36 @@ public final class AppUpdater {
     private func removeStaged() {
         if let staged { try? FileManager.default.removeItem(at: staged) }
         staged = nil
+        readyAlert = nil
         if case .ready = state { state = .idle }
     }
 
     // MARK: Relaunch and quit
 
+    /// The ready alert waits while another action runs; the row's Relaunch says why it is off.
+    public var showsReadyAlert: Bool {
+        readyAlert != nil && blocker() == nil
+    }
+
     public func dismissReadyAlert() {
         readyAlert = nil
     }
 
-    /// Swaps the staged copy in, leaves the relaunch notice in case the app does not come back,
-    /// starts the waiter and quits.
+    /// Whether quitting now has a swap to finish first.
+    public var finishesAtQuit: Bool {
+        if case .ready = state { true } else { false }
+    }
+
+    /// Checks the staged copy again and swaps it in, leaves the relaunch notice in case the app does
+    /// not come back, starts the waiter and quits. Refused while another action runs: quitting
+    /// would cut it off.
     public func relaunch() {
-        guard case .ready(let release) = state, install(release) else { return }
+        guard case .ready(let release) = state, blocker() == nil else { return }
         state = .installing(release)
+        readyAlert = nil
         let notice = setup.notice
         Task {
+            guard await install(release) else { return }
             await notice.schedule(version: release.version)
             do {
                 try setup.finisher.relaunch(pid: setup.pid, bundle: setup.bundle)
@@ -478,18 +511,36 @@ public final class AppUpdater {
         }
     }
 
-    /// At quit: a staged copy (Later) goes in place; nothing else runs. A download on its way stops;
-    /// what it leaves is cleared at the next launch.
-    public func finishAtQuit() {
+    /// Stops a download on its way, so its tools stop too; what it leaves is cleared at the next
+    /// launch.
+    public func cancelForQuit() {
         download?.cancel()
+    }
+
+    /// At quit: a staged copy (Later) goes in place once it passes its check again; nothing else
+    /// runs.
+    public func finishAtQuit() async {
+        cancelForQuit()
         if case .ready(let release) = state {
-            _ = install(release)
+            _ = await install(release)
         }
     }
 
-    private func install(_ release: AppRelease) -> Bool {
+    private func install(_ release: AppRelease) async -> Bool {
         guard let staged else { return false }
         let manager = FileManager.default
+        let folder = setup.bundle.deletingLastPathComponent().path
+        do {
+            try await checkStagedAgain(staged, release: release)
+        } catch {
+            try? manager.removeItem(at: staged)
+            self.staged = nil
+            let failure = if case StepFailure.failed(let failure) = error { failure } else {
+                UpdateFailure(message: UpdateFailureText.notTrusted, release: release)
+            }
+            state = .failed(failure)
+            return false
+        }
         let mode = (try? manager.attributesOfItem(atPath: setup.bundle.path)[.posixPermissions] as? Int) ?? 0o755
         try? manager.setAttributes([.posixPermissions: mode], ofItemAtPath: staged.path)
         do {
@@ -499,9 +550,7 @@ public final class AppUpdater {
             try? manager.removeItem(at: staged)
             self.staged = nil
             state = .failed(UpdateFailure(
-                message: UpdateFailureText.cannotReplace(
-                    folder: setup.bundle.deletingLastPathComponent().path, reason: reason
-                ),
+                message: UpdateFailureText.cannotReplace(folder: folder, reason: reason),
                 release: release, byHand: true
             ))
             return false

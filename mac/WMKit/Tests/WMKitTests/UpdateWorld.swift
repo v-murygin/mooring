@@ -182,7 +182,7 @@ final class UpdateWorld: @unchecked Sendable {
         """
 
     /// `attach` copies `image/` to `<-mountrandom dir>/dmg.AbCdEf` and prints the plist; `detach`
-    /// removes the mount. Both warn on stderr while they succeed, as on macOS 27.
+    /// removes the mount (with `detach.mkdir`, it first makes that folder). Both warn on stderr while they succeed, as on macOS 27.
     private static let hdiutil = """
         case "$1" in
         attach)
@@ -202,6 +202,7 @@ final class UpdateWorld: @unchecked Sendable {
           exit 0 ;;
         detach)
           echo "hdiutil: WARNING: 'hdiutil detach ...' is deprecated." >&2
+          [ -f "$A/detach.mkdir" ] && mkdir -p "$(cat "$A/detach.mkdir")"
           rm -rf "$2"
           echo '"disk9" ejected.'
           exit 0 ;;

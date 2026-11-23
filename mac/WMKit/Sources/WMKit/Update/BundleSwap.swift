@@ -46,6 +46,8 @@ public enum UpdateSweep {
         mounts: @Sendable () -> [String] = mountedPaths
     ) async {
         let manager = FileManager.default
+        // Listed before any detach, which can take a minute: a copy an update stages meanwhile stays.
+        let leftovers = ((try? manager.contentsOfDirectory(atPath: bundleParent.path)) ?? []).filter(isStagedName)
         let downloads = ((try? manager.contentsOfDirectory(atPath: cache.path)) ?? [])
             .filter { $0.hasPrefix("update-") }
             .map { cache.appending(path: $0, directoryHint: .isDirectory) }
@@ -65,7 +67,7 @@ public enum UpdateSweep {
             guard !stuck.contains(where: { $0.hasPrefix(path) || $0.hasPrefix(resolved) }) else { continue }
             try? manager.removeItem(at: folder)
         }
-        for name in (try? manager.contentsOfDirectory(atPath: bundleParent.path)) ?? [] where isStagedName(name) {
+        for name in leftovers {
             try? manager.removeItem(at: bundleParent.appending(path: name))
         }
     }

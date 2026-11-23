@@ -51,7 +51,7 @@ struct AboutSection: View {
         .alert(
             updater.readyAlert.map { AppUpdateText.readyTitle($0.version) } ?? "",
             isPresented: Binding(
-                get: { updater.readyAlert != nil },
+                get: { updater.showsReadyAlert },
                 set: { if !$0 { updater.dismissReadyAlert() } }
             )
         ) {
@@ -124,7 +124,8 @@ struct AboutSection: View {
                 .help("Stop the download")
         case .relaunch:
             Button(button.title) { updater.relaunch() }
-                .help(AppUpdateText.readyMessage)
+                .disabled(blocked != nil)
+                .help(blocked ?? AppUpdateText.readyMessage)
         case .openTools:
             Button(button.title) { router.open(.tools) }
         }
