@@ -30,6 +30,7 @@ function reply(body: unknown, status = 200) {
 function stub() {
   const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
     if (url === '/_api/machines') return reply({ machines })
+    if (url === '/_api/join-requests') return reply({ requests: [] })
     if (url.endsWith('/watchdog')) return reply(wdStatus)
     if (url === '/_api/machines/4/history') {
       return reply({ items: [{ claude_session_id: 'c1', cwd: '/work/a', title: 'Old talk', last_at: null }] })
@@ -170,10 +171,11 @@ describe('Machines', () => {
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/machines$/))
   })
 
-  it('rename keeps its inline form and sends a PATCH', async () => {
+  it('rename lives in the header and sends a PATCH', async () => {
     const fetchMock = stub()
     renderMachines('/machines?machine=5')
     await screen.findByRole('heading', { level: 1, name: 'laptop' })
+    expect(screen.getByRole('heading', { level: 2, name: 'laptop' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Rename' }))
     fireEvent.change(screen.getByLabelText('Machine name'), { target: { value: 'air' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -182,6 +184,16 @@ describe('Machines', () => {
       expect(patch?.[0]).toBe('/_api/machines/5')
       expect(JSON.parse(patch?.[1].body)).toEqual({ name: 'air' })
     })
+  })
+
+  it('Details has no Rename row', async () => {
+    stub()
+    renderMachines('/machines?machine=5')
+    await screen.findByRole('heading', { level: 1, name: 'laptop' })
+    const details = screen.getByRole('region', { name: 'Details' })
+    expect(within(details).queryByRole('button', { name: 'Rename' })).toBeNull()
+    expect(within(details).getByRole('button', { name: 'Remove' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Rename' })).toHaveLength(1)
   })
 
   it('past conversations open on request', async () => {

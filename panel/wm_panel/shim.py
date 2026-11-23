@@ -200,6 +200,27 @@ async def switch_account(machine_id: int, request: Request):
     )
 
 
+@router.get("/join-requests")
+async def list_join_requests():
+    return await _proxy("GET", "/api/join-requests")
+
+
+@router.post("/join-requests/{request_id}/approve")
+async def approve_join(request_id: str, request: Request):
+    if not _UUID.fullmatch(request_id):
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    return await _forward(request, "POST", f"/api/join-requests/{request_id}/approve",
+                          {"name": str})
+
+
+@router.post("/join-requests/{request_id}/deny")
+async def deny_join(request_id: str):
+    # The body is never read: a denial carries no arguments.
+    if not _UUID.fullmatch(request_id):
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    return await _proxy("POST", f"/api/join-requests/{request_id}/deny")
+
+
 @router.get("/machines/{machine_id}/folders")
 async def list_folders(machine_id: int, request: Request):
     path = request.query_params.get("path")

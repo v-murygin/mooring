@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
-import { listMachines, removeMachine, renameMachine, type Machine } from '@/api/machines'
+import { listMachines, removeMachine, type Machine } from '@/api/machines'
 import { AccountSwitch } from '@/components/AccountSwitch'
 import { AddMachine } from '@/components/AddMachine'
 import { Age } from '@/components/Age'
@@ -14,14 +14,14 @@ import { Confirm } from '@/components/Confirm'
 import { EmptyState } from '@/components/EmptyState'
 import { HistoryTab } from '@/components/HistoryTab'
 import { Item, ItemGroup } from '@/components/ItemGroup'
+import { JoinRequests } from '@/components/JoinRequests'
 import { Lamp } from '@/components/Lamp'
 import { Loading } from '@/components/Loading'
+import { MachineName } from '@/components/MachineName'
 import { Notice } from '@/components/Notice'
 import { OfflineHelp } from '@/components/OfflineHelp'
 import { AppBar, PageHeader, PageShell } from '@/components/PageShell'
 import { WatchdogSection } from '@/components/WatchdogSection'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { toneText } from '@/lib/tone'
 import { cn } from '@/lib/utils'
 import { usePoll } from '@/usePoll'
@@ -82,13 +82,11 @@ function MachineRow({ machine }: { machine: Machine }) {
   )
 }
 
-/** The machine's facts and the two things done to the machine itself. Rename
- *  swaps its row for the inline form; Remove asks first, with the sentence that
- *  says what it costs, and goes back to the list once core has done it. */
+/** The machine's facts and the one thing done to the machine itself. Remove asks
+ *  first, with the sentence that says what it costs, and goes back to the list
+ *  once core has done it. */
 function Details({ machine, refresh }: { machine: Machine; refresh: () => void }) {
   const navigate = useNavigate()
-  const [renaming, setRenaming] = useState(false)
-  const [name, setName] = useState(machine.name)
   const [removing, setRemoving] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
 
@@ -119,28 +117,6 @@ function Details({ machine, refresh }: { machine: Machine; refresh: () => void }
           ) : '-'}
         />
         <Item title="Heartbeat" right={<span className="text-meta"><Age iso={machine.last_seen_at} seconds /></span>} />
-        {renaming ? (
-          // The rename form takes the Rename row's place, drawn by hand with
-          // Item's divider (an Item has no place for a form).
-          <li className="group/item relative px-4 py-2.5">
-            <span aria-hidden="true"
-              className="pointer-events-none absolute left-4 right-0 top-0 h-px bg-border group-first/item:hidden" />
-            <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => {
-              e.preventDefault()
-              if (!name.trim()) return
-              void run(async () => { await renameMachine(machine.id, name.trim()); setRenaming(false) })
-            }}>
-              <Input aria-label="Machine name" className="machine w-48 max-w-full flex-1" value={name}
-                autoComplete="off" autoCapitalize="off" spellCheck={false} autoFocus
-                onChange={(e) => setName(e.target.value)} />
-              <Button type="submit" size="sm" disabled={!name.trim()}>Save</Button>
-              <Button type="button" variant="ghost" size="sm"
-                onClick={() => { setRenaming(false); setName(machine.name) }}>Cancel</Button>
-            </form>
-          </li>
-        ) : (
-          <Item title="Rename" onClick={() => { setName(machine.name); setRenaming(true) }} />
-        )}
         <Item title="Remove" destructive onClick={() => setRemoving(true)} />
       </ItemGroup>
       {failed && <Notice>{failed}</Notice>}
@@ -205,6 +181,8 @@ function MachineDetail({ machine, refresh }: { machine: Machine; refresh: () => 
           </p>
         </div>
       </div>
+
+      <MachineName key={machine.id} machine={machine} onRenamed={refresh} />
 
       {!machine.online && <OfflineHelp machine={machine} variant="inline" />}
 
@@ -280,6 +258,7 @@ export function Machines() {
           actions={data && data.length === 0 ? undefined : <AddMachine onAdded={refresh} compact />}
         />
         {banners}
+        <JoinRequests onChanged={refresh} />
         {wanted !== null && data && (
           <Notice tone="warn">{`No machine ${wanted} in the list. It may have been removed.`}</Notice>
         )}

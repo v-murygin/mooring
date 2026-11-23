@@ -653,3 +653,35 @@ def test_schedule_patch_forwards_explicit_null_for_title_and_switch_to_only(clie
     core.calls.clear()
     assert client.patch("/_api/schedules/5", content=b"[1]").status_code == 400
     assert core.calls == []
+
+
+def test_join_routes_forward_only_declared_fields(client, core):
+    client.get("/_api/join-requests")
+    _reaches(core, "GET", "/api/join-requests")
+    core.calls.clear()
+    client.post(f"/_api/join-requests/{UUID}/approve", json={"name": "MacBook", "evil": 1})
+    _reaches(core, "POST", f"/api/join-requests/{UUID}/approve", {"name": "MacBook"})
+    core.calls.clear()
+    r = client.post(f"/_api/join-requests/{UUID}/approve", json={"name": 3})
+    assert r.status_code == 400 and r.json() == {"detail": "name must be a str"}
+    assert core.calls == []
+
+
+def test_join_route_refuses_a_non_uuid_id(client, core):
+    for path in ("/_api/join-requests/7/approve", "/_api/join-requests/not-a-uuid/deny"):
+        assert client.post(path, json={"name": "x"}).status_code == 404
+    assert core.calls == []
+
+
+def test_join_routes_sit_behind_access(web_dir):
+    from wm_panel import main
+    anonymous = TestClient(main.create_app(web_dir))
+    assert anonymous.get("/_api/join-requests").status_code in (401, 403)
+    for action in ("approve", "deny"):
+        r = anonymous.post(f"/_api/join-requests/{UUID}/{action}", json={"name": "x"})
+        assert r.status_code in (401, 403)
+
+
+def test_deny_sends_no_body(client, core):
+    client.post(f"/_api/join-requests/{UUID}/deny", json={"name": "x", "evil": 1})
+    _reaches(core, "POST", f"/api/join-requests/{UUID}/deny", None)
