@@ -3,7 +3,8 @@ import Darwin
 // agent-launcher <tether absolute path> agent|watchdog
 //
 // Starts `<tether> <subcommand>` in this process's group, forwards the stop signals to it and ends
-// exactly as it ended, so launchd sees the agent's own exit. Prints nothing but usage errors.
+// exactly as it ended, so launchd sees the agent's own exit. Prints nothing but usage errors and
+// the one line that says why the child could not be started or waited for.
 
 enum Launcher {
     static let forwarded = [SIGTERM, SIGINT, SIGHUP, SIGQUIT]
@@ -16,6 +17,12 @@ enum Launcher {
     static func refuse(_ reason: String) -> Never {
         fputs("agent-launcher: \(reason) (\(usage))\n", stderr)
         exit(64)
+    }
+
+    /// One line in the agent's error log, then the exit launchd restarts.
+    static func giveUp(_ what: String, _ tether: String, _ code: Int32) -> Never {
+        fputs("agent-launcher: \(what) \(tether): \(String(cString: strerror(code)))\n", stderr)
+        exit(EX_OSERR)
     }
 
     static func checkArguments(_ arguments: [String]) -> (tether: String, subcommand: String) {
@@ -50,7 +57,7 @@ enum Launcher {
         return entries
     }
 
-    static func spawn(_ tether: String, _ subcommand: String) -> pid_t? {
+    static func spawn(_ tether: String, _ subcommand: String) -> pid_t {
         var attributes = posix_spawnattr_t(nil as OpaquePointer?)
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
@@ -64,20 +71,22 @@ enum Launcher {
         let envp = childEnvironment().map { strdup($0) } + [nil]
         defer { (argv + envp).forEach { free($0) } }
         var pid: pid_t = 0
-        return posix_spawn(&pid, tether, nil, &attributes, argv, envp) == 0 ? pid : nil
+        let code = posix_spawn(&pid, tether, nil, &attributes, argv, envp)
+        guard code == 0 else { giveUp("cannot start", tether, code) }
+        return pid
     }
 
     /// Waits until the child has ended without reaping it, so a forwarded signal can never reach a
     /// recycled pid; then blocks the forwarded signals and reaps it.
-    static func waitForChild(_ pid: pid_t, blocking: inout sigset_t) -> Int32 {
+    static func waitForChild(_ pid: pid_t, _ tether: String, blocking: inout sigset_t) -> Int32 {
         var info = siginfo_t()
         while waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT) == -1 {
-            if errno != EINTR { exit(EX_OSERR) }
+            if errno != EINTR { giveUp("cannot wait for", tether, errno) }
         }
         sigprocmask(SIG_BLOCK, &blocking, nil)
         var status: Int32 = 0
         while waitpid(pid, &status, 0) == -1 {
-            if errno != EINTR { exit(EX_OSERR) }
+            if errno != EINTR { giveUp("cannot wait for", tether, errno) }
         }
         return status
     }
@@ -106,10 +115,10 @@ enum Launcher {
             action.sa_flags = SA_RESTART
             sigaction(signal, &action, nil)
         }
-        guard let pid = spawn(tether, subcommand) else { exit(EX_OSERR) }
+        let pid = spawn(tether, subcommand)
         child = pid
         sigprocmask(SIG_UNBLOCK, &stops, nil)
-        end(like: waitForChild(pid, blocking: &stops))
+        end(like: waitForChild(pid, tether, blocking: &stops))
     }
 }
 

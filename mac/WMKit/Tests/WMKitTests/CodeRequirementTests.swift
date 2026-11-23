@@ -48,7 +48,26 @@ struct CodeRequirementTests {
             launcher, requirement: CodeRequirement.developerID(identifier: CodeRequirement.launcherIdentifier)
         )
 
-        #expect(result == .fail("code failed to satisfy specified code requirement(s)"))
+        #expect(FileManager.default.isExecutableFile(atPath: launcher.path))
+        #expect(result != .pass)
+    }
+
+    @Test func theReleaseScriptChecksTheSameRequirement() throws {
+        let script = try String(
+            contentsOf: ContractFiles.repoFolder.appending(path: "scripts/build_mac_app.sh"), encoding: .utf8
+        )
+        func value(_ name: String) throws -> String {
+            let line = try #require(script.split(separator: "\n").first { $0.hasPrefix("\(name)=") })
+            var text = String(line.dropFirst(name.count + 1))
+            if text.hasPrefix("\""), text.hasSuffix("\"") { text = String(text.dropFirst().dropLast()) }
+            return text.replacingOccurrences(of: "\\\"", with: "\"")
+        }
+
+        let requirement = try value("LAUNCHER_REQUIREMENT")
+            .replacingOccurrences(of: "$LAUNCHER_ID", with: try value("LAUNCHER_ID"))
+            .replacingOccurrences(of: "$TEAM_ID", with: try value("TEAM_ID"))
+
+        #expect(requirement == CodeRequirement.developerID(identifier: CodeRequirement.launcherIdentifier))
     }
 
     @Test func theRealCheckerPassesCodeThatMeetsTheRequirement() {

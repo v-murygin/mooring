@@ -99,6 +99,15 @@ struct AgentLauncherTests {
         #expect(child.text("ran") == nil)
     }
 
+    @Test func aChildThatCannotStartExits71WithOneStderrLine() throws {
+        let child = try FakeChild(in: folder, "exit 0", interpreter: "/nonexistent/wm-test-python")
+
+        let run = try LauncherRun(folder: folder, [child.path, "agent"])
+
+        #expect(try #require(run.wait()) == .exited(71))
+        #expect(run.stderr() == "agent-launcher: cannot start \(child.path): No such file or directory\n")
+    }
+
     @Test func wmLauncherPidIsTheLaunchersPid() throws {
         let child = try FakeChild(in: folder, """
             echo "$WM_LAUNCHER_PID $PPID $# $1 $WM_TEST_KEPT" > "$DIR/out"
@@ -135,10 +144,10 @@ private struct FakeChild {
     let folder: TempFolder
     var path: String { folder.file("child").path }
 
-    init(in folder: TempFolder, _ body: String) throws {
+    init(in folder: TempFolder, _ body: String, interpreter: String = "/bin/sh") throws {
         self.folder = folder
         let url = folder.file("child")
-        try "#!/bin/sh\nDIR='\(folder.url.path)'\n\(body)\n".write(to: url, atomically: true, encoding: .utf8)
+        try "#!\(interpreter)\nDIR='\(folder.url.path)'\n\(body)\n".write(to: url, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
     }
 
