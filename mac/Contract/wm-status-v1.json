@@ -38,6 +38,7 @@
       "launcher_ok": true
     }
   },
+  "launcher_off": false,
   "fuse": {
     "tripped": false,
     "since": null,

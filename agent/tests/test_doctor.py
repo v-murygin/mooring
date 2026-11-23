@@ -401,6 +401,8 @@ def test_roots_protected_text(agent_env):
 
 def test_launcher_check_pass_and_fail_with_repair(doc, mac, monkeypatch, tmp_path):
     assert doc.results()["launcher"]["detail"] == "Starts tether directly"
+    fixture = {c["id"]: c for c in contract.load("wm-doctor-v1.json")["checks"]}
+    assert fixture["launcher"]["detail"] == "Starts tether directly"     # the wm shape, as the note
     path = mac.install_app()
     mac.use_launcher(path)
     results = doc.results()

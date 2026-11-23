@@ -46,6 +46,7 @@ class Mac:
         self.pmset_fails = False
         self.hung: set[str] = set()      # launchctl verbs that time out
         self.codesign_rc = 0
+        self.codesign_hangs = False
         self.calls: list[list[str]] = []
         self.battery = SimpleNamespace(percent=81, secsleft=3600, power_plugged=True)
         fakes.install(env.bin_dir, env.fake_log, names=("tether", "wm"))
@@ -72,6 +73,9 @@ class Mac:
             return 0, (FIXTURES / self.pmset[tuple(argv[1:])]).read_bytes().decode(
                 errors="replace")
         if argv[0] == launcher.CODESIGN:
+            if self.codesign_hangs:
+                time.sleep(timeout)
+                return 124, f"timed out after {timeout}s"
             return self.codesign_rc, "" if self.codesign_rc == 0 else "code failed to satisfy"
         assert argv[0] == "launchctl", argv
         verb = argv[1]
@@ -319,6 +323,41 @@ def test_plist_current_uses_the_chooser(mac):
     path.unlink()
     mac.use_launcher(personal)
     assert current() == (True, True)
+
+
+def test_a_saved_no_launcher_is_current_and_shown(mac, capsys, monkeypatch):
+    mac.install_app()
+    jobs = mac.collect()["jobs"]
+    assert (jobs["agent"]["plist_current"], jobs["watchdog"]["plist_current"]) == (False, False)
+    launcher.save_choice(off=True)
+    mac.calls.clear()
+    status = mac.collect()
+    assert status["launcher_off"] is True
+    assert (status["jobs"]["agent"]["plist_current"],
+            status["jobs"]["watchdog"]["plist_current"]) == (True, True)
+    assert [call for call in mac.calls if call[0] == launcher.CODESIGN] == []
+    mac.patch_main(monkeypatch)
+    assert run_json(capsys)["launcher_off"] is True
+    launcher.save_choice(off=False)
+    assert mac.collect()["launcher_off"] is False
+
+
+def test_a_hung_signature_check_never_hides_the_jobs(mac, monkeypatch):
+    monkeypatch.setattr(launcher, "VERIFY_TIMEOUT_SECONDS", 0.3)
+    path = mac.install_app()
+    other = mac.install_app(mac.env.home / "Applications")
+    mac.use_launcher(path)
+    mac.codesign_hangs = True
+    started = time.monotonic()
+    status = mac.collect()
+    assert time.monotonic() - started < 2
+    jobs = status["jobs"]
+    assert (jobs["agent"]["loaded"], jobs["agent"]["pid"], jobs["watchdog"]["pid"]) == (
+        True, 4321, 811)
+    assert jobs["agent"]["plist_current"] is False
+    assert status["power"]["sleep_disabled"] is not None
+    assert len([call for call in mac.calls if call[0] == launcher.CODESIGN]) == 1
+    assert other.exists()
 
 
 def test_a_loaded_job_whose_plist_is_gone_is_the_null_example(mac):

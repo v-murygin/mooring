@@ -113,7 +113,8 @@ def on_open(*fns: Callable[[], None]) -> Callable[[], None]:
     return run
 
 
-def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = None) -> Daemon:
+def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = None,
+          launcher_pid: int | None = None) -> Daemon:
     from wm_agent import folders, startup, tmux
     from wm_agent.attachments import Attachments
     from wm_agent.attribution import Attributor
@@ -132,7 +133,7 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
     from wm_agent.session_map import SessionMap
     from wm_agent.terminal import TerminalService
 
-    status = LocalStatus(creds, config)
+    status = LocalStatus(creds, config, launcher_pid=launcher_pid)
     status.clear_leftovers()
     client = CoreClient(creds.server, creds.token)
     session_map = SessionMap()
@@ -172,6 +173,7 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
         attachments.sweep,
         status,
         KeepAwake(agent_pid=os.getpid()),
+        launcher_pid,
     )
     return Daemon(components, timings=timings or Timings())
 
@@ -219,8 +221,10 @@ def main(argv: list[str]) -> int:
     if creds is None:
         log.error(NOT_PAIRED)
         return 0
+    from wm_agent import launcher
+
     config = load_config()
-    daemon = build(config, creds)
+    daemon = build(config, creds, launcher_pid=launcher.take_pid())
     stop = threading.Event()
 
     def on_signal(signum, _frame) -> None:

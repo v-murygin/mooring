@@ -114,7 +114,7 @@ def make_daemon(*, client=None, forwarder=None, external=None, panes=list,
                 accounts=lambda: {"active": 1, "accounts": [], "auto_running": False},
                 folders=list, cswap_version=lambda: "claude-swap 0.29.0",
                 extra_threads=(), monotonic=None, now=lambda: NOW, timings=None, status=None,
-                keep_awake=None):
+                keep_awake=None, launcher_pid=None):
     components = Components(
         client=client or FakeClient(), handlers=handlers or {}, panes=panes,
         session_map=session_map if session_map is not None else SessionMap(),
@@ -122,7 +122,8 @@ def make_daemon(*, client=None, forwarder=None, external=None, panes=list,
         startup_check=startup_check, accounts=accounts, folders=folders,
         cswap_version=cswap_version,
         config=AgentConfig(roots=(Path("~/work"),), models=("opus",), forbidden_modes=()),
-        extra_threads=extra_threads, status=status, keep_awake=keep_awake)
+        extra_threads=extra_threads, status=status, keep_awake=keep_awake,
+        launcher_pid=launcher_pid)
     return Daemon(components, now=now, timings=timings or Timings(), monotonic=monotonic or time.monotonic)
 
 
@@ -879,11 +880,10 @@ def test_run_stops_keep_awake_on_the_way_out(agent_env):
     assert not paths.status_path().exists()
 
 
-def test_alive_tick_takes_the_clean_stop_when_orphaned(monkeypatch, caplog):
-    d = make_daemon()
+def test_alive_tick_takes_the_clean_stop_when_orphaned(caplog):
+    d = make_daemon(launcher_pid=os.getppid() + 100_000)
     path = _old_alive_file()
     fresh(d)
-    monkeypatch.setenv("WM_LAUNCHER_PID", str(os.getppid() + 100_000))
     stop = threading.Event()
     with caplog.at_level(logging.WARNING, logger="wm.daemon"):
         runner = threading.Thread(target=d.run, args=(stop,), daemon=True)
@@ -894,12 +894,10 @@ def test_alive_tick_takes_the_clean_stop_when_orphaned(monkeypatch, caplog):
     assert path.stat().st_mtime == 1_000_000
 
 
-def test_no_launcher_env_never_orphaned(monkeypatch):
-    d = make_daemon()
-    _old_alive_file()
-    fresh(d)
-    monkeypatch.delenv("WM_LAUNCHER_PID", raising=False)
-    assert d.alive_once() is True
-    monkeypatch.setenv("WM_LAUNCHER_PID", str(os.getppid()))
-    assert d.alive_once() is True
-    assert not d._stop.is_set()
+def test_no_launcher_env_never_orphaned():
+    for pid in (None, os.getppid()):
+        d = make_daemon(launcher_pid=pid)
+        _old_alive_file()
+        fresh(d)
+        assert d.alive_once() is True
+        assert not d._stop.is_set()

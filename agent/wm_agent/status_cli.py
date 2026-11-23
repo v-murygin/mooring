@@ -68,8 +68,7 @@ def within(run, seconds: float, mono=time.monotonic):
     return bounded
 
 
-def _job(label: str, wm: str | None, chosen: Path | None, run) -> dict:
-    state = watchdog.job_state(label, run=run)
+def _job(label: str, wm: str | None, chosen: Path | None, state: dict) -> dict:
     program, path = launcher.shape_of(plist_path(label))
     return {"label": label, "plist": plist_path(label).exists(),
             "plist_current": plist_current(label, wm, chosen), **state,
@@ -126,8 +125,11 @@ def local_facts(*, run=watchdog.run, now=time.time) -> dict:
     wm_version = cli.agent_version()
     creds = load_credentials()
     wm = install.current_wm()
-    chosen = chosen_launcher(wm, run)
-    jobs = {name: _job(label, wm, chosen, run) for name, label in _LABELS.items()}
+    states = {name: watchdog.job_state(label, run=run) for name, label in _LABELS.items()}
+    # After launchd's reads, and at most one signature check's time: a hung codesign must not
+    # leave the jobs unknown.
+    chosen = chosen_launcher(wm, within(run, launcher.VERIFY_TIMEOUT_SECONDS))
+    jobs = {name: _job(label, wm, chosen, states[name]) for name, label in _LABELS.items()}
     agent = statefile.read_json(paths.status_path())
     return {
         "wm_version": wm_version,
@@ -136,6 +138,7 @@ def local_facts(*, run=watchdog.run, now=time.time) -> dict:
         "server": creds.server if creds else None,
         "machine_id": creds.machine_id if creds else None,
         "jobs": jobs,
+        "launcher_off": launcher.turned_off(),
         "fuse": _fuse(),
         "alive_age_seconds": statefile.age_seconds(paths.alive_path(), at),
         "agent": agent,

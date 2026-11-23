@@ -36,7 +36,7 @@
       "ok": true,
       "severity": "error",
       "title": "The agent's launcher is Tether's",
-      "detail": "/Applications/Tether.app/Contents/MacOS/agent-launcher",
+      "detail": "Starts tether directly",
       "fix": null
     },
     {

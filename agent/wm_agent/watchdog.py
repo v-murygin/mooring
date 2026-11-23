@@ -63,6 +63,9 @@ NOT_LOADED = "the agent is not loaded - use Start"
 SUMMARY_CHARS = 160
 # How often a reload asks launchd whether the old agent is gone before it bootstraps the new one.
 GONE_POLLS = 50
+# Passes in a row that must find the launcher gone before the jobs fall back: a Finder replace
+# of the app, or one slow signature check, is not a deleted app.
+HEAL_PASSES = 2
 
 _ROUTE = "/api/machine/watchdog"
 _TOOL = "tether"
@@ -132,13 +135,15 @@ def _tail(text: str | None, limit: int = DETAIL_CHARS) -> str:
 
 class Watchdog:
     def __init__(self, client: CoreClient | None, agent_label: str, state_dir: Path, *,
-                 monotonic=time.monotonic, wall=time.time, run=run):
+                 monotonic=time.monotonic, wall=time.time, run=run,
+                 launcher_pid: int | None = None):
         self.client = client
         self.agent_label = agent_label
         self.state_dir = state_dir
         self.monotonic = monotonic
         self.wall = wall
         self.run = run
+        self.launcher_pid = launcher_pid
         self._stale_checks = 0
         self._gone_since: float | None = None
         self._core_since: float | None = None   # monotonic time core began answering
@@ -149,7 +154,8 @@ class Watchdog:
         self._last_action: dict | None = None
         self._agent_age: float | None = None    # from the last heartbeat answer
         self._standing: dict[str, str | None] = {}
-        self._launcher_seen: tuple[int, int] | None = None   # (st_dev, st_ino)
+        self._launcher_seen: tuple[str, int, int] | None = None   # (path, st_dev, st_ino)
+        self._launcher_bad_passes = 0
 
     # -- launchd names ---------------------------------------------------------------
 
@@ -380,26 +386,46 @@ class Watchdog:
         lines.append(f"bootstrap: rc={rc} {out.strip()}")
         return rc == 0, "\n".join(lines)
 
-    def heal_launcher(self) -> dict | None:
-        """When the launcher the agent plist names is gone (or was replaced by one that no longer
-        verifies), rewrite both plists with what `wm install` would choose now and reload a
-        loaded agent onto it. Returns the `last_action` it recorded, or None."""
-        plist = self._plist()
-        args = launcher.program_arguments(plist)
-        if args is None or len(args) < 3 or not args[0].endswith(launcher.SUFFIX):
-            self._launcher_seen = None
-            return None
-        gone = Path(args[0])
+    def _named_launcher(self) -> list[str] | None:
+        """ProgramArguments of the first of our plists that starts through a launcher."""
+        for label in (self.agent_label, install.WATCHDOG_LABEL):
+            args = launcher.program_arguments(install.plist_path(label))
+            if args is not None and len(args) >= 3 and args[0].endswith(launcher.SUFFIX):
+                return args
+        return None
+
+    def _launcher_bad(self, path: Path) -> bool:
+        """The launcher is missing, or was replaced by a file that does not verify. A file seen
+        for the first time is trusted: `wm install` verified it before writing it."""
         try:
-            st = gone.stat()
-            seen = (st.st_dev, st.st_ino)
+            st = path.stat()
         except OSError:
-            seen = None
-        if seen is not None and (self._launcher_seen in (None, seen)
-                                 or launcher.verify(gone, run=self.run) is None):
-            self._launcher_seen = seen
+            return True
+        seen = (str(path), st.st_dev, st.st_ino)
+        if self._launcher_seen not in (None, seen) and seen[0] == self._launcher_seen[0] \
+                and launcher.verify(path, run=self.run) is not None:
+            return True
+        self._launcher_seen = seen
+        return False
+
+    def heal_launcher(self) -> dict | None:
+        """When the launcher our plists name is gone, or was replaced by one that no longer
+        verifies, on HEAL_PASSES passes in a row: rewrite both plists with what `wm install`
+        would choose now and reload a loaded agent whose plist changed. Returns the
+        `last_action` it recorded, or None."""
+        args = self._named_launcher()
+        if args is None or not self._launcher_bad(Path(args[0])):
+            self._launcher_bad_passes = 0
+            if args is None:
+                self._launcher_seen = None
             return None
+        self._launcher_bad_passes += 1
+        if self._launcher_bad_passes < HEAL_PASSES:
+            return None
+        self._launcher_bad_passes = 0
         self._launcher_seen = None
+        gone = Path(args[0])
+        plist = self._plist()
         chosen = launcher.choose(flag=None, no_launcher=False, plist=plist, home=Path.home(),
                                  run=self.run)
         if chosen == gone:
@@ -408,13 +434,15 @@ class Watchdog:
                   else f"{gone} is gone; the jobs start through {chosen}")
         ok = True
         try:
+            before = plist.read_bytes() if plist.exists() else None
             for label in (self.agent_label, install.WATCHDOG_LABEL):
                 if install.plist_path(label).exists():
                     install.write_plist(label, args[-2], chosen)
+            changed = before is not None and plist.read_bytes() != before
         except OSError as error:
             ok, detail = False, f"{detail}; the plists were not rewritten: {error}"
         else:
-            loaded = job_state(self.agent_label, run=self.run)["loaded"]
+            loaded = job_state(self.agent_label, run=self.run)["loaded"] if changed else False
             if loaded:
                 ok, steps = self._reload_agent()
                 self._last_restart = self.monotonic()
@@ -702,7 +730,7 @@ class Watchdog:
 
     def run_pass(self) -> bool:
         """One pass; False when this watchdog should exit instead."""
-        if launcher.orphaned():
+        if launcher.orphaned(self.launcher_pid):
             # launchd has started the job again next to this process, or is about to
             log.warning("launcher gone, exiting")
             return False
@@ -739,5 +767,6 @@ def main(argv: list[str]) -> int:
               if creds else None)
     log.info("tether watchdog %s starting%s", agent_version(),
              "" if client else " (no credentials: watching locally only)")
-    Watchdog(client, install.AGENT_LABEL, paths.state_dir()).run_forever()
+    Watchdog(client, install.AGENT_LABEL, paths.state_dir(),
+             launcher_pid=launcher.take_pid()).run_forever()
     return 0

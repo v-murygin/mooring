@@ -113,6 +113,8 @@ class Components:
     attachments_sweep: Callable[[float], object] | None = None
     status: LocalStatus | None = None
     keep_awake: KeepAwake | None = None
+    # The launcher this agent was started through (`launcher.take_pid`), or None.
+    launcher_pid: int | None = None
 
 
 @dataclass
@@ -176,7 +178,7 @@ class Daemon:
             self._progress[name] = self._mono()
 
     def alive_once(self) -> bool:
-        if launcher.orphaned():
+        if launcher.orphaned(self._c.launcher_pid):
             # launchd has started the job again next to this process, or is about to
             log.warning("launcher gone, exiting")
             self._stop.set()

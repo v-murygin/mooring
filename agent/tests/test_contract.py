@@ -47,7 +47,9 @@ def test_the_06_status_only_adds_keys_to_the_05_one():
     added = ("program", "launcher", "launcher_ok")
     assert {name: without(job, *added) for name, job in now["jobs"].items()} == then["jobs"]
     assert without(now["agent"], "launcher_pid") == then["agent"]
-    assert without(now, "commands", "jobs", "agent") == without(then, "jobs", "agent")
+    assert without(now, "commands", "launcher_off", "jobs", "agent") == without(
+        then, "jobs", "agent")
+    assert now["launcher_off"] is False
     assert "commands" not in then and "launcher_pid" not in then["agent"]
 
 

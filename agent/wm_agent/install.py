@@ -361,6 +361,8 @@ def _install(args: argparse.Namespace) -> int:
         print(cliout.message("bad_launcher", path=refused.path, reason=refused.reason),
               file=sys.stderr)
         return 1
+    if args.no_launcher or args.launcher is not None:
+        launcher.save_choice(off=args.no_launcher)
 
     fast = paths.state_dir() / "bin" / "wm-hook-fast"
     settings_path = _settings_path()
@@ -384,6 +386,10 @@ def _install(args: argparse.Namespace) -> int:
                   mode)
     print(f"Hooks merged into {settings_path}")
 
+    if not args.watchdog and plist_path(WATCHDOG_LABEL).exists():
+        # Both jobs always share one shape; this one takes it at its next load.
+        write_plist(WATCHDOG_LABEL, wm, chosen)
+        print(starts_line(WATCHDOG_LABEL, chosen))
     labels = [AGENT_LABEL, WATCHDOG_LABEL] if args.watchdog else [AGENT_LABEL]
     for label in labels:
         if not _load(label, wm, chosen):

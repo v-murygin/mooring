@@ -674,9 +674,32 @@ def test_write_error_logged_once_per_change(agent_env, caplog, monkeypatch):
 
 def test_launcher_pid_from_the_env_or_null(monkeypatch):
     assert make_status().snapshot([])["launcher_pid"] is None
-    monkeypatch.setenv("WM_LAUNCHER_PID", "4320")
-    snap = make_status().snapshot([])
+    snap = make_status(launcher_pid=4320).snapshot([])
     assert (snap["pid"], snap["launcher_pid"]) == (4321, 4320)
     contract.assert_shape(snap, contract.load("status-v1.json"))
-    monkeypatch.setenv("WM_LAUNCHER_PID", "not a pid")
-    assert make_status().snapshot([])["launcher_pid"] is None
+
+
+def test_the_agent_takes_the_launcher_pid_out_of_its_environment(agent_env, monkeypatch):
+    from wm_agent import tmux
+    monkeypatch.setattr(tmux, "list_panes", list)
+    real_build = assemble.build
+    seen = {}
+
+    def build(config, creds, *, launcher_pid=None):
+        seen["pid"], seen["env"] = launcher_pid, os.environ.get("WM_LAUNCHER_PID")
+        raise SystemExit(0)
+
+    monkeypatch.setenv("WM_LAUNCHER_PID", "4320")
+    monkeypatch.setattr(assemble, "build", build)
+    monkeypatch.setattr(assemble, "_setup_logging", lambda: None)
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    paths.config_path().write_text('roots = ["/tmp"]\n')
+    from wm_agent.config import save_credentials
+    save_credentials(CREDS)
+    with pytest.raises(SystemExit):
+        assemble.main([])
+    assert seen == {"pid": 4320, "env": None}
+    daemon = real_build(CONFIG, Credentials("http://127.0.0.1:9", 1, "token"),
+                        launcher_pid=4320)
+    assert daemon._c.launcher_pid == 4320
+    assert daemon._c.status.snapshot([])["launcher_pid"] == 4320

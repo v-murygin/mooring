@@ -625,7 +625,13 @@ def test_install_prints_one_line_per_job(ready, agent_env, capsys):
     out = capsys.readouterr().out.splitlines()
     assert [line for line in out if " starts " in line] == [
         "agent: starts tether directly", "watchdog: starts tether directly"]
+    launcher.save_choice(off=False)
     path = _app(launcher.SYSTEM_APPLICATIONS)
+    assert install.main([]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert [line for line in out if " starts " in line] == [
+        f"watchdog: starts through {path}", f"agent: starts through {path}"]
+    install.plist_path(install.WATCHDOG_LABEL).unlink()
     assert install.main([]) == 0
     out = capsys.readouterr().out.splitlines()
     assert [line for line in out if " starts " in line] == [f"agent: starts through {path}"]
@@ -636,3 +642,42 @@ def test_install_checks_the_launcher_with_the_requirement(ready, agent_env):
     assert install.main([]) == 0
     assert fakes.calls(agent_env.fake_log, "codesign") == [
         ["--verify", "--strict", f"-R={launcher.REQUIREMENT}", str(path)]]
+
+
+def test_no_launcher_sticks_through_a_plain_install(ready, agent_env):
+    path = _app(launcher.SYSTEM_APPLICATIONS)
+    assert install.main(["--watchdog", "--no-launcher"]) == 0
+    assert launcher.turned_off() is True
+    for argv in ([], ["--watchdog"]):
+        assert install.main(argv) == 0
+        assert _program(install.AGENT_LABEL) == [ready["wm"], "agent"]
+        assert _program(install.WATCHDOG_LABEL) == [ready["wm"], "watchdog"]
+    assert launcher.turned_off() is True
+    assert install.main(["--launcher", str(path)]) == 0
+    assert launcher.turned_off() is False
+    assert _program(install.AGENT_LABEL) == [str(path), ready["wm"], "agent"]
+    assert install.main([]) == 0
+    assert _program(install.AGENT_LABEL) == [str(path), ready["wm"], "agent"]
+
+
+def test_a_refused_launcher_keeps_the_saved_choice(ready, agent_env, monkeypatch):
+    path = _app(launcher.SYSTEM_APPLICATIONS)
+    assert install.main(["--no-launcher"]) == 0
+    monkeypatch.setenv("WM_FAKE_CODESIGN_EXIT", "3")
+    assert install.main(["--launcher", str(path)]) == 1
+    assert launcher.turned_off() is True
+
+
+def test_a_plain_install_gives_the_watchdog_plist_the_same_shape_without_loading_it(
+        ready, agent_env, launchctl):
+    path = _app(launcher.SYSTEM_APPLICATIONS)
+    assert install.main(["--watchdog"]) == 0
+    assert _program(install.WATCHDOG_LABEL) == [str(path), ready["wm"], "watchdog"]
+    agent_env.fake_log.write_text("")
+    assert install.main(["--no-launcher"]) == 0
+    assert _program(install.AGENT_LABEL) == [ready["wm"], "agent"]
+    assert _program(install.WATCHDOG_LABEL) == [ready["wm"], "watchdog"]
+    watchdog_service = f"gui/{os.getuid()}/{install.WATCHDOG_LABEL}"
+    assert [call for call in launchctl.calls()
+            if watchdog_service in call or str(install.plist_path(install.WATCHDOG_LABEL))
+            in call] == []

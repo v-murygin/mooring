@@ -1,5 +1,4 @@
 """The launcher check against scratch Applications folders and a fake `codesign`."""
-import os
 from pathlib import Path
 
 import pytest
@@ -116,19 +115,41 @@ def test_shape_of_reads_the_plist(agent_env, tmp_path):
     assert launcher.shape_of(plist) == ("launcher", path)
 
 
-@pytest.mark.parametrize(("environ", "ppid", "orphaned"), [
-    ({}, 1, False),
-    ({"WM_LAUNCHER_PID": "4320"}, 4320, False),
-    ({"WM_LAUNCHER_PID": "4320"}, 1, True),
-    ({"WM_LAUNCHER_PID": "4320"}, 4999, True),
-    ({"WM_LAUNCHER_PID": "x"}, 1, False),
+@pytest.mark.parametrize(("pid", "ppid", "orphaned"), [
+    (None, 1, False),
+    (4320, 4320, False),
+    (4320, 1, True),
+    (4320, 4999, True),
 ])
-def test_orphaned_only_when_ppid_differs(environ, ppid, orphaned):
-    assert launcher.orphaned(environ=environ, getppid=lambda: ppid) is orphaned
+def test_orphaned_only_when_ppid_differs(pid, ppid, orphaned):
+    assert launcher.orphaned(pid, getppid=lambda: ppid) is orphaned
 
 
-def test_the_launcher_pid_comes_from_the_environment(monkeypatch):
-    assert launcher.launcher_pid({"WM_LAUNCHER_PID": "4320"}) == 4320
-    assert launcher.launcher_pid({}) is None
-    monkeypatch.setenv("WM_LAUNCHER_PID", str(os.getppid()))
-    assert launcher.orphaned() is False
+@pytest.mark.parametrize(("environ", "pid"), [
+    ({"WM_LAUNCHER_PID": "4320", "PATH": "/bin"}, 4320),
+    ({"PATH": "/bin"}, None),
+    ({"WM_LAUNCHER_PID": "x", "PATH": "/bin"}, None),
+])
+def test_the_launcher_pid_is_taken_out_of_the_environment(environ, pid):
+    assert launcher.take_pid(environ) == pid
+    assert environ == {"PATH": "/bin"}
+
+
+def test_a_saved_no_launcher_wins_until_a_launcher_flag(agent_env, tmp_path):
+    good = make_launcher(launcher.SYSTEM_APPLICATIONS)
+    plist = tmp_path / "agent.plist"
+
+    def chosen(flag=None):
+        return launcher.choose(flag=flag, no_launcher=False, plist=plist, home=agent_env.home)
+
+    assert launcher.turned_off() is False and chosen() == good
+    launcher.save_choice(off=True)
+    assert launcher.turned_off() is True
+    assert launcher.off_path().parent == launcher.paths.state_dir()
+    calls = len(codesign_calls(agent_env))
+    assert chosen() is None
+    assert len(codesign_calls(agent_env)) == calls          # no signature check while off
+    assert chosen(str(good)) == good
+    launcher.save_choice(off=False)
+    launcher.save_choice(off=False)
+    assert launcher.turned_off() is False and chosen() == good

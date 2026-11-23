@@ -127,7 +127,11 @@ struct StatusDecodingTests {
         #expect(wm.jobs.agent.program == .known(.launcher))
         #expect(wm.jobs.agent.launcher == "/Applications/Tether.app/Contents/MacOS/agent-launcher")
         #expect(wm.jobs.agent.launcherOK == true)
+        #expect(wm.launcherOff == false)
         #expect(wm.agent?.launcherPID == nil)
+        var off = try ContractFiles.object("wm-status-v1.json")
+        off["launcher_off"] = true
+        #expect(try decode(WmStatus.self, ContractFiles.json(off)).launcherOff == true)
         let noPlist = try decode(WmStatus.self, ContractFiles.data("wm-status-noplist-v1.json"))
         #expect(noPlist.jobs.watchdog.program == nil && noPlist.jobs.watchdog.launcher == nil)
         #expect(noPlist.jobs.agent.program == .known(.launcher))
@@ -171,7 +175,7 @@ struct StatusDecodingTests {
     @Test func theFrozenOldAgentFixturesDecodeWithTheNewModels() throws {
         let old = try decode(WmStatus.self, ContractFiles.data("wm-status-0.5-v1.json"))
         let new = try decode(WmStatus.self, ContractFiles.data("wm-status-v1.json"))
-        #expect(old.commands == [])
+        #expect(old.commands == [] && old.launcherOff == false)
         for job in [old.jobs.agent, old.jobs.watchdog] {
             #expect(job.program == nil && job.launcher == nil && job.launcherOK == nil)
         }

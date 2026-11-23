@@ -9,6 +9,8 @@ public struct WmStatus: Decodable, Sendable, Equatable {
     public let server: String?
     public let machineId: Int?
     public let jobs: Jobs
+    /// The owner chose to start the agent without Tether's launcher; false from an older wm.
+    public let launcherOff: Bool
     public let fuse: Fuse
     public let aliveAgeSeconds: Int?
     /// `status.json` as written; nil when missing, or when it is not a document this app reads.
@@ -28,7 +30,8 @@ public struct WmStatus: Decodable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case wmVersion, commands, paired, server, machineId, jobs, fuse, aliveAgeSeconds, agent, agentAgeSeconds
+        case wmVersion, commands, paired, server, machineId, jobs, launcherOff, fuse, aliveAgeSeconds, agent
+        case agentAgeSeconds
         case watchdog, watchdogAgeSeconds, restartNeeded, power, busy
     }
 
@@ -40,6 +43,7 @@ public struct WmStatus: Decodable, Sendable, Equatable {
         server = try container.decodeIfPresent(String.self, forKey: .server)
         machineId = try container.decodeIfPresent(Int.self, forKey: .machineId)
         jobs = try container.decode(Jobs.self, forKey: .jobs)
+        launcherOff = try container.decodeIfPresent(Bool.self, forKey: .launcherOff) ?? false
         fuse = try container.decode(Fuse.self, forKey: .fuse)
         aliveAgeSeconds = try container.decodeIfPresent(Int.self, forKey: .aliveAgeSeconds)
         // The two state files are written by other processes, possibly a newer agent; one

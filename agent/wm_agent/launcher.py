@@ -5,9 +5,10 @@ inside an app directly in /Applications or ~/Applications, signed with the Devel
 then names the jobs after Tether and asks for folder access on its behalf, not Python's."""
 import os
 import plistlib
+import time
 from pathlib import Path
 
-from wm_agent import install, watchdog
+from wm_agent import install, paths, statefile, watchdog
 
 REQUIREMENT = (
     f'anchor apple generic and identifier "{install.APP_BUNDLE_ID}.agent-launcher" and '
@@ -84,12 +85,29 @@ def shape_of(plist: Path) -> tuple[str | None, str | None]:
     return "wm", None
 
 
+def off_path() -> Path:
+    return paths.state_dir() / "launcher.off"
+
+
+def turned_off() -> bool:
+    """The owner chose `--no-launcher`, and no `--launcher` came after it."""
+    return off_path().exists()
+
+
+def save_choice(*, off: bool, now=time.time) -> None:
+    if off:
+        statefile.write_json(off_path(), {"since": statefile.utc(now())})
+    else:
+        off_path().unlink(missing_ok=True)
+
+
 def choose(*, flag: str | None, no_launcher: bool, plist: Path, home: Path,
            run=None) -> Path | None:
     """The launcher `tether install` writes into both plists, or None for `tether` directly:
-    `--no-launcher`; else `--launcher <path>` (Refused when it does not verify); else the
-    launcher the agent plist names, then an installed Tether's, whichever verifies first."""
-    if no_launcher:
+    `--no-launcher` or the owner's saved choice of it; else `--launcher <path>` (Refused when it
+    does not verify); else the launcher the agent plist names, then an installed Tether's,
+    whichever verifies first."""
+    if no_launcher or (flag is None and turned_off()):
         return None
     if flag is not None:
         path = Path(flag)
@@ -104,15 +122,17 @@ def choose(*, flag: str | None, no_launcher: bool, plist: Path, home: Path,
                 None)
 
 
-def launcher_pid(environ=os.environ) -> int | None:
-    """The launcher this process was started through, from its environment."""
+def take_pid(environ=os.environ) -> int | None:
+    """The launcher this process was started through, taken out of its environment so that
+    nothing it starts inherits it (a `tether agent` run by hand in a session would otherwise
+    read itself as orphaned)."""
+    value = environ.pop(PID_ENV, None)
     try:
-        return int(environ[PID_ENV])
-    except (KeyError, ValueError):
+        return None if value is None else int(value)
+    except ValueError:
         return None
 
 
-def orphaned(*, environ=os.environ, getppid=os.getppid) -> bool:
-    """Started through a launcher that is no longer this process's parent."""
-    pid = launcher_pid(environ)
+def orphaned(pid: int | None, *, getppid=os.getppid) -> bool:
+    """Started through the launcher `pid`, which is no longer this process's parent."""
     return pid is not None and getppid() != pid
