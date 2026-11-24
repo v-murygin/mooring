@@ -1,9 +1,10 @@
-import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react'
+import { Component, lazy, Suspense, useEffect, useRef, type ReactNode } from 'react'
 import { PanelLeft } from 'lucide-react'
 import { BrowserRouter, Route, Routes, useLocation, useMatch } from 'react-router-dom'
 
 import { AppNav } from './components/AppNav'
 import { Loading } from './components/Loading'
+import { Notice } from './components/Notice'
 import { ShellProvider } from './components/ShellContext'
 import { useShell } from './components/useShell'
 import { Sidebar } from './components/Sidebar'
@@ -28,9 +29,33 @@ const Schedules = lazy(() => schedules().then((m) => ({ default: m.Schedules }))
 const NewSchedule = lazy(() => schedules().then((m) => ({ default: m.NewSchedule })))
 const SchedulePage = lazy(() => schedules().then((m) => ({ default: m.SchedulePage })))
 
-/** A screen in a chunk of its own, while that chunk loads. */
+/** Renders `fallback` in place of children that threw. A chunk fails to load when the tab
+ *  predates a deploy (the old hashed file is gone) or the Access session expired; React keeps
+ *  a lazy component's rejection, so only a reload tries the chunk again. */
+class Boundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children
+  }
+}
+
+/** A screen in a chunk of its own, while that chunk loads, or a notice if it cannot. */
 function Later({ children }: { children: ReactNode }) {
-  return <Suspense fallback={<Loading />}>{children}</Suspense>
+  return (
+    <Boundary
+      fallback={
+        <div className="flex flex-col items-start gap-3 p-6">
+          <Notice>Could not load this screen.</Notice>
+          <Button variant="outline" onClick={() => window.location.reload()}>Reload</Button>
+        </div>
+      }
+    >
+      <Suspense fallback={<Loading />}>{children}</Suspense>
+    </Boundary>
+  )
 }
 
 /** The routed screen. On a route CHANGE `<main>` takes focus, so a keyboard or screen reader
@@ -128,9 +153,12 @@ function Shell() {
         )}
         <RoutedMain className={wide ? 'min-h-0 overflow-y-auto overscroll-contain' : undefined} />
       </div>
-      <Suspense fallback={null}>
-        <CommandPalette />
-      </Suspense>
+      {/* A palette that cannot load is left out; the screen stays. */}
+      <Boundary fallback={null}>
+        <Suspense fallback={null}>
+          <CommandPalette />
+        </Suspense>
+      </Boundary>
     </>
   )
 }

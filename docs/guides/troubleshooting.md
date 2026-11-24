@@ -34,6 +34,8 @@ If the job is not loaded, run `tether install` (or Start from the Watchdog secti
 
 **The Mac app shows no icon.** Open it again from Applications or Spotlight: it opens Settings at General (see The way back in [The Mac app](mac-app.md)).
 
+**"Could not load this screen."** The panel loads the schedule screens as separate files, and the browser could not fetch one: the tab was opened before a panel deploy, or the Cloudflare Access login expired. Press Reload; after a new Access login, reload once more.
+
 **A chat that stops updating.** Reload the page: the session page re-attaches and replays what it missed. If the Mac was offline, the chat catches up when it returns.
 
 **Telegram says "not sent" with another reason.** "<machine> is offline - not sent" and "Panel unreachable - not sent" are what they say; check the machine as above or the panel app in Coolify.
