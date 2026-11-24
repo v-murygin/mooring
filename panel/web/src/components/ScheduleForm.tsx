@@ -1,6 +1,6 @@
 import { Command } from 'cmdk'
 import { Check, ChevronsUpDown, Folder, FolderSearch, GitBranch, LoaderCircle, Monitor, UserRound } from 'lucide-react'
-import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
@@ -160,6 +160,10 @@ function draftOf(s?: Schedule): Draft {
   }
 }
 
+/** The first `n` characters of `s`, counted as core counts them (code points), so an
+ *  emoji at the cut is kept whole or left out, never halved. */
+const cut = (s: string, n: number): string => Array.from(s).slice(0, n).join('')
+
 /** A session's settings as a schedule's, mirroring core's
  *  `schedules._from_session`: a worktree session repeats in a new worktree of
  *  its repo, in the same subfolder when its cwd is the worktree path or under
@@ -172,7 +176,7 @@ function draftFromSession(src: SessionDetail['session']): Partial<Draft> {
   const cwd = tree ? tree.repo + (inside ? src.cwd.slice(tree.path.length) : '') : src.cwd
   const prompt = src.start_prompt ?? ''
   return {
-    name: (src.title?.trim() || prompt.replace(/\s+/g, ' ').trim().slice(0, 40)).slice(0, NAME_MAX),
+    name: cut(src.title?.trim() || cut(prompt.replace(/\s+/g, ' ').trim(), 40), NAME_MAX),
     prompt,
     machineId: src.machine_id,
     cwd,
@@ -349,6 +353,12 @@ export function ScheduleForm({ schedule, upcoming, onSaved }: {
   const [draft, setDraft] = useState<Draft>(() => draftOf(schedule))
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }))
   const setWhen = (patch: Partial<When>) => setDraft((d) => ({ ...d, when: { ...d.when, ...patch } }))
+  // A once's date the owner gave (a stored once, or one typed) stays when the zone changes;
+  // the form's own default moves to the new zone's next 09:00.
+  const ownDate = useRef(schedule?.recurrence.kind === 'once')
+  const setZone = (tz: string) => setDraft((d) => ({
+    ...d, tz, when: ownDate.current ? d.when : { ...d.when, date: nextNine(tz) },
+  }))
   const [browsing, setBrowsing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
@@ -581,7 +591,7 @@ export function ScheduleForm({ schedule, upcoming, onSaved }: {
         )}
         {w.repeat === 'once' && (
           <FormRow>
-            <TextField label="Date" type="date" value={w.date} onChange={(v) => setWhen({ date: v })} />
+            <TextField label="Date" type="date" value={w.date} onChange={(v) => { ownDate.current = true; setWhen({ date: v }) }} />
           </FormRow>
         )}
         {timed && (
@@ -590,7 +600,7 @@ export function ScheduleForm({ schedule, upcoming, onSaved }: {
           </FormRow>
         )}
         <FormRow>
-          <TimeZonePicker value={draft.tz} onChange={(v) => set('tz', v)} />
+          <TimeZonePicker value={draft.tz} onChange={setZone} />
         </FormRow>
       </ItemGroup>
 
