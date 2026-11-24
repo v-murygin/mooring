@@ -202,7 +202,7 @@ struct WmClientTests {
         let fake = try FakeWm("""
             N=$(grep -c . "$DIR/calls.log")
             touch "$DIR/started-$N"
-            while [ ! -f "$DIR/release-$N" ]; do sleep 0.02; done
+            while [ ! -f "$DIR/go-$N" ]; do sleep 0.02; done
             echo "{\\"v\\": 1, \\"ok\\": true, \\"call\\": $N}"
             """)
         let wm = client(fake)
@@ -214,10 +214,10 @@ struct WmClientTests {
         #expect(await waitForFile(gate("started-2")))
         // Both calls are blocked: the fresh one is the call in flight, and it is joined.
         async let late = wm.run(.status)
-        FileManager.default.createFile(atPath: gate("release-1").path, contents: nil)
+        FileManager.default.createFile(atPath: gate("go-1").path, contents: nil)
         // `late` has no process of its own to wait for; a join that failed would spawn call 3.
         try await Task.sleep(for: .milliseconds(300))
-        FileManager.default.createFile(atPath: gate("release-2").path, contents: nil)
+        FileManager.default.createFile(atPath: gate("go-2").path, contents: nil)
         let (first, second, third) = await (early, fresh, late)
 
         func call(_ outcome: WmOutcome) -> String? {
