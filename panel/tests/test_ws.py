@@ -27,6 +27,7 @@ class FakeCore:
         self.headers = []          # lower-cased request headers, one dict per call
         self.responses = {}        # (method, path) -> [(status, obj), ...]; the last repeats
         self.default = (404, {"detail": "not found"})
+        self.machines = {}         # machine token -> machine id, for whoami as core answers it
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -40,9 +41,15 @@ class FakeCore:
                 raw = self.rfile.read(length) if length else b""
                 outer.calls.append((self.command, self.path, json.loads(raw) if raw else None))
                 outer.headers.append({k.lower(): v for k, v in self.headers.items()})
-                queued = outer.responses.get((self.command, self.path.split("?")[0]))
-                status, obj = (queued.pop(0) if len(queued) > 1 else queued[0]) if queued \
-                    else outer.default
+                path = self.path.split("?")[0]
+                bearer = self.headers.get("Authorization", "").removeprefix("Bearer ")
+                queued = outer.responses.get((self.command, path))
+                if path == "/api/machine/whoami" and bearer in outer.machines:
+                    status, obj = 200, {"machine_id": outer.machines[bearer], "name": "m"}
+                elif queued:
+                    status, obj = queued.pop(0) if len(queued) > 1 else queued[0]
+                else:
+                    status, obj = outer.default
                 payload = json.dumps(obj).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
