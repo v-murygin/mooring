@@ -4,14 +4,15 @@ Agents connect OUT to `/ws/agent`, browsers to `/ws/session/<id>`. Nothing here 
 Postgres; core is read only for a chat attach's session row. The registrations live per
 connection and vanish on restart, so losing them costs a reconnect, not a fact.
 
-Every agent frame is routed by the machine id its connection resolved to, never by a field of
-the frame, and only while that connection is the machine's registered one: a replaced socket's
-frames are dropped. Removing a machine closes its socket at once, and a socket that registers
-while the machine is being removed is closed once `still_paired` says so. A terminal frame that
-cannot be delivered is dropped, never queued; a chat frame that cannot be sent closes its viewer
-with 1013, so the browser resumes from its own `since`. The awaited answers (an ack, a history list, a query answer) are each bounded by a timeout. `attach`
-asks the agent to replay a session's tail to the viewer that just opened it. Frame contents are
-never logged: only an op, a size, a duration and an outcome code.
+Every agent frame is routed by the machine id its connection resolved to, never by a field of the
+frame, and only while that connection is the machine's registered one: a replaced socket's frames
+are dropped. Removing a machine closes its socket at once, and a socket that registers while the
+machine is being removed is closed once `still_paired` says so. A terminal frame that cannot be
+delivered is dropped, never queued; a chat frame that cannot be sent closes its viewer with 1013, so
+the browser resumes from its own `since`. The awaited answers (an ack, a history list, a query
+answer) are each bounded by a timeout. `attach` asks the agent to replay a session's tail to the
+viewer that just opened it. Frame contents are never logged: only an op, a size, a duration and an
+outcome code.
 """
 import asyncio
 import base64
