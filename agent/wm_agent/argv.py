@@ -204,7 +204,9 @@ def _text(args: dict, key: str) -> str | None:
 
 
 def validate(args: dict, config: AgentConfig) -> dict:
-    """A `start` or `resume` command's args, normalized, or `Refused`."""
+    """A `start` or `resume` command's args, normalized, or `Refused`. A local start's
+    `extra_args` go to `claude` unchecked: a mode they name is not judged against
+    `forbidden_modes`."""
     out = dict(args)
     out["session_id"] = _int(args, "session_id")
     out["generation"] = _int(args, "generation", minimum=0)

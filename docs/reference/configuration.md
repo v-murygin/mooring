@@ -98,7 +98,7 @@ Two more are set by Tether, not by you. The agent puts `WM_SESSION_ID` (the sess
 |---|---|---|---|
 | `roots` | list of strings | your home folder | Folders a session may start in and the panel's folder browser shows. At most 20; `~` expands. Folders inside Desktop, Documents, Downloads, iCloud Drive or external disks are protected by macOS: prefer folders outside them, such as `~/Development`. |
 | `models` | list of strings | `["opus", "fable", "sonnet", "haiku"]` | Model names a session start accepts. |
-| `forbidden_modes` | list of strings | `[]` | Permission modes a session never starts in and the panel never switches one to. |
+| `forbidden_modes` | list of strings | `[]` | Permission modes a platform start (panel, Telegram, schedule) refuses and the panel never switches a session to. A `tether run` start is not checked: its arguments go to `claude` unchanged, so `--permission-mode <mode>` or `--dangerously-skip-permissions` (also typed as plain `claude` through the `install --alias` alias) starts a local session in a forbidden mode, and the panel and Telegram can type into it. A `permissions.defaultMode` in a `settings.json` is not checked either, because it is not in the argv. |
 | `keep_awake.when` | `off`, `sessions`, `always` | `sessions` | When the Mac stays awake: never, while a session's tmux pane is open (plus 2 minutes after the last one ends), or always. Scheduled runs and remote starts need `always`: a schedule never starts on a sleeping Mac. |
 | `keep_awake.power` | `ac`, `any` | `ac` | Keep awake only on the power adapter, or also on battery. |
 | `keep_awake.display` | `allow`, `on` | `allow` | Whether the display may sleep. A dark display stops nothing. |
