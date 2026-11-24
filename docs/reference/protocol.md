@@ -107,7 +107,7 @@ Terminal output is lossy by design. Chat, history and query answers are lossless
 
 | `t` | Fields | Does |
 |---|---|---|
-| `keys` | `session`, `text`, optional `enter`, `guard`, `expect`, `ack` | Types `text` into the session's pane (and Enter when `enter` is true). `guard: "prompt"` types nothing while a dialog is open. `expect` is a label that must be on the pane's screen, or nothing is typed (`dialog_changed`). Acked when `ack` is present |
+| `keys` | `session`, `text`, optional `enter`, `guard`, `expect`, `ack` | Types `text` into the session's pane (and Enter when `enter` is true). `guard: "prompt"` types nothing while a dialog is open or before the session's first hook (`dialog_open`). `expect` is a label that must be on the pane's screen, or nothing is typed (`dialog_changed`). Acked when `ack` is present |
 | `resize` | `session`, `cols`, `rows` | Resizes the pane's window; each dimension is an integer from 1 to 1000 |
 | `attach` | `session`, `viewer` | A browser opened the terminal: replay the session's recent output to that viewer |
 | `chat-attach` | `session`, `viewer`, `since`, `cwd`, `claude_session_id` | Start streaming the conversation's transcript to `viewer`, from the byte offsets in `since` (an object per file, or null) |

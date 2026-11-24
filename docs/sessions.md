@@ -55,6 +55,8 @@ The global hook runs inside every `claude` on the Mac, so the agent decides whic
 | `startup` | No hook 20 s after a start or resume, for example the folder-trust dialog that draws before the first hook |
 | `quota` | The usage-limit menu |
 
+Until a session's first hook after a start or resume, the agent types no message from the panel's message box or a Telegram reply into it, because the folder-trust dialog may be on screen and Enter would accept it. Both fronts say a dialog is open, and the panel keeps the text in the box. The terminal view still types.
+
 Open dialogs are markers on the session row, so they survive a core restart. A marker's id is never reused. An answer from the panel or Telegram clears its marker once the agent has sent the keys, and `/clear` drops the markers a terminal answer leaves behind.
 
 The main transitions:
