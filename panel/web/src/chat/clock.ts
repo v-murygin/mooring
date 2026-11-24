@@ -32,7 +32,15 @@ function subscribe(cb: () => void): () => void {
   }
 }
 
+/** With no tick running, the time of the last one is stale: the first render of a row
+ *  mounted later reads the time now. Within a tick it stays one value, so React's repeated
+ *  reads in one render agree. */
+function snapshot(): number {
+  if (timer === null && Date.now() - now >= TICK_MS) now = Date.now()
+  return now
+}
+
 /** The time now, moving once a second while a caller is mounted. */
 export function useNow(): number {
-  return useSyncExternalStore(subscribe, () => now, () => now)
+  return useSyncExternalStore(subscribe, snapshot, snapshot)
 }

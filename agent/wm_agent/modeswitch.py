@@ -3,8 +3,9 @@
 
 Claude Code has no command that sets the mode: Shift+Tab cycles it and the footer says where it
 is. So the switch reads the footer, presses Shift+Tab, waits PRESS_WAIT_SECONDS and reads again,
-at most MAX_PRESSES times. Gated like `keys`, never while a spool waiting marker is open (Shift+Tab
-would act on the dialog) and never to a forbidden mode; one switch per session at a time.
+at most MAX_PRESSES times. Gated like a `keys` frame with `guard: "prompt"`: never before the
+session's first hook or while a spool waiting marker is open (Shift+Tab would act on the dialog),
+and never to a forbidden mode; one switch per session at a time.
 """
 import logging
 import re
@@ -72,7 +73,8 @@ class ModeSwitch:
         if entry is None or entry.origin not in TYPABLE_ORIGINS:
             self._answer(ack, "not_mapped", None)
             return
-        if spool.has_markers(entry.pane_pid):
+        # before the first hook a dialog may be up that sets no marker (folder trust)
+        if not entry.saw_hook or spool.has_markers(entry.pane_pid):
             self._answer(ack, "dialog_open", None)
             return
         target = frame.get("target")

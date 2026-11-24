@@ -3,7 +3,8 @@ key, a real tmux on a private socket, the assembled agent in a thread, and a fak
 fires hooks through `wm hook`.
 
 Knobs: `WM_TEST_DSN` (default port 56129; unreachable is an ERROR, never a skip),
-and `WM_IT_TMUX_SOCKET` (required, `wm-test-*` only). Ports are handed out by the OS.
+and `WM_IT_TMUX_SOCKET` (required, `wm-test-*` only). Core binds port 0 and its log says where;
+the panel's ports are handed out by the OS just before it starts, and its own log must name them.
 Core and every SQL here run with core's interpreter: the agent's venv has no psycopg.
 """
 import json
@@ -25,7 +26,7 @@ import pytest
 from websockets.sync.client import connect
 
 from tests import realtmux
-from tests.ports import free_port
+from tests.ports import CORE_STARTED, free_port, logged_port, uvicorn_says, wait_serving
 from wm_agent import assemble, install, keepawake, pairing, paths
 from wm_agent.config import DEFAULT_MODELS, AgentConfig, Credentials, load_credentials
 from wm_agent.daemon import Timings
@@ -36,16 +37,12 @@ CORE_PYTHON = CORE_DIR / ".venv" / "bin" / "python"
 INTEGRATION_DIR = Path(__file__).resolve().parent
 
 DSN = os.environ.get("WM_TEST_DSN", "postgresql://postgres:test@127.0.0.1:56129/postgres")
-CORE_PORT = free_port()
 TMUX_SOCKET = os.environ.get("WM_IT_TMUX_SOCKET", "")
 PANEL_TOKEN = "it-panel-token"
 TELEGRAM_TOKEN = "it-telegram-token"
 WM = Path(sys.executable).parent / "wm"
 PANEL_DIR = REPO / "panel"
 PANEL_PYTHON = PANEL_DIR / ".venv" / "bin" / "python"
-PANEL_PORT = free_port()
-PANEL_INTERNAL_PORT = free_port()
-PUBLIC_URL = f"http://127.0.0.1:{PANEL_PORT}"
 LAUNCHER = INTEGRATION_DIR / "panel_launcher.py"
 
 IT_TIMINGS = Timings(heartbeat=1, panes=0.5, claim_wait=2, claim_timeout=5, ack_linger=2,
@@ -146,25 +143,14 @@ def core_server(_database, tmp_path):
     log = tmp_path / "core.log"
     env = {"PATH": os.environ["PATH"], "WM_DATABASE_URL": DSN, "WM_PANEL_TOKEN": PANEL_TOKEN,
            "WM_TELEGRAM_TOKEN": TELEGRAM_TOKEN, "WM_CORE_HOST": "127.0.0.1",
-           "WM_CORE_PORT": str(CORE_PORT)}
+           "WM_CORE_PORT": "0"}
     with open(log, "wb") as out:
         proc = subprocess.Popen([str(CORE_PYTHON), "-m", "wm_core.main"], cwd=CORE_DIR, env=env,
                                 stdout=out, stderr=subprocess.STDOUT)
-    url = f"http://127.0.0.1:{CORE_PORT}"
+    url = ""
     try:
-        deadline = time.monotonic() + 20
-        while True:
-            try:
-                with urllib.request.urlopen(url + "/api/health", timeout=2) as response:
-                    if response.status == 200:
-                        break
-            except OSError:
-                pass
-            if proc.poll() is not None:
-                raise RuntimeError(f"core exited during boot; see {log}")
-            if time.monotonic() > deadline:
-                raise RuntimeError(f"core did not answer /api/health in 20 s; see {log}")
-            time.sleep(0.2)
+        url = f"http://127.0.0.1:{logged_port(proc, log, CORE_STARTED, 'core')}"
+        wait_serving(proc, log, url + "/api/health", "core")
         yield Core(url, log, proc)
     finally:
         Core(url, log, proc).stop()
@@ -204,15 +190,24 @@ def outbox(telegram):
 class Panel:
     log: Path
     assertion: str
+    port: int
+
+    @property
+    def public_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    @property
+    def agent_url(self) -> str:
+        return f"ws://127.0.0.1:{self.port}/ws/agent"
 
     def call(self, method: str, path: str, body: dict | bytes | None = None,
              headers: dict | None = None) -> tuple[int, dict]:
         """A browser request through Access to `/_api/<path>`."""
         data = json.dumps(body).encode() if isinstance(body, dict) else body
-        sent = {"cf-access-jwt-assertion": self.assertion, "Origin": PUBLIC_URL,
+        sent = {"cf-access-jwt-assertion": self.assertion, "Origin": self.public_url,
                 "Content-Type": "application/json", **(headers or {})}
-        request = urllib.request.Request(f"{PUBLIC_URL}/_api/{path}", data=data, method=method,
-                                         headers=sent)
+        request = urllib.request.Request(f"{self.public_url}/_api/{path}", data=data,
+                                         method=method, headers=sent)
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
                 return response.status, json.loads(response.read() or b"{}")
@@ -226,8 +221,8 @@ class Panel:
         return answer
 
     def session_socket(self, session_id: int):
-        return connect(f"ws://127.0.0.1:{PANEL_PORT}/ws/session/{session_id}",
-                       origin=PUBLIC_URL,
+        return connect(f"ws://127.0.0.1:{self.port}/ws/session/{session_id}",
+                       origin=self.public_url,
                        additional_headers={"cf-access-jwt-assertion": self.assertion},
                        open_timeout=10)
 
@@ -238,30 +233,22 @@ def panel(core_server, tmp_path) -> Panel:
         raise RuntimeError(f"{PANEL_PYTHON} is missing: run cd {PANEL_DIR} && uv sync")
     log = tmp_path / "panel.log"
     assertion_file = tmp_path / "access-assertion"
+    port, internal_port = free_port(), free_port()
+    public_url = f"http://127.0.0.1:{port}"
     env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"],
            "PYTHONPATH": str(PANEL_DIR), "WM_CORE_URL": core_server.url,
            "WM_PANEL_TOKEN": PANEL_TOKEN, "WM_TELEGRAM_TOKEN": TELEGRAM_TOKEN,
-           "WM_PANEL_PORT": str(PANEL_PORT), "WM_PANEL_INTERNAL_PORT": str(PANEL_INTERNAL_PORT),
-           "WM_PANEL_PUBLIC_URL": PUBLIC_URL, "WM_ACCESS_TEAM_DOMAIN": "it.example.invalid",
+           "WM_PANEL_PORT": str(port), "WM_PANEL_INTERNAL_PORT": str(internal_port),
+           "WM_PANEL_PUBLIC_URL": public_url, "WM_ACCESS_TEAM_DOMAIN": "it.example.invalid",
            "WM_ACCESS_AUD": "it-aud"}
     with open(log, "wb") as out:
         proc = subprocess.Popen([str(PANEL_PYTHON), str(LAUNCHER), str(assertion_file)],
                                 cwd=PANEL_DIR, env=env, stdout=out, stderr=subprocess.STDOUT)
     try:
-        deadline = time.monotonic() + 20
-        while True:
-            try:
-                with urllib.request.urlopen(PUBLIC_URL + "/healthz", timeout=2) as response:
-                    if response.status == 200 and assertion_file.exists():
-                        break
-            except OSError:
-                pass
-            if proc.poll() is not None:
-                raise RuntimeError(f"the panel exited during boot; see {log}")
-            if time.monotonic() > deadline:
-                raise RuntimeError(f"the panel did not answer /healthz in 20 s; see {log}")
-            time.sleep(0.1)
-        yield Panel(log, assertion_file.read_text())
+        wait_serving(proc, log, public_url + "/healthz", "the panel",
+                     says=(uvicorn_says(port), uvicorn_says(internal_port)),
+                     ready=assertion_file.exists)
+        yield Panel(log, assertion_file.read_text(), port)
     finally:
         if proc.poll() is None:
             proc.send_signal(signal.SIGTERM)

@@ -86,7 +86,7 @@ The spool is a folder of files the hook, `tether ask`, `tether report` and `teth
 
 The agent opens one websocket to the panel at `wss://<host>/ws/agent` (`ws://127.0.0.1:<port>` for a local stack), derived from the server saved by `pair`. The socket carries the terminal, the chat, read queries, the permission-mode switch and attachment uploads. It is a window onto the Mac, never a control path: the agent's loops never wait for it, and a socket that is down costs nothing but the live view.
 
-Core is not on this path. The panel authenticates the socket with the `X-WM-Machine-Token` header by calling core's `GET /api/machine/whoami`, then routes every frame by the machine id that call returned, never by a field of the frame. A socket without a valid token is closed with code 1008.
+Core is not on this path. The panel authenticates the socket with the `X-WM-Machine-Token` header by calling core's `GET /api/machine/whoami`, then routes every frame by the machine id that call returned, never by a field of the frame. A socket without a valid token is closed with code 1008. The panel calls `whoami` once more after it registers the socket, so a machine removed during the handshake has its socket closed with 1008 as well: the second call is refused (401 or 403) or names another machine. A core that does not answer that second call, or answers it with any other error, leaves the socket open.
 
 All frames are JSON text objects with a string field `t` that names the kind. Unknown kinds and malformed frames are dropped. Frame contents are never logged.
 
@@ -114,7 +114,7 @@ Terminal output is lossy by design. Chat, history and query answers are lossless
 | `chat-detach` | `session`, `viewer` | Stop |
 | `history-list` | `viewer` | List this Mac's past conversations |
 | `query` | `id`, `op`, `session`, `cwd`, `args` | A read-only question about a session's folder. `op` is `commands`, `files`, `changes` or `diff` |
-| `mode` | `session`, `target`, `ack` | Switch the permission mode of a live session |
+| `mode` | `session`, `target`, `ack` | Switch the permission mode of a live session; refused while a dialog is open or before the session's first hook (`dialog_open`) |
 | `upload-begin` | `id`, `session`, `name`, `size` | Start an attachment upload |
 | `upload-chunk` | `id`, `seq`, `b64` | The next chunk, base64, in sequence from 0 |
 | `upload-end` | `id`, `ack` | Finish; the file is renamed into place |

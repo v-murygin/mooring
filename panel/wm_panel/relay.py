@@ -4,13 +4,15 @@ Agents connect OUT to `/ws/agent`, browsers to `/ws/session/<id>`. Nothing here 
 Postgres; core is read only for a chat attach's session row. The registrations live per
 connection and vanish on restart, so losing them costs a reconnect, not a fact.
 
-Every agent frame is routed by the machine id its connection resolved to, never by a field of
-the frame, and only while that connection is the machine's registered one: a replaced socket's
-frames are dropped. Removing a machine closes its socket at once. A terminal frame that cannot be delivered is dropped, never queued; a chat frame that
-cannot be sent closes its viewer with 1013, so the browser resumes from its own `since`. The
-awaited answers (an ack, a history list, a query answer) are each bounded by a timeout. `attach`
-asks the agent to replay a session's tail to the viewer that just opened it. Frame contents are
-never logged: only an op, a size, a duration and an outcome code.
+Every agent frame is routed by the machine id its connection resolved to, never by a field of the
+frame, and only while that connection is the machine's registered one: a replaced socket's frames
+are dropped. Removing a machine closes its socket at once, and a socket that registers while the
+machine is being removed is closed once `still_paired` says so. A terminal frame that cannot be
+delivered is dropped, never queued; a chat frame that cannot be sent closes its viewer with 1013, so
+the browser resumes from its own `since`. The awaited answers (an ack, a history list, a query
+answer) are each bounded by a timeout. `attach` asks the agent to replay a session's tail to the
+viewer that just opened it. Frame contents are never logged: only an op, a size, a duration and an
+outcome code.
 """
 import asyncio
 import base64
@@ -22,6 +24,7 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Literal
 
 from fastapi.concurrency import run_in_threadpool
@@ -502,11 +505,18 @@ async def _text_frames(ws):
             yield text
 
 
-async def serve_agent(ws, machine_id: int) -> None:
+async def serve_agent(ws, machine_id: int,
+                      still_paired: Callable[[], Awaitable[bool]] | None = None) -> None:
     """An agent's read loop. On attach every viewer of the machine hears it is online and every
-    terminal viewer's `attach` is re-sent, so the agent's ring replays after an agent restart."""
+    terminal viewer's `attach` is re-sent, so the agent's ring replays after an agent restart.
+    `still_paired` runs once the socket is registered: a removal that ran between the handshake
+    and the attach found no socket to close, so a False closes it here with REMOVED_CLOSE."""
     registry.attach_agent(machine_id, ws)
     try:
+        if still_paired is not None and not await still_paired():
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(ws.close(code=REMOVED_CLOSE), SEND_TIMEOUT_SECONDS)
+            return
         online = json.dumps({"t": "agent", "online": True})
         for v in registry.viewers_of_machine(machine_id):
             await registry.send_to_viewer(v, online)

@@ -365,6 +365,23 @@ describe('ScheduleForm', () => {
       expect(await onceDateAt('2026-11-23T05:05:00Z')).toBe('2026-11-23')
     })
 
+    it("moves to the new zone's next 09:00 when the zone changes, unless the owner set it", async () => {
+      // cmdk measures its list with these, and jsdom has neither.
+      globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver
+      Element.prototype.scrollIntoView ??= () => {}
+      const zone = async (name: string) => {
+        fireEvent.click(screen.getByRole('combobox', { name: 'Time zone' }))
+        fireEvent.click(await screen.findByRole('option', { name: name }))
+      }
+      // 05:00 Nov 22 in New York, 19:00 Nov 22 in Tokyo.
+      expect(await onceDateAt('2026-11-22T10:00:00Z')).toBe('2026-11-22')
+      await zone('Asia/Tokyo')
+      expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe('2026-11-23')
+      fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-11-30' } })
+      await zone('America/New_York')
+      expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe('2026-11-30')
+    })
+
     it("reads the schedule's own zone, not New York's", async () => {
       const tokyo: Schedule = { ...SCHEDULE, recurrence: { kind: 'daily', time: '09:00', days: [] }, tz: 'Asia/Tokyo' }
       // 19:00 Nov 22 in Tokyo (past 09:00) but 05:00 in New York.
@@ -383,6 +400,19 @@ describe('ScheduleForm', () => {
       renderAt('/schedules/new?from=406')
       await screen.findByLabelText('Name')
       await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('x'.repeat(80)))
+    } finally {
+      SOURCE.title = 'Try the relay rewrite'
+    }
+  })
+
+  it('from=<id> cuts by characters, so an emoji at the cut stays whole', async () => {
+    // Core counts code points; a cut by UTF-16 units would leave half of the emoji.
+    SOURCE.title = 'x'.repeat(79) + '😀' + 'tail'
+    try {
+      stub()
+      renderAt('/schedules/new?from=406')
+      await screen.findByLabelText('Name')
+      await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('x'.repeat(79) + '😀'))
     } finally {
       SOURCE.title = 'Try the relay rewrite'
     }

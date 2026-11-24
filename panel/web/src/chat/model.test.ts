@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { buildConversation, conversationTitle, type ChatFrameEntry, type ConversationItem, type FileDescriptor } from './model'
+import { buildConversation, conversationTitle, formatDuration, type ChatFrameEntry, type ConversationItem, type FileDescriptor } from './model'
 import { entriesFromJsonl } from './__fixtures__/load'
 
 // jsdom replaces the global `URL`, and node:fs refuses its objects: read through a path.
@@ -268,5 +268,12 @@ describe('buildConversation', () => {
         expect(raws.filter((i) => i.reason === 'unknown').map((i) => JSON.stringify(i.raw).slice(0, 200)), name).toEqual([])
       }
     }
+  })
+})
+
+describe('formatDuration', () => {
+  it('rounds before it splits, so no unit reads 60', () => {
+    expect([999, 1200, 59_949, 59_960, 61_000, 119_600, 3_599_700].map(formatDuration))
+      .toEqual(['999ms', '1.2s', '59.9s', '1m 0s', '1m 1s', '2m 0s', '60m 0s'])
   })
 })

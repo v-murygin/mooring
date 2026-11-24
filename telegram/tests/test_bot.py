@@ -295,11 +295,17 @@ def test_a_non_text_message_and_an_edit_are_ignored(ctx, tg, handlers):
 @pytest.mark.parametrize("media", [
     {"photo": [{"file_id": "p1", "width": 90, "height": 90}], "caption": "this is broken"},
     {"document": {"file_id": "d1", "file_name": "crash.log", "mime_type": "text/plain"}},
+    {"voice": {"file_id": "v1", "duration": 3}},
+    {"audio": {"file_id": "a1", "duration": 30}},
+    {"video": {"file_id": "m1", "duration": 5, "width": 90, "height": 90}},
+    {"video_note": {"file_id": "n1", "duration": 5, "length": 90}},
+    {"sticker": {"file_id": "s1", "width": 90, "height": 90, "type": "regular"}},
+    {"animation": {"file_id": "g1", "duration": 2, "width": 90, "height": 90}},
 ])
 @pytest.mark.parametrize("reply", [False, True])
 def test_a_photo_or_file_is_answered_with_the_panel(ctx, tg, handlers, media, reply):
-    """The bot forwards no files: a photo or a document, sent or replied to a session notice,
-    is answered instead of dropped, and nothing is typed."""
+    """The bot forwards no files: a photo, a document or any other media, sent or replied to
+    a session notice, is answered instead of dropped, and nothing is typed."""
     extra = {"reply_to_message": {"message_id": 3, "text": "cs-42 needs input"}} if reply else {}
     update = {"message": {"message_id": 5, "chat": {"id": OWNER}, "from": {"id": OWNER},
                           **media, **extra}}

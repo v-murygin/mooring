@@ -13,7 +13,7 @@ import pytest
 from fastapi import FastAPI, WebSocketDisconnect
 from fastapi.testclient import TestClient
 
-from wm_panel import access, config, relay, ws
+from wm_panel import access, config, relay, upstream, ws
 
 MACHINE_TOKEN = "machine-token-for-tests"
 
@@ -25,8 +25,9 @@ class FakeCore:
     def __init__(self):
         self.calls = []            # (method, path, parsed body or None)
         self.headers = []          # lower-cased request headers, one dict per call
-        self.responses = {}        # (method, path) -> (status, obj)
+        self.responses = {}        # (method, path) -> [(status, obj), ...]; the last repeats
         self.default = (404, {"detail": "not found"})
+        self.machines = {}         # machine token -> machine id, for whoami as core answers it
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -40,8 +41,15 @@ class FakeCore:
                 raw = self.rfile.read(length) if length else b""
                 outer.calls.append((self.command, self.path, json.loads(raw) if raw else None))
                 outer.headers.append({k.lower(): v for k, v in self.headers.items()})
-                status, obj = outer.responses.get(
-                    (self.command, self.path.split("?")[0]), outer.default)
+                path = self.path.split("?")[0]
+                bearer = self.headers.get("Authorization", "").removeprefix("Bearer ")
+                queued = outer.responses.get((self.command, path))
+                if path == "/api/machine/whoami" and bearer in outer.machines:
+                    status, obj = 200, {"machine_id": outer.machines[bearer], "name": "m"}
+                elif queued:
+                    status, obj = queued.pop(0) if len(queued) > 1 else queued[0]
+                else:
+                    status, obj = outer.default
                 payload = json.dumps(obj).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
@@ -63,8 +71,10 @@ class FakeCore:
         self._httpd.shutdown()
         self._httpd.server_close()
 
-    def reply(self, method, path, status, obj):
-        self.responses[(method, path)] = (status, obj)
+    def reply(self, method, path, status, obj, *then):
+        """Answer `(status, obj)`, then each `(status, obj)` of `then` in turn; the last one
+        repeats."""
+        self.responses[(method, path)] = [(status, obj), *then]
 
     def session(self, session_id, machine_id=1, origin="platform"):
         self.reply("GET", f"/api/sessions/{session_id}", 200, {
@@ -176,6 +186,54 @@ def test_agent_socket_refuses_an_empty_or_rejected_token(core, client):
     core.reply("GET", "/api/machine/whoami", 500, {"detail": "boom"})
     assert refused_with(1008, lambda: agent_socket(client))
     assert not relay.registry.agents
+
+
+WHOAMI_7 = (200, {"machine_id": 7, "name": "studio"})
+
+
+def _whoamis(core) -> int:
+    return sum(1 for call in core.calls if call[1] == "/api/machine/whoami")
+
+
+@pytest.mark.parametrize("second", [(401, {"detail": "unauthorized"}),
+                                    (200, {"machine_id": 8, "name": "air"})])
+def test_a_socket_whose_machine_was_removed_during_the_handshake_is_closed(core, client, second):
+    # core says 7 at the handshake; the removal runs before the attach and finds no socket, so
+    # the check made once the socket is registered gets the revoked token's 401 (or the token
+    # now names another machine)
+    core.reply("GET", "/api/machine/whoami", *WHOAMI_7, second)
+    with agent_socket(client) as agent:
+        wait_for(lambda: _whoamis(core) == 2 and not relay.registry.agents)
+        with pytest.raises(WebSocketDisconnect) as caught:
+            agent.receive_text()
+    assert caught.value.code == relay.REMOVED_CLOSE
+
+
+@pytest.mark.parametrize("second", [WHOAMI_7, (500, {"detail": "boom"}),
+                                    (503, {"detail": "starting"})])
+def test_a_socket_stays_when_the_second_check_agrees_or_core_fails(core, client, second):
+    core.reply("GET", "/api/machine/whoami", *WHOAMI_7, second)
+    with agent_socket(client):
+        wait_for(lambda: relay.registry.has_agent(7) and _whoamis(core) == 2)
+        time.sleep(0.05)
+        assert relay.registry.has_agent(7)
+
+
+def test_a_socket_stays_when_core_is_down_for_the_second_check(client, monkeypatch):
+    # UpstreamDown cannot be timed between two calls of a real core
+    calls: list[str] = []
+
+    def call(*args, **kwargs):
+        calls.append("whoami")
+        if len(calls) == 1:
+            return WHOAMI_7
+        raise upstream.UpstreamDown("down")
+
+    monkeypatch.setattr(upstream, "call", call)
+    with agent_socket(client):
+        wait_for(lambda: relay.registry.has_agent(7) and len(calls) == 2)
+        time.sleep(0.05)
+        assert relay.registry.has_agent(7)
 
 
 def test_agent_socket_answers_1011_when_core_is_down(client, monkeypatch):

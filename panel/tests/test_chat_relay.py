@@ -62,13 +62,12 @@ def row(core, session_id, machine_id=1, origin="platform", cwd="/work/project",
     })
 
 
-def whoami(core, machine_id):
-    core.reply("GET", "/api/machine/whoami", 200, {"machine_id": machine_id, "name": "m"})
-
-
 def connect_agent(stack, client, core, machine_id):
-    whoami(core, machine_id)
-    agent = stack.enter_context(agent_socket(client))
+    """Each agent has its own token, and core resolves it to its own machine every time, so the
+    check made once the socket is registered keeps it."""
+    token = f"machine-token-{machine_id}"
+    core.machines[token] = machine_id
+    agent = stack.enter_context(agent_socket(client, token=token))
     wait_for(lambda: relay.registry.has_agent(machine_id))
     return agent
 

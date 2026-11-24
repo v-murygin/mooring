@@ -1,10 +1,10 @@
 """The terminal window onto platform sessions: keys and resizes down, pane bytes up.
 
-A down frame acts only on a session in this agent's map with a TYPABLE_ORIGINS origin; anything
-else is dropped (an acked frame answers `not_mapped`). Keys guards, in order: `guard: "prompt"`
-types nothing before the session's first hook, while a screen no hook reports (such as the
-folder-trust dialog) may be up, or while a spool waiting marker is open (both `dialog_open`);
-`expect` must be on the pane's screen (`dialog_changed`). After an answer's keys are typed, the markers it closed are
+A down frame acts only on a session in this agent's map with a TYPABLE_ORIGINS origin; anything else
+is dropped (an acked frame answers `not_mapped`). Keys guards, in order: `guard: "prompt"` types
+nothing before the session's first hook, while a screen no hook reports (such as the folder-trust
+dialog) may be up, or while a spool waiting marker is open (both `dialog_open`); `expect` must be on
+the pane's screen (`dialog_changed`). After an answer's keys are typed, the markers it closed are
 removed here, since No and Esc fire no hook. Pane bytes come from the pane log, never logged.
 """
 import logging

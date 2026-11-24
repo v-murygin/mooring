@@ -2,9 +2,10 @@
 
 Every press re-reads core; a card carries its back token. A Stop confirm posts once per ask on a
 card message (`ui.once`): asking again may post again, since core's stop is a command the Mac may
-never take. Resume posts only for an ended session, so a double tap reads the next generation
-and re-renders the card. Resume of a session with no model of its own asks Opus or Sonnet first. [Schedule] offers the presets, Telegram's only way to create a schedule; a
-preset posts `{from_session, recurrence}` once per message.
+never take. Resume posts only for an ended session, so a double tap reads the next generation and
+re-renders the card. Resume of a session with no model of its own asks Opus or Sonnet first.
+[Schedule] offers the presets, Telegram's only way to create a schedule; a preset posts
+`{from_session, recurrence}` once per message.
 """
 
 import posixpath
