@@ -131,6 +131,17 @@ describe('ComposerAutocomplete', () => {
     expect(names.indexOf('/review')).toBeLessThan(names.indexOf('/code-review:code-review'))
   })
 
+  it('offers /code-review with its words, and /review as its alias', async () => {
+    const { box } = setup()
+    type(box, '/code-r')
+    const option = (name: string) => within(screen.getByRole('listbox')).getAllByRole('option')
+      .find((o) => o.firstChild?.textContent === name)
+    await screen.findByRole('listbox')
+    expect(option('/code-review')).toHaveTextContent('Review the current diff or a PR for bugs')
+    type(box, '/review')
+    expect(option('/review')).toHaveTextContent('Same as /code-review')
+  })
+
   it('Enter accepts /review and the key never reaches the composer', async () => {
     const { ws, box } = setup()
     type(box, '/revi')
