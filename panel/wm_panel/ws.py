@@ -55,13 +55,18 @@ async def agent_socket(ws: WebSocket) -> None:
     await ws.accept()
 
     async def still_paired() -> bool:
-        # Only core's answer for another machine or a revoked token ends the socket.
+        # Only a refused token (401/403) or a token for another machine ends the socket; a core
+        # that is down or fails keeps it, as the handshake already checked it.
         try:
             status, body = await run_in_threadpool(
                 upstream.call, "GET", "/api/machine/whoami", token=token)
-        except (upstream.UpstreamDown, upstream.UpstreamMisconfigured):
+        except upstream.UpstreamMisconfigured:
+            return False
+        except upstream.UpstreamDown:
             return True
-        return status == 200 and isinstance(body, dict) and body.get("machine_id") == machine_id
+        if status != 200:
+            return True
+        return isinstance(body, dict) and body.get("machine_id") == machine_id
 
     await relay.serve_agent(ws, machine_id, still_paired)
 
