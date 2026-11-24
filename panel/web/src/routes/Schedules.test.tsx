@@ -98,6 +98,7 @@ describe('Schedules', () => {
     const done = screen.getByRole('link', { name: 'Release notes' }).closest('li')!
     expect(done).toHaveTextContent('Finished')
     expect(done).not.toHaveTextContent('Paused')
+    expect(within(done).queryByRole('switch')).toBeNull()
 
     expect(screen.getByRole('link', { name: 'Berlin sync' }).closest('li')).toHaveTextContent('next Mon 09:00')
 
@@ -125,7 +126,7 @@ describe('Schedules', () => {
       init?.method === 'PATCH' ? reply({ detail: 'That time has passed' }, 400) : reply({ schedules: LIST })
     ))
     renderList()
-    fireEvent.click(await screen.findByRole('switch', { name: 'Enabled Release notes' }))
+    fireEvent.click(await screen.findByRole('switch', { name: 'Enabled Monthly audit' }))
     expect(await screen.findByText('That time has passed')).toBeInTheDocument()
   })
 

@@ -335,6 +335,59 @@ describe('ScheduleForm', () => {
     }
   })
 
+  describe('the date a once starts with', () => {
+    afterEach(() => vi.useRealTimers())
+
+    async function onceDateAt(now: string, schedule?: Schedule) {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date(now))
+      stub()
+      renderAt(schedule ? '/schedules/1' : '/schedules/new', schedule)
+      await screen.findByLabelText('Repeat')
+      await pick('Repeat', 'Once')
+      return (screen.getByLabelText('Date') as HTMLInputElement).value
+    }
+
+    it("is today while 09:00 in the schedule's zone is still ahead", async () => {
+      // 00:30 in New York on Nov 22; the browser's zone does not matter.
+      expect(await onceDateAt('2026-11-22T05:30:00Z')).toBe('2026-11-22')
+    })
+
+    it('is tomorrow once 09:00 has passed there', async () => {
+      expect(await onceDateAt('2026-11-22T15:00:00Z')).toBe('2026-11-23')
+    })
+
+    it('stays on New York dates around its midnight', async () => {
+      // 23:30 Nov 22 in New York (04:30Z Nov 23): tomorrow is Nov 23, not Nov 24.
+      expect(await onceDateAt('2026-11-23T04:30:00Z')).toBe('2026-11-23')
+      cleanup()
+      // 00:05 Nov 23 in New York (05:05Z): still before 09:00, so today.
+      expect(await onceDateAt('2026-11-23T05:05:00Z')).toBe('2026-11-23')
+    })
+
+    it("reads the schedule's own zone, not New York's", async () => {
+      const tokyo: Schedule = { ...SCHEDULE, recurrence: { kind: 'daily', time: '09:00', days: [] }, tz: 'Asia/Tokyo' }
+      // 19:00 Nov 22 in Tokyo (past 09:00) but 05:00 in New York.
+      expect(await onceDateAt('2026-11-22T10:00:00Z', tokyo)).toBe('2026-11-23')
+      cleanup()
+      // 05:00 Nov 23 in Tokyo (before 09:00) but 15:00 Nov 22 in New York.
+      expect(await onceDateAt('2026-11-22T20:00:00Z', tokyo)).toBe('2026-11-23')
+    })
+  })
+
+  it('from=<id> cuts a long title to the 80 characters core accepts', async () => {
+    const long = 'x'.repeat(95)
+    SOURCE.title = long
+    try {
+      stub()
+      renderAt('/schedules/new?from=406')
+      await screen.findByLabelText('Name')
+      await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('x'.repeat(80)))
+    } finally {
+      SOURCE.title = 'Try the relay rewrite'
+    }
+  })
+
   it('edit: a new time is sent as the whole rule', async () => {
     const fetchMock = stub()
     renderAt('/schedules/1', SCHEDULE)

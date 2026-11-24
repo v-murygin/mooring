@@ -92,9 +92,11 @@ function ScheduleRow({ schedule: s, busy, onToggle }: {
           </span>
         </span>
       </Link>
-      <span className="pr-3">
-        <EnabledSwitch checked={on} label={`Enabled ${s.name}`} disabled={busy} onChange={() => onToggle(!on)} />
-      </span>
+      {state === 'finished' ? <span className="pr-3 w-12" /> : (
+        <span className="pr-3">
+          <EnabledSwitch checked={on} label={`Enabled ${s.name}`} disabled={busy} onChange={() => onToggle(!on)} />
+        </span>
+      )}
     </li>
   )
 }
