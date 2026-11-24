@@ -13,7 +13,7 @@ import pytest
 from fastapi import FastAPI, WebSocketDisconnect
 from fastapi.testclient import TestClient
 
-from wm_panel import access, config, relay, ws
+from wm_panel import access, config, relay, upstream, ws
 
 MACHINE_TOKEN = "machine-token-for-tests"
 
@@ -176,6 +176,38 @@ def test_agent_socket_refuses_an_empty_or_rejected_token(core, client):
     core.reply("GET", "/api/machine/whoami", 500, {"detail": "boom"})
     assert refused_with(1008, lambda: agent_socket(client))
     assert not relay.registry.agents
+
+
+def test_a_socket_whose_machine_was_removed_during_the_handshake_is_closed(client, monkeypatch):
+    # core says 7 at the handshake; the removal runs before the attach and finds no socket,
+    # so the check made once the socket is registered gets the revoked token's 401
+    answers = [(200, {"machine_id": 7, "name": "studio"}), (401, {"detail": "unauthorized"})]
+    monkeypatch.setattr(upstream, "call", lambda *args, **kwargs: answers.pop(0))
+    with agent_socket(client) as agent:
+        wait_for(lambda: not answers and not relay.registry.agents)
+        with pytest.raises(WebSocketDisconnect) as caught:
+            agent.receive_text()
+    assert caught.value.code == relay.REMOVED_CLOSE
+
+
+@pytest.mark.parametrize("second", [(200, {"machine_id": 7, "name": "studio"}), "down"])
+def test_a_socket_stays_when_the_second_check_agrees_or_core_is_down(client, monkeypatch,
+                                                                     second):
+    def call(*args, **kwargs):
+        if not calls:
+            calls.append(1)
+            return 200, {"machine_id": 7, "name": "studio"}
+        calls.append(2)
+        if second == "down":
+            raise upstream.UpstreamDown("down")
+        return second
+
+    calls: list[int] = []
+    monkeypatch.setattr(upstream, "call", call)
+    with agent_socket(client):
+        wait_for(lambda: relay.registry.has_agent(7) and calls == [1, 2])
+        time.sleep(0.05)
+        assert relay.registry.has_agent(7)
 
 
 def test_agent_socket_answers_1011_when_core_is_down(client, monkeypatch):

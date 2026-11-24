@@ -2,7 +2,9 @@
 
 Both are authenticated here, before `relay` sees a frame. The agent socket is
 the daemon, not a browser: it sends no Origin and no Access assertion, and is
-authenticated by its machine token alone, which core resolves to one machine id.
+authenticated by its machine token alone, which core resolves to one machine id,
+and again once the socket is registered: a removal between the two found no
+socket to close.
 The session socket is a browser: Access first, then the session must exist in
 core, and only then is it accepted.
 """
@@ -51,7 +53,17 @@ async def agent_socket(ws: WebSocket) -> None:
         await ws.close(code=POLICY)
         return
     await ws.accept()
-    await relay.serve_agent(ws, machine_id)
+
+    async def still_paired() -> bool:
+        # Only core's answer for another machine or a revoked token ends the socket.
+        try:
+            status, body = await run_in_threadpool(
+                upstream.call, "GET", "/api/machine/whoami", token=token)
+        except (upstream.UpstreamDown, upstream.UpstreamMisconfigured):
+            return True
+        return status == 200 and isinstance(body, dict) and body.get("machine_id") == machine_id
+
+    await relay.serve_agent(ws, machine_id, still_paired)
 
 
 @router.websocket("/ws/session/{session_id}")
