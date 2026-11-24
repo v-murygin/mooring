@@ -3,16 +3,13 @@ key, a real tmux on a private socket, the assembled agent in a thread, and a fak
 fires hooks through `wm hook`.
 
 Knobs: `WM_TEST_DSN` (default port 56129; unreachable is an ERROR, never a skip),
-`WM_IT_CORE_PORT` (default 58129), `WM_IT_PANEL_PORT` (default 58150),
-`WM_IT_PANEL_INTERNAL_PORT` (default 58151) and `WM_IT_TMUX_SOCKET` (required, `wm-test-*`
-only).
+and `WM_IT_TMUX_SOCKET` (required, `wm-test-*` only). Ports are handed out by the OS.
 Core and every SQL here run with core's interpreter: the agent's venv has no psycopg.
 """
 import json
 import os
 import shutil
 import signal
-import socket
 import stat
 import subprocess
 import sys
@@ -28,6 +25,7 @@ import pytest
 from websockets.sync.client import connect
 
 from tests import realtmux
+from tests.ports import free_port
 from wm_agent import assemble, install, keepawake, pairing, paths
 from wm_agent.config import DEFAULT_MODELS, AgentConfig, Credentials, load_credentials
 from wm_agent.daemon import Timings
@@ -38,15 +36,15 @@ CORE_PYTHON = CORE_DIR / ".venv" / "bin" / "python"
 INTEGRATION_DIR = Path(__file__).resolve().parent
 
 DSN = os.environ.get("WM_TEST_DSN", "postgresql://postgres:test@127.0.0.1:56129/postgres")
-CORE_PORT = int(os.environ.get("WM_IT_CORE_PORT", "58129"))
+CORE_PORT = free_port()
 TMUX_SOCKET = os.environ.get("WM_IT_TMUX_SOCKET", "")
 PANEL_TOKEN = "it-panel-token"
 TELEGRAM_TOKEN = "it-telegram-token"
 WM = Path(sys.executable).parent / "wm"
 PANEL_DIR = REPO / "panel"
 PANEL_PYTHON = PANEL_DIR / ".venv" / "bin" / "python"
-PANEL_PORT = int(os.environ.get("WM_IT_PANEL_PORT", "58150"))
-PANEL_INTERNAL_PORT = int(os.environ.get("WM_IT_PANEL_INTERNAL_PORT", "58151"))
+PANEL_PORT = free_port()
+PANEL_INTERNAL_PORT = free_port()
 PUBLIC_URL = f"http://127.0.0.1:{PANEL_PORT}"
 LAUNCHER = INTEGRATION_DIR / "panel_launcher.py"
 
@@ -141,17 +139,10 @@ class Core:
                 self.process.wait()
 
 
-def _port_is_free(port: int) -> bool:
-    with socket.socket() as probe:
-        return probe.connect_ex(("127.0.0.1", port)) != 0
-
-
 @pytest.fixture
 def core_server(_database, tmp_path):
     """Core on a fresh `public` schema (core applies it on boot)."""
     sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
-    if not _port_is_free(CORE_PORT):
-        raise RuntimeError(f"127.0.0.1:{CORE_PORT} is taken; set WM_IT_CORE_PORT")
     log = tmp_path / "core.log"
     env = {"PATH": os.environ["PATH"], "WM_DATABASE_URL": DSN, "WM_PANEL_TOKEN": PANEL_TOKEN,
            "WM_TELEGRAM_TOKEN": TELEGRAM_TOKEN, "WM_CORE_HOST": "127.0.0.1",
@@ -245,10 +236,6 @@ class Panel:
 def panel(core_server, tmp_path) -> Panel:
     if not PANEL_PYTHON.exists():
         raise RuntimeError(f"{PANEL_PYTHON} is missing: run cd {PANEL_DIR} && uv sync")
-    for port, knob in ((PANEL_PORT, "WM_IT_PANEL_PORT"),
-                       (PANEL_INTERNAL_PORT, "WM_IT_PANEL_INTERNAL_PORT")):
-        if not _port_is_free(port):
-            raise RuntimeError(f"127.0.0.1:{port} is taken; set {knob}")
     log = tmp_path / "panel.log"
     assertion_file = tmp_path / "access-assertion"
     env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"],

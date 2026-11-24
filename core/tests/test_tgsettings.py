@@ -10,7 +10,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
-from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, call, make_machine
+from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, call, free_port, make_machine
 
 from wm_core import tgsettings
 
@@ -146,7 +146,7 @@ def _request(port, method, body=None):
 
 def test_the_real_server_answers_put(conn):
     """`dispatch` routes any method; the stdlib server serves only the methods it defines."""
-    port = os.environ.get("WM_TEST_BOOT_PORT", "58102")
+    port = str(free_port())
     env = {
         "PATH": os.environ["PATH"], "WM_DATABASE_URL": os.environ["WM_TEST_DSN"], "WM_PANEL_TOKEN": "p",
         "WM_TELEGRAM_TOKEN": "t", "WM_CORE_HOST": "127.0.0.1", "WM_CORE_PORT": port,

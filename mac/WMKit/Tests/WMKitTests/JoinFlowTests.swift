@@ -242,7 +242,10 @@ struct JoinFlowTests {
                 echo '\(try line("wm-join-v1.jsonl", 0))'
                 sleep 30 & wait
             """)
-        let client = WmClient(wm: fake.url, home: home, user: "owner", sshAuthSock: nil, timeout: { _ in .seconds(1) })
+        let client = WmClient(wm: fake.url, home: home, user: "owner", sshAuthSock: nil, timeout: { command in
+            // Only the join runs against the clock; a loaded machine must not time out the rest.
+            if case .join = command { .seconds(3) } else { .seconds(30) }
+        })
         let status = StatusStore(stateDir: state.url, client: client, isAlive: { _ in true })
         await status.refresh()
         let flow = JoinFlow(status: status, runner: ActionRunner(status: status), computerName: { "MacBook" })
@@ -250,7 +253,7 @@ struct JoinFlowTests {
 
         await flow.ask()
 
-        #expect(flow.state == .failed("tether did not answer in 1 s"))
+        #expect(flow.state == .failed("tether did not answer in 3 s"))
     }
 
     @Test func askAgainWaitsWhileAnotherActionHoldsTheAgent() async throws {
