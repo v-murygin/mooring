@@ -25,7 +25,7 @@ TERMINAL_KINDS = frozenset({"startup", "quota"})
 # complete from, so only an exact built-in is typed. A dot makes it text, not a command. The names of the panel's vetted list
 # (`panel/web/src/lib/builtinCommands.ts`; a test keeps the two equal).
 LONE_COMMAND = re.compile(r"/([\w:-]*)\s*", re.ASCII)
-BUILTIN_COMMANDS = frozenset({"add-dir", "agents", "clear", "compact", "config", "context", "cost",
+BUILTIN_COMMANDS = frozenset({"add-dir", "agents", "clear", "compact", "config", "context", "code-review", "cost",
     "doctor", "export", "help", "hooks", "init", "mcp", "memory", "permissions", "plugin",
     "pr-comments", "review", "rewind", "security-review", "status", "todos", "usage"})
 # `/model` and `/effort`, typed or sent as a resume message, save the Mac's default model or
