@@ -58,6 +58,8 @@ const OVERLAPS: { value: Overlap; label: string }[] = [
   { value: 'parallel', label: 'Run alongside' },
 ]
 const CATCH_UP_HOURS = [0, 1, 3, 6, 12, 24, 48]
+/** Core's cap on a schedule's name. */
+const NAME_MAX = 80
 const DEFAULT_CATCH_UP = 12 * 60
 const BYPASS = 'bypassPermissions'
 /** The preview is asked for this long after the last change. */
@@ -90,16 +92,25 @@ interface Draft {
   catchUp: number
 }
 
-function tomorrow(): string {
-  const d = new Date(Date.now() + 24 * 60 * 60 * 1000)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+/** The default date of a once: today in `tz` while 09:00 there is still
+ *  ahead, else tomorrow. Read on the schedule's clock, never the browser's. */
+function nextNine(tz: string, now: number = Date.now()): string {
+  const parts = (at: number) => Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23',
+    }).formatToParts(at).map((p) => [p.type, p.value]),
+  )
+  const today = parts(now)
+  const at = Number(today.hour) < 9 ? now : now + 24 * 60 * 60 * 1000
+  const d = parts(at)
+  return `${d.year}-${d.month}-${d.day}`
 }
 
 /** The form's fields for a rule; the fields the rule does not use keep their
  *  defaults, so switching Repeat back and forth starts from something sane. */
-function whenOf(r?: Recurrence): When {
+function whenOf(r: Recurrence | undefined, tz: string): When {
   const base: When = {
-    repeat: 'daily', time: '09:00', date: tomorrow(), days: [1], every: '2', unit: 'hours', monthDay: 1,
+    repeat: 'daily', time: '09:00', date: nextNine(tz), days: [1], every: '2', unit: 'hours', monthDay: 1,
   }
   if (!r) return base
   switch (r.kind) {
@@ -142,7 +153,7 @@ function draftOf(s?: Schedule): Draft {
     model: s?.model ?? DEFAULT_OPTIONS.model,
     effort: s?.effort ?? DEFAULT_OPTIONS.effort,
     permission_mode: s?.permission_mode ?? DEFAULT_OPTIONS.permission_mode,
-    when: whenOf(s?.recurrence),
+    when: whenOf(s?.recurrence, s?.tz ?? DEFAULT_TZ),
     tz: s?.tz ?? DEFAULT_TZ,
     overlap: s?.overlap ?? 'skip',
     catchUp: s?.catch_up_minutes ?? DEFAULT_CATCH_UP,
@@ -153,14 +164,15 @@ function draftOf(s?: Schedule): Draft {
  *  `schedules._from_session`: a worktree session repeats in a new worktree of
  *  its repo, in the same subfolder when its cwd is the worktree path or under
  *  it (`cwd === path || cwd.startsWith(path + '/')`), else in the repo
- *  itself; the name is its title, else its prompt's first 40 characters. */
+ *  itself; the name is its title, else its prompt's first 40 characters, cut
+ *  to 80. */
 function draftFromSession(src: SessionDetail['session']): Partial<Draft> {
   const tree = src.worktree
   const inside = tree && (src.cwd === tree.path || src.cwd.startsWith(`${tree.path}/`))
   const cwd = tree ? tree.repo + (inside ? src.cwd.slice(tree.path.length) : '') : src.cwd
   const prompt = src.start_prompt ?? ''
   return {
-    name: src.title?.trim() || prompt.replace(/\s+/g, ' ').trim().slice(0, 40),
+    name: (src.title?.trim() || prompt.replace(/\s+/g, ' ').trim().slice(0, 40)).slice(0, NAME_MAX),
     prompt,
     machineId: src.machine_id,
     cwd,

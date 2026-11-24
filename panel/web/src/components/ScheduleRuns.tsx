@@ -17,7 +17,8 @@ const STATE_WORDS = { paused: 'Paused', finished: 'Finished', waiting: 'Waiting 
 /** A schedule's page below its header: what it does next, Run now,
  *  Pause / Resume and Delete, then its runs, newest first.
  *
- *  Pause and Resume send `enabled` and nothing else. A `once` whose run is
+ *  Pause and Resume send `enabled` and nothing else; a finished once has
+ *  neither, since core could only refuse Resume. A `once` whose run is
  *  still waiting for its Mac reads as on: pausing it cancels that run. Every
  *  refusal is core's own words (Run now on an offline Mac: "<machine> is
  *  offline"). `onChanged` re-reads the schedule after each action. */
@@ -72,7 +73,9 @@ export function ScheduleRuns({ detail, onChanged }: {
             <Item title={s.describe} detail={STATE_WORDS[state]} />
           )}
           <Item icon={<Zap />} title="Run now" disabled={busy} onClick={() => setAsking('run')} />
-          <Item icon={on ? <Pause /> : <Play />} title={on ? 'Pause' : 'Resume'} disabled={busy} onClick={() => void toggle()} />
+          {state !== 'finished' && (
+            <Item icon={on ? <Pause /> : <Play />} title={on ? 'Pause' : 'Resume'} disabled={busy} onClick={() => void toggle()} />
+          )}
           <Item icon={<Trash2 />} title="Delete" destructive disabled={busy} onClick={() => setAsking('delete')} />
           {started !== null && (
             <Item title={`Started cs-${started}`} to={`/sessions/${started}`} chevron />

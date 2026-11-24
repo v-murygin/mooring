@@ -149,6 +149,9 @@ describe('ScheduleRuns', () => {
     }, RUNS.slice(1)))
     expect(screen.getByText('Finished')).toBeInTheDocument()
     expect(screen.queryByText('Paused')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Run now' })).toBeInTheDocument()
   })
 
   it("runs read the schedule's own clock", () => {
