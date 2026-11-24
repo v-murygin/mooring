@@ -722,6 +722,11 @@ The look of these follows sections 6-7; their behaviour does not move.
   (stop, resume with the new values), only while it is idle or waiting;
   `lib/modelRestart.ts` holds the restart because the chip unmounts when the
   row ends.
+- **The mode chip** shows, first that applies: the mode the Mac acked for a pick
+  (`lib/heldMode.ts`, per session for the tab's life, until the transcript's
+  mode moves or the session restarts); the transcript's mode written since the
+  row's `start_result_at`; the row's mode. Picking the mode shown asks the Mac
+  too, so a stale chip is corrected by its answer.
 - **Attachments, the `/` and `@` lists, Changes and the mode chip** are hidden
   for a session whose machine's agent is below 0.4.0 (`lib/agentVersion.ts`).
 

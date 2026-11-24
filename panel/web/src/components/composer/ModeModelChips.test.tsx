@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import type { SessionDetail } from '@/api/sessions'
 import { LiveFactsContext, NO_FACTS, type LiveFacts } from '@/chat/derive'
 import { ControlStrip } from '@/components/ControlStrip'
+import { holdMode } from '@/lib/heldMode'
 import { clearRestart, useModelRestart } from '@/lib/modelRestart'
 import { openSessionSocket } from '@/lib/sessionSocket'
 
@@ -55,6 +56,7 @@ afterEach(() => {
   vi.clearAllMocks()
   FakeWebSocket.instances = []
   clearRestart(42)
+  holdMode(42, null)
 })
 
 /** What the Session frame reads from the restart store (it says it under its header). */
@@ -299,6 +301,81 @@ describe('ModeModelChips - after a restart and in a race', () => {
     expect(modeChip()).toBeDisabled()
     await act(async () => { stop({ command_id: 'c-stop' }) })
     await waitFor(() => expect(api.resumeSession).toHaveBeenCalled())
+  })
+})
+
+describe('ModeModelChips - the mode after a resume, a remount or on another device', () => {
+  const START = '2026-11-24T10:00:00Z'
+  const before = { permissionMode: 'manual', modeAt: '2026-11-24T09:59:00Z' }
+  const ack = async (ws: FakeWebSocket, mode: string) => {
+    ws.push({ t: 'ack', ack: modeFrames(ws).at(-1)!.ack, ok: true, mode })
+    await waitFor(() => expect(modeChip()).not.toHaveAttribute('aria-busy'))
+  }
+
+  beforeEach(() => {
+    api.stopSession.mockResolvedValue({ command_id: 'c-stop' })
+    api.resumeSession.mockResolvedValue({ command_id: 'c-resume' })
+    api.waitForCommand.mockResolvedValue({ id: 'c-stop', type: 'stop', status: 'done', detail: null })
+    api.getSession.mockResolvedValue(detail({ state: 'ended' }))
+  })
+
+  it("a transcript mode from before the current start loses to the row's, and the next restart keeps the row's", async () => {
+    // Resumed in auto; the transcript's newest mode is the manual from before.
+    const resumed = detail({ permission_mode: 'auto', generation: 4, start_result_at: START })
+    const { rerender } = setup({ d: resumed, facts: before })
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Auto')
+    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'max' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('in Auto mode')
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restart' }))
+    await waitFor(() => expect(api.resumeSession).toHaveBeenCalledWith(42, {
+      model: 'opus', effort: 'max', permission_mode: 'auto',
+    }))
+    // The first prompt after the start carries the mode: the transcript's counts again.
+    rerender({ permissionMode: 'plan', modeAt: '2026-11-24T10:02:00Z' }, resumed)
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
+  })
+
+  it("while a resume is not confirmed yet the row's mode is shown", () => {
+    setup({ d: detail({ permission_mode: 'auto', state: 'starting', start_result_at: null }), facts: before })
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Auto')
+  })
+
+  it('picking the mode the chip shows asks the Mac, and the chip takes its answer', async () => {
+    // Switched to auto on another device: this one still reads manual.
+    const { ws } = setup({ d: detail({ permission_mode: 'manual' }), facts: { permissionMode: 'manual' } })
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Ask first')
+    pickMode('Ask first')
+    expect(modeFrames(ws)).toEqual([{ t: 'mode', target: 'manual', ack: expect.any(String) }])
+    await ack(ws, 'auto')
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Auto')
+  })
+
+  it('the acked mode outlives a remount of the composer for its session only, and ends with a restart', async () => {
+    const facts = { permissionMode: 'manual', modeAt: '2026-11-24T10:01:00Z' }
+    const { ws } = setup({ facts })
+    pickMode('Plan')
+    await ack(ws, 'plan')
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
+    cleanup()
+    FakeWebSocket.instances = []
+    const again = setup({ facts })
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
+    // A restart bumps the generation: the hold was for the session before it.
+    again.rerender(facts, detail({ generation: 4 }))
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Ask first')
+    cleanup()
+    FakeWebSocket.instances = []
+    setup({ d: detail({ id: 43 }), facts })
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Ask first')
+  })
+
+  it('a newer prompt with the same mode ends the hold', async () => {
+    const { ws, rerender } = setup({ facts: { permissionMode: 'manual', modeAt: '2026-11-24T10:01:00Z' } })
+    pickMode('Plan')
+    await ack(ws, 'plan')
+    // The next prompt says manual: the pane is really there.
+    rerender({ permissionMode: 'manual', modeAt: '2026-11-24T10:03:00Z' })
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Ask first')
   })
 })
 
