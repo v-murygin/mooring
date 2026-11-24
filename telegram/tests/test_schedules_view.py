@@ -197,10 +197,24 @@ def test_a_done_once_with_a_waiting_run_shows_waiting(ctx, tg, fake_core, world)
     assert "\nWaiting - MacBook Air offline\n" in edit["text"]
     assert "Finished" not in edit["text"]
     assert "Mon 09:00 - waiting, MacBook Air offline" in edit["text"]
-    assert rows(edit["reply_markup"])[0] == [("Run now", "tr:1:0"), ("Delete", "td:1:0")]
+    assert rows(edit["reply_markup"])[0] == [
+        ("Pause", "te:1:0:0"), ("Run now", "tr:1:0"), ("Delete", "td:1:0")]
     bot.handle_update(ctx, press("tl:0", cb_id="cb2"))
     assert edits(tg)[1]["text"].endswith(
         "<b>Air once</b> - Once on Mon Nov 2 at 09:00 - waiting")
+
+
+def test_pause_of_a_done_once_cancels_its_waiting_run(ctx, tg, fake_core, world):
+    """core cancels a waiting run on `enabled: false` even when the row is already disabled."""
+    world.add("Air once", machine_id=2,
+              recurrence={"kind": "once", "date": "2026-11-02", "time": "09:00"}, enabled=False,
+              runs=[world.run(1, "2026-11-02T14:00:00+00:00", status="waiting", reason="offline")])
+    bot.handle_update(ctx, press("te:1:0:0"))
+    assert writes(fake_core) == [("PATCH", "/api/schedules/1", {"enabled": False})]
+    assert answers(tg) == ["Paused"]
+    edit = edits(tg)[0]
+    assert "\nFinished\n" in edit["text"]
+    assert rows(edit["reply_markup"])[0] == [("Run now", "tr:1:0"), ("Delete", "td:1:0")]
 
 
 def test_a_deleted_schedule_card_says_not_found(ctx, tg, fake_core, world):

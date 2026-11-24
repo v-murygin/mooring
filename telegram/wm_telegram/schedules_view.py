@@ -208,7 +208,10 @@ def schedule_url(ctx, t: int) -> str:
 def _card_markup(ctx, view: dict, p: int) -> dict:
     t = view["id"]
     first = []
-    if not _done_once(view):
+    if _done_once(view):
+        if _waiting(view):  # core cancels the waiting run on `enabled: false`
+            first.append(ui.button("Pause", nav.schedule_enable(t, p, False)))
+    else:
         first.append(ui.button("Pause", nav.schedule_enable(t, p, False)) if view.get("enabled")
                      else ui.button("Resume", nav.schedule_enable(t, p, True)))
     first += [ui.button("Run now", nav.schedule_run(t, p)),
