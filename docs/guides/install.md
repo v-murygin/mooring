@@ -81,7 +81,7 @@ Independently of the panel, the watchdog restarts an agent whose alive file has 
 
 ## Remove a machine
 
-Machines > Remove > Remove machine. Core drops the machine's token; its sessions stay in the list. On the Mac, unload the jobs and delete their plists:
+Machines > Remove > Remove machine. Core drops the machine's token and the panel closes the Mac's live connection at once; its sessions stay in the list. On the Mac, unload the jobs and delete their plists:
 
 ```bash
 launchctl bootout gui/$(id -u)/com.murygin.workflow-murygin.agent
