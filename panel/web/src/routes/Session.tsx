@@ -5,6 +5,7 @@ import { useParams } from 'react-router-dom'
 
 import { listMachines, type Machine } from '@/api/machines'
 import { getSession, resumeSession, type SessionDetail } from '@/api/sessions'
+import { SessionRunningContext } from '@/chat/clock'
 import { LiveFactsProvider } from '@/chat/derive'
 import { Age } from '@/components/Age'
 import { Banner } from '@/components/Banner'
@@ -266,7 +267,10 @@ function SessionFrame({ id }: { id: string }) {
               forceMount
               className="mt-0 min-h-0 min-w-0 [grid-area:main] focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=inactive]:hidden"
             >
-              <ChatView socket={socket} origin={session.origin} onTitle={setChatTitle} />
+              {/* A running tool row counts its seconds only while the session runs. */}
+              <SessionRunningContext.Provider value={session.state === 'running'}>
+                <ChatView socket={socket} origin={session.origin} onTitle={setChatTitle} />
+              </SessionRunningContext.Provider>
             </TabsContent>
             {live && (
               // The dock carries the claim, so the pane does not repeat it.

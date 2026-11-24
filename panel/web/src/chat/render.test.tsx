@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { buildConversation, type ChatFrameEntry, type ConversationItem, type FileDescriptor } from './model'
 import { entriesFromJsonl } from './__fixtures__/load'
+import { SessionRunningContext } from './clock'
 import { ConversationItemView } from './render/ConversationItemView'
 import { Markdown } from './render/Markdown'
 
@@ -180,6 +181,42 @@ describe('ConversationItemView', () => {
     const done = renderItems([bash('done')]).container.querySelector('summary')!
     expect(done.querySelector('.animate-spin')).toBeNull()
     expect(within(done).queryByText('running')).toBeNull()
+  })
+
+  const timed = (status: 'running' | 'done', startedAt: string, endedAt?: string): ConversationItem => {
+    const item = bash(status)
+    if (item.kind !== 'assistant' || item.blocks[0].type !== 'tool') throw new Error('not a tool row')
+    return { ...item, blocks: [{ type: 'tool', call: { ...item.blocks[0].call, startedAt, endedAt } }] }
+  }
+  const timeIn = (summary: Element) => summary.querySelector('.num')?.textContent ?? null
+
+  it("a done tool row shows its time from a second up, and a running one counts only while the session runs", () => {
+    const done = renderItems([timed('done', '2026-11-24T10:00:00.000Z', '2026-11-24T10:00:01.200Z')])
+    expect(timeIn(done.container.querySelector('summary')!)).toBe('1.2s')
+    done.unmount()
+    const quick = renderItems([timed('done', '2026-11-24T10:00:00.000Z', '2026-11-24T10:00:00.400Z')])
+    expect(timeIn(quick.container.querySelector('summary')!)).toBeNull()
+    quick.unmount()
+
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-11-24T10:00:04.500Z'))
+      const row = timed('running', '2026-11-24T10:00:00.000Z')
+      const tree = (running: boolean) => (
+        <SessionRunningContext.Provider value={running}><ConversationItemView item={row} /></SessionRunningContext.Provider>
+      )
+      const { container, rerender } = render(tree(true))
+      const summary = container.querySelector('summary')!
+      expect(timeIn(summary)).toBe('4s')
+      act(() => { vi.advanceTimersByTime(66_000) })
+      expect(timeIn(summary)).toBe('1m 10s')
+      // Idle or ended: a call with no result is not counted up for ever.
+      rerender(tree(false))
+      expect(timeIn(summary)).toBeNull()
+      expect(within(summary).getByText('running')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('an expanded tool shows its card', () => {

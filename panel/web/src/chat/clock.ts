@@ -1,0 +1,38 @@
+import { createContext, useContext, useSyncExternalStore } from 'react'
+
+/** Whether the session is running. A running tool row counts its seconds only then: a
+ *  call that never got its result, in a session that went idle or ended, would count
+ *  up for ever. */
+export const SessionRunningContext = createContext(false)
+
+export const useSessionRunning = (): boolean => useContext(SessionRunningContext)
+
+// One 1 s tick shared by every counting row, alive only while one is drawn.
+const TICK_MS = 1000
+let now = Date.now()
+let timer: number | null = null
+const listeners = new Set<() => void>()
+
+function subscribe(cb: () => void): () => void {
+  listeners.add(cb)
+  if (timer === null) {
+    now = Date.now()
+    timer = window.setInterval(() => {
+      now = Date.now()
+      for (const listener of [...listeners]) listener()
+    }, TICK_MS)
+    cb()
+  }
+  return () => {
+    listeners.delete(cb)
+    if (listeners.size === 0 && timer !== null) {
+      window.clearInterval(timer)
+      timer = null
+    }
+  }
+}
+
+/** The time now, moving once a second while a caller is mounted. */
+export function useNow(): number {
+  return useSyncExternalStore(subscribe, () => now, () => now)
+}

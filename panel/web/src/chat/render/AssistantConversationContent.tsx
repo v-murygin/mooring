@@ -5,7 +5,8 @@ import { type FC, useState } from "react";
 import { Toggle } from "@/components/Toggle";
 import { toneText } from "@/lib/tone";
 import { cn } from "@/lib/utils";
-import type { AssistantBlock, ToolCall } from "../model";
+import { useNow, useSessionRunning } from "../clock";
+import { formatDuration, type AssistantBlock, type ToolCall } from "../model";
 import { Markdown, CodeBlock } from "./Markdown";
 import { Fold, JsonBlock, RawJson } from "./RawJson";
 import { Thinking } from "./Thinking";
@@ -41,13 +42,45 @@ export const Steps: FC<{ count: number }> = ({ count }) => (
   </span>
 );
 
+const timeOf = (at: string | undefined): number | null => {
+  const ms = at === undefined ? Number.NaN : Date.parse(at);
+  return Number.isNaN(ms) ? null : ms;
+};
+
+// The whole seconds since a running call began: "12s", then "4m 10s".
+const elapsed = (ms: number): string => {
+  const seconds = Math.floor(ms / 1000);
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+};
+
+const TIME = "num shrink-0 text-caption text-muted-foreground";
+
+// Happy's live counter: one shared tick, and a clock behind the Mac's never
+// counts below zero.
+const Elapsed: FC<{ since: number }> = ({ since }) => (
+  <span className={TIME}>{elapsed(Math.max(0, useNow() - since))}</span>
+);
+
+// The call's time, from its entry's timestamp to its result's: it includes any
+// wait for a permission answer. A running call counts while the session runs;
+// a finished one shows its time from a second up.
+const ToolTime: FC<{ call: ToolCall }> = ({ call }) => {
+  const running = useSessionRunning();
+  const start = timeOf(call.startedAt);
+  if (start === null) return null;
+  if (call.status === "running") return running ? <Elapsed since={start} /> : null;
+  const end = timeOf(call.endedAt);
+  if (end === null || end - start < 1000) return null;
+  return <span className={TIME}>{formatDuration(end - start)}</span>;
+};
+
 // The row's right side (Happy's compact row). Running is a 12px turning ring in
 // the running colour (a still dot when motion is reduced) and the word for a
-// screen reader; Happy also prints the seconds since the call began, but a
-// ToolCall carries no time of its own, so none is shown. An error is the alert
-// icon and the word; a cut result says so with its size; done says nothing.
+// screen reader, after the seconds so far. An error is the alert icon and the
+// word; a cut result says so with its size; done shows only its time.
 const ToolStatus: FC<{ call: ToolCall }> = ({ call }) => (
   <>
+    <ToolTime call={call} />
     {call.status === "running" && (
       <span className={cn("flex shrink-0 items-center", toneText.running)}>
         <span aria-hidden="true" className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:hidden" />
