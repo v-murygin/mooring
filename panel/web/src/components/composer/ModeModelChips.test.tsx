@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 import type { SessionDetail } from '@/api/sessions'
-import { LiveFactsContext, NO_FACTS, type LiveFacts } from '@/chat/derive'
+import { useEffect } from 'react'
+
+import { LiveFactsContext, LiveFactsProvider, NO_FACTS, usePublishLiveFacts, type LiveFacts } from '@/chat/derive'
 import { ControlStrip } from '@/components/ControlStrip'
 import { holdMode } from '@/lib/heldMode'
 import { clearRestart, useModelRestart } from '@/lib/modelRestart'
@@ -375,6 +377,46 @@ describe('ModeModelChips - the mode after a resume, a remount or on another devi
     await ack(ws, 'plan')
     // The next prompt says manual: the pane is really there.
     rerender({ permissionMode: 'manual', modeAt: '2026-11-24T10:03:00Z' })
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Ask first')
+  })
+
+  it('the acked mode outlives a remount of the Session screen, whose facts arrive after its first render', async () => {
+    const facts: LiveFacts = { ...NO_FACTS, permissionMode: 'manual', modeAt: '2026-11-24T10:01:00Z' }
+    /** The chat view's part: it publishes once its transcript has loaded. */
+    function Chat({ loaded }: { loaded: LiveFacts | null }) {
+      const publish = usePublishLiveFacts()
+      useEffect(() => { if (loaded) publish(loaded) }, [loaded, publish])
+      return null
+    }
+    const mount = () => {
+      FakeWebSocket.instances = []
+      const socket = openSessionSocket('42', { terminal: true, chat: false })
+      const ws = FakeWebSocket.instances[0]
+      ws.open()
+      const tree = (loaded: LiveFacts | null) => (
+        <LiveFactsProvider>
+          <Chat loaded={loaded} />
+          <ControlStrip socket={socket} detail={detail()} onAnswered={() => {}} features />
+        </LiveFactsProvider>
+      )
+      const view = render(tree(null))
+      ws.push({ t: 'claim', writer: true })
+      return { ws, load: (loaded: LiveFacts) => view.rerender(tree(loaded)) }
+    }
+    const first = mount()
+    first.load(facts)
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Ask first')
+    pickMode('Plan')
+    await ack(first.ws, 'plan')
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
+    cleanup()
+    // Back to the session: a new provider, NO_FACTS until the transcript loads.
+    const again = mount()
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
+    again.load(facts)
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
+    // A newer prompt still ends it.
+    again.load({ ...facts, modeAt: '2026-11-24T10:03:00Z' })
     expect(modeChip()).toHaveAccessibleName('Permission mode: Ask first')
   })
 })

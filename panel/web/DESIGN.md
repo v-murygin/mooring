@@ -725,7 +725,8 @@ The look of these follows sections 6-7; their behaviour does not move.
   row ends.
 - **The mode chip** shows, first that applies: the mode the Mac acked for a pick
   (`lib/heldMode.ts`, per session for the tab's life, until the transcript's
-  mode moves or the session restarts); the transcript's mode written since the
+  mode moves or the session restarts; facts not loaded yet, as on a Session
+  screen's first render, are no move); the transcript's mode written since the
   row's `start_result_at`; the row's mode. Picking the mode shown asks the Mac
   too, so a stale chip is corrected by its answer.
 - **Attachments, the `/` and `@` lists, Changes and the mode chip** are hidden

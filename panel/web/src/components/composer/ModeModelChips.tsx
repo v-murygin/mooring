@@ -108,7 +108,10 @@ function Chips() {
   const restart = useModelRestart(session.id)
   const restarting = restart.busy !== null
 
-  const holds = held !== null && held.seen === modeKey(live) && held.generation === session.generation
+  // A Session screen mounts its facts empty and fills them once the transcript loads: an
+  // empty key is no newer mode, so the hold stands until a loaded one differs.
+  const key = modeKey(live)
+  const holds = held !== null && held.generation === session.generation && (key === '@' || held.seen === key)
   useEffect(() => {
     if (held && !holds) holdMode(session.id, null)
   }, [held, holds, session.id])
