@@ -118,3 +118,16 @@ def test_age_seconds_none_when_missing(tmp_path):
     os.utime(path, (900.0, 900.0))
     assert statefile.age_seconds(path, 1_000.0) == 100
     assert statefile.age_seconds(path, 850.0) == 0
+
+
+def test_clear_leftovers_removes_only_this_files_temps(tmp_path, caplog):
+    target = tmp_path / "state" / "status.json"
+    statefile.write_json(target, {"v": 1})
+    for name in (".status.json.abc.tmp", ".status.json.def.tmp", ".other.json.abc.tmp",
+                 "status.json.tmp"):
+        (target.parent / name).write_text("half")
+    statefile.clear_leftovers(target)
+    assert sorted(p.name for p in target.parent.iterdir()) == [
+        ".other.json.abc.tmp", "status.json", "status.json.tmp"]
+    statefile.clear_leftovers(tmp_path / "missing" / "status.json")
+    assert caplog.records == []

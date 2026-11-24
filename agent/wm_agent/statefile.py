@@ -1,9 +1,12 @@
 """The JSON files the Mac app reads: written whole or not at all, owner-only."""
 import json
+import logging
 import os
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
+
+log = logging.getLogger("wm.statefile")
 
 
 def write_text(path: Path, text: str, *, dir_mode: int | None = None) -> None:
@@ -22,6 +25,17 @@ def write_text(path: Path, text: str, *, dir_mode: int | None = None) -> None:
     except BaseException:
         Path(temp).unlink(missing_ok=True)
         raise
+
+
+def clear_leftovers(path: Path) -> None:
+    """Remove the temps of `path` that a killed write left beside it: SIGKILL or a power
+    loss between the temp's creation and its `os.replace` runs no cleanup."""
+    for temp in path.parent.glob(f".{path.name}.*.tmp"):
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError as error:
+            log.warning("could not remove a leftover %s temp (%s)", path.name,
+                        type(error).__name__)
 
 
 def write_json(path: Path, payload: dict) -> None:

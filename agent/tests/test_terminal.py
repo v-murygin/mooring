@@ -185,6 +185,25 @@ def test_guarded_text_is_refused_while_a_dialog_marker_is_open(svc, log, smap, f
                         ("control", {"t": "ack", "ack": "a4b", "ok": True})]
 
 
+@pytest.mark.parametrize("session_id", [7, 8])
+def test_guarded_text_is_refused_until_the_first_hook(svc, log, smap, agent_env,
+                                                      session_id):
+    # the folder-trust dialog draws before claude's first hook, with no marker
+    smap.update(session_id, saw_hook=False)
+    svc.on_frame({"t": "keys", "session": str(session_id), "text": "hello", "enter": True,
+                  "guard": "prompt", "ack": "s1"})
+    assert _sends(log) == []
+    assert log[-1] == ("control", {"t": "ack", "ack": "s1", "ok": False, "reason": "dialog_open"})
+    # unguarded keys still reach the pane: the terminal view answers the dialog itself
+    svc.on_frame({"t": "keys", "session": str(session_id), "text": "\r"})
+    assert log[-1] == ("send", f"cs-{session_id}", "\r")
+    smap.update(session_id, saw_hook=True)
+    svc.on_frame({"t": "keys", "session": str(session_id), "text": "hello", "enter": True,
+                  "guard": "prompt", "ack": "s2"})
+    assert log[-3:] == [("send", f"cs-{session_id}", "hello"), ("send", f"cs-{session_id}", "\r"),
+                        ("control", {"t": "ack", "ack": "s2", "ok": True})]
+
+
 def _marker_names(pid):
     return sorted(p.name.split(".")[2] for p in spool.default_dir().glob(f"{pid}.waiting.*"))
 

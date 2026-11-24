@@ -768,6 +768,8 @@ def main(argv: list[str]) -> int:
     creds = load_credentials()
     client = (CoreClient(creds.server, creds.token, timeout=REQUEST_TIMEOUT_SECONDS)
               if creds else None)
+    # before the first pass, so no write of this process's own is in flight
+    statefile.clear_leftovers(paths.watchdog_status_path())
     log.info("tether watchdog %s starting%s", agent_version(),
              "" if client else " (no credentials: watching locally only)")
     Watchdog(client, install.AGENT_LABEL, paths.state_dir(),

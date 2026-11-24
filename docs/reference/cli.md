@@ -130,7 +130,7 @@ Claude Code runs it for every hook event `install` registered. It reads the even
 tether run [claude arguments...]
 ```
 
-Starts `claude` as a tracked session of this Mac, from the folder it is run in. Every argument goes to `claude` unchanged. With the alias from `install --alias`, typing `claude` runs this.
+Starts `claude` as a tracked session of this Mac, from the folder it is run in. Every argument goes to `claude` unchanged, and none is checked against `forbidden_modes` ([configuration.md](configuration.md)), so a forbidden mode passed here starts a session the panel and Telegram can type into. With the alias from `install --alias`, typing `claude` runs this.
 
 - When the agent is up and the Mac is paired, the platform registers a `local` session and `tether run` attaches to its tmux session, so the session is watchable and answerable from the panel.
 - When the agent is not running, the Mac is not paired or the platform cannot be reached, it starts `claude` directly and says why on stderr.

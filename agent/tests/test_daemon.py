@@ -901,3 +901,22 @@ def test_no_launcher_env_never_orphaned():
         fresh(d)
         assert d.alive_once() is True
         assert not d._stop.is_set()
+
+
+def test_an_edit_between_the_config_load_and_the_daemon_is_read_on_the_first_tick(agent_env):
+    from wm_agent.config import KeepAwakeConfig
+
+    # `build()` loads the config, then spends a tmux call and imports before the daemon
+    # exists; config.toml written in that window already has its final mtime at init.
+    awake = RecordingKeepAwake()
+    status = _status()
+    components = make_daemon()._c
+    components.config = AgentConfig(roots=(), models=(), forbidden_modes=(),
+                                    keep_awake=KeepAwakeConfig(when="off"))
+    components.status, components.keep_awake = status, awake
+    paths.config_dir().mkdir(parents=True)
+    paths.config_path().write_text('[keep_awake]\nwhen = "always"\n')
+    d = Daemon(components)
+    d.alive_once()
+    assert awake.ticks == [(0, KeepAwakeConfig(when="always"))]
+    status.remove()

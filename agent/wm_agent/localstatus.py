@@ -224,12 +224,7 @@ class LocalStatus:
 
     def clear_leftovers(self) -> None:
         """Remove the temps a killed write left beside the file."""
-        for temp in self._path.parent.glob(f".{self._path.name}.*.tmp"):
-            try:
-                temp.unlink(missing_ok=True)
-            except OSError as error:
-                log.warning("could not remove a leftover status temp (%s)",
-                            type(error).__name__)
+        statefile.clear_leftovers(self._path)
 
     def remove(self) -> None:
         """The clean stop: no write after this one recreates the file."""
