@@ -292,6 +292,24 @@ def test_a_non_text_message_and_an_edit_are_ignored(ctx, tg, handlers):
     assert handlers == [] and tg.calls == []
 
 
+@pytest.mark.parametrize("media", [
+    {"photo": [{"file_id": "p1", "width": 90, "height": 90}], "caption": "this is broken"},
+    {"document": {"file_id": "d1", "file_name": "crash.log", "mime_type": "text/plain"}},
+])
+@pytest.mark.parametrize("reply", [False, True])
+def test_a_photo_or_file_is_answered_with_the_panel(ctx, tg, handlers, media, reply):
+    """The bot forwards no files: a photo or a document, sent or replied to a session notice,
+    is answered instead of dropped, and nothing is typed."""
+    extra = {"reply_to_message": {"message_id": 3, "text": "cs-42 needs input"}} if reply else {}
+    update = {"message": {"message_id": 5, "chat": {"id": OWNER}, "from": {"id": OWNER},
+                          **media, **extra}}
+    bot.handle_update(ctx, update)
+    assert handlers == []
+    assert [(kw["chat_id"], kw["text"], kw["reply_to"]) for kw in tg.sent()] == [
+        (OWNER, "Not sent - the bot takes text only. Attach images in the panel's composer",
+         5)]
+
+
 # --- the poll loop ---
 
 def run_loop(ctx, log, passes=1):
