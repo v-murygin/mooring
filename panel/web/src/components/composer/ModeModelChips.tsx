@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, Cpu, Loader2, Shield, type LucideIcon } from 'lucide-react'
 
-import { useLiveFacts } from '@/chat/derive'
+import type { SessionRow } from '@/api/sessions'
+import { useLiveFacts, type LiveFacts } from '@/chat/derive'
 import { useComposer } from '@/components/composer/ComposerContext'
 import { Confirm } from '@/components/Confirm'
 import {
@@ -11,6 +12,7 @@ import {
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { modelAlias } from '@/lib/contextWindow'
+import { holdMode, useHeldMode } from '@/lib/heldMode'
 import { restartSession, useModelRestart } from '@/lib/modelRestart'
 import { modeWord, reachableModes } from '@/lib/modes'
 import { EFFORTS, MODELS, withCurrent } from '@/lib/sessionOptions'
@@ -62,11 +64,30 @@ function Chip({ icon: Icon, busy, label, disabled, title, children }: {
 
 type Restart = { model: string; effort: string }
 
+/** What the acked mode was acked against: the transcript's mode and its time. */
+const modeKey = (live: LiveFacts) => `${live.permissionMode ?? ''}@${live.modeAt ?? ''}`
+
+/** The transcript's mode, when it was written after the row's current start. A resume
+ *  reuses the transcript, and Claude Code writes its mode only with the next prompt, so
+ *  until then the newest one is from before the resume, and the row's (the mode the
+ *  resume asked for) is the true one. A row from a core that sends no `start_result_at`
+ *  takes the transcript's. Mac and server clocks may differ by seconds; the first prompt
+ *  after a resume comes later than that. */
+function transcriptMode(live: LiveFacts, session: SessionRow): string | null {
+  const started = session.start_result_at
+  if (live.permissionMode === null || started === undefined) return live.permissionMode
+  if (started === null || live.modeAt === null) return null
+  return Date.parse(live.modeAt) >= Date.parse(started) ? live.permissionMode : null
+}
+
 /** The composer's mode and model chips, for the writer of a platform or local session on
  *  agent 0.4.0+.
  *
  *  Mode: a pick is Shift+Tab presses on the Mac, and the chip shows the acked mode until
- *  the transcript's mode moves (Shift+Tab writes no transcript line). Model and effort are
+ *  the transcript's mode moves (Shift+Tab writes no transcript line) or the session
+ *  restarts; else the transcript's mode written since the current start, else the row's.
+ *  Picking the mode shown asks the Mac too, which reads the screen and answers the mode
+ *  it is really in. Model and effort are
  *  never typed (Claude Code saves them as the Mac's default): a pick restarts the session
  *  through `lib/modelRestart`, only while it is idle or waiting. */
 export function ModeModelChips() {
@@ -78,21 +99,22 @@ export function ModeModelChips() {
 function Chips() {
   const { session, socket, writer, offline, note } = useComposer()
   const live = useLiveFacts()
-  const liveMode = useRef(live.permissionMode)
-  useEffect(() => { liveMode.current = live.permissionMode })
+  const ackedAgainst = useRef({ key: modeKey(live), generation: session.generation })
+  useEffect(() => { ackedAgainst.current = { key: modeKey(live), generation: session.generation } })
 
-  const [held, setHeld] = useState<{ mode: string; at: string | null } | null>(null)
+  const held = useHeldMode(session.id)
   const [switching, setSwitching] = useState(false)
   const [ask, setAsk] = useState<Restart | null>(null)
   const restart = useModelRestart(session.id)
   const restarting = restart.busy !== null
 
+  const holds = held !== null && held.seen === modeKey(live) && held.generation === session.generation
   useEffect(() => {
-    if (held && live.permissionMode !== held.at) setHeld(null)
-  }, [held, live.permissionMode])
+    if (held && !holds) holdMode(session.id, null)
+  }, [held, holds, session.id])
 
-  const mode = (held && held.at === live.permissionMode ? held.mode : null)
-    ?? live.permissionMode ?? session.permission_mode ?? 'manual'
+  const mode = (holds ? held.mode : null)
+    ?? transcriptMode(live, session) ?? session.permission_mode ?? live.permissionMode ?? 'manual'
   // After a restart the row holds the new model while the transcript's last
   // reply is still the old one's (the platform never types /model): the
   // chip says the row's, as the next reply's, until a reply on it arrives.
@@ -113,11 +135,14 @@ function Chips() {
   }, [ask, canRestart, settled, note])
 
   async function pickMode(target: string) {
-    if (target === mode || switching) return
+    if (switching) return
     setSwitching(true)
     const result = await socket.setMode(target)
     setSwitching(false)
-    if (result.mode !== null) setHeld({ mode: result.mode, at: liveMode.current })
+    if (result.mode !== null) {
+      const { key, generation } = ackedAgainst.current
+      holdMode(session.id, { mode: result.mode, generation, seen: key })
+    }
     if (!result.ok) note(refusal(result.reason, target))
   }
 

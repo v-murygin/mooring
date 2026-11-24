@@ -89,4 +89,13 @@ describe('the routes', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Schedules' })).toBeInTheDocument()
   })
 
+  it('Cmd+K opens the palette from its own chunk', async () => {
+    // cmdk measures its list with these, and jsdom has neither.
+    globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver
+    Element.prototype.scrollIntoView ??= () => {}
+    open('/')
+    fireEvent.keyDown(document, { key: 'k', metaKey: true })
+    expect(await screen.findByRole('dialog', { name: 'Command palette' })).toBeInTheDocument()
+  })
+
 })

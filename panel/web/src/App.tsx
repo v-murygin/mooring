@@ -1,9 +1,9 @@
-import { useEffect, useRef } from 'react'
+import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react'
 import { PanelLeft } from 'lucide-react'
 import { BrowserRouter, Route, Routes, useLocation, useMatch } from 'react-router-dom'
 
 import { AppNav } from './components/AppNav'
-import { CommandPalette } from './components/CommandPalette'
+import { Loading } from './components/Loading'
 import { ShellProvider } from './components/ShellContext'
 import { useShell } from './components/useShell'
 import { Sidebar } from './components/Sidebar'
@@ -12,13 +12,26 @@ import { Button } from './components/ui/button'
 import { Health } from './routes/Health'
 import { Machines } from './routes/Machines'
 import { NewSession } from './routes/NewSession'
-import { NewSchedule, SchedulePage, Schedules } from './routes/Schedules'
 import { Session } from './routes/Session'
 import { Sessions, WIDE } from './routes/Sessions'
 import { Settings } from './routes/Settings'
 import { useShortcuts } from '@/lib/shortcuts'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn } from '@/lib/utils'
+
+// The palette and the schedule screens are the only users of `cmdk`: each loads as its own
+// chunk, so the main one leaves it out. The palette's open state lives in `lib/shortcuts`,
+// so a Cmd+K pressed before its chunk arrives opens it once it has.
+const CommandPalette = lazy(() => import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })))
+const schedules = () => import('./routes/Schedules')
+const Schedules = lazy(() => schedules().then((m) => ({ default: m.Schedules })))
+const NewSchedule = lazy(() => schedules().then((m) => ({ default: m.NewSchedule })))
+const SchedulePage = lazy(() => schedules().then((m) => ({ default: m.SchedulePage })))
+
+/** A screen in a chunk of its own, while that chunk loads. */
+function Later({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<Loading />}>{children}</Suspense>
+}
 
 /** The routed screen. On a route CHANGE `<main>` takes focus, so a keyboard or screen reader
  *  lands on the new content; the first render is skipped, so Tab still reaches the skip link.
@@ -44,9 +57,9 @@ function RoutedMain({ className }: { className?: string }) {
         <Route path="/sessions/:id" element={<Session />} />
         <Route path="/new" element={<NewSession />} />
         <Route path="/machines" element={<Machines />} />
-        <Route path="/schedules" element={<Schedules />} />
-        <Route path="/schedules/new" element={<NewSchedule />} />
-        <Route path="/schedules/:id" element={<SchedulePage />} />
+        <Route path="/schedules" element={<Later><Schedules /></Later>} />
+        <Route path="/schedules/new" element={<Later><NewSchedule /></Later>} />
+        <Route path="/schedules/:id" element={<Later><SchedulePage /></Later>} />
         <Route path="/health" element={<Health />} />
         <Route path="/settings" element={<Settings />} />
       </Routes>
@@ -115,7 +128,9 @@ function Shell() {
         )}
         <RoutedMain className={wide ? 'min-h-0 overflow-y-auto overscroll-contain' : undefined} />
       </div>
-      <CommandPalette />
+      <Suspense fallback={null}>
+        <CommandPalette />
+      </Suspense>
     </>
   )
 }

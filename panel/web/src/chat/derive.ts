@@ -16,6 +16,9 @@ export type LiveFacts = {
   /** The newest `permission-mode` entry's or user entry's mode; `default`
    *  reads as `manual`. */
   permissionMode: string | null
+  /** When that mode was written: the user entry's `timestamp`, or for a
+   *  `permission-mode` entry (which has none) the newest one before it. */
+  modeAt: string | null
   /** The last assistant entry's `message.model`. */
   model: string | null
   /** The last assistant usage: input + cache creation + cache read; reset to
@@ -29,7 +32,7 @@ export type LiveFacts = {
 export const hasOpenTodos = (todos: Todo[] | null): boolean =>
   todos !== null && todos.some((t) => t.status !== 'completed')
 
-export const NO_FACTS: LiveFacts = { permissionMode: null, model: null, contextTokens: null, todos: null }
+export const NO_FACTS: LiveFacts = { permissionMode: null, modeAt: null, model: null, contextTokens: null, todos: null }
 
 const STATUSES: readonly string[] = ['pending', 'in_progress', 'completed']
 
@@ -145,15 +148,19 @@ const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(
  *    `compact_boundary` after it puts the context back to unknown. */
 export function deriveLive(entries: ChatFrameEntry[]): LiveFacts {
   let permissionMode: string | null = null
+  let modeAt: string | null = null
+  let written: string | null = null
   let model: string | null = null
   let contextTokens: number | null = null
   for (const entry of entries) {
     if (!('main' in entry.file)) continue
     const value = entryValue(entry)
     if (!isRecord(value) || value.isSidechain === true) continue
+    if (typeof value.timestamp === 'string') written = value.timestamp
     if (value.type === 'permission-mode' || value.type === 'user') {
       if (typeof value.permissionMode === 'string' && value.permissionMode !== '') {
         permissionMode = value.permissionMode === 'default' ? 'manual' : value.permissionMode
+        modeAt = written
       }
     } else if (value.type === 'assistant' && isRecord(value.message)) {
       const { model: id, usage } = value.message
@@ -167,7 +174,7 @@ export function deriveLive(entries: ChatFrameEntry[]): LiveFacts {
       contextTokens = null
     }
   }
-  return { permissionMode, model, contextTokens, todos: todosOf(entries) }
+  return { permissionMode, modeAt, model, contextTokens, todos: todosOf(entries) }
 }
 
 export const LiveFactsContext = createContext<LiveFacts>(NO_FACTS)
@@ -184,7 +191,7 @@ export function usePublishLiveFacts(): (facts: LiveFacts) => void {
 }
 
 function same(a: LiveFacts, b: LiveFacts): boolean {
-  return a.permissionMode === b.permissionMode && a.model === b.model
+  return a.permissionMode === b.permissionMode && a.modeAt === b.modeAt && a.model === b.model
     && a.contextTokens === b.contextTokens
     && (a.todos === b.todos || JSON.stringify(a.todos) === JSON.stringify(b.todos))
 }

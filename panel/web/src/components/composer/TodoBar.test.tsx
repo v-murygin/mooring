@@ -63,13 +63,13 @@ describe('ComposerAbove', () => {
   )
 
   it('carries the todo bar always and the gauge only when asked', () => {
-    const facts = { todos: SEVEN, contextTokens: 124_000, model: 'claude-sonnet-5-5' }
+    const facts = { todos: SEVEN, contextTokens: 750_000, model: 'claude-sonnet-5-5' }
     above(facts, false)
     expect(screen.getByRole('button')).toHaveTextContent('3 of 7 done')
     expect(screen.queryByText(/^Context about/)).toBeNull()
     cleanup()
     above(facts, true)
-    expect(screen.getByText('Context about 12% used (124k of 1M tokens, estimate)')).toBeInTheDocument()
+    expect(screen.getByText('Context about 75% used (750k of 1M tokens, estimate)')).toBeInTheDocument()
   })
 
   it('renders nothing when there is nothing to show, so the dock keeps no gap', () => {

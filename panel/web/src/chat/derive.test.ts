@@ -82,7 +82,7 @@ describe('deriveLive todos', () => {
     expect(deriveLive(lines([odd])).todos).toBeNull()
     expect(deriveLive(lines([{ type: 'data-flow-records', v: 2 }, { type: 'brand-new' }])).todos).toBeNull()
     expect(deriveLive([{ file: MAIN, start: 0, end: 4, line: '{no' }])).toEqual({
-      permissionMode: null, model: null, contextTokens: null, todos: null,
+      permissionMode: null, modeAt: null, model: null, contextTokens: null, todos: null,
     })
   })
 })
@@ -147,9 +147,27 @@ describe('deriveLive mode, model and context', () => {
     ])).permissionMode).toBe('acceptEdits')
   })
 
+  it("the mode's time is its user entry's, or for a permission-mode line the newest before it", () => {
+    const entries = lines([
+      { type: 'permission-mode', permissionMode: 'auto' },
+      { type: 'user', timestamp: '2026-11-20T10:00:00Z', permissionMode: 'plan', message: { role: 'user', content: 'go' } },
+      assistant('1', 'claude-opus-5-5', usage(1, 0, 0), { timestamp: '2026-11-20T10:00:05Z' }),
+    ])
+    expect(deriveLive(lines([JSON.parse(entries[0].line)]))).toMatchObject({ permissionMode: 'auto', modeAt: null })
+    expect(deriveLive(entries)).toMatchObject({ permissionMode: 'plan', modeAt: '2026-11-20T10:00:00Z' })
+    const flushed = lines([
+      ...entries.map((e) => JSON.parse(e.line)), { type: 'permission-mode', permissionMode: 'acceptEdits' },
+    ])
+    expect(deriveLive(flushed)).toMatchObject({ permissionMode: 'acceptEdits', modeAt: '2026-11-20T10:00:05Z' })
+    // A subagent's line moves no time.
+    const side = lines([...flushed.map((e) => JSON.parse(e.line)),
+      assistant('2', 'claude-haiku-5-5', usage(1, 0, 0), { isSidechain: true, timestamp: '2026-11-20T11:00:00Z' })])
+    expect(deriveLive(side).modeAt).toBe('2026-11-20T10:00:05Z')
+  })
+
   it('a main file with none of them gives nulls', () => {
     expect(deriveLive(lines([{ type: 'brand-new' }, { type: 'assistant', message: 'odd' }]))).toEqual({
-      permissionMode: null, model: null, contextTokens: null, todos: null,
+      permissionMode: null, modeAt: null, model: null, contextTokens: null, todos: null,
     })
   })
 })

@@ -1,9 +1,21 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 
 import { ContextGauge } from './ContextGauge'
 
-afterEach(cleanup)
+const narrow = window.matchMedia
+/** The browser's width as `(min-width: 768px)` sees it. */
+function widthFrom768(wide: boolean) {
+  window.matchMedia = ((query: string) => ({
+    ...narrow(query), matches: query === '(min-width: 768px)' && wide,
+  })) as typeof window.matchMedia
+}
+
+beforeEach(() => widthFrom768(true))
+afterEach(() => {
+  cleanup()
+  window.matchMedia = narrow
+})
 
 const OLD = 'claude-sonnet-4-5' // not in the window table: a 200k window
 
@@ -35,6 +47,18 @@ describe('ContextGauge', () => {
   it('is hidden while the tokens are unknown', () => {
     const { container } = render(<ContextGauge tokens={null} liveModel={OLD} rowModel={null} />)
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('below md it is not drawn while calm, and is from 70%', () => {
+    widthFrom768(false)
+    const { container, rerender } = render(<ContextGauge tokens={124_000} liveModel={OLD} rowModel={null} />)
+    expect(container).toBeEmptyDOMElement()
+    expect(screen.queryByText(/^Context about/)).toBeNull()
+    rerender(<ContextGauge tokens={140_000} liveModel={OLD} rowModel={null} />)
+    expect(container.querySelector('[data-band]')).toHaveAttribute('data-band', 'warn')
+    expect(screen.getByText('Context about 70% used (140k of 200k tokens, estimate)')).toBeInTheDocument()
+    rerender(<ContextGauge tokens={184_000} liveModel={OLD} rowModel={null} />)
+    expect(container.querySelector('[data-band]')).toHaveAttribute('data-band', 'bad')
   })
 
   it('a [1m] row model measures against 1M', () => {

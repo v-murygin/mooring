@@ -65,6 +65,9 @@ export interface SessionRow {
   forked_from?: number | null
   worktree?: Worktree | null
   schedule_id?: number | null
+  /** When the current start or resume was confirmed; null until it is (each
+   *  resume clears it). Optional for a fixture written before it. */
+  start_result_at?: string | null
 }
 
 export interface SessionEvent {

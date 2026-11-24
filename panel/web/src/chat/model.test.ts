@@ -45,6 +45,25 @@ describe('buildConversation', () => {
     expect(JSON.stringify(assistant[0]).match(/lol/g)).toHaveLength(1)
   })
 
+  it("a call carries its entry's time and its result's, and no time where a line has none", () => {
+    const use = { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }
+    const result = { type: 'tool_result', tool_use_id: 't1', content: 'ok' }
+    const call = lines(MAIN, [
+      { type: 'assistant', uuid: 'a1', timestamp: '2026-11-24T10:00:00Z', message: { id: 'm1', role: 'assistant', content: [use] } },
+    ])
+    expect(tools(buildConversation(call, { debug: false }))[0]).toMatchObject({ status: 'running', startedAt: '2026-11-24T10:00:00Z' })
+    expect(tools(buildConversation(call, { debug: false }))[0].endedAt).toBeUndefined()
+    // The result comes in a later frame.
+    const later = lines(MAIN, [
+      { type: 'user', uuid: 'u1', timestamp: '2026-11-24T10:00:03Z', message: { role: 'user', content: [result] } },
+    ], call[0].end)
+    const [done] = tools(buildConversation([...call, ...later], { debug: false }))
+    expect(done).toMatchObject({ status: 'done', startedAt: '2026-11-24T10:00:00Z', endedAt: '2026-11-24T10:00:03Z' })
+    expect(done.result).toEqual({ output: result, toolUseResult: undefined })
+    const bare = lines(MAIN, [{ type: 'assistant', uuid: 'a2', message: { id: 'm2', role: 'assistant', content: [use] } }])
+    expect(tools(buildConversation(bare, { debug: false }))[0].startedAt).toBeUndefined()
+  })
+
   it('pairs a late tool_result', () => {
     const all = fixture('1-continue-run-ls-tool.jsonl')
     const resultAt = all.findIndex((e) => e.line.includes('"tool_result"'))

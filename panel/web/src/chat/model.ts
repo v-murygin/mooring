@@ -30,7 +30,8 @@ export type ChatFrameEntry = { file: FileDescriptor; start: number; end: number;
 
 /** A tool call. `result` is the paired result as `{ output, toolUseResult }`
  *  (the `tool_result` block and the entry's `toolUseResult`), null until it
- *  arrives. */
+ *  arrives. `startedAt` and `endedAt` are the `timestamp`s of the call's entry
+ *  and of its result's, where the lines carry one. */
 export type ToolCall = {
   id: string
   name: string
@@ -40,6 +41,8 @@ export type ToolCall = {
   result: unknown | null
   truncated: boolean
   children: ConversationItem[]
+  startedAt?: string
+  endedAt?: string
 }
 
 export type AssistantBlock =
@@ -155,7 +158,7 @@ function keyArgument(name: string, input: unknown): string {
   return ''
 }
 
-type PairedResult = { output: Record<string, unknown>; toolUseResult: unknown }
+type PairedResult = { output: Record<string, unknown>; toolUseResult: unknown; at: string | undefined }
 
 type Group = { file: FileDescriptor; key: string; entries: ChatFrameEntry[] }
 
@@ -244,7 +247,9 @@ function pairResults(kept: Set<ChatFrameEntry>): Map<string, PairedResult> {
     if (typeof content === 'string') continue
     for (const block of content) {
       if (isRecord(block) && block.type === 'tool_result' && typeof block.tool_use_id === 'string') {
-        results.set(block.tool_use_id, { output: block, toolUseResult: parsed.entry.toolUseResult })
+        results.set(block.tool_use_id, {
+          output: block, toolUseResult: parsed.entry.toolUseResult, at: parsed.entry.timestamp,
+        })
       }
     }
   }
@@ -274,7 +279,7 @@ function buildGroup(
     items.push({ kind: 'raw', key: uniqueKey(`raw:${group.key}:${entry.start}`), reason, raw: value })
   }
 
-  const toolCall = (block: Record<string, unknown>): ToolCall => {
+  const toolCall = (block: Record<string, unknown>, at: string | undefined): ToolCall => {
     const id = String(block.id)
     const name = String(block.name)
     const result = results.get(id)
@@ -284,9 +289,11 @@ function buildGroup(
       summary: keyArgument(name, block.input),
       input: block.input ?? {},
       status: result === undefined ? 'running' : result.output.is_error === true ? 'error' : 'done',
-      result: result ?? null,
+      result: result === undefined ? null : { output: result.output, toolUseResult: result.toolUseResult },
       truncated: result !== undefined && isTruncated(result),
       children: [],
+      ...(at !== undefined && { startedAt: at }),
+      ...(result?.at !== undefined && { endedAt: result.at }),
     }
     calls.set(id, call)
     return call
@@ -314,7 +321,7 @@ function buildGroup(
         // An empty thinking block is a redacted one: nothing to show.
         if (block.thinking !== '') response.item.blocks.push({ type: 'thinking', text: block.thinking })
       } else if (block.type === 'tool_use' && typeof block.id === 'string' && typeof block.name === 'string') {
-        response.item.blocks.push({ type: 'tool', call: toolCall(block) })
+        response.item.blocks.push({ type: 'tool', call: toolCall(block, e.timestamp) })
       } else if (block.type === 'tool_result') {
         // A result belongs on its call's card.
       } else {
