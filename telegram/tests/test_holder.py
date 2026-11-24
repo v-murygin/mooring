@@ -399,3 +399,67 @@ def test_heartbeat_file_turns_while_idle(fake_core, tmp_path, monkeypatch):
     assert held.client() is None
     assert not any(path == "/api/outbox/claim" for _, path, _ in fake_core.calls)
 
+
+
+def test_an_import_core_already_has_is_answered_200_and_kept_once(fake_core, clock):
+    """Another instance of the service imported the same pair after this one read the config:
+    core answers the repeat 200 and keeps the one bot."""
+    config = BotConfig()
+    bots = Bots({TOKEN_A: me(7000001, "abot")})
+    log = []
+    follow, held, _ = follower(fake_core, config, bots, clock, log, env=(TOKEN_A, OWNER))
+    raced = {"armed": True}
+
+    def route(method, path, body):
+        answer = config.route(method, path, body)
+        if (method, path) == ("GET", "/api/telegram/config") and raced.pop("armed", False):
+            config.route("POST", "/api/telegram/import",
+                         {"token": TOKEN_A, "chat_id": OWNER, "chat_title": "Ann Lee (@ann)"})
+        return answer
+
+    fake_core.router = route
+    follow.turn()
+    assert len(config.imports) == 2
+    assert "telegram bot imported from the env" in log
+    assert not any(line.startswith("telegram import refused") for line in log)
+    assert (config.token, config.version, config.chats) == (
+        TOKEN_A, 1, [{"chat_id": OWNER, "muted": False}])
+    assert held.client().token == TOKEN_A
+    # a different pair once a bot exists is still refused
+    assert config.route("POST", "/api/telegram/import",
+                        {"token": TOKEN_B, "chat_id": OWNER})[0] == 409
+
+
+def test_a_status_report_of_a_replaced_token_is_refused_and_the_bot_kept(fake_core, clock):
+    """The panel saved another token between the check and its report: core answers 409, the
+    report is logged, and the next turn checks and runs the new token."""
+    config = BotConfig(token=TOKEN_A, chats=[OWNER])
+    bots = Bots({TOKEN_A: me(7000001, "abot"), TOKEN_A2: me(7000001, "abot")})
+    log = []
+    follow, held, _ = follower(fake_core, config, bots, clock, log)
+    saved = {"armed": True}
+
+    def route(method, path, body):
+        if (method, path) == ("POST", "/api/telegram/status") and saved.pop("armed", False):
+            config.save(TOKEN_A2)  # the owner pasted a new token meanwhile
+        return config.route(method, path, body)
+
+    fake_core.router = route
+    follow.turn()
+    assert log == ["telegram status report failed: CoreRefused"]
+    assert (held.client().token, held.version) == (TOKEN_A, 1)
+    follow.turn()
+    assert (held.client().token, held.version) == (TOKEN_A2, 2)
+    assert [s["version"] for s in config.statuses] == [1, 2]
+    assert log == ["telegram status report failed: CoreRefused"]
+
+
+def test_a_status_report_for_a_removed_bot_is_404(fake_core):
+    config = BotConfig(ever_configured=True)
+    config.removed = True
+    assert config.route("POST", "/api/telegram/status",
+                        {"ok": True, "username": None, "error": None, "version": 1}) == (
+        404, {"detail": "No bot is configured"})
+    assert BotConfig().route("POST", "/api/telegram/status", {"ok": True})[0] == 200
+    config.status_answer = (503, {"detail": "down"})
+    assert config.route("POST", "/api/telegram/status", {"ok": True})[0] == 503

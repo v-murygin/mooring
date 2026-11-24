@@ -397,11 +397,19 @@ def test_open_card_from_a_deep_link_backs_to_home(ctx, tg, fake_core):
 
 
 def _accepting(fake_core, sessions, refuse=None):
+    """core's stop only queues a command; its resume refuses a row that is not ended, else
+    starts the next generation."""
     def extra(method, path, body):
         if method != "POST":
             return None
         if refuse is not None and path in refuse:
             return 409, {"detail": refuse[path]}
+        head, _, verb = path.rpartition("/")
+        row = next((r for r in sessions if f"/api/sessions/{r['id']}" == head), None)
+        if verb == "resume" and row is not None:
+            if row["state"] != "ended":
+                return 409, {"detail": "The session is still running"}
+            row.update(generation=row["generation"] + 1, state="starting", ended_at=None)
         return 201, {"command_id": 1}
     worlds.serve(fake_core, [STUDIO], sessions, extra=extra)
 
@@ -449,6 +457,22 @@ def test_a_double_tap_on_stop_confirm_posts_once(ctx, tg, fake_core):
     assert len(posts(fake_core)) == 2
 
 
+def test_a_stop_asked_again_on_the_same_card_posts_again(ctx, tg, fake_core):
+    """core's stop only queues a command, which expires when the Mac never takes it: the
+    session stays running, and asking again from the same card reaches core again."""
+    _accepting(fake_core, [worlds.session(42, 1)])
+    bot.handle_update(ctx, press("sx:42:h"))
+    bot.handle_update(ctx, press("sxc:42:h", cb_id="cb2"))
+    assert len(posts(fake_core)) == 1
+    bot.handle_update(ctx, press("s:42:h", cb_id="cb3"))  # Refresh: the same message
+    bot.handle_update(ctx, press("sx:42:h", cb_id="cb4"))
+    bot.handle_update(ctx, press("sxc:42:h", cb_id="cb5"))
+    assert posts(fake_core) == [("/api/sessions/42/stop", {})] * 2
+    assert answers(tg)[-1] == "Stop sent"
+    bot.handle_update(ctx, press("sxc:42:h", cb_id="cb6"))  # a double tap of that confirm
+    assert len(posts(fake_core)) == 2 and answers(tg)[-1] == "Already sent"
+
+
 def test_a_refused_stop_is_toasted_and_the_card_re_rendered(ctx, tg, fake_core):
     _accepting(fake_core, [worlds.session(42, 1)],
                refuse={"/api/sessions/42/stop": "The session has already ended"})
@@ -472,19 +496,23 @@ def test_stop_with_core_down_keeps_the_confirm(ctx, tg, fake_core):
 
 
 def test_resume_now_posts_once_and_re_renders(ctx, tg, fake_core):
+    """core starts the next generation on a resume, so a double tap reads a session that is
+    no longer ended: the card is re-rendered and nothing is posted."""
     row = worlds.session(42, 1, state="ended", title="fix flaky tests")
     _accepting(fake_core, [row])
     bot.handle_update(ctx, press("rn:42:la.0.0"))
     assert posts(fake_core) == [("/api/sessions/42/resume", {})]
     assert names(tg) == ["edit_message", "answer_callback"]
-    assert edits(tg)[0]["text"].startswith("<b>cs-42 fix flaky tests</b>\nEnded")
+    assert edits(tg)[0]["text"].startswith("<b>cs-42 fix flaky tests</b>\nStarting")
     assert answers(tg) == ["Resume sent"]
     bot.handle_update(ctx, press("rn:42:la.0.0", cb_id="cb2"))
-    assert len(posts(fake_core)) == 1 and answers(tg)[-1] == "Already sent"
+    assert len(posts(fake_core)) == 1 and answers(tg)[-1] == "Already resumed"
+    assert edits(tg)[-1]["text"].startswith("<b>cs-42 fix flaky tests</b>\nStarting")
     # the next generation ended too: the same card may resume it
-    row.update(generation=2)
+    row.update(state="ended")
     bot.handle_update(ctx, press("rn:42:la.0.0", cb_id="cb3"))
     assert len(posts(fake_core)) == 2 and answers(tg)[-1] == "Resume sent"
+    assert row["generation"] == 3
 
 
 @pytest.mark.parametrize("origin", ["external", "local"])
@@ -509,17 +537,30 @@ def test_resume_of_a_session_without_a_model_asks_which_model(ctx, tg, fake_core
     bot.handle_update(ctx, press("rn:42:la.0.0:o", cb_id="cb3"))  # a second pick: one post
     assert posts(fake_core) == [("/api/sessions/42/resume", {
         "model": "sonnet", "effort": "high", "permission_mode": "auto"})]
-    assert edits(tg)[0]["text"].startswith("<b>cs-42 fix flaky tests</b>\nEnded")
-    assert answers(tg) == ["Resume sent", "Already sent"]
+    assert edits(tg)[0]["text"].startswith("<b>cs-42 fix flaky tests</b>\nStarting")
+    assert answers(tg) == ["Resume sent", "Already resumed"]
 
 
 def test_a_refused_resume_is_toasted_and_the_card_re_rendered(ctx, tg, fake_core):
-    _accepting(fake_core, [worlds.session(42, 1, state="running")],
-               refuse={"/api/sessions/42/resume": "The session is still running"})
+    refusal = "Its worktree was removed - Duplicate it instead"
+    _accepting(fake_core, [worlds.session(42, 1, state="ended")],
+               refuse={"/api/sessions/42/resume": refusal})
     bot.handle_update(ctx, press("rn:42:h"))
     assert posts(fake_core) == [("/api/sessions/42/resume", {})]
+    assert edits(tg)[0]["text"].split("\n")[1] == "Ended - exited 10m ago"
+    assert answers(tg) == [refusal]
+    # core did nothing, so the guard is not spent
+    bot.handle_update(ctx, press("rn:42:h", cb_id="cb2"))
+    assert len(posts(fake_core)) == 2
+
+
+def test_resume_of_a_session_that_is_not_ended_posts_nothing(ctx, tg, fake_core):
+    """A stale card's Resume, or one resumed from the panel meanwhile: the card is re-rendered."""
+    _accepting(fake_core, [worlds.session(42, 1, state="running")])
+    bot.handle_update(ctx, press("rn:42:h"))
+    assert posts(fake_core) == []
     assert edits(tg)[0]["text"].split("\n")[1] == "Running"
-    assert answers(tg) == ["The session is still running"]
+    assert answers(tg) == ["Already resumed"]
 
 
 def test_type_and_resume_prompts_are_sent_as_replies_to_the_card(ctx, tg, fake_core):
