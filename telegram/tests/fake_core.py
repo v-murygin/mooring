@@ -295,15 +295,19 @@ CODE = "BRW6-K5HH"
 class BotConfig:
     """core's routes the telegram service follows the panel through: the config, the token, the
     env import, the status report and the link codes. A test changes the fields between turns.
-    `imports`, `statuses` and `codes` record every write. `ever_configured` None follows
-    `configured` (the row exists while a bot does)."""
+    `imports`, `statuses` and `codes` record every write, refused ones too. `ever_configured`
+    None follows `configured` (the row exists while a bot does); `removed` marks a row whose
+    bot was removed in the panel, not one whose token core can no longer read."""
 
     def __init__(self, token=None, version=None, chats=(), ever_configured=None):
         self.token = token
         self.version = version if version is not None else (1 if token else 0)
         self.chats = [{"chat_id": c, "muted": False} for c in chats]
         self.ever_configured = ever_configured
+        self.removed = False
+        self.source = "panel"       # who saved the token: "panel" or "env_import"
         self.import_answer = None   # (status, obj) that replaces the import's own answer
+        self.status_answer = None   # (status, obj) that replaces the status report's answer
         self.code_answer = None     # (status, obj) that replaces a minted code
         self.imports, self.statuses, self.codes = [], [], []
 
@@ -311,7 +315,7 @@ class BotConfig:
         """The panel saved `token`: the version goes up; another bot drops every chat."""
         if self.bot_id is not None and token.split(":", 1)[0] != str(self.bot_id):
             self.chats = []
-        self.token, self.version = token, self.version + 1
+        self.token, self.version, self.source = token, self.version + 1, "panel"
         if chats is not None:
             self.chats = [{"chat_id": c, "muted": False} for c in chats]
 
@@ -336,12 +340,25 @@ class BotConfig:
             if self.import_answer is not None:
                 return self.import_answer
             if self.config()["ever_configured"]:
+                same = (self.token == body["token"] and self.source == "env_import"
+                        and any(c["chat_id"] == body["chat_id"] for c in self.chats))
+                if same:  # a repeat of the import that made the row
+                    return 200, {"bot_id": self.bot_id, "chat_id": body["chat_id"]}
                 return 409, {"detail": "A bot is already configured"}
-            self.token, self.version = body["token"], 1
+            self.token, self.version, self.source = body["token"], 1, "env_import"
             self.chats = [{"chat_id": body["chat_id"], "muted": False}]
             return 201, {"bot_id": self.bot_id, "chat_id": body["chat_id"]}
         if (method, path) == ("POST", "/api/telegram/status"):
             self.statuses.append(body)
+            if self.status_answer is not None:
+                return self.status_answer
+            if not self.config()["ever_configured"]:  # no row: the env pair's status
+                return 200, {"status": body}
+            if self.removed:
+                return 404, {"detail": "No bot is configured"}
+            version = body.get("version")
+            if version is not None and version != self.version:
+                return 409, {"detail": "The bot changed since this check"}
             return 200, {"status": body}
         if (method, path) == ("POST", "/api/telegram/link-codes"):
             self.codes.append(body)
