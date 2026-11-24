@@ -106,6 +106,14 @@ def fake_start(fake_claude, pid: int) -> dict:
     return wait_for(found, 20, f"the fake claude start of pid {pid}")
 
 
+def hooked(owner, sid: int) -> None:
+    """Waits until core has the session's SessionStart. The agent marks a session as having seen
+    its first hook before it forwards the hook, so the agent's guards are open by then."""
+    wait_for(lambda: any(e["type"] == "SessionStart"
+                         for e in owner.get(f"/api/sessions/{sid}")["events"]),
+             20, f"session {sid}'s first hook")
+
+
 def fake_modes(fake_claude, pid: int) -> list[str]:
     return [e["mode"] for e in map(json.loads, fake_claude.log.read_text().splitlines())
             if e["pid"] == pid and e["kind"] == "footer"]
@@ -246,10 +254,13 @@ def frames_until(ws, predicate, timeout: float = 15) -> dict:
 
 def test_mode_switch_cycles_fake_footer_to_plan(panel, features, paired, owner, work, scenario,
                                                fake_claude):
-    scenario([{"footer": True}])
+    # A real session fires SessionStart before its footer: the switch waits for a first hook.
+    scenario([{"hook": "SessionStart", "payload": {"source": "startup"}}, {"footer": True}])
     features()
     sid = start_session(panel, paired, work)
-    pane_pid = running(owner, sid)["pane_pid"]
+    # No prompt, so SessionStart takes the row to idle, perhaps before a poll sees it running.
+    hooked(owner, sid)
+    pane_pid = wait_for(lambda: session_of(owner, sid)["pane_pid"], 20, f"session {sid}'s pane")
     wait_for(lambda: fake_modes(fake_claude, pane_pid) == ["manual"], 10, "the first footer")
 
     with panel.session_socket(sid) as ws:
