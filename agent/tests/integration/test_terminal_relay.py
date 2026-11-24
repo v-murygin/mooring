@@ -12,7 +12,6 @@ import signal
 import subprocess
 import threading
 import time
-import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from tests.integration.conftest import PANEL_TOKEN, REPO, TELEGRAM_TOKEN, Api
-from tests.ports import free_port
+from tests.ports import free_port, uvicorn_says, wait_serving
 from tests.realtmux import wait_for
 from wm_agent import assemble, spool, tmux
 from wm_agent.channel import Channel
@@ -30,8 +29,6 @@ from wm_agent.terminal import TerminalService
 
 PANEL_DIR = REPO / "panel"
 PANEL_PYTHON = PANEL_DIR / ".venv" / "bin" / "python"
-PANEL_PORT = free_port()
-PANEL_INTERNAL_PORT = free_port()
 MACHINE_TOKEN = "it-machine-token"
 MACHINE_ID = 1
 # The panel's wait for an agent ack (`wm_panel.internal.ACK_TIMEOUT_SECONDS`).
@@ -112,29 +109,18 @@ def panel(fake_core, tmp_path) -> Panel:
     if not PANEL_PYTHON.exists():
         raise RuntimeError(f"{PANEL_PYTHON} is missing: run cd {PANEL_DIR} && uv sync")
     log = tmp_path / "panel.log"
+    port, internal_port = free_port(), free_port()
     env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "WM_CORE_URL": fake_core,
            "WM_PANEL_TOKEN": PANEL_TOKEN, "WM_TELEGRAM_TOKEN": TELEGRAM_TOKEN,
-           "WM_PANEL_PORT": str(PANEL_PORT), "WM_PANEL_INTERNAL_PORT": str(PANEL_INTERNAL_PORT)}
+           "WM_PANEL_PORT": str(port), "WM_PANEL_INTERNAL_PORT": str(internal_port)}
     with open(log, "wb") as out:
         proc = subprocess.Popen([str(PANEL_PYTHON), "-m", "wm_panel.main"], cwd=PANEL_DIR,
                                 env=env, stdout=out, stderr=subprocess.STDOUT)
-    public = f"http://127.0.0.1:{PANEL_PORT}"
     try:
-        deadline = time.monotonic() + 20
-        while True:
-            try:
-                with urllib.request.urlopen(public + "/healthz", timeout=2) as response:
-                    if response.status == 200:
-                        break
-            except OSError:
-                pass
-            if proc.poll() is not None:
-                raise RuntimeError(f"the panel exited during boot; see {log}")
-            if time.monotonic() > deadline:
-                raise RuntimeError(f"the panel did not answer /healthz in 20 s; see {log}")
-            time.sleep(0.1)
-        yield Panel(f"ws://127.0.0.1:{PANEL_PORT}/ws/agent",
-                    Api(f"http://127.0.0.1:{PANEL_INTERNAL_PORT}", TELEGRAM_TOKEN), log)
+        wait_serving(proc, log, f"http://127.0.0.1:{port}/healthz", "the panel",
+                     says=(uvicorn_says(port), uvicorn_says(internal_port)))
+        yield Panel(f"ws://127.0.0.1:{port}/ws/agent",
+                    Api(f"http://127.0.0.1:{internal_port}", TELEGRAM_TOKEN), log)
     finally:
         if proc.poll() is None:
             proc.send_signal(signal.SIGTERM)

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.integration.conftest import PANEL_PORT, Panel, sql
+from tests.integration.conftest import Panel, sql
 from wm_agent import assemble, cli, paths, worktrees
 from wm_agent.claude_paths import project_dir_for
 
@@ -60,7 +60,7 @@ def features(panel, agent, paired, owner, monkeypatch):
 
     def start(version: str = FEATURES_VERSION):
         monkeypatch.setattr(assemble, "panel_ws_url",
-                            lambda server: f"ws://127.0.0.1:{PANEL_PORT}/ws/agent")
+                            lambda server: panel.agent_url)
         monkeypatch.setattr(cli, "agent_version", lambda: version)
         handle = agent()
         wait_for(lambda: sql("SELECT agent_version FROM machines WHERE id = %s",

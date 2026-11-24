@@ -11,7 +11,6 @@ from datetime import datetime
 import psutil
 
 from tests import contract, fakes
-from tests.integration.conftest import PANEL_PORT
 from wm_agent import assemble, cli, cliout, install, keepawake, paths, statefile
 
 SENTINEL = "STATUS-SENTINEL-5d1e"
@@ -88,7 +87,7 @@ def wm_json(capsys, *argv: str) -> tuple[int, dict]:
 
 def test_status_file_reports_core_ok_and_panel_open(panel, agent, paired, work, monkeypatch):
     monkeypatch.setattr(assemble, "panel_ws_url",
-                        lambda server: f"ws://127.0.0.1:{PANEL_PORT}/ws/agent")
+                        lambda server: panel.agent_url)
     agent()
     status = wait_status(lambda s: s["core"]["last_ok_at"] and s["panel"]["open"],
                          "core answered and the panel link is open")
