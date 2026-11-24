@@ -61,8 +61,9 @@ HELP = (
 )
 
 UNKNOWN = "Unknown button"
-# A photo or a file: the bot forwards none, the panel's composer uploads them.
+# A photo, a file or any other media: the bot forwards none, the panel's composer uploads files.
 NO_FILES = "Not sent - the bot takes text only. Attach images in the panel's composer"
+MEDIA = ("photo", "document", "voice", "audio", "video", "video_note", "sticker", "animation")
 # The poll loop's wait while there is no bot to poll.
 IDLE_SECONDS = 5
 # `/start s42` and `/start m1`: the deep-link payloads that open a card.
@@ -251,7 +252,7 @@ def handle_update(ctx: BotContext, update: dict) -> None:
     message = update.get("message")
     if not message:  # an edited message is not a new one
         return
-    if message.get("photo") or message.get("document"):
+    if any(message.get(kind) for kind in MEDIA):
         ctx.tg.send_message(ctx.chat_id, NO_FILES, reply_to=message["message_id"])
         return
     if message.get("reply_to_message"):
