@@ -5,7 +5,8 @@ Postgres; core is read only for a chat attach's session row. The registrations l
 connection and vanish on restart, so losing them costs a reconnect, not a fact.
 
 Every agent frame is routed by the machine id its connection resolved to, never by a field of
-the frame. A terminal frame that cannot be delivered is dropped, never queued; a chat frame that
+the frame, and only while that connection is the machine's registered one: a replaced socket's
+frames are dropped. Removing a machine closes its socket at once. A terminal frame that cannot be delivered is dropped, never queued; a chat frame that
 cannot be sent closes its viewer with 1013, so the browser resumes from its own `since`. The
 awaited answers (an ack, a history list, a query answer) are each bounded by a timeout. `attach`
 asks the agent to replay a session's tail to the viewer that just opened it. Frame contents are
@@ -63,6 +64,10 @@ OFFLINE = {"ok": False, "reason": "offline"}
 
 # The close code that tells a chat browser to reconnect and resume with its `since`.
 RESUME_CLOSE = 1013
+
+# The close code for the socket of a machine that was just removed: policy, like a refused
+# handshake. The agent reconnects as after any close, and its handshake is refused.
+REMOVED_CLOSE = 1008
 
 # A `chat-resume`'s `since`: bounded per key, per offset and as re-emitted JSON, which keeps the
 # agent's `chat-attach` under its client's 1 MiB `max_size`. A session has one key per subagent
@@ -199,6 +204,20 @@ class Registry:
         if sends:
             self._spawn(self._send_each(sends))
         return True
+
+    def is_live_agent(self, machine_id: int, ws) -> bool:
+        with self._lock:
+            return self.agents.get(machine_id) is ws
+
+    async def close_agent(self, machine_id: int) -> None:
+        """Unregister the machine's socket, as `detach_agent` does, and close it with
+        REMOVED_CLOSE. Nothing happens when the machine has no socket."""
+        with self._lock:
+            ws = self.agents.get(machine_id)
+        if ws is None or not self.detach_agent(machine_id, ws):
+            return
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(ws.close(code=REMOVED_CLOSE), SEND_TIMEOUT_SECONDS)
 
     def has_agent(self, machine_id: int) -> bool:
         with self._lock:
@@ -500,6 +519,11 @@ async def serve_agent(ws, machine_id: int) -> None:
         for v in registry.chat_viewers(machine_id):
             await registry.send_chat(v, reattach)
         async for raw in _text_frames(ws):
+            # A socket that was replaced or closed speaks for the machine no more: re-pairing
+            # keeps the machine id, so a removed Mac's open socket would reach the new Mac's
+            # viewers and answer its acks and queries.
+            if not registry.is_live_agent(machine_id, ws):
+                continue
             frame = _parse(raw)
             if frame is None:
                 continue

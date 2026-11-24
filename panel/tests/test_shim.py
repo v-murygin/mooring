@@ -167,6 +167,29 @@ def test_delete_machines_reaches_core_with_the_panel_token(client, core):
     _reaches(core, "DELETE", "/api/machines/4")
 
 
+class _AgentSocket:
+    def __init__(self):
+        self.closed = None
+
+    async def close(self, code=1000):
+        self.closed = code
+
+
+@pytest.mark.parametrize("status, closed", [(200, relay.REMOVED_CLOSE), (404, None),
+                                            (502, None)])
+def test_removing_a_machine_closes_its_agent_socket_only_once_core_removed_it(
+        client, core, monkeypatch, status, closed):
+    monkeypatch.setattr(relay, "registry", relay.Registry())
+    removed, other = _AgentSocket(), _AgentSocket()
+    relay.registry.attach_agent(4, removed)
+    relay.registry.attach_agent(5, other)
+    core.responses[("DELETE", "/api/machines/4")] = (status, {})
+    assert client.delete("/_api/machines/4").status_code == status
+    assert removed.closed == closed
+    assert relay.registry.has_agent(4) is (closed is None)
+    assert other.closed is None and relay.registry.has_agent(5)
+
+
 def test_post_machines_switch_account_reaches_core_with_the_panel_token(client, core):
     client.post("/_api/machines/4/switch-account", json={"account": 3})
     _reaches(core, "POST", "/api/machines/4/switch-account", {"account": 3})

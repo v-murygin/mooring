@@ -15,7 +15,7 @@ Who can reach what in Tether, how each caller proves who it is, and what Tether 
 
 - **Front tokens.** The panel token and the telegram token are two random values, made once with `secrets.token_urlsafe(32)` and set to the same value in every app that lists them. Core compares them in constant time. An unset or empty front token never matches anything, so a deploy that lost a token refuses every request instead of accepting a header-less one.
 - **Panel-only actions.** The telegram token holds `owner` too, but the decisions the owner makes on the panel's screen behind Access require the panel as the caller: approving or denying a joining Mac, saving or removing the bot, and linking, muting, unlinking or testing a chat. With the telegram token, core answers 403.
-- **Machine tokens** are bound to one machine id. A machine principal has no `read` or `owner` scope, and every machine route touches only its own machine's rows. The panel routes every frame of an agent's socket by the machine id that socket proved, never by a field of the frame.
+- **Machine tokens** are bound to one machine id. A machine principal has no `read` or `owner` scope, and every machine route touches only its own machine's rows. The panel routes every frame of an agent's socket by the machine id that socket proved, never by a field of the frame, and only while that socket is the machine's registered one: a socket another connection replaced is ignored.
 
 ## Cloudflare Access
 
@@ -39,7 +39,7 @@ The panel's browser API is bounded by the shim, not by the UI: each `/_api` rout
 1. Machines > Add machine makes a single-use code: 8 symbols from a 32-symbol alphabet with no look-alike characters, valid 10 minutes, stored only as sha256.
 2. `tether pair <code> --server <url>` trades it for the machine token. The server must be `https://`, or `http://` on `127.0.0.1` or `localhost` with a port.
 3. Core stores only the token's sha256 and shows the token once, to that one call. On the Mac it lives in `~/.config/workflow-murygin/credentials.json`, file 0600 in a 0700 folder. HTTP calls send it as `Authorization: Bearer`; the websocket sends it as `X-WM-Machine-Token`.
-4. Remove machine revokes the token at once: the row becomes `removed` and its token hash is cleared.
+4. Remove machine revokes the token at once: the row becomes `removed` and its token hash is cleared. Once core confirms, the panel closes the Mac's open `/ws/agent` socket, so its terminal and chat stop at once. The agent reconnects as after any close, and every handshake is refused.
 
 The Mac app's pairing link (`tether://pair?server=<url>&code=<code>`; the older `wm-murygin://` scheme works too) is accepted only for the built-in host `https://agents.murygin.app` and an 8-symbol code. A web page can open such a link, and a pairing to another server would hand that server this Mac's commands. The link only fills the Pair sheet; the owner's click pairs.
 
@@ -58,7 +58,7 @@ Why this is safe:
 - **Only the owner approves.** Approve and deny require the panel as the caller, behind Access. Listing open requests needs a front token.
 - **The fingerprint is the anchor.** The name is the asker's choice, so it proves nothing. An attacker sees neither screen and cannot produce a matching fingerprint for their own secret.
 - **Flooding is capped in the database:** 3 open requests at once, 10 an hour, each expiring after 10 minutes. The caps are global on purpose: core sits behind Cloudflare and Traefik and has no client address it can trust. An attacker who fills the slots is answered by denying them, and pairing with a code still works.
-- **A wrong approval is undone** by Remove machine, which revokes the token at once.
+- **A wrong approval is undone** by Remove machine, which revokes the token and closes the Mac's panel socket at once.
 - The join secret and the token never appear in the app, a log or a file other than `credentials.json`.
 
 ## The Telegram bot token
