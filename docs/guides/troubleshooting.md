@@ -36,6 +36,8 @@ If the job is not loaded, run `tether install` (or Start from the Watchdog secti
 
 **"Could not load this screen."** The panel loads the schedule screens as separate files, and the browser could not fetch one: the tab was opened before a panel deploy, or the Cloudflare Access login expired. Press Reload; after a new Access login, reload once more.
 
+**Every message to a session is refused with "a dialog is open", and no dialog is on screen.** The agent types into a session, and presses Shift+Tab for the mode chip, only after the session's first Claude Code hook. A session whose hooks never fire stays refused: hooks turned off with `disableAllHooks` in its settings, or missing from the config directory of the cswap account it runs on. After 20 s such a session waits at startup, and Telegram lists it as "waiting at startup". Its terminal view still types. Check that its settings leave hooks on and that the Hooks check of `tether doctor` passes; `tether install` rewrites the hooks.
+
 **A chat that stops updating.** Reload the page: the session page re-attaches and replays what it missed. If the Mac was offline, the chat catches up when it returns.
 
 **Telegram says "not sent" with another reason.** "<machine> is offline - not sent" and "Panel unreachable - not sent" are what they say; check the machine as above or the panel app in Coolify.

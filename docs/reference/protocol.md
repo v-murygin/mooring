@@ -114,7 +114,7 @@ Terminal output is lossy by design. Chat, history and query answers are lossless
 | `chat-detach` | `session`, `viewer` | Stop |
 | `history-list` | `viewer` | List this Mac's past conversations |
 | `query` | `id`, `op`, `session`, `cwd`, `args` | A read-only question about a session's folder. `op` is `commands`, `files`, `changes` or `diff` |
-| `mode` | `session`, `target`, `ack` | Switch the permission mode of a live session |
+| `mode` | `session`, `target`, `ack` | Switch the permission mode of a live session; refused while a dialog is open or before the session's first hook (`dialog_open`) |
 | `upload-begin` | `id`, `session`, `name`, `size` | Start an attachment upload |
 | `upload-chunk` | `id`, `seq`, `b64` | The next chunk, base64, in sequence from 0 |
 | `upload-end` | `id`, `ack` | Finish; the file is renamed into place |

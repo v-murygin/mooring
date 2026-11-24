@@ -144,6 +144,18 @@ def test_dialog_open_types_nothing(smap, agent_env):
     assert pane.sent == [] and pane.reads == []
 
 
+def test_refused_until_the_first_hook(smap, agent_env):
+    # the folder-trust dialog draws before claude's first hook, with no marker
+    smap.update(7, saw_hook=False)
+    pane = Pane("manual")
+    ack, _ = _switch(smap, pane, "plan")
+    assert ack == {"t": "ack", "ack": ACK, "ok": False, "mode": None, "reason": "dialog_open"}
+    assert pane.sent == []
+    smap.update(7, saw_hook=True)
+    ack, _ = _switch(smap, pane, "plan")
+    assert ack == {"t": "ack", "ack": ACK, "ok": True, "mode": "plan"}
+
+
 def test_a_dialog_opening_mid_cycle_stops_the_presses(smap, agent_env):
     pane = Pane("manual")
     real = pane.send_keys
