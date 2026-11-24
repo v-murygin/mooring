@@ -256,3 +256,41 @@ def test_an_update_stops_the_writer_before_it_execs(launchd, receipt, core, wd, 
     wd.take_command()
     assert at_exec == [([], [])]
     assert _result(core, 10)[0]["status"] == "done"
+
+
+# A writer killed between the temp's mkstemp and its `os.replace`: SIGKILL runs no cleanup.
+_KILLED_WRITE = """
+import os, signal
+from wm_agent import paths, statefile
+statefile.os.replace = lambda src, dst: os.kill(os.getpid(), signal.SIGKILL)
+statefile.write_json(paths.watchdog_status_path(), {"v": 1, "torn": True})
+"""
+
+
+def test_main_sweeps_the_temp_a_killed_write_left_before_the_first_pass(monkeypatch):
+    import signal
+    import subprocess
+    import sys
+
+    path = paths.watchdog_status_path()
+    statefile.write_json(path, {"v": 1})
+    child = subprocess.run([sys.executable, "-c", _KILLED_WRITE], check=False)
+    assert child.returncode == -signal.SIGKILL
+    leftovers = sorted(path.parent.glob(f".{path.name}.*.tmp"))
+    assert len(leftovers) == 1
+    other = path.parent / ".status.json.abc.tmp"
+    other.write_text("not the watchdog's")
+    seen = []
+
+    class Recorder:
+        def __init__(self, client, label, state_dir, *, launcher_pid=None):
+            pass
+
+        def run_forever(self):
+            seen.append(sorted(p.name for p in path.parent.glob(f".{path.name}.*.tmp")))
+
+    monkeypatch.setattr(watchdog, "Watchdog", Recorder)
+    assert watchdog.main([]) == 0
+    assert seen == [[]]
+    assert statefile.read_json(path) == {"v": 1}
+    assert other.exists()
