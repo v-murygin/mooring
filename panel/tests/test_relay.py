@@ -49,6 +49,10 @@ class FakeWs:
     def hang_up(self):
         self.inbox.put_nowait({"type": "websocket.disconnect", "code": 1000})
 
+    async def close(self, code=1000):
+        self.closed = code
+        self.hang_up()
+
     def frames(self, kind=None):
         out = [json.loads(s) for s in self.sent]
         return out if kind is None else [f for f in out if f["t"] == kind]
@@ -461,6 +465,78 @@ def test_a_stale_agent_socket_ending_leaves_the_live_one_alone():
         await settle()
         assert not relay.registry.has_agent(1)
         assert w.frames("agent") == [{"t": "agent", "online": False}]
+
+    asyncio.run(body())
+
+
+def test_a_replaced_agent_socket_speaks_for_the_machine_no_more():
+    """Re-pairing keeps the machine id: a removed Mac's socket still open after another Mac
+    pairs under that id must reach none of its viewers and answer none of its waits."""
+    async def body():
+        wt, t = await viewer("1", 1, ("terminal",))
+        wc, c = await viewer("1", 1, ("chat",))
+        old = await agent(1)
+        new = await agent(1)
+        wt.clear()
+        wc.clear()
+        query = asyncio.create_task(relay.request_query(1, "1", "/w", "files", {}))
+        route = asyncio.create_task(relay.route_input("1", 1, text="hi", timeout=1.0))
+        await settle()
+        [asked] = new.frames("query")
+        [keys] = new.frames("keys")
+
+        old.push({"t": "out", "session": "1", "b64": "eA=="})
+        old.push({"t": "out", "session": "1", "viewer": t.viewer_id, "b64": "eA=="})
+        old.push({"t": "chat", "session": "1", "viewer": c.viewer_id, "entries": []})
+        old.push({"t": "answer", "id": asked["id"], "ok": True, "data": {"from": "old"}})
+        old.push({"t": "ack", "ack": keys["ack"], "ok": True})
+        await settle()
+        assert wt.sent == [] and wc.sent == []
+        assert not query.done() and not route.done()
+
+        new.push({"t": "answer", "id": asked["id"], "ok": True, "data": {"from": "new"}})
+        new.push({"t": "ack", "ack": keys["ack"], "ok": True})
+        assert await asyncio.wait_for(query, 1) == {"from": "new"}
+        assert await asyncio.wait_for(route, 1) == "sent"
+
+    asyncio.run(body())
+
+
+def test_after_a_reconnect_the_new_socket_carries_the_machine():
+    async def body():
+        w, _ = await viewer("1", 1)
+        old = await agent(1)
+        old.hang_up()
+        await settle()
+        new = await agent(1)
+        w.clear()
+        raw = json.dumps({"t": "out", "session": "1", "b64": "eA=="})
+        new.push(raw)
+        await settle()
+        assert w.sent == [raw]
+
+    asyncio.run(body())
+
+
+def test_closing_an_agent_closes_its_socket_and_tells_viewers_offline():
+    async def body():
+        w, _ = await viewer("1", 1)
+        a = await agent(1)
+        query = asyncio.create_task(relay.request_query(1, "1", "/w", "files", {}))
+        await settle()
+        w.clear()
+
+        await relay.registry.close_agent(1)
+        await settle()
+        assert a.closed == relay.REMOVED_CLOSE
+        assert not relay.registry.has_agent(1)
+        assert w.frames("agent") == [{"t": "agent", "online": False}]
+        with pytest.raises(relay.QueryUnavailable) as caught:
+            await asyncio.wait_for(query, 1)
+        assert caught.value.reason == "offline"
+
+        # A machine with no socket: nothing to close.
+        await relay.registry.close_agent(2)
 
     asyncio.run(body())
 

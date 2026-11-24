@@ -190,7 +190,11 @@ async def rename_machine(machine_id: int, request: Request):
 
 @router.delete("/machines/{machine_id}")
 async def remove_machine(machine_id: int):
-    return await _proxy("DELETE", f"/api/machines/{machine_id}")
+    # Core revokes the token; the agent's open socket lives here and is closed here.
+    response = await _proxy("DELETE", f"/api/machines/{machine_id}")
+    if response.status_code == 200:
+        await relay.registry.close_agent(machine_id)
+    return response
 
 
 @router.post("/machines/{machine_id}/switch-account")
