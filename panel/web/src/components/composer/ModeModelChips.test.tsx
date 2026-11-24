@@ -317,7 +317,7 @@ describe('ModeModelChips - where they show', () => {
   })
 
   it('the writer gets the gauge in the action row, beside the chips', () => {
-    setup({ facts: { contextTokens: 124_000, model: 'claude-sonnet-4-5' } })
-    expect(screen.getByText('Context about 62% used (124k of 200k tokens, estimate)')).toBeInTheDocument()
+    setup({ facts: { contextTokens: 150_000, model: 'claude-sonnet-4-5' } })
+    expect(screen.getByText('Context about 75% used (150k of 200k tokens, estimate)')).toBeInTheDocument()
   })
 })
