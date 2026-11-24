@@ -67,17 +67,21 @@ type Restart = { model: string; effort: string }
 /** What the acked mode was acked against: the transcript's mode and its time. */
 const modeKey = (live: LiveFacts) => `${live.permissionMode ?? ''}@${live.modeAt ?? ''}`
 
+/** How far the Mac's clock (the transcript's times) may run ahead of core's (the row's). */
+const CLOCK_SKEW_MS = 10_000
+
 /** The transcript's mode, when it was written after the row's current start. A resume
  *  reuses the transcript, and Claude Code writes its mode only with the next prompt, so
  *  until then the newest one is from before the resume, and the row's (the mode the
  *  resume asked for) is the true one. A row from a core that sends no `start_result_at`
- *  takes the transcript's. Mac and server clocks may differ by seconds; the first prompt
- *  after a resume comes later than that. */
+ *  takes the transcript's. A mode must be CLOCK_SKEW_MS past the start, so a Mac clock
+ *  ahead of core cannot pass one from before it; a prompt in those first seconds
+ *  nearly always carries the mode the row asked for. */
 function transcriptMode(live: LiveFacts, session: SessionRow): string | null {
   const started = session.start_result_at
   if (live.permissionMode === null || started === undefined) return live.permissionMode
   if (started === null || live.modeAt === null) return null
-  return Date.parse(live.modeAt) >= Date.parse(started) ? live.permissionMode : null
+  return Date.parse(live.modeAt) >= Date.parse(started) + CLOCK_SKEW_MS ? live.permissionMode : null
 }
 
 /** The composer's mode and model chips, for the writer of a platform or local session on

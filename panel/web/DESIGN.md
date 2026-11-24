@@ -727,8 +727,9 @@ The look of these follows sections 6-7; their behaviour does not move.
   (`lib/heldMode.ts`, per session for the tab's life, until the transcript's
   mode moves or the session restarts; facts not loaded yet, as on a Session
   screen's first render, are no move); the transcript's mode written since the
-  row's `start_result_at`; the row's mode. Picking the mode shown asks the Mac
-  too, so a stale chip is corrected by its answer.
+  row's `start_result_at` (10 s past it, for a Mac clock ahead of core's); the
+  row's mode. Picking the mode shown asks the Mac too, so a stale chip is
+  corrected by its answer.
 - **Attachments, the `/` and `@` lists, Changes and the mode chip** are hidden
   for a session whose machine's agent is below 0.4.0 (`lib/agentVersion.ts`).
 

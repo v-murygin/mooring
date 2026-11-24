@@ -337,6 +337,15 @@ describe('ModeModelChips - the mode after a resume, a remount or on another devi
     expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
   })
 
+  it("a Mac clock seconds ahead of core does not let a mode from before the start win", () => {
+    // Written a moment before the restart, stamped 5 s after the start by a fast clock.
+    const resumed = detail({ permission_mode: 'auto', generation: 4, start_result_at: START })
+    const { rerender } = setup({ d: resumed, facts: { permissionMode: 'manual', modeAt: '2026-11-24T10:00:05Z' } })
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Auto')
+    rerender({ permissionMode: 'manual', modeAt: '2026-11-24T10:00:30Z' }, resumed)
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Ask first')
+  })
+
   it("while a resume is not confirmed yet the row's mode is shown", () => {
     setup({ d: detail({ permission_mode: 'auto', state: 'starting', start_result_at: null }), facts: before })
     expect(modeChip()).toHaveAccessibleName('Permission mode: Auto')
