@@ -164,9 +164,11 @@ class Daemon:
         # pane monitor
         self._ends: dict[tuple[int, int | None], _End] = {}
         self._swept_at: float | None = None
-        # keep-awake: the `[keep_awake]` table, read again when config.toml's mtime changes
+        # keep-awake: the `[keep_awake]` table, read again when config.toml's mtime changes.
+        # No stamp yet: an edit after `load_config()` and before this line is read on the
+        # first tick, since stamping the file now would match its post-edit mtime.
         self._keep_awake = components.config.keep_awake
-        self._config_stamp = _mtime_ns(paths.config_path())
+        self._config_stamp: int | None = None
         self._keep_awake_error: str | None = None
         # a marker left by a switch while no daemon ran is stale: the first read follows anyway
         paths.accounts_reread_path().unlink(missing_ok=True)
