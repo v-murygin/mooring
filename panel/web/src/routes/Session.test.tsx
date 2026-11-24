@@ -346,6 +346,51 @@ describe('Session', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Fix the flaky build' })).toBeInTheDocument()
   })
 
+  it.each([['running', true], ['idle', false]] as const)(
+    'a tool call with no result counts its seconds in a %s session: %s',
+    async (state, counts) => {
+      current = detail({ state, display_state: state })
+      // jsdom has no layout, so the real virtualizer would draw no row: this one draws all.
+      const Screen = await sessionWith({
+        '@tanstack/react-virtual': async (orig) => ({
+          ...(await orig() as object),
+          useVirtualizer: (opts: { count: number }) => ({
+            getVirtualItems: () => Array.from({ length: opts.count }, (_, index) => ({
+              index, key: index, start: index * 40, end: index * 40 + 40, size: 40, lane: 0,
+            })),
+            getTotalSize: () => opts.count * 40,
+            measureElement: () => {},
+            itemSizeCache: { get: () => 40 },
+          }),
+        }),
+      })
+      render(
+        <MemoryRouter initialEntries={['/sessions/42']}>
+          <Routes><Route path="/sessions/:id" element={<Screen />} /></Routes>
+        </MemoryRouter>,
+      )
+      await waitFor(() => expect(FakeWebSocket.instances[0]?.onmessage).toBeTruthy())
+      const line = JSON.stringify({
+        type: 'assistant', uuid: 'u1', sessionId: 's1', timestamp: new Date(Date.now() - 5000).toISOString(),
+        message: { id: 'm1', role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'make test' } }] },
+      })
+      act(() => {
+        FakeWebSocket.instances[0].onmessage!({ data: JSON.stringify({
+          t: 'chat', file: { main: 's1' }, entries: [{ start: 0, end: line.length + 1, line }],
+        }) })
+      })
+      const chat = await screen.findByRole('tabpanel', { name: 'Chat' })
+      const row = await waitFor(() => {
+        const summary = chat.querySelector('summary')
+        expect(summary).not.toBeNull()
+        return summary!
+      })
+      expect(within(row).getByText('running')).toBeInTheDocument()
+      if (counts) expect(within(row).getByText(/^\d+s$/)).toBeInTheDocument()
+      else expect(within(row).queryByText(/^\d+s$/)).toBeNull()
+    },
+  )
+
   it('a titled session keeps its own title', async () => {
     current = detail()
     renderSession()
