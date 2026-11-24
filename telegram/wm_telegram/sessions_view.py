@@ -1,8 +1,9 @@
 """sessions_view.py - the Sessions list and the Session card.
 
-Every press re-reads core; a card carries its back token. Stop and Resume post once per
-generation and card message (`ui.once`). Resume of a session with no model of its own asks Opus
-or Sonnet first. [Schedule] offers the presets, Telegram's only way to create a schedule; a
+Every press re-reads core; a card carries its back token. A Stop confirm posts once per ask on a
+card message (`ui.once`): asking again may post again, since core's stop is a command the Mac may
+never take. Resume posts only for an ended session, so a double tap reads the next generation
+and re-renders the card. Resume of a session with no model of its own asks Opus or Sonnet first. [Schedule] offers the presets, Telegram's only way to create a schedule; a
 preset posts `{from_session, recurrence}` once per message.
 """
 
@@ -24,6 +25,7 @@ CARD_KIND_WORDS = {**KIND_WORDS, "permission": "permission request",
 TERMINAL_NOTE = "Open the terminal in the panel to answer this one."
 EXTERNAL_NOTE = "Started outside the platform - read-only"
 ALREADY_SENT = "Already sent"
+ALREADY_RESUMED = "Already resumed"
 REPORT_CHARS = 300
 CWD_CHARS = 1000  # a whole card stays far below Telegram's 4096
 
@@ -392,12 +394,19 @@ def _act(ctx, callback: dict, route, action: str) -> None:
         if row.get("state") == "ended" or row.get("origin") == "external":
             ui.show(ctx, callback, *_card_of(ctx, body, b))  # nothing to stop any more
             return
+        # A fresh ask: its Stop is a first press even when an earlier one was sent from this
+        # card (a double tap of ONE Stop never passes through here).
+        _release(ctx, callback, action, row)
         text = (f"<b>Stop {esc(ui.short(_name(row), 60))}?</b>\n"
                 f"The Claude process on {esc(ui.short(row.get('machine_name'), 60))} ends. "
                 "Resume brings the conversation back.")
         ui.show(ctx, callback, text, ui.keyboard([[
             ui.button("Stop", nav.stop(s, b, confirm=True), style="danger"),
             ui.button("Cancel", nav.card(s, b))]]))
+        return
+    if action == "resume" and row.get("state") != "ended":
+        # a double tap (core started the next generation) or a stale card: nothing to resume
+        ui.show(ctx, callback, *_card_of(ctx, body, b), toast=ALREADY_RESUMED)
         return
     model = route.args.get("model")
     if action == "resume" and model is None and _needs_model(row):
