@@ -279,13 +279,14 @@ struct StatusStoreTests {
     }
 
     @Test func aRefreshAfterAnActionStartsAFreshStatusCall() async throws {
-        // A status call reads the job before it sleeps, as wm reads launchd before pmset; the
-        // one that started before the stop is the slower one, so it lands last.
+        // A status call reads the job before it waits, as wm reads launchd before pmset; the
+        // one that started before the stop is the slower one, so it lands last. It waits for
+        // the test's `release` file, so no timing decides the order.
         let fake = try FakeWm("""
             case "$1" in
               status)
-                if [ -f "$DIR/stopped" ]; then sleep 0.2; cat "$DIR/stopped.json"
-                else sleep 1; cat "$DIR/running.json"; fi ;;
+                if [ -f "$DIR/stopped" ]; then cat "$DIR/stopped.json"
+                else while [ ! -f "$DIR/release" ]; do sleep 0.02; done; cat "$DIR/running.json"; fi ;;
               ctl) touch "$DIR/stopped"; cat "$DIR/ctl.json" ;;
             esac
             """)
@@ -306,6 +307,7 @@ struct StatusStoreTests {
         #expect(await eventually { fake.calls().count == 1 })
         _ = await store.ctl(.stop)
         #expect(store.wm?.jobs.agent.enabled == false)
+        FileManager.default.createFile(atPath: fake.folder.file("release").path, contents: nil)
         await early.value
 
         #expect(fake.calls() == ["status|--json|", "ctl|stop|--json|", "status|--json|"])

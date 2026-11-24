@@ -320,7 +320,14 @@ struct ActionRunnerTests {
     }
 
     @Test func anOutputLineLeavesTheLockUntouched() async throws {
-        let fake = try installWm("echo first; sleep 0.3; echo second; sleep 0.3; echo third")
+        // Each line waits for the test's gate file, so no timing decides which line is shown.
+        let fake = try installWm("""
+            echo first
+            while [ ! -f "$DIR/gate-1" ]; do sleep 0.02; done
+            echo second
+            while [ ! -f "$DIR/gate-2" ]; do sleep 0.02; done
+            echo third
+            """)
         let (runner, _) = runner(fake)
         let run = Task { await runner.run(.install(watchdog: true), key: repair, title: "Repair the install") }
         #expect(await eventually { runner.progress(for: repair)?.lines == ["first"] })
@@ -334,9 +341,11 @@ struct ActionRunnerTests {
         } onChange: {
             changed.set()
         }
+        FileManager.default.createFile(atPath: fake.folder.file("gate-1").path, contents: nil)
         #expect(await eventually { runner.progress(for: repair)?.lines.count == 2 })
 
         #expect(!changed.value)
+        FileManager.default.createFile(atPath: fake.folder.file("gate-2").path, contents: nil)
         _ = await run.value
         #expect(changed.value)
     }

@@ -7,19 +7,21 @@ import time
 import urllib.request
 from pathlib import Path
 
+from helpers import free_port
+
 CORE_DIR = Path(__file__).resolve().parents[1]
 TEST_DSN = os.environ.get("WM_TEST_DSN", "")
-BOOT_PORT = os.environ.get("WM_TEST_BOOT_PORT", "58102")
 
 
 def test_core_boots_with_only_the_dsn_and_the_two_front_tokens():
+    boot_port = free_port()
     env = {
         "PATH": os.environ["PATH"],
         "WM_DATABASE_URL": TEST_DSN,
         "WM_PANEL_TOKEN": "p",
         "WM_TELEGRAM_TOKEN": "t",
         "WM_CORE_HOST": "127.0.0.1",
-        "WM_CORE_PORT": BOOT_PORT,
+        "WM_CORE_PORT": str(boot_port),
     }
     proc = subprocess.Popen(
         [sys.executable, "-m", "wm_core.main"], cwd=CORE_DIR, env=env,
@@ -30,7 +32,7 @@ def test_core_boots_with_only_the_dsn_and_the_two_front_tokens():
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{BOOT_PORT}/api/health") as r:
+                with urllib.request.urlopen(f"http://127.0.0.1:{boot_port}/api/health") as r:
                     assert r.status == 200
                     body = json.load(r)
                 break

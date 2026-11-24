@@ -3,14 +3,12 @@ real channel and terminal service, into a real tmux pane running `cat`. Only cor
 stdlib HTTP server answering `whoami` and `GET /api/sessions/<id>`. The panel runs with its own
 interpreter, as the image runs it.
 
-Knobs: `WM_IT_PANEL_PORT` (default 58150), `WM_IT_PANEL_INTERNAL_PORT` (default 58151) and the
-conftest's `WM_IT_TMUX_SOCKET`.
+The ports are handed out by the OS; the knob is the conftest's `WM_IT_TMUX_SOCKET`.
 """
 import json
 import os
 import re
 import signal
-import socket
 import subprocess
 import threading
 import time
@@ -23,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from tests.integration.conftest import PANEL_TOKEN, REPO, TELEGRAM_TOKEN, Api
+from tests.ports import free_port
 from tests.realtmux import wait_for
 from wm_agent import assemble, spool, tmux
 from wm_agent.channel import Channel
@@ -31,8 +30,8 @@ from wm_agent.terminal import TerminalService
 
 PANEL_DIR = REPO / "panel"
 PANEL_PYTHON = PANEL_DIR / ".venv" / "bin" / "python"
-PANEL_PORT = int(os.environ.get("WM_IT_PANEL_PORT", "58150"))
-PANEL_INTERNAL_PORT = int(os.environ.get("WM_IT_PANEL_INTERNAL_PORT", "58151"))
+PANEL_PORT = free_port()
+PANEL_INTERNAL_PORT = free_port()
 MACHINE_TOKEN = "it-machine-token"
 MACHINE_ID = 1
 # The panel's wait for an agent ack (`wm_panel.internal.ACK_TIMEOUT_SECONDS`).
@@ -108,19 +107,10 @@ class Panel:
     log: Path
 
 
-def _port_is_free(port: int) -> bool:
-    with socket.socket() as probe:
-        return probe.connect_ex(("127.0.0.1", port)) != 0
-
-
 @pytest.fixture
 def panel(fake_core, tmp_path) -> Panel:
     if not PANEL_PYTHON.exists():
         raise RuntimeError(f"{PANEL_PYTHON} is missing: run cd {PANEL_DIR} && uv sync")
-    for port, knob in ((PANEL_PORT, "WM_IT_PANEL_PORT"),
-                       (PANEL_INTERNAL_PORT, "WM_IT_PANEL_INTERNAL_PORT")):
-        if not _port_is_free(port):
-            raise RuntimeError(f"127.0.0.1:{port} is taken; set {knob}")
     log = tmp_path / "panel.log"
     env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "WM_CORE_URL": fake_core,
            "WM_PANEL_TOKEN": PANEL_TOKEN, "WM_TELEGRAM_TOKEN": TELEGRAM_TOKEN,

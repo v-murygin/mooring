@@ -1,5 +1,4 @@
 import json
-import os
 import socket
 import threading
 import time
@@ -10,8 +9,6 @@ import pytest
 from helpers import PANEL_TOKEN, call, make_machine
 
 from wm_core import api, commands, db, http, sessions
-
-LONGPOLL_PORT = int(os.environ.get("WM_TEST_LONGPOLL_PORT", "58112"))
 
 
 class Recorder:
@@ -56,11 +53,11 @@ def set_times(conn, cid, *, created_at=None, claimed_at=None, status=None):
 
 @pytest.fixture
 def core_server(conn):
-    server = http.make_server("127.0.0.1", LONGPOLL_PORT, api.ROUTES)
+    server = http.make_server("127.0.0.1", 0, api.ROUTES)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{LONGPOLL_PORT}"
+        yield f"http://127.0.0.1:{server.server_address[1]}"
     finally:
         server.shutdown()
         server.server_close()
@@ -394,7 +391,8 @@ def test_switch_account_inserts_one_command(conn):
 
 def test_a_claim_whose_client_went_away_claims_nothing(core_server, conn):
     mid, token = make_machine(conn, "A")
-    raw = socket.create_connection(("127.0.0.1", LONGPOLL_PORT))
+    port = int(core_server.rsplit(":", 1)[1])
+    raw = socket.create_connection(("127.0.0.1", port))
     raw.sendall(
         b"POST /api/machine/commands/claim?wait=5 HTTP/1.1\r\nHost: 127.0.0.1\r\n"
         b"Authorization: Bearer " + token.encode() + b"\r\nContent-Length: 0\r\n\r\n"

@@ -1,6 +1,7 @@
 import hashlib
 import json
 import secrets
+import socket
 from collections.abc import Callable
 
 from wm_core import api, http
@@ -11,6 +12,13 @@ TELEGRAM_TOKEN = "telegram-test-token"
 SECRET_KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 BOT_ID = 123456789
 BOT_TOKEN = f"{BOT_ID}:AAHtestTokenValue_0123456789-abcdefgh"
+
+
+def free_port() -> int:
+    """A TCP port the OS just handed out, so parallel runs never share one."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
 
 
 def make_machine(conn, name: str, *, has_watchdog: bool = False) -> tuple[int, str]:

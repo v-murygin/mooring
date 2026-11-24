@@ -45,7 +45,6 @@ The integration tests in `tests/integration` start a real core, a real panel and
 |---|---|
 | `WM_TEST_DSN` | Postgres DSN (default port 56129) |
 | `WM_IT_TMUX_SOCKET` | tmux socket, `wm-test-*`, required |
-| `WM_IT_CORE_PORT`, `WM_IT_PANEL_PORT`, `WM_IT_PANEL_INTERNAL_PORT` | ports, defaults 58129, 58150, 58151 |
 
 ## Lint
 
