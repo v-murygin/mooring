@@ -285,6 +285,8 @@ describe('buildConversation', () => {
       prompt('n6', 'a sidechain line', { isSidechain: true }),
       prompt('n7', 'summary', { isCompactSummary: true }),
       prompt('n8', '   '),
+      prompt('n9', '<bash-stdout>ok</bash-stdout><bash-stderr></bash-stderr>'),
+      prompt('n10', '<bash-stderr>no</bash-stderr>'),
       { type: 'user', message: { role: 'user', content: 'no uuid' } },
     ])
     const sub = lines({ subagent: 'a1', tool_use_id: null, agent_type: 'general' }, [

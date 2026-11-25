@@ -26,7 +26,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useCommandFollow } from '@/components/useCommandFollow'
-import { supportsFeatures } from '@/lib/agentVersion'
+import { FORK_AT_VERSION, supportsFeatures } from '@/lib/agentVersion'
 import { clearRestart, useModelRestart } from '@/lib/modelRestart'
 import { markSeen } from '@/lib/seen'
 import { openSessionSocket, type SessionSocket } from '@/lib/sessionSocket'
@@ -185,9 +185,11 @@ function SessionFrame({ id }: { id: string }) {
   }, [restart.step, refresh])
   useEffect(() => () => clearRestart(sessionId), [sessionId])
   // "Fork from here" on a prompt of the session's conversation opens the Fork dialog with
-  // that prompt's uuid, as Session info's Fork does for the whole conversation.
+  // that prompt's uuid, as Session info's Fork does for the whole conversation. Only for an
+  // agent that cuts a fork (0.8.0); an older one gets no key, as with the 0.4.0 features.
   const [forkAt, setForkAt] = useState<string | null>(null)
-  const conversation = detail.data?.session.claude_session_id ?? null
+  const cuts = supportsFeatures(machine0?.agent_version, FORK_AT_VERSION)
+  const conversation = cuts ? detail.data?.session.claude_session_id ?? null : null
   const forkFromChat = useMemo(() => (conversation ? { conversation, fork: setForkAt } : null), [conversation])
   // A finished restart's note is about the generation it failed on: once the
   // row is a newer generation (a Resume or a start went through), it is about

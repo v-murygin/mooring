@@ -409,7 +409,10 @@ function buildGroup(
 }
 
 /** A user line that starts this way is Claude Code's own text, not a prompt the owner sent. */
-const NOT_TYPED = ['<task-notification>', '<local-command-stdout>', '<local-command-stderr>', '[Request interrupted by user']
+const NOT_TYPED = [
+  '<task-notification>', '<local-command-stdout>', '<local-command-stderr>', '<bash-stdout>', '<bash-stderr>',
+  '[Request interrupted by user',
+]
 
 /** Where a fork can be cut: a prompt the owner sent, in a main file, by its line's `uuid`.
  *  The rule is the agent's (`agent/wm_agent/forkcut.py`, `is_prompt`): not a subagent's

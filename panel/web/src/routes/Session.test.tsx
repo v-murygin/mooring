@@ -391,45 +391,56 @@ describe('Session', () => {
     },
   )
 
-  it("Fork from here on a prompt opens the Fork dialog, and core gets the prompt's uuid, never its text", async () => {
-    current = detail({ claude_session_id: 's1' })
-    const Screen = await sessionWith({
-      '@tanstack/react-virtual': async (orig) => ({
-        ...(await orig() as object),
-        useVirtualizer: (opts: { count: number }) => ({
-          getVirtualItems: () => Array.from({ length: opts.count }, (_, index) => ({
-            index, key: index, start: index * 40, end: index * 40 + 40, size: 40, lane: 0,
-          })),
-          getTotalSize: () => opts.count * 40,
-          measureElement: () => {},
-          itemSizeCache: { get: () => 40 },
+  it.each([['0.8.0', true], ['0.7.0', false], [null, false]] as const)(
+    "Fork from here on a prompt (agent %s: %s) opens the Fork dialog, and core gets the prompt's uuid, never its text",
+    async (version, offered) => {
+      current = detail({ claude_session_id: 's1' })
+      agentAt(version)
+      const Screen = await sessionWith({
+        '@tanstack/react-virtual': async (orig) => ({
+          ...(await orig() as object),
+          useVirtualizer: (opts: { count: number }) => ({
+            getVirtualItems: () => Array.from({ length: opts.count }, (_, index) => ({
+              index, key: index, start: index * 40, end: index * 40 + 40, size: 40, lane: 0,
+            })),
+            getTotalSize: () => opts.count * 40,
+            measureElement: () => {},
+            itemSizeCache: { get: () => 40 },
+          }),
         }),
-      }),
-    })
-    render(
-      <MemoryRouter initialEntries={['/sessions/42']}>
-        <Routes><Route path="/sessions/:id" element={<Screen />} /></Routes>
-      </MemoryRouter>,
-    )
-    await waitFor(() => expect(FakeWebSocket.instances[0]?.onmessage).toBeTruthy())
-    const uuid = '1b4e28ba-2fa1-41d2-883f-0016d3cca427'
-    const line = JSON.stringify({
-      type: 'user', uuid, sessionId: 's1', message: { role: 'user', content: 'the secret plan' },
-    })
-    act(() => {
-      FakeWebSocket.instances[0].onmessage!({ data: JSON.stringify({
-        t: 'chat', file: { main: 's1' }, entries: [{ start: 0, end: line.length + 1, line }],
-      }) })
-    })
-    const chat = await screen.findByRole('tabpanel', { name: 'Chat' })
-    fireEvent.click(await within(chat).findByRole('button', { name: 'Fork from here' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Fork cs-42 from this message' })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Start' }))
-    await waitFor(() => expect(posts('/_api/sessions')).toHaveLength(1))
-    const sent = posts('/_api/sessions')[0][1]!.body as string
-    expect(JSON.parse(sent)).toMatchObject({ fork_from: 42, fork_at: uuid })
-    expect(sent).not.toContain('the secret plan')
-  })
+      })
+      render(
+        <MemoryRouter initialEntries={['/sessions/42']}>
+          <Routes><Route path="/sessions/:id" element={<Screen />} /></Routes>
+        </MemoryRouter>,
+      )
+      await waitFor(() => expect(FakeWebSocket.instances[0]?.onmessage).toBeTruthy())
+      const uuid = '1b4e28ba-2fa1-41d2-883f-0016d3cca427'
+      const line = JSON.stringify({
+        type: 'user', uuid, sessionId: 's1', message: { role: 'user', content: 'the secret plan' },
+      })
+      act(() => {
+        FakeWebSocket.instances[0].onmessage!({ data: JSON.stringify({
+          t: 'chat', file: { main: 's1' }, entries: [{ start: 0, end: line.length + 1, line }],
+        }) })
+      })
+      const chat = await screen.findByRole('tabpanel', { name: 'Chat' })
+      if (!offered) {
+        expect(await within(chat).findByRole('button', { name: 'Copy message' })).toBeInTheDocument()
+        // the machine list arrives on its own poll: the key stays away after it too
+        await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u === '/_api/machines')).toBe(true))
+        expect(within(chat).queryByRole('button', { name: 'Fork from here' })).toBeNull()
+        return
+      }
+      fireEvent.click(await within(chat).findByRole('button', { name: 'Fork from here' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Fork cs-42 from this message' })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Start' }))
+      await waitFor(() => expect(posts('/_api/sessions')).toHaveLength(1))
+      const sent = posts('/_api/sessions')[0][1]!.body as string
+      expect(JSON.parse(sent)).toMatchObject({ fork_from: 42, fork_at: uuid })
+      expect(sent).not.toContain('the secret plan')
+    },
+  )
 
   it('a titled session keeps its own title', async () => {
     current = detail()
