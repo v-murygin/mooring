@@ -39,6 +39,7 @@ def encoded(s=7, mid=3, b="h", f="n", m=0, p=2, h="abcdef0123", c="r", n=1, k="d
         (nav.settings(), "cf", {}),
         (nav.settings_quiet(n), "cf", {"n": n}),
         (nav.settings_kind(k), "cf", {"k": k}),
+        (nav.settings_watching(), "cf", {"w": "w"}),
         (nav.schedules(p), "tl", {"p": p}),
         (nav.schedule(t, p), "t", {"t": t, "p": p}),
         (nav.schedule_enable(t, p, False), "te", {"t": t, "p": p, "enabled": False}),
@@ -102,7 +103,7 @@ def test_every_encoder_stays_under_64_bytes_at_the_largest_ids():
     # filters, pages, hashes, codes
     "sl:z:0:0", "sl:A:0:0", "sl:a:0:100", "hm:1:123", "hi:1:012345678:0", "hi:1:0123456789a:0",
     "hi:1:ABCDEF0123:0", "hg:1:g123456789", "wd:1:x", "wdc:1:", "wd:1:rr",
-    "cf:q:4", "cf:q:", "cf:k:z", "cf:k:", "cf:x:1", "cf:q:1:2",
+    "cf:q:4", "cf:q:", "cf:k:z", "cf:k:", "cf:x:1", "cf:q:1:2", "cf:w:1", "cf:ww",
     # schedules: an id is required, pages are two digits, te names 0 or 1, presets are dwmh
     "tl", "tl:", "tl:100", "tl:a", "t:0:0", "t:1", "t:1:0:0", "t:2147483648:0", "te:1:0",
     "te:1:0:2", "te:1:0:", "tr:1", "trc:0:0", "td:1:100", "tdc:1:0:1", "ts:1", "ts:1:x",

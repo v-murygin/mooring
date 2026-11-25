@@ -52,6 +52,9 @@ export interface SessionSocket {
   /** Where the chat view stands: read for the `chat-resume` this socket sends
    *  after every open and on every `chat-reattach` (`{}` until it is set). */
   setChatSince(fn: () => Record<string, number>): void
+  /** Whether the owner is watching this session now (`usePresence`): sent at once while
+   *  the socket is open, and again on every open. The relay never answers it. */
+  setPresence(active: boolean): void
   close(): void
 }
 
@@ -108,6 +111,7 @@ export function openSessionSocket(
   let failedOpens = 0
   let retryTimer: number | undefined
   let chatSince: () => Record<string, number> = () => ({})
+  let presence: boolean | undefined
 
   const setClaim = (next: ClaimState) => {
     claim = next
@@ -221,6 +225,7 @@ export function openSessionSocket(
       // The browser's resume is the only thing that attaches a chat: a new
       // socket has none until it says where it stands.
       if (streams.chat) socket.send(JSON.stringify({ t: 'chat-resume', since: chatSince() }))
+      if (presence !== undefined) socket.send(JSON.stringify({ t: 'presence', active: presence }))
       setConnection('open')
     }
     socket.onmessage = (event) => onFrame(event.data)
@@ -293,6 +298,10 @@ export function openSessionSocket(
     onChatError: (cb) => subscribe(chatErrorL, () => cb()),
     resumeChat(since) { if (isOpen()) send({ t: 'chat-resume', since }) },
     setChatSince(fn) { chatSince = fn },
+    setPresence(active) {
+      presence = active
+      if (isOpen()) send({ t: 'presence', active })
+    },
     close() {
       closed = true
       window.clearTimeout(retryTimer)

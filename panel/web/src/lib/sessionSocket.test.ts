@@ -321,4 +321,26 @@ describe('openSessionSocket', () => {
     await expect(dropped).resolves.toEqual({ ok: false, mode: null, reason: 'not_confirmed' })
     socket.close()
   })
+
+  it('presence is sent while open and again on every open, with no claim needed', () => {
+    const socket = openSessionSocket('42', { terminal: false, chat: true })
+    const first = last()
+    socket.setPresence(true)                 // not open yet: remembered, not sent
+    expect(first.sent).toEqual([])
+    first.open()
+    expect(first.sent.at(-1)).toEqual({ t: 'presence', active: true })
+    socket.setPresence(false)
+    expect(first.sent.at(-1)).toEqual({ t: 'presence', active: false })
+    first.drop()
+    vi.advanceTimersByTime(2_000)
+    const second = last()
+    expect(second).not.toBe(first)
+    second.open()
+    expect(second.sent).toEqual([
+      { t: 'streams', terminal: false, chat: true },
+      { t: 'chat-resume', since: {} },
+      { t: 'presence', active: false },
+    ])
+    socket.close()
+  })
 })

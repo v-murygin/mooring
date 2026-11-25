@@ -104,7 +104,7 @@ Names, not links: search for them. Each component's README has its run and test 
 - `commands` is the machine command queue: insert, the long-poll claim, results, expiry.
 - `sessions` holds the session rows and routes, the one guarded `end_session`, and the reconcile against heartbeat snapshots.
 - `events` ingests spooled hook events. `states` is the pure state machine: one event in, one effect out. `answers` handles answer buttons and dialog replies. `dialog_keys` maps an answer to the keys a dialog needs.
-- `notify` builds every message's words and dedupe key. `outbox` and `deliveries` lease them to Telegram (per chat) and to web push. `tgsettings` holds quiet hours and the level per kind.
+- `notify` builds every message's words and dedupe key. `outbox` and `deliveries` lease them to Telegram (per chat) and to web push. `tgsettings` holds quiet hours and the level per kind. `presence` holds the sessions the owner is watching in the panel, in memory, which make their own notices silent.
 - `schedules` and `recurrence` hold scheduled starts. `scheduler` runs the 15-second tick.
 - `watchdog` holds the watchdog's commands, events and heartbeat.
 - `telegram_bot` and `telegram_chats` hold the owner's bot and the linked chats. `secrets` is the only module that encrypts or decrypts.
@@ -115,7 +115,7 @@ Names, not links: search for them. Each component's README has its run and test 
 - `main` serves the built SPA from `web/dist` on an enumerated route list, plus `/sw.js`, the manifest and `/healthz`.
 - `access` verifies the Cloudflare Access assertion and the Origin on every browser request and socket.
 - `shim` and `telegram_shim` are the browser API under `/_api`: one core call per route, with named body fields only. `upstream` is the single door to core.
-- `ws` authenticates both socket routes. `relay` connects agents to browsers: terminal and chat frames, the writer claim, queries, history and uploads.
+- `ws` authenticates both socket routes. `relay` connects agents to browsers: terminal and chat frames, the writer claim, queries, history and uploads. `presence` reports to core the sessions a browser is actively watching.
 - `internal` is the listener for telegram's typing and History reads. `push` and `webpush` are the Web Push sender (RFC 8291 payloads, RFC 8292 VAPID).
 - `panel/web/src`: `routes` (Sessions, Session, New session, Machines, Schedules, Settings, Health), `components`, `chat` (transcript parsing and rendering), `api` (one module per core area) and `lib`. `lib/sessionOptions.ts` is the one list of models, efforts and permission modes. Design rules live in [panel/web/DESIGN.md](../panel/web/DESIGN.md).
 
