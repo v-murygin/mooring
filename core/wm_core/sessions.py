@@ -549,18 +549,17 @@ def in_worktree(conn, row: dict) -> dict | None:
     return {"path": holder["worktree"]["path"], "repo": holder["worktree"]["repo"]}
 
 
-def _removed_worktree_owner(conn, machine_id: int, cwd: str | None) -> int | None:
-    """The session whose removed worktree held `cwd`."""
-    owner = worktree_holding(conn, machine_id, cwd)
-    return owner["id"] if owner and "removed_at" in owner["worktree"] else None
-
-
 def _refuse_removed_worktree(conn, machine_id: int, cwd: str | None) -> None:
-    """409 naming the worktree's own session: a Duplicate of that one makes a new worktree of
-    the same repository, while a Duplicate of a fork would reuse the missing folder."""
-    owner = _removed_worktree_owner(conn, machine_id, cwd)
-    if owner is not None:
-        raise http.HttpError(409, f"Its worktree was removed - Duplicate cs-{owner} instead")
+    """409 when `cwd` is in a worktree that is removed, naming the worktree's own session (a
+    Duplicate of that one makes a new worktree of the same repository, while a Duplicate of a
+    fork would reuse the missing folder), or whose removal is queued or running."""
+    owner = worktree_holding(conn, machine_id, cwd)
+    if owner is None:
+        return
+    if "removed_at" in owner["worktree"]:
+        raise http.HttpError(409, f"Its worktree was removed - Duplicate cs-{owner['id']} instead")
+    if _removal_open(conn, owner["id"]):
+        raise http.HttpError(409, "Its worktree is being removed - try again in a minute")
 
 
 def _worktree_in_use(conn, row: dict, path: str) -> bool:
