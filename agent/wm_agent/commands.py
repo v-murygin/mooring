@@ -16,7 +16,7 @@ from pathlib import Path
 
 import psutil
 
-from wm_agent import argv, folders, pane, paths, procs, tmux, worktrees
+from wm_agent import argv, folders, forkcut, pane, paths, procs, tmux, worktrees
 from wm_agent.claude_paths import project_dir_for, transcript_for
 from wm_agent.config import AgentConfig
 from wm_agent.cswap import Cswap, CswapError
@@ -136,6 +136,11 @@ def make_handlers(ctx: CommandContext, *, sleep: Callable[[float], None] = time.
         resume_from, fork_from = args.get("resume_from"), args.get("fork_from")
         if args.get("origin") == "local":
             return argv.local_argv(args.get("extra_args") or [], dirs)
+        if args.get("fork_at") is not None:
+            # the cut copy is already the fork's own conversation, and a resume keeps its id
+            return argv.resume_argv(message=args.get("prompt"),
+                                    claude_session_id=args["claude_session_id"],
+                                    title=args.get("title"), add_dirs=dirs, **options(args))
         if fork_from is not None:
             return argv.fork_argv(prompt=args.get("prompt"), source_id=fork_from,
                                   claude_session_id=args["claude_session_id"],
@@ -146,6 +151,21 @@ def make_handlers(ctx: CommandContext, *, sleep: Callable[[float], None] = time.
         return argv.start_argv(prompt=args.get("prompt"), title=args.get("title"),
                                claude_session_id=args["claude_session_id"], add_dirs=dirs,
                                **options(args))
+
+    def cut_fork(args: dict, source: str, run_cwd: Path) -> forkcut.Cut:
+        """The source's transcript, cut after the chosen prompt's turn, as the fork's own
+        conversation in the folder claude runs in (a new worktree's for a worktree fork), so
+        its resume and the chat find it there. Only counts are logged."""
+        try:
+            copy = forkcut.cut(project_dir_for(str(args["cwd"])) / f"{source}.jsonl",
+                               project_dir_for(str(run_cwd)), args["claude_session_id"],
+                               args["fork_at"])
+        except OSError as error:
+            raise forkcut.CutRefused(
+                f"fork copy: {error.strerror or type(error).__name__}") from None
+        log.info("session %s: fork copy of %d lines, %d malformed left out",
+                 args["session_id"], copy.lines, copy.malformed)
+        return copy
 
     def start(args: dict) -> CommandResult:
         try:
@@ -180,13 +200,23 @@ def make_handlers(ctx: CommandContext, *, sleep: Callable[[float], None] = time.
                     tree = worktrees.create(args["cwd"], session_id)
                 except worktrees.WorktreeRefused as refused:
                     return _failed(refused.reason)
+            run_cwd = tree.cwd if tree else args["cwd"]
+            copy = None
+            if args.get("fork_at") is not None:
+                try:
+                    copy = cut_fork(args, source, run_cwd)
+                except forkcut.CutRefused as refused:
+                    if tree is not None:
+                        worktrees.discard(tree)
+                    return _failed(refused.reason)
             try:
-                pane_pid = tmux.new_session(session_id, tree.cwd if tree else args["cwd"],
-                                            start_command(args, dirs), env(session_id),
-                                            args["generation"])
+                pane_pid = tmux.new_session(session_id, run_cwd, start_command(args, dirs),
+                                            env(session_id), args["generation"])
             except tmux.TmuxRefused as refused:
                 if tree is not None:
                     worktrees.discard(tree)
+                if copy is not None:
+                    copy.path.unlink(missing_ok=True)
                 return _failed(str(refused))
             return opened(args, pane_pid, origin, bool(args.get("prompt")),
                           resume_from or args["claude_session_id"], tree)

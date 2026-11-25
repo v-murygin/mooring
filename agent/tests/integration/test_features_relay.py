@@ -1,7 +1,7 @@
 """Features end to end: a real core on Postgres, the real panel (behind a test Access key) and
 the assembled agent on a private tmux socket, driving the fake `claude`. These pin the
-`query`/`answer`, `mode` and `upload-*` frames, the `fork_from` / `worktree` start args, the
-automatic `worktree_remove` and its `has_changes` answer, and the version gate.
+`query`/`answer`, `mode` and `upload-*` frames, the `fork_from` / `fork_at` / `worktree` start
+args, the automatic `worktree_remove` and its `has_changes` answer, and the version gates.
 """
 import json
 import os
@@ -313,6 +313,75 @@ def test_fork_start_argv_reaches_fake_claude(panel, features, paired, owner, wor
     assert argv[-2:] == ["--settings", _grant(paths.attachments_dir(fork))]
     # The source runs on, untouched.
     assert session_of(owner, source)["state"] == "running"
+
+
+FORK_AT_VERSION = "0.8.0"
+
+
+def _prompt_lines(claude_session_id: str) -> tuple[list[str], list[str]]:
+    """Two turns of a transcript, as Claude Code 2.1.332 lays them out; the prompts' uuids."""
+    prompts = ["5f0c1d2e-0000-4000-8000-000000000001", "5f0c1d2e-0000-4000-8000-000000000002"]
+    lines = []
+    for n, at in enumerate(prompts):
+        lines += [{"type": "queue-operation", "operation": "enqueue"},
+                  {"type": "queue-operation", "operation": "dequeue"},
+                  {"type": "user", "uuid": at, "message": {"role": "user", "content": f"p{n}"}},
+                  {"type": "assistant", "uuid": f"5f0c1d2e-0000-4000-8000-00000000010{n}",
+                   "message": {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}}]
+    return [json.dumps({**line, "sessionId": claude_session_id}) for line in lines], prompts
+
+
+def test_fork_at_a_prompt_resumes_a_cut_copy(panel, features, paired, owner, work, scenario,
+                                             fake_claude):
+    features(FORK_AT_VERSION)
+    scenario([])
+    source = start_session(panel, paired, work, title="source")
+    source_uuid = running(owner, source)["claude_session_id"]
+    path = project_dir_for(str(work)) / f"{source_uuid}.jsonl"
+    wait_for(path.exists, 10, "the source's transcript")
+    lines, prompts = _prompt_lines(source_uuid)
+    with path.open("a") as handle:
+        handle.writelines(line + "\n" for line in lines)
+    before = path.read_bytes()
+
+    fork = start_session(panel, paired, None, fork_from=source, fork_at=prompts[0], title=None)
+    forked = running(owner, fork)
+    new_uuid = forked["claude_session_id"]
+    assert forked["forked_from"] == source and new_uuid != source_uuid
+    argv = fake_start(fake_claude, forked["pane_pid"])["argv"]
+    at = argv.index("--resume")
+    assert argv[at:at + 2] == ["--resume", new_uuid] and "--fork-session" not in argv
+    assert "--session-id" not in argv
+    copy = [json.loads(line) for line in
+            (project_dir_for(str(work)) / f"{new_uuid}.jsonl").read_text().splitlines()]
+    assert [line.get("uuid") for line in copy] == [None, None, prompts[0],
+                                                   "5f0c1d2e-0000-4000-8000-000000000100"]
+    assert {line["sessionId"] for line in copy} == {new_uuid}
+    assert path.read_bytes() == before
+    assert command_of(fork, "start")["args"]["fork_at"] == prompts[0]
+
+    # a message the conversation does not hold: the start fails and says so
+    missing = start_session(panel, paired, None, fork_from=source,
+                            fork_at="5f0c1d2e-0000-4000-8000-0000000000ff", title=None)
+    failed = wait_for(lambda: (s := session_of(owner, missing))["state"] == "ended" and s, 20,
+                      "the refused fork ended")
+    assert failed["end_reason"] == "start_failed"
+    assert command_of(missing, "start")["result"]["detail"] == \
+        "message not found in this conversation"
+
+
+def test_old_agent_version_gets_409_for_fork_at(panel, features, paired, owner, work, scenario):
+    scenario([])
+    features("0.7.0")
+    source = start_session(panel, paired, work)
+    running(owner, source)
+    assert panel.call("POST", "sessions", {
+        "machine_id": paired.machine_id, "fork_from": source,
+        "fork_at": "5f0c1d2e-0000-4000-8000-000000000001", **START}) == (
+        409, {"detail": "it-mac runs agent 0.7.0; update it to 0.8.0 first"})
+    assert sql("SELECT count(*) AS n FROM sessions")[0]["n"] == 1     # nothing started
+    # a whole fork still works against that agent
+    running(owner, start_session(panel, paired, None, fork_from=source, title=None))
 
 
 def test_worktree_start_updates_core_cwd(panel, features, paired, owner, work, scenario,

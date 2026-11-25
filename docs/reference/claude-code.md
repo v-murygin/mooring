@@ -100,6 +100,17 @@ Claude Code 2.1.x, its hooks and an IDE's terminal set names in the environment 
 
 `--resume <id> --session-id <uuid>` without `--fork-session` exits 1 with "--session-id with --continue or --resume also needs --fork-session". The agent adds `--model`, `--effort`, `--permission-mode` and the folder grant below to each of them (`agent/wm_agent/argv.py`).
 
+### Forking from a message
+
+Measured on `claude` 2.1.332 with a three-turn conversation:
+
+- Before each prompt the transcript has a `queue-operation` enqueue and dequeue pair, then the `user` line. Only `user`, `assistant` and `attachment` lines carry `uuid` and `parentUuid`; every line carries `sessionId`. The other line types seen are `session-owner`, `data-flow-records`, `atis-latch`, `last-prompt`, `api-request-shape`, `api-request-blob`, `api-request`, `cost-state` and `mode`.
+- A copy of a transcript cut before the `queue-operation` lines of a later prompt, with `sessionId` rewritten on every line and saved as `<new id>.jsonl` in the folder's project folder, resumes with `claude --resume <new id>`, interactively and with `-p`. The conversation ends with the last kept turn: the later prompts are gone from the screen and from the model's context.
+- A resume of such a copy keeps the copy's id: new turns are appended to `<new id>.jsonl`, and no other file is made. The source file is untouched.
+- `--resume-session-at <message uuid>` cuts a resumed conversation too, but only with `-p`, so an interactive session cannot use it.
+
+The agent cuts the copy itself (`agent/wm_agent/forkcut.py`) and starts it with `--resume <new id>`, never `--fork-session` (see [Sessions](../sessions.md#resume-fork-archive)). The copy holds only the main transcript: the subagent files and offloaded tool results under the source's `<id>/` folder stay with the source. Not measured: a cut across a compaction boundary, subagent transcripts, file-history snapshots, very long sessions.
+
 ## Extra folders
 
 A session must read the files a person uploads through the panel. They live in a folder under the agent's state directory, outside the session's working folder.

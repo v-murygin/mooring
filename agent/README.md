@@ -63,7 +63,7 @@ Line length is 100.
 | `wm_agent/assemble.py`, `daemon.py`, `channel.py`, `forwarder.py` | the agent: HTTP to core, the websocket to the panel, event forwarding |
 | `wm_agent/watchdog.py`, `ctl.py`, `control_lock.py` | the watchdog and owner commands |
 | `wm_agent/hook.py`, `templates/hook_fast.sh` | Claude Code hooks |
-| `wm_agent/run.py`, `tmux.py`, `pane.py`, `transcript.py`, `attribution.py` | sessions in tmux |
+| `wm_agent/run.py`, `tmux.py`, `pane.py`, `transcript.py`, `attribution.py`, `forkcut.py` | sessions in tmux; `forkcut.py` cuts a transcript for a fork from a chosen message |
 | `wm_agent/install.py`, `templates/*.plist`, `launcher.py` | the install and the LaunchAgents |
 | `wm_agent/config.py`, `paths.py`, `statefile.py` | config and state files |
 | `wm_agent/cswap.py`, `accounts_cli.py`, `tools.py` | cswap accounts and the tools the agent uses |

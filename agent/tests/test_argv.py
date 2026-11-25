@@ -234,6 +234,18 @@ def test_validate_fork_from_uuid(tmp_path):
             "worktree is not true or false"
 
 
+def test_validate_fork_at_uuid_only_with_fork_from(tmp_path):
+    config = _config(tmp_path)
+    ok = argv_mod.validate(_start(tmp_path, fork_from=SID, fork_at=NEW.upper()), config)
+    assert ok["fork_at"] == NEW and ok["fork_from"] == SID
+    assert argv_mod.validate(_start(tmp_path, fork_from=SID, fork_at=None), config)[
+        "fork_at"] is None
+    assert refused(argv_mod.validate, _start(tmp_path, fork_from=SID, fork_at="nope"),
+                   config) == "fork_at is not a UUID"
+    assert refused(argv_mod.validate, _start(tmp_path, fork_at=NEW), config) == \
+        "fork_at needs fork_from"
+
+
 def test_validate_refuses_fork_with_resume_from(tmp_path):
     reason = refused(argv_mod.validate, _start(tmp_path, fork_from=SID, resume_from=NEW),
                      _config(tmp_path))
