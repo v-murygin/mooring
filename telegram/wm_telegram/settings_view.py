@@ -1,4 +1,5 @@
-"""settings_view.py - quiet hours and notification kinds (`/settings`, `cf`).
+"""settings_view.py - quiet hours, notification kinds and the watched-session quiet (`/settings`,
+`cf`).
 
 Reads and writes core's `GET/PUT /api/telegram/settings`; nothing is kept here. A press
 re-reads (a kind) or writes (a preset or a kind) and re-renders from core's answer, so the
@@ -63,6 +64,9 @@ def render(answer: dict) -> tuple[str, dict]:
     for code, kind in nav.KINDS.items():
         level = kinds.get(kind, "normal")
         rows.append([ui.button(f"{LABELS[code]}: {level}", nav.settings_kind(code))])
+    watching = "on" if settings.get("watching", True) else "off"
+    rows.append([ui.button(f"Quiet while I watch in the panel: {watching}",
+                           nav.settings_watching())])
     rows.append([ui.button("Home", nav.home())])
     return text, ui.keyboard(rows)
 
@@ -104,15 +108,19 @@ def handle(ctx, callback: dict, route) -> None:
         n = args["n"]
         quiet = None if n == 0 else {"start": PRESETS[n][0], "end": PRESETS[n][1]}
         _put(ctx, callback, {"quiet": quiet})
-    elif "k" in args:
-        kind = nav.KINDS[args["k"]]
+    elif "k" in args or "w" in args:
         try:
             current = ctx.core.call("GET", PATH)
         except (CoreDown, CoreRefused) as err:
             ctx.tg.answer_callback(callback["id"], CORE_DOWN if isinstance(err, CoreDown)
                                    else ui.short(err.detail, ui.TOAST_CHARS))
             return
-        level = ((current.get("settings") or {}).get("kinds") or {}).get(kind, "normal")
+        settings = current.get("settings") or {}
+        if "w" in args:
+            _put(ctx, callback, {"watching": not settings.get("watching", True)})
+            return
+        kind = nav.KINDS[args["k"]]
+        level = (settings.get("kinds") or {}).get(kind, "normal")
         _put(ctx, callback, {"kinds": {kind: _cycle(kind, level)}})
     else:
         text, markup = _screen(ctx)

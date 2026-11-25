@@ -28,13 +28,16 @@ _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
 def _normalized(stored: dict) -> dict:
-    """Every kind present: a kind never set is `normal`."""
+    """Every kind present: a kind never set is `normal`. `watching` (quiet while the owner
+    watches the session in the panel) is on until it is turned off."""
     kinds = stored.get("kinds") or {}
-    return {"quiet": stored.get("quiet"), "kinds": {k: kinds.get(k, "normal") for k in KINDS}}
+    return {"quiet": stored.get("quiet"), "kinds": {k: kinds.get(k, "normal") for k in KINDS},
+            "watching": stored.get("watching", True)}
 
 
 def load(conn) -> dict:
-    """`{quiet, kinds}`; no row yet is no quiet window and every kind `normal`."""
+    """`{quiet, kinds, watching}`; no row yet is no quiet window, every kind `normal` and
+    `watching` on."""
     row = conn.execute("SELECT settings FROM telegram_settings WHERE id = 1").fetchone()
     return _normalized(row["settings"] if row else {})
 
@@ -66,14 +69,17 @@ def _kinds(value) -> dict:
 
 
 def save(conn, body: dict) -> dict:
-    """Merge `{quiet?, kinds?}` into the stored settings and return them: `quiet` replaces the
-    window (null clears it), `kinds` sets the levels it names. 400 for anything else."""
+    """Merge `{quiet?, kinds?, watching?}` into the stored settings and return them: `quiet`
+    replaces the window (null clears it), `kinds` sets the levels it names, `watching` turns
+    the watched session's quiet on or off. 400 for anything else."""
     http.refuse_nul(body)
-    unknown = sorted(set(body) - {"quiet", "kinds"})
+    unknown = sorted(set(body) - {"quiet", "kinds", "watching"})
     if unknown:
         raise http.HttpError(400, f"unknown field {unknown[0]!r}")
     quiet = _quiet(body["quiet"]) if "quiet" in body else None
     kinds = _kinds(body["kinds"]) if "kinds" in body else {}
+    if "watching" in body and not isinstance(body["watching"], bool):
+        raise http.HttpError(400, "watching must be true or false")
     # the row first, then locked: two saves at once each merge into the other's result
     conn.execute("INSERT INTO telegram_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
     row = conn.execute(
@@ -83,6 +89,8 @@ def save(conn, body: dict) -> dict:
     if "quiet" in body:
         settings["quiet"] = quiet
     settings["kinds"].update(kinds)
+    if "watching" in body:
+        settings["watching"] = body["watching"]
     conn.execute(
         "UPDATE telegram_settings SET settings = %s, updated_at = now() WHERE id = 1",
         (Jsonb(settings),),
@@ -111,14 +119,16 @@ def quiet_now(settings: dict, now) -> bool:
 
 def effective(row: dict, settings: dict, now) -> str:
     """`off`, `silent` or `send` for one outbox row. A row without a kind, or of a kind this
-    module does not list, is `normal`. A watched session makes its own notice silent, never
-    off: Telegram still delivers it, without sound, and web push skips it."""
+    module does not list, is `normal`. With `watching` on, a watched session makes its own
+    notice silent, never off: Telegram still delivers it, without sound, and web push skips
+    it."""
     level = settings["kinds"].get(row["kind"], "normal")
     if level == "off":
         return "off"
     if row["silent"] or level == "silent" or quiet_now(settings, now):
         return "silent"
-    if row["kind"] in WATCHABLE and presence.watched(row.get("session_id"), now):
+    if (settings.get("watching", True) and row["kind"] in WATCHABLE
+            and presence.watched(row.get("session_id"), now)):
         return "silent"
     return "send"
 

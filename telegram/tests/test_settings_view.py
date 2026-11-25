@@ -27,10 +27,10 @@ def ctx(core, tg):
                       panel=None, panel_url="https://panel.example/", bot_id=777)
 
 
-def answer(quiet=None, now=False, **levels):
+def answer(quiet=None, now=False, watching=True, **levels):
     kinds = {k: "normal" for k in KINDS}
     kinds.update(levels)
-    return {"settings": {"quiet": quiet, "kinds": kinds}, "quiet_now": now,
+    return {"settings": {"quiet": quiet, "kinds": kinds, "watching": watching}, "quiet_now": now,
             "tz": "America/New_York"}
 
 
@@ -77,12 +77,13 @@ def test_settings_render_quiet_and_every_kind(core, ctx, tg):
     rows = sent["reply_markup"]["inline_keyboard"]
     assert [b["text"] for b in rows[0]] == ["Off", "• 22-08", "23-07", "00-08"]
     assert [b["callback_data"] for b in rows[0]] == ["cf:q:0", "cf:q:1", "cf:q:2", "cf:q:3"]
-    kind_rows = buttons({"inline_keyboard": rows[1:-1]})
+    kind_rows = buttons({"inline_keyboard": rows[1:-2]})
     assert [d for _t, d in kind_rows] == [f"cf:k:{c}" for c in nav.KINDS]
     assert ("Paused at limit: silent", "cf:k:p") in kind_rows
     assert ("Reports: off", "cf:k:r") in kind_rows
     assert ("Needs input: normal", "cf:k:n") in kind_rows
     assert ("Agent watchdog: normal", "cf:k:w") in kind_rows
+    assert rows[-2] == [{"text": "Quiet while I watch in the panel: on", "callback_data": "cf:w"}]
     assert rows[-1] == [{"text": "Home", "callback_data": "h"}]
     assert all(len(d.encode()) < 64 for _t, d in buttons(sent["reply_markup"]))
 
@@ -90,7 +91,7 @@ def test_settings_render_quiet_and_every_kind(core, ctx, tg):
 def test_settings_lists_two_new_kinds(core, ctx, tg):
     serve(core, answer(schedule="silent"))
     settings_view.open(ctx)
-    kind_rows = buttons({"inline_keyboard": tg.sent()[0]["reply_markup"]["inline_keyboard"][1:-1]})
+    kind_rows = buttons({"inline_keyboard": tg.sent()[0]["reply_markup"]["inline_keyboard"][1:-2]})
     assert kind_rows[-2:] == [("Scheduled runs: silent", "cf:k:t"),
                               ("Scheduled run missed: normal", "cf:k:u")]
     assert nav.KINDS["t"] == "schedule" and nav.KINDS["u"] == "schedule_missed"
@@ -149,3 +150,12 @@ def test_core_down_leaves_settings_unchanged(core, ctx, tg):
     edit = last_edit(tg)
     assert "settings unchanged" in edit["text"]
     assert ("Retry", "cf") in buttons(edit["reply_markup"])
+
+
+@pytest.mark.parametrize("start,expected", [(True, False), (False, True)])
+def test_the_watching_press_flips_it(core, ctx, tg, start, expected):
+    serve(core, answer(watching=start), put=(200, answer(watching=expected)))
+    bot.handle_update(ctx, press("cf:w"))
+    assert puts(core) == [{"watching": expected}]
+    label = f"Quiet while I watch in the panel: {'on' if expected else 'off'}"
+    assert (label, "cf:w") in buttons(last_edit(tg)["reply_markup"])

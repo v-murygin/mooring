@@ -135,3 +135,17 @@ def test_a_bad_report_is_400_and_changes_nothing(conn, body):
     status, answer = call(conn, "PUT", PATH, PANEL_TOKEN, body)
     assert status == 400 and answer["detail"]
     assert presence.watched(7, T0)
+
+
+def test_the_owner_can_turn_the_watched_quiet_off(conn):
+    sid = _session(conn)
+    presence.report([sid], T0)
+    row = {"kind": "needs_input", "silent": False, "session_id": sid}
+    status, body = call(conn, "PUT", "/api/telegram/settings", TELEGRAM_TOKEN,
+                        {"watching": False})
+    assert status == 200 and body["settings"]["watching"] is False
+    assert tgsettings.effective(row, tgsettings.load(conn), T0) == "send"
+    status, body = call(conn, "PUT", "/api/telegram/settings", TELEGRAM_TOKEN,
+                        {"watching": True})
+    assert status == 200 and body["settings"]["watching"] is True
+    assert tgsettings.effective(row, tgsettings.load(conn), T0) == "silent"

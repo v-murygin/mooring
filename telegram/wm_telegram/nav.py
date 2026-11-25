@@ -59,7 +59,7 @@ _GRAMMAR = {prefix: re.compile(pattern, re.ASCII) for prefix, pattern in {
     "hm": rf"hm:(?P<mid0>{_ID}):(?P<p>{_PAGE})",
     "hi": rf"hi:(?P<mid>{_ID}):(?P<h>{_HASH}):(?P<p>{_PAGE})",
     "hg": rf"hg:(?P<mid>{_ID}):(?P<h>{_HASH})",
-    "cf": rf"cf(?::q:(?P<n>[0-3])|:k:(?P<k>[{''.join(KINDS)}]))?",
+    "cf": rf"cf(?::q:(?P<n>[0-3])|:k:(?P<k>[{''.join(KINDS)}])|:(?P<w>w))?",
     "tl": rf"tl:(?P<p>{_PAGE})",
     "t": rf"t:(?P<t>{_ID}):(?P<p>{_PAGE})",
     "te": rf"te:(?P<t>{_ID}):(?P<p>{_PAGE}):(?P<e>[01])",
@@ -219,6 +219,10 @@ def settings_kind(k: str) -> str:
     return _out(f"cf:k:{k}")
 
 
+def settings_watching() -> str:
+    return _out("cf:w")
+
+
 def schedules(p: int) -> str:
     return _out(f"tl:{p}")
 
@@ -263,7 +267,7 @@ def _id(text: str, zero: bool = False) -> int:
 def parse(data: str) -> Route:
     """The route `data` names. `prefix` is the literal first field ("sxc", not "sx"); `args`
     holds the typed fields: ints `s`, `m`, `p`, `mid`, `n`, `t` (a schedule id), `id` (a watchdog
-    command or event); strs `b`, `f`, `h`, `c`, `k`, `model` (the model's word, only when the
+    command or event); strs `b`, `f`, `h`, `c`, `k`, `w`, `model` (the model's word, only when the
     data names one); bool `enabled` for `te`; `confirm` for the stop, watchdog, run-now and
     delete pairs. ValueError on anything outside the grammar."""
     if not isinstance(data, str) or len(data.encode("utf-8")) >= MAX_BYTES:

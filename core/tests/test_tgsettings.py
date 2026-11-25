@@ -26,7 +26,8 @@ def test_settings_default_to_no_quiet_and_every_kind_normal(conn):
     status, body = call(conn, "GET", PATH, TELEGRAM_TOKEN)
     assert status == 200
     assert body == {
-        "settings": {"quiet": None, "kinds": {k: "normal" for k in tgsettings.KINDS}},
+        "settings": {"quiet": None, "kinds": {k: "normal" for k in tgsettings.KINDS},
+                     "watching": True},
         "quiet_now": False,
         "tz": "America/New_York",
     }
@@ -44,12 +45,13 @@ def test_put_merges_and_get_reads_it_back(conn):
     expected.update(report="silent", machine_back="off", paused="off")
     status, got = call(conn, "GET", PATH, TELEGRAM_TOKEN)
     assert status == 200 and got["tz"] == "America/New_York"
-    assert got["settings"] == {"quiet": {"start": "22:00", "end": "08:00"}, "kinds": expected}
+    assert got["settings"] == {"quiet": {"start": "22:00", "end": "08:00"}, "kinds": expected,
+                               "watching": True}
     assert got == body
     status, body = _put(conn, {"quiet": None, "kinds": {"report": "normal"}})
     assert status == 200
     expected["report"] = "normal"
-    assert body["settings"] == {"quiet": None, "kinds": expected}
+    assert body["settings"] == {"quiet": None, "kinds": expected, "watching": True}
     assert body["quiet_now"] is False
     assert call(conn, "GET", PATH, TELEGRAM_TOKEN)[1] == body
     assert _put(conn, {})[1] == body
@@ -85,6 +87,9 @@ def test_off_is_refused_for_needs_input_failed_and_machine_down(conn):
     {"quiet": "22:00-08:00"},
     {"quiet": {"start": "22:00\x00", "end": "08:00"}},
     {"mute": True},
+    {"watching": None},
+    {"watching": "off"},
+    {"watching": 0},
 ])
 def test_a_bad_level_kind_or_time_is_400(conn, body):
     status, answer = _put(conn, body)
