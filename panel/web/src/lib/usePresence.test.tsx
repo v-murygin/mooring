@@ -11,11 +11,20 @@ function setVisibility(state: 'visible' | 'hidden') {
 
 function fakeSocket() {
   const setPresence = vi.fn<(active: boolean) => void>()
-  return { socket: { setPresence } as unknown as SessionSocket, said: () => setPresence.mock.calls.map(([v]) => v) }
+  return {
+    socket: { setPresence } as unknown as SessionSocket,
+    said: () => setPresence.mock.calls.map(([v]) => v),
+  }
 }
 
 const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms) })
 const input = (type = 'pointerdown') => act(() => { window.dispatchEvent(new Event(type)) })
+/** A pointermove with this movement, as a browser sends it. */
+const pointerMove = (movementX: number, movementY: number) => act(() => {
+  const event = new Event('pointermove', { bubbles: true })
+  Object.defineProperties(event, { movementX: { value: movementX }, movementY: { value: movementY } })
+  window.dispatchEvent(event)
+})
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -59,11 +68,50 @@ describe('usePresence', () => {
     const { socket, said } = fakeSocket()
     renderHook(() => usePresence(socket))
     advance(IDLE_MS - 10_000)
-    input('scroll')
+    input('wheel')
     advance(IDLE_MS - 1)
     expect(said()).not.toContain(false)
     advance(1)
     expect(said().at(-1)).toBe(false)
+  })
+
+  it('touchmove and a pointer that moved count as input', () => {
+    const { socket, said } = fakeSocket()
+    renderHook(() => usePresence(socket))
+    advance(IDLE_MS)
+    expect(said().at(-1)).toBe(false)
+    input('touchmove')
+    expect(said().at(-1)).toBe(true)
+    advance(IDLE_MS)
+    expect(said().at(-1)).toBe(false)
+    pointerMove(0, 3)
+    expect(said().at(-1)).toBe(true)
+  })
+
+  it('a scroll alone, a still pointer and the chat scrolling itself do not keep it active', () => {
+    const { socket, said } = fakeSocket()
+    renderHook(() => usePresence(socket))
+    // The chat, pinned to the bottom, sets scrollTop on every streamed row.
+    const chat = document.createElement('div')
+    document.body.append(chat)
+    const stream = window.setInterval(() => {
+      chat.scrollTop += 20
+      chat.dispatchEvent(new Event('scroll'))
+    }, 500)
+    let elapsed = 0
+    while (elapsed < IDLE_MS - 10_000) {
+      advance(10_000)
+      elapsed += 10_000
+      input('scroll')
+      pointerMove(0, 0)     // the page moved under a still pointer
+    }
+    expect(said().at(-1)).toBe(true)
+    advance(IDLE_MS - elapsed)
+    expect(said().at(-1)).toBe(false)
+    advance(HEARTBEAT_MS * 2)
+    expect(said().at(-1)).toBe(false)
+    window.clearInterval(stream)
+    chat.remove()
   })
 
   it('repeats active every 15 s and stays quiet while inactive', () => {

@@ -93,7 +93,8 @@ function Refusal({ text }: { text: string }) {
  *
  *  ONE socket per screen: chat always, `terminal` only where a pane exists, so the dock
  *  works under either tab, and says whether the owner is watching (`usePresence`). Opening
- *  the session marks it read, and each detail poll moves the mark. Session info is a column from 1280 (open by default) and a sheet below. */
+ *  the session marks it read, and each detail poll moves the mark. Session info is a column
+ *  from 1280 (open by default) and a sheet below. */
 function SessionFrame({ id }: { id: string }) {
   const sessionId = Number(id)
   const detail = usePoll(() => getSession(sessionId), [sessionId])
