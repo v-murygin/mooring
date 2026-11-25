@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type * as React from 'react'
 import { measureElement, useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDown, MessagesSquare, WifiOff } from 'lucide-react'
 
 import { deriveLive, usePublishLiveFacts } from '@/chat/derive'
 import { FoldContext, FoldStore } from '@/chat/folds'
+import { ForkAtContext } from '@/chat/forkAt'
 import {
   buildConversation, conversationTitle, type ConversationItem, type FileDescriptor,
 } from '@/chat/model'
@@ -166,11 +168,13 @@ function shown(items: ConversationItem[], debug: boolean): ConversationItem[] {
  *  or closes a fold in a list longer than the screen. It shows "Loading conversation" until the first frame is drawn (the
  *  agent's empty `main` frame says the replay is done) or 5 s after the socket opens.
  *  Folds live in one `FoldStore` per socket, so they outlive a row's remount and
- *  "Collapse all" closes them; a subagent run opens in the run sheet. */
-export function ChatView({ socket, origin, onTitle }: {
+ *  "Collapse all" closes them; a subagent run opens in the run sheet. With `forkAt`, each
+ *  prompt of that conversation has "Fork from here". */
+export function ChatView({ socket, origin, onTitle, forkAt = null }: {
   socket: SessionSocket
   origin: 'platform' | 'local' | 'external'
   onTitle: (title: string) => void
+  forkAt?: React.ContextType<typeof ForkAtContext>
 }) {
   // A socket's own chat state: its lines and which of its folds are open.
   const { stream, folds } = useMemo(() => ({
@@ -301,109 +305,111 @@ export function ChatView({ socket, origin, onTitle }: {
   return (
     <FoldContext.Provider value={folds}>
       <RunContext.Provider value={setRunKey}>
-        <div className="flex h-full min-h-0 flex-col">
-          {/* The chat's own first row: the count, Collapse all and Debug, small
-              and muted, on the right of the column. */}
-          <div className="mx-auto flex w-full max-w-[800px] shrink-0 items-center justify-end gap-3 px-4 py-2">
-            <span className="text-caption text-muted-foreground">
-              {!online ? <span className={toneText.warn}>Mac offline</span>
-                : <><span className="num">{items.length}</span> {items.length === 1 ? 'item' : 'items'}</>}
-            </span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!anyOpen}
-              onClick={() => folds.collapseAll()}
-              className="rounded-full"
-            >
-              Collapse all
-            </Button>
-            <Toggle size="sm" pressed={debug} onToggle={() => { setDebug(!debug); writeDebug(!debug) }}>
-              Debug
-            </Toggle>
-          </div>
-          {notices && (
-            <div className="mx-auto flex w-full max-w-[800px] shrink-0 flex-col gap-2 px-4 pb-2">
-              {origin === 'external' && (
-                <Notice tone="idle">
-                  Started outside the platform - read-only. Use <code className="machine" translate="no">tether run</code> or Resume in platform to type here.
-                </Notice>
-              )}
-              {connection === 'closed' && (
-                <Notice tone="bad">disconnected - the session keeps going; this window is reconnecting</Notice>
-              )}
-              {refused && (
-                <Notice tone="bad">This window can no longer follow the conversation - reload the page</Notice>
-              )}
-            </div>
-          )}
-          <div className="relative flex min-h-0 flex-1 flex-col">
-            <div
-              ref={scroller}
-              role="region"
-              aria-label="Conversation"
-              // A scrolling box a keyboard can reach.
-              tabIndex={0}
-              onScroll={(e) => {
-                // Only the reader scrolling up lets go of the end: the jump to the
-                // end below, or rows growing under it, never does.
-                const el = e.currentTarget
-                if (el.scrollHeight - el.scrollTop - el.clientHeight < PINNED_SLACK) pinned.current = true
-                else if (el.scrollTop < lastTop.current) pinned.current = false
-                lastTop.current = el.scrollTop
-                setAway(!pinned.current)
-              }}
-              className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            >
-              {items.length === 0 ? (
-                <div className="mx-auto w-full max-w-[800px] px-4 py-6">
-                  {online && !loaded ? (
-                    <div className="flex justify-center"><Loading level="block" what="Loading conversation" /></div>
-                  ) : (
-                    <EmptyState icon={online ? MessagesSquare : WifiOff}>
-                      {online ? 'No conversation yet' : 'Mac offline - the conversation shows when it is back'}
-                    </EmptyState>
-                  )}
-                </div>
-              ) : (
-                <div className="relative w-full" style={{ height: total }}>
-                  {virtualizer.getVirtualItems().map((row) => (
-                    <div
-                      key={row.key}
-                      data-index={row.index}
-                      ref={virtualizer.measureElement}
-                      className={cn(
-                        'absolute left-0 top-0 w-full min-w-0 px-4',
-                        row.index === 0 && 'pt-2',
-                        row.index === items.length - 1 && 'pb-6',
-                      )}
-                      style={{ transform: `translateY(${row.start}px)` }}
-                    >
-                      <div className="mx-auto w-full min-w-0 max-w-[800px]">
-                        <ConversationItemView item={items[row.index]} />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-            {away && items.length > 0 && (
-              // Happy's: a round floating key, bottom-centre above the dock.
+        <ForkAtContext.Provider value={forkAt}>
+          <div className="flex h-full min-h-0 flex-col">
+            {/* The chat's own first row: the count, Collapse all and Debug, small
+                and muted, on the right of the column. */}
+            <div className="mx-auto flex w-full max-w-[800px] shrink-0 items-center justify-end gap-3 px-4 py-2">
+              <span className="text-caption text-muted-foreground">
+                {!online ? <span className={toneText.warn}>Mac offline</span>
+                  : <><span className="num">{items.length}</span> {items.length === 1 ? 'item' : 'items'}</>}
+              </span>
               <Button
                 type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Jump to latest"
-                onClick={jumpToLatest}
-                className="absolute bottom-4 left-1/2 size-9 -translate-x-1/2 animate-fade-in rounded-full border-hairline border-border bg-raised shadow-float hover:bg-well coarse:size-11"
+                variant="outline"
+                size="sm"
+                disabled={!anyOpen}
+                onClick={() => folds.collapseAll()}
+                className="rounded-full"
               >
-                <ArrowDown aria-hidden="true" strokeWidth={1.75} className="!size-5" />
+                Collapse all
               </Button>
+              <Toggle size="sm" pressed={debug} onToggle={() => { setDebug(!debug); writeDebug(!debug) }}>
+                Debug
+              </Toggle>
+            </div>
+            {notices && (
+              <div className="mx-auto flex w-full max-w-[800px] shrink-0 flex-col gap-2 px-4 pb-2">
+                {origin === 'external' && (
+                  <Notice tone="idle">
+                    Started outside the platform - read-only. Use <code className="machine" translate="no">tether run</code> or Resume in platform to type here.
+                  </Notice>
+                )}
+                {connection === 'closed' && (
+                  <Notice tone="bad">disconnected - the session keeps going; this window is reconnecting</Notice>
+                )}
+                {refused && (
+                  <Notice tone="bad">This window can no longer follow the conversation - reload the page</Notice>
+                )}
+              </div>
             )}
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              <div
+                ref={scroller}
+                role="region"
+                aria-label="Conversation"
+                // A scrolling box a keyboard can reach.
+                tabIndex={0}
+                onScroll={(e) => {
+                  // Only the reader scrolling up lets go of the end: the jump to the
+                  // end below, or rows growing under it, never does.
+                  const el = e.currentTarget
+                  if (el.scrollHeight - el.scrollTop - el.clientHeight < PINNED_SLACK) pinned.current = true
+                  else if (el.scrollTop < lastTop.current) pinned.current = false
+                  lastTop.current = el.scrollTop
+                  setAway(!pinned.current)
+                }}
+                className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                {items.length === 0 ? (
+                  <div className="mx-auto w-full max-w-[800px] px-4 py-6">
+                    {online && !loaded ? (
+                      <div className="flex justify-center"><Loading level="block" what="Loading conversation" /></div>
+                    ) : (
+                      <EmptyState icon={online ? MessagesSquare : WifiOff}>
+                        {online ? 'No conversation yet' : 'Mac offline - the conversation shows when it is back'}
+                      </EmptyState>
+                    )}
+                  </div>
+                ) : (
+                  <div className="relative w-full" style={{ height: total }}>
+                    {virtualizer.getVirtualItems().map((row) => (
+                      <div
+                        key={row.key}
+                        data-index={row.index}
+                        ref={virtualizer.measureElement}
+                        className={cn(
+                          'absolute left-0 top-0 w-full min-w-0 px-4',
+                          row.index === 0 && 'pt-2',
+                          row.index === items.length - 1 && 'pb-6',
+                        )}
+                        style={{ transform: `translateY(${row.start}px)` }}
+                      >
+                        <div className="mx-auto w-full min-w-0 max-w-[800px]">
+                          <ConversationItemView item={items[row.index]} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {away && items.length > 0 && (
+                // Happy's: a round floating key, bottom-centre above the dock.
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Jump to latest"
+                  onClick={jumpToLatest}
+                  className="absolute bottom-4 left-1/2 size-9 -translate-x-1/2 animate-fade-in rounded-full border-hairline border-border bg-raised shadow-float hover:bg-well coarse:size-11"
+                >
+                  <ArrowDown aria-hidden="true" strokeWidth={1.75} className="!size-5" />
+                </Button>
+              )}
+            </div>
+            <RunSheet run={run} onClose={() => setRunKey(null)} />
           </div>
-          <RunSheet run={run} onClose={() => setRunKey(null)} />
-        </div>
+        </ForkAtContext.Provider>
       </RunContext.Provider>
     </FoldContext.Provider>
   )

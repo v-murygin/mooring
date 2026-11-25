@@ -20,8 +20,14 @@ import { errorText } from '@/lib/utils'
  *  mode are preset from the source, the panel's defaults where it has none.
  *  core takes the folder and the conversation from the source row (the `cwd`
  *  sent is ignored there) and names the fork "<title> (fork)". On success the
- *  new session opens; a refusal is core's text, in the dialog. */
-export function ForkDialog({ session, onCancel }: { session: SessionRow; onCancel: () => void }) {
+ *  new session opens; a refusal is core's text, in the dialog. With `forkAt`, the
+ *  `uuid` of one of the owner's prompts (chat's "Fork from here"), the copy ends with
+ *  that prompt's turn; only the uuid goes to core, never the prompt's text. */
+export function ForkDialog({ session, forkAt, onCancel }: {
+  session: SessionRow
+  forkAt?: string
+  onCancel: () => void
+}) {
   const navigate = useNavigate()
   const [model, setModel] = useState(session.model ?? DEFAULT_OPTIONS.model)
   const [effort, setEffort] = useState(session.effort ?? DEFAULT_OPTIONS.effort)
@@ -40,6 +46,7 @@ export function ForkDialog({ session, onCancel }: { session: SessionRow; onCance
       machine_id: session.machine_id, cwd: session.cwd, fork_from: session.id,
       model, effort, permission_mode: mode,
     }
+    if (forkAt) body.fork_at = forkAt
     if (message.trim()) body.prompt = message
     if (worktree) body.worktree = true
     try {
@@ -55,9 +62,11 @@ export function ForkDialog({ session, onCancel }: { session: SessionRow; onCance
     <Dialog open onOpenChange={(open) => { if (!open) onCancel() }}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Fork cs-{session.id}</DialogTitle>
+          <DialogTitle>{forkAt ? `Fork cs-${session.id} from this message` : `Fork cs-${session.id}`}</DialogTitle>
           <DialogDescription>
-            A new session continues a copy of this conversation. The original is not changed.
+            {forkAt
+              ? 'A new session continues a copy of this conversation up to this message and its answer. The original is not changed.'
+              : 'A new session continues a copy of this conversation. The original is not changed.'}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">

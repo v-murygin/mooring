@@ -1,6 +1,6 @@
 // Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/-session/SessionView.tsx (MIT)
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 
 import { listMachines, type Machine } from '@/api/machines'
@@ -13,6 +13,7 @@ import { ChangesView } from '@/components/ChangesView'
 import { ChatView } from '@/components/ChatView'
 import { ComposerAbove } from '@/components/composer/ComposerAbove'
 import { ControlStrip } from '@/components/ControlStrip'
+import { ForkDialog } from '@/components/ForkDialog'
 import { Loading } from '@/components/Loading'
 import { Notice } from '@/components/Notice'
 import { ReportView } from '@/components/ReportView'
@@ -180,6 +181,11 @@ function SessionFrame({ id }: { id: string }) {
     void refresh()
   }, [restart.step, refresh])
   useEffect(() => () => clearRestart(sessionId), [sessionId])
+  // "Fork from here" on a prompt of the session's conversation opens the Fork dialog with
+  // that prompt's uuid, as Session info's Fork does for the whole conversation.
+  const [forkAt, setForkAt] = useState<string | null>(null)
+  const conversation = detail.data?.session.claude_session_id ?? null
+  const forkFromChat = useMemo(() => (conversation ? { conversation, fork: setForkAt } : null), [conversation])
   // A finished restart's note is about the generation it failed on: once the
   // row is a newer generation (a Resume or a start went through), it is about
   // nothing and goes. A dock Resume clears it as it is pressed, too. Not keyed
@@ -269,7 +275,7 @@ function SessionFrame({ id }: { id: string }) {
             >
               {/* A running tool row counts its seconds only while the session runs. */}
               <SessionRunningContext.Provider value={session.state === 'running'}>
-                <ChatView socket={socket} origin={session.origin} onTitle={setChatTitle} />
+                <ChatView socket={socket} origin={session.origin} onTitle={setChatTitle} forkAt={forkFromChat} />
               </SessionRunningContext.Provider>
             </TabsContent>
             {live && (
@@ -322,6 +328,7 @@ function SessionFrame({ id }: { id: string }) {
           onOpenChange={setInfoOpen}
           returnFocus={infoButton}
         />
+        {forkAt && <ForkDialog session={session} forkAt={forkAt} onCancel={() => setForkAt(null)} />}
       </Tabs>
     </LiveFactsProvider>
   )

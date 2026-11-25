@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 
+import { ForkAtContext } from '../forkAt'
 import type { ConversationItem } from '../model'
 import { ConversationItemView } from './ConversationItemView'
 import { BashVisualizer } from './tools/BashVisualizer'
@@ -94,5 +95,48 @@ describe('copy affordances', () => {
     render(<ConversationItemView item={user} />)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy message' })) })
     expect(screen.getByRole('alert')).toHaveTextContent('Not copied')
+  })
+})
+
+describe('Fork from here', () => {
+  const prompt = { ...user, forkAt: { conversation: 'c1', uuid: '1b4e28ba-2fa1-41d2-883f-0016d3cca427' } } as ConversationItem
+  const withFork = (item: ConversationItem, fork: (uuid: string) => void, conversation = 'c1') => (
+    <ForkAtContext.Provider value={{ conversation, fork }}>
+      <ConversationItemView item={item} />
+    </ForkAtContext.Provider>
+  )
+
+  it("sits beside Copy on a prompt and hands over only the prompt's uuid", () => {
+    const fork = vi.fn()
+    render(withFork(prompt, fork))
+    const key = screen.getByRole('button', { name: 'Fork from here' })
+    expect(screen.getByRole('button', { name: 'Copy message' })).toBeInTheDocument()
+    fireEvent.click(key)
+    expect(fork).toHaveBeenCalledTimes(1)
+    expect(fork).toHaveBeenCalledWith('1b4e28ba-2fa1-41d2-883f-0016d3cca427')
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('is not there without a fork point, outside a chat that can fork, or for another conversation', () => {
+    const { unmount } = render(withFork(user, vi.fn()))
+    expect(screen.queryByRole('button', { name: 'Fork from here' })).toBeNull()
+    unmount()
+    const again = render(<ConversationItemView item={prompt} />)
+    expect(screen.queryByRole('button', { name: 'Fork from here' })).toBeNull()
+    again.unmount()
+    render(withFork(prompt, vi.fn(), 'an-older-conversation'))
+    expect(screen.queryByRole('button', { name: 'Fork from here' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Copy message' })).toBeInTheDocument()
+  })
+
+  it('a long-press on touch opens it with Copy', () => {
+    vi.useFakeTimers()
+    render(withFork(prompt, vi.fn()))
+    const key = screen.getByRole('button', { name: 'Fork from here' })
+    expect(key).not.toHaveAttribute('data-armed')
+    fireEvent.pointerDown(screen.getByText(/run the tests/), { pointerType: 'touch', clientX: 5, clientY: 5 })
+    act(() => { vi.advanceTimersByTime(600) })
+    expect(key).toHaveAttribute('data-armed', 'true')
+    expect(screen.getByRole('button', { name: 'Copy message' })).toHaveAttribute('data-armed', 'true')
   })
 })

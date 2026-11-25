@@ -269,6 +269,38 @@ describe('buildConversation', () => {
       }
     }
   })
+
+  it("a fork point is a prompt the owner sent in a main file, by its line's uuid, as the agent cuts", () => {
+    const prompt = (uuid: string, content: unknown, extra: object = {}) =>
+      ({ type: 'user', uuid, message: { role: 'user', content }, ...extra })
+    const main = lines(MAIN, [
+      prompt('p1', 'first prompt', { promptSource: 'typed', origin: { kind: 'human' } }),
+      prompt('p2', [{ type: 'text', text: 'with a picture' }, { type: 'image', source: {} }]),
+      prompt('p3', '<command-name>/compact</command-name>'),
+      prompt('n1', '<task-notification>\n<task-id>a</task-id>\n</task-notification>'),
+      prompt('n2', 'done', { promptSource: 'system', origin: { kind: 'task-notification' } }),
+      prompt('n3', [{ type: 'text', text: '[Request interrupted by user for tool use]' }]),
+      prompt('n4', '<local-command-stdout>ok</local-command-stdout>'),
+      prompt('n5', [{ type: 'tool_result', tool_use_id: 't', content: 'x' }, { type: 'text', text: 'and text' }]),
+      prompt('n6', 'a sidechain line', { isSidechain: true }),
+      prompt('n7', 'summary', { isCompactSummary: true }),
+      prompt('n8', '   '),
+      { type: 'user', message: { role: 'user', content: 'no uuid' } },
+    ])
+    const sub = lines({ subagent: 'a1', tool_use_id: null, agent_type: 'general' }, [
+      prompt('s1', 'a subagent prompt'),
+    ])
+    const items = buildConversation([...main, ...sub], { debug: false })
+    const users = (list: ConversationItem[]): ConversationItem[] => list.flatMap((i) =>
+      i.kind === 'subagents' ? i.runs.flatMap((r) => users(r.children)) : [i]).filter((i) => i.kind === 'user')
+    const points = users(items).flatMap((i) => (i.kind === 'user' && i.forkAt ? [i.forkAt] : []))
+    expect(points).toEqual([
+      { conversation: 's1', uuid: 'p1' }, { conversation: 's1', uuid: 'p2' }, { conversation: 's1', uuid: 'p3' },
+    ])
+    // the bubbles without a fork point still draw
+    expect(users(items).map((i) => i.kind === 'user' && i.text)).toContain('a subagent prompt')
+    expect(users(items).map((i) => i.kind === 'user' && i.text)).toContain('and text')
+  })
 })
 
 describe('formatDuration', () => {
