@@ -350,6 +350,16 @@ def test_new_session_forwards_fork_from_and_worktree(client, core):
     assert core.calls == []
 
 
+def test_new_session_forwards_fork_at(client, core):
+    body = {"machine_id": 1, "fork_from": 12, "fork_at": "1b4e28ba-2fa1-41d2-883f-0016d3cca427",
+            "model": "m", "effort": "high", "permission_mode": "plan"}
+    client.post("/_api/sessions", json=body)
+    _reaches(core, "POST", "/api/sessions", body)
+    core.calls.clear()
+    assert client.post("/_api/sessions", json={"fork_at": 5}).status_code == 400
+    assert core.calls == []
+
+
 # --- push subscriptions -------------------------------------------------------------
 
 P256DH = "B" + "a" * 86

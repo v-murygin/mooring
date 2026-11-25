@@ -18,6 +18,8 @@ PAIR_TTL_SECONDS = 600
 ONLINE_SECONDS = 60
 # The first agent with fork, worktree and worktree_remove.
 AGENT_FEATURES_VERSION = "0.4.0"
+# The first agent that cuts a fork at a chosen prompt (`fork_at`).
+FORK_AT_VERSION = "0.8.0"
 
 NAME_MAX = 100
 # The only account keys a heartbeat may store; anything else cswap prints
@@ -229,10 +231,11 @@ def _version(value) -> tuple[int, int, int] | None:
     return tuple(int(part) for part in found.groups()) if found else None
 
 
-def supports_features(agent_version: str | None) -> bool:
-    """An agent that knows the 0.4.0 start args and commands; unknown reads as no."""
+def supports_features(agent_version: str | None, minimum: str = AGENT_FEATURES_VERSION) -> bool:
+    """An agent at `minimum` or later, by default one that knows the 0.4.0 start args and
+    commands; unknown reads as no."""
     found = _version(agent_version)
-    return found is not None and found >= _version(AGENT_FEATURES_VERSION)
+    return found is not None and found >= _version(minimum)
 
 
 def serialize_machine(row: dict, now: datetime) -> dict:

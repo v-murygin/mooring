@@ -97,7 +97,7 @@ async def _forward(request: Request, method: str, path: str,
 _NEW_SESSION = {
     "machine_id": int, "cwd": str, "model": str, "effort": str, "permission_mode": str,
     "prompt": str, "title": str, "switch_to": int, "resume_from": str,
-    "fork_from": int, "worktree": bool,
+    "fork_from": int, "fork_at": str, "worktree": bool,
 }
 _RESUME = {
     "model": str, "effort": str, "permission_mode": str, "message": str, "switch_to": int,
