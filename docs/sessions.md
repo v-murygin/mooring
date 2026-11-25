@@ -145,7 +145,7 @@ Words are made where the notice is made (core's builders and the watchdog's resu
 
 - A bold one-line headline in plain words, naming the session by its title ("Fix login bug", else "Session 42") and the machine by its name. Never `cs-42`, command ids or labels unless nothing else tells two things apart.
 - At most one meaning line of 200 characters: no raw tool output, exit codes, URLs, paths or launchctl commands.
-- Optionally one italic context line (machine, time). Content the owner asked for (a question, a report's summary) goes in an expandable quote cut at 600 characters.
+- Optionally one italic context line (machine, time). Content the owner asked for (a question, a report's summary) goes in an expandable quote cut at 600 characters, after core has replaced secret-like text in it with `[secret hidden]` ([security.md](security.md#never-stored-never-logged)).
 - A notice is 2-4 lines on a phone, with single line breaks between them. Telegram's 4096-character limit always holds. The product is called Tether wherever a name appears.
 - A failure keeps a short reason. The raw output stays behind a Details button, which reads the full detail from core when pressed and replies with it.
 

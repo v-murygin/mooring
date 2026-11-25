@@ -10,7 +10,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from . import deliveries
+from . import deliveries, redact
 
 _DSN_ENV = "WM_DATABASE_URL"
 _SCHEMA_ENV = "WM_SCHEMA_PATH"
@@ -94,6 +94,7 @@ def insert_notification(
     With a `dedupe_key` that is already stored nothing is inserted and the existing
     row's id comes back with `created` False. ON CONFLICT rather than a SELECT first:
     two senders racing on one key would both see no row and both insert.
+    `title`, `text` and `quote` pass through `redact`; buttons and callbacks stay exact.
     Never commits - the caller owns the transaction.
     """
     with conn.cursor(row_factory=dict_row) as cur:
@@ -105,9 +106,9 @@ def insert_notification(
             "ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING "
             "RETURNING id",
             (
-                session_id, title, text, Jsonb(list(facts)), Jsonb(list(buttons)),
-                Jsonb(list(callbacks)), silent, dedupe_key, source, kind, quote, chat_id,
-                thread_key, thread_step,
+                session_id, redact.text(title), redact.text(text), Jsonb(list(facts)),
+                Jsonb(list(buttons)), Jsonb(list(callbacks)), silent, dedupe_key, source, kind,
+                redact.text(quote), chat_id, thread_key, thread_step,
             ),
         ).fetchone()
         if row is not None:

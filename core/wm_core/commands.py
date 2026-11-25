@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 from psycopg.types.json import Jsonb
 
-from . import db, http, sessions
+from . import db, http, redact, sessions
 
 COMMAND_TYPES = ("start", "stop", "resume", "switch_account", "list_dir", "worktree_remove")
 PENDING_TTL_SECONDS = 60
@@ -86,7 +86,9 @@ def record_result(
 
     The command's session is locked before the command row, the order `expire_stale`,
     `events.ingest` and `sessions.reconcile` take: a result posted as its command times out
-    waits for the tick instead of deadlocking with it."""
+    waits for the tick instead of deadlocking with it. The agent's `detail` text passes through
+    `redact` before it is stored."""
+    detail = redact.text(detail)
     named = conn.execute(
         "SELECT session_id FROM machine_commands WHERE id = %s AND machine_id = %s",
         (command_id, machine_id),

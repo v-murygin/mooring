@@ -7,7 +7,7 @@ import uuid
 
 import psycopg
 from conftest import TEST_DSN
-from helpers import PANEL_TOKEN, call
+from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, call
 from psycopg.rows import dict_row
 from test_sessions import (  # noqa: F401 - fresh_absences is an autouse fixture
     add_session,
@@ -22,7 +22,12 @@ from test_sessions import (  # noqa: F401 - fresh_absences is an autouse fixture
     session_row,
 )
 
-from wm_core import events, http, notify, sessions, states
+from wm_core import commands, events, http, notify, sessions, states
+from wm_core.redact import MARK
+
+# Fake secrets, built by concatenation so no fixture reads as a real key.
+GH_TOKEN = "ghp" + "_" + "A0" * 18
+JWT = "eyJ" + "hbGciOiJIUzI1NiJ9" + ".eyJ" + "zdWIiOiIxMjM0NTY3ODkwIn0" + ".sig_" + "Q1w2E3r4"
 
 
 def test_events_are_deduplicated_by_event_id(conn):
@@ -369,3 +374,86 @@ def test_an_idle_reminder_leaves_last_activity_at(conn):
     post_events(conn, token, item(sid, "UserPromptSubmit"))
     row = session_row(conn, sid)
     assert row["state"] == "running" and row["last_activity_at"] > before
+
+
+def test_a_report_is_stored_and_quoted_with_its_secrets_hidden(conn):
+    mid, token = machine(conn)
+    sid = add_session(conn, mid)
+    summary = f"Pushed with {GH_TOKEN}.\nAll tests pass."
+    post_events(conn, token, item(sid, "wm.report", status="done", summary=summary,
+                                  attachments=[{"name": "env.json",
+                                                "content": {"GITHUB_TOKEN": GH_TOKEN, "n": 2}}]))
+    row = session_row(conn, sid)
+    assert row["report"] == f"Pushed with {MARK}.\nAll tests pass."
+    assert row["report_attachments"] == [
+        {"name": "env.json", "content": {"GITHUB_TOKEN": MARK, "n": 2}}]
+    [note] = notifications(conn)
+    assert note["quote"] == f"Pushed with {MARK}.\nAll tests pass."
+    assert GH_TOKEN not in str(note)
+
+
+def test_needs_input_text_is_hidden_and_the_call_key_kept(conn):
+    mid, token = machine(conn)
+    sid = add_session(conn, mid)
+    key = "c0ffee" * 10 + "abcd"
+    post_events(conn, token,
+                item(sid, "Notification", notification_type="permission_prompt",
+                     message=f"curl -H 'Authorization: Bearer {JWT}' failed"),
+                item(sid, "PreToolUse", call_key=key, tool_name="AskUserQuestion",
+                     questions=[{"question": f"Use token={GH_TOKEN}?",
+                                 "options": ["Yes", "No"], "multi_select": False}]),
+                item(sid, "Notification", notification_type="permission_prompt",
+                     message="Claude needs your permission"),
+                item(sid, "wm.ask", text=f"Is {GH_TOKEN} still valid?"))
+    stored = str(events_of(conn, sid))
+    assert JWT not in stored and GH_TOKEN not in stored
+    [notice, question, _, ask] = events_of(conn, sid)[:4]
+    assert notice["payload"]["fields"]["message"] == (
+        f"curl -H 'Authorization: Bearer {MARK}' failed")
+    assert question["payload"]["fields"]["call_key"] == key
+    assert question["payload"]["fields"]["questions"][0]["question"] == f"Use token={MARK}?"
+    assert ask["payload"]["fields"]["text"] == f"Is {MARK} still valid?"
+    row = session_row(conn, sid)
+    [marker] = [m for m in row["markers"] if m["kind"] == "question"]
+    assert (marker["call_key"], marker["text"]) == (key, f"Use token={MARK}?")
+    notes = notifications(conn)
+    assert JWT not in str(notes) and GH_TOKEN not in str(notes)
+    assert [n["quote"] for n in notes if n["quote"]] == [
+        f"Use token={MARK}?", f"Is {MARK} still valid?"]
+    post_events(conn, token, item(sid, "PostToolUse", call_key=key, tool_name="AskUserQuestion"))
+    assert all(m["kind"] != "question" for m in session_row(conn, sid)["markers"])
+
+
+def test_a_secret_looking_option_label_still_answers(conn):
+    # labels are the text the agent expects on the screen and the button labels: never redacted
+    mid, token = machine(conn)
+    sid = add_session(conn, mid)
+    label = "password=hunter2"
+    post_events(conn, token, item(
+        sid, "PreToolUse", call_key="q1", tool_name="AskUserQuestion",
+        questions=[{"question": "Which one?", "options": ["Keep", label], "multi_select": False}]))
+    row = session_row(conn, sid)
+    [marker] = row["markers"]
+    assert marker["options"] == ["Keep", label]
+    status, out = call(conn, "POST", f"/api/sessions/{sid}/answers", TELEGRAM_TOKEN,
+                       {"marker_id": marker["id"], "choice": "1",
+                        "generation": row["generation"]})
+    assert (status, out) == (200, {"keys": "2", "expect": label})
+
+
+def test_a_failed_start_detail_is_stored_with_its_secrets_hidden(conn):
+    mid, token = machine(conn)
+    sid = add_session(conn, mid, state="starting")
+    command_id = commands.insert(conn, mid, "start", {}, session_id=sid, requested_by="panel")
+    conn.commit()
+    assert commands.claim_one(conn, mid, http.utcnow())["id"] == command_id
+    conn.commit()
+    status, _ = call(conn, "POST", f"/api/machine/commands/{command_id}/result", token,
+                     {"status": "failed", "detail": f"env GITHUB_TOKEN={GH_TOKEN} refused"})
+    assert status == 200
+    stored = conn.execute("SELECT detail, result FROM machine_commands WHERE id = %s",
+                          (command_id,)).fetchone()
+    conn.commit()
+    assert stored["detail"] == f"env GITHUB_TOKEN={MARK} refused"
+    assert stored["result"]["detail"] == stored["detail"]
+    assert GH_TOKEN not in str(notifications(conn))
