@@ -597,6 +597,76 @@ def test_start_fork_of_running_conversation_starts(lab):
     assert ctx.session_map.get(9).claude_session_id == new
 
 
+def _conversation(cwd: Path, claude_session_id: str) -> tuple[Path, list[str]]:
+    """A two-prompt transcript; the uuids of its two prompts."""
+    prompts = [str(uuid4()), str(uuid4())]
+    lines = []
+    for n, at in enumerate(prompts):
+        lines += [{"type": "queue-operation", "operation": "enqueue"},
+                  {"type": "queue-operation", "operation": "dequeue"},
+                  {"type": "user", "uuid": at, "message": {"content": f"prompt {n}"}},
+                  {"type": "assistant", "uuid": str(uuid4()), "message": {"content": []}}]
+    path = project_dir_for(str(cwd)) / f"{claude_session_id}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps({**line, "sessionId": claude_session_id}) + "\n"
+                            for line in lines))
+    return path, prompts
+
+
+def test_start_fork_at_resumes_a_cut_copy_under_the_new_id(lab):
+    ctx = lab.ctx_with()
+    source, new = str(uuid4()), str(uuid4())
+    path, prompts = _conversation(lab.work, source)
+    before = path.read_bytes()
+    res = make_handlers(ctx)["start"](lab.start_args(fork_from=source, fork_at=prompts[0],
+                                                     claude_session_id=new, prompt="try b",
+                                                     title="T (fork)"))
+    assert res.status == "done", res.detail
+    argv = lab.claude_records()[0]["argv"]
+    assert argv == ["claude", "try b", "--resume", new, "-n", "T (fork)", "--model", "opus",
+                    "--effort", "high", "--permission-mode", "auto", "--settings",
+                    _grant(paths.attachments_dir(9))]
+    copy = project_dir_for(str(lab.work)) / f"{new}.jsonl"
+    kept = [json.loads(line) for line in copy.read_text().splitlines()]
+    assert [line["type"] for line in kept] == ["queue-operation", "queue-operation", "user",
+                                               "assistant"]
+    assert {line["sessionId"] for line in kept} == {new}
+    assert stat.S_IMODE(copy.stat().st_mode) == 0o600
+    assert path.read_bytes() == before
+    assert ctx.session_map.get(9).claude_session_id == new
+
+
+def test_start_fork_at_a_missing_message_starts_nothing(lab):
+    ctx = lab.ctx_with()
+    source, new = str(uuid4()), str(uuid4())
+    _conversation(lab.work, source)
+    h = make_handlers(ctx)
+    res = h["start"](lab.start_args(fork_from=source, fork_at=str(uuid4()),
+                                    claude_session_id=new))
+    assert res.status == "failed" and res.detail == "message not found in this conversation"
+    res = h["start"](lab.start_args(fork_at=str(uuid4()), claude_session_id=new))
+    assert res.status == "failed" and res.detail == "fork_at needs fork_from"
+    assert all(r["name"] != "claude" for r in read_log(lab.log))
+    assert not tmux.has_session("cs-9")
+    assert not (project_dir_for(str(lab.work)) / f"{new}.jsonl").exists()
+
+
+def test_start_fork_at_that_tmux_refuses_removes_the_copy(lab, monkeypatch):
+    ctx = lab.ctx_with()
+    source, new = str(uuid4()), str(uuid4())
+    _, prompts = _conversation(lab.work, source)
+
+    def refuse(*args, **kwargs):
+        raise TmuxRefused("server exited unexpectedly")
+
+    monkeypatch.setattr(tmux, "new_session", refuse)
+    res = make_handlers(ctx)["start"](lab.start_args(fork_from=source, fork_at=prompts[1],
+                                                     claude_session_id=new))
+    assert res.status == "failed" and res.detail == "server exited unexpectedly"
+    assert sorted(p.name for p in project_dir_for(str(lab.work)).iterdir()) == \
+        [f"{source}.jsonl"]
+
+
 def _repo(lab) -> Path:
     repo = make_repo(lab.work / "repo")
     (repo / "sub").mkdir()
@@ -636,6 +706,34 @@ def test_start_fork_in_a_new_worktree_looks_up_the_source_folder(lab):
     assert record["argv"][1:6] == ["hi", "--resume", source, "--fork-session", "--session-id"]
     assert _option(record["argv"], "--session-id") == new
     assert not (project_dir_for(str(tree)) / f"{source}.jsonl").exists()
+
+
+def test_start_fork_at_in_a_new_worktree_puts_the_copy_in_the_worktree_folder(lab):
+    ctx = lab.ctx_with()
+    repo = _repo(lab)
+    source, new = str(uuid4()), str(uuid4())
+    _, prompts = _conversation(repo, source)
+    res = make_handlers(ctx)["start"](lab.start_args(cwd=repo, fork_from=source,
+                                                     fork_at=prompts[0], claude_session_id=new,
+                                                     worktree=True))
+    assert res.status == "done", res.detail
+    tree = repo / ".claude" / "worktrees" / "cs-9"
+    record = lab.claude_records()[0]
+    assert record["cwd"] == str(tree) and record["argv"][1:4] == ["hi", "--resume", new]
+    assert (project_dir_for(str(tree)) / f"{new}.jsonl").exists()
+    assert not (project_dir_for(str(repo)) / f"{new}.jsonl").exists()
+
+
+def test_start_fork_at_a_missing_message_discards_the_new_worktree(lab):
+    ctx = lab.ctx_with()
+    repo = _repo(lab)
+    source = str(uuid4())
+    _conversation(repo, source)
+    res = make_handlers(ctx)["start"](lab.start_args(cwd=repo, fork_from=source,
+                                                     fork_at=str(uuid4()), worktree=True))
+    assert res.status == "failed" and res.detail == "message not found in this conversation"
+    assert not (repo / ".claude" / "worktrees" / "cs-9").exists()
+    assert git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
 
 
 def test_start_worktree_failure_discards(lab, monkeypatch):

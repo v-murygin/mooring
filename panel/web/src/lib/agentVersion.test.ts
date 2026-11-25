@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { AGENT_FEATURES_VERSION, supportsFeatures } from './agentVersion'
+import { AGENT_FEATURES_VERSION, FORK_AT_VERSION, supportsFeatures } from './agentVersion'
 
 describe('supportsFeatures', () => {
   it('hides live features below 0.4.0', () => {
@@ -19,5 +19,14 @@ describe('supportsFeatures', () => {
     expect(supportsFeatures(undefined)).toBe(false)
     expect(supportsFeatures('')).toBe(false)
     expect(supportsFeatures('dev')).toBe(false)
+  })
+
+  it('Fork from here needs 0.8.0', () => {
+    expect(FORK_AT_VERSION).toBe('0.8.0')
+    expect(supportsFeatures('0.7.9', FORK_AT_VERSION)).toBe(false)
+    expect(supportsFeatures('0.7.0', FORK_AT_VERSION)).toBe(false)
+    expect(supportsFeatures('0.8.0', FORK_AT_VERSION)).toBe(true)
+    expect(supportsFeatures('0.10.0', FORK_AT_VERSION)).toBe(true)
+    expect(supportsFeatures(null, FORK_AT_VERSION)).toBe(false)
   })
 })

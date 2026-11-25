@@ -55,6 +55,8 @@ The panel does not call the agent. It queues a command in core, and the agent cl
 | `list_dir` | List the folders under a path inside the configured roots |
 | `worktree_remove` | Remove a session's git worktree, refusing one with changes |
 
+A fork's `start` carries `fork_from`, the source's Claude session id, and a fork from a chosen message also `fork_at`, the `uuid` of that prompt's transcript line: identifiers, never the text. `fork_at` comes only with `fork_from`. Core queues a `start` with `fork_at` only for an agent of 0.8.0 or later, and refuses the fork otherwise with "<machine> runs agent <version>; update it to 0.8.0 first", so an older agent never starts a whole copy instead.
+
 Owner text reaches `claude` as one argv item or as typed keys, never through a shell. The agent answers with `POST .../result` and `{status, detail, data}`, where `status` is `done` or `failed`. A result that core refuses with a 5xx is retried for 120 seconds.
 
 Core decides a command's fate from the clock:

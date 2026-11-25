@@ -111,6 +111,8 @@ export interface NewSessionBody {
   resume_from?: string
   /** The source session's id: core takes its folder and conversation. */
   fork_from?: number
+  /** With `fork_from`: the `uuid` of the prompt's transcript line the copy ends after. */
+  fork_at?: string
   worktree?: boolean
 }
 

@@ -51,8 +51,12 @@ export type AssistantBlock =
   | { type: 'tool'; call: ToolCall }
   | { type: 'unknown'; raw: unknown }
 
+/** A prompt a fork can be cut after: the Claude session id of the main file it is in, and
+ *  its line's `uuid`. Only the uuid goes to core. */
+export type ForkPoint = { conversation: string; uuid: string }
+
 export type ConversationItem =
-  | { kind: 'user'; key: string; text: string }
+  | { kind: 'user'; key: string; text: string; forkAt?: ForkPoint }
   | { kind: 'assistant'; key: string; blocks: AssistantBlock[] }
   | { kind: 'divider'; key: string; label: string }
   | { kind: 'summary'; key: string; text: string }
@@ -354,7 +358,8 @@ function buildGroup(
       items.push({ kind: 'summary', key: uniqueKey(`summary:${id}`), text })
       return
     }
-    if (text !== '') items.push({ kind: 'user', key: uniqueKey(`user:${id}`), text })
+    const forkAt = 'main' in group.file ? forkPoint(group.file.main, e, value) : undefined
+    if (text !== '') items.push({ kind: 'user', key: uniqueKey(`user:${id}`), text, ...(forkAt && { forkAt }) })
     if (unknownBlock) raw(entry, 'unknown', value)
   }
 
@@ -401,6 +406,37 @@ function buildGroup(
   // A response whose only blocks were redacted thinking draws nothing.
   const visible = items.filter((item) => item.kind !== 'assistant' || item.blocks.length > 0)
   return { group, items: visible, calls }
+}
+
+/** A user line that starts this way is Claude Code's own text, not a prompt the owner sent. */
+const NOT_TYPED = [
+  '<task-notification>', '<local-command-stdout>', '<local-command-stderr>', '<bash-stdout>', '<bash-stderr>',
+  '[Request interrupted by user',
+]
+
+/** Where a fork can be cut: a prompt the owner sent, in a main file, by its line's `uuid`.
+ *  The rule is the agent's (`agent/wm_agent/forkcut.py`, `is_prompt`): not a subagent's
+ *  line, not Claude Code's own text (meta, a compaction summary, a task notification, a
+ *  command's output, an interruption), no tool result. */
+function forkPoint(conversation: string, e: UserEntry, value: unknown): ForkPoint | undefined {
+  if (typeof e.uuid !== 'string' || e.isSidechain === true || e.isMeta === true || e.isCompactSummary === true) return undefined
+  const line = isRecord(value) ? value : {}
+  if (line.promptSource === 'system' || (isRecord(line.origin) && line.origin.kind === 'task-notification')) return undefined
+  const content: unknown = e.message.content
+  let text = ''
+  if (typeof content === 'string') {
+    if (content.trim() === '') return undefined
+    text = content
+  } else if (Array.isArray(content) && content.length > 0) {
+    const blocks = content.filter(isRecord)
+    if (blocks.some((block) => block.type === 'tool_result')) return undefined
+    const first = blocks.find((block) => block.type === 'text' && typeof block.text === 'string')
+    if (first) text = String(first.text)
+  } else {
+    return undefined
+  }
+  const start = text.trimStart()
+  return NOT_TYPED.some((prefix) => start.startsWith(prefix)) ? undefined : { conversation, uuid: e.uuid }
 }
 
 function systemLabel(e: SystemEntry): string | null {

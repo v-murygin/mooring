@@ -20,11 +20,11 @@ const fetchMock = vi.fn()
 const created = () =>
   JSON.parse(fetchMock.mock.calls.find(([u, i]) => u === '/_api/sessions' && i?.method === 'POST')![1].body)
 
-function renderFork(session: SessionRow, onCancel = () => {}) {
+function renderFork(session: SessionRow, onCancel = () => {}, forkAt?: string) {
   render(
     <MemoryRouter initialEntries={['/sessions/12']}>
       <Routes>
-        <Route path="/sessions/12" element={<ForkDialog session={session} onCancel={onCancel} />} />
+        <Route path="/sessions/12" element={<ForkDialog session={session} forkAt={forkAt} onCancel={onCancel} />} />
         <Route path="/sessions/:id" element={<p>new session page</p>} />
       </Routes>
     </MemoryRouter>,
@@ -94,5 +94,28 @@ describe('ForkDialog', () => {
     expect(screen.getByRole('dialog', { name: 'Fork cs-12' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(onCancel).toHaveBeenCalled()
+  })
+
+  it('from a chosen message sends fork_at, the uuid alone, beside fork_from', async () => {
+    const at = '1b4e28ba-2fa1-41d2-883f-0016d3cca427'
+    renderFork(row(), () => {}, at)
+    const dialog = screen.getByRole('dialog', { name: 'Fork cs-12 from this message' })
+    expect(dialog).toHaveTextContent(
+      'A new session continues a copy of this conversation up to this message and its answer. The original is not changed.')
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    expect(await screen.findByText('new session page')).toBeInTheDocument()
+    expect(created()).toEqual({
+      machine_id: 2, cwd: '/Users/me/app', fork_from: 12, fork_at: at,
+      model: 'sonnet', effort: 'low', permission_mode: 'plan',
+    })
+  })
+
+  it('a refusal of the agent at the cut says its text and keeps the dialog', async () => {
+    fetchMock.mockImplementation(async () =>
+      json({ detail: 'studio runs agent 0.7.0; update it to 0.8.0 first' }, 409))
+    renderFork(row(), () => {}, '1b4e28ba-2fa1-41d2-883f-0016d3cca427')
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    expect(await screen.findByText('studio runs agent 0.7.0; update it to 0.8.0 first')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Fork cs-12 from this message' })).toBeInTheDocument()
   })
 })

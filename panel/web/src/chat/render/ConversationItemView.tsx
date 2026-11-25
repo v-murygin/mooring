@@ -5,6 +5,7 @@ import { Bot } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
+import { ForkAtContext } from '../forkAt'
 import type { AssistantBlock, ConversationItem, SubagentRun } from '../model'
 import { RunContext, stepsOf } from '../runs'
 import { Steps } from './AssistantConversationContent'
@@ -122,17 +123,28 @@ function UnlinkedRuns({ id, runs }: { id: string; runs: SubagentRun[] }) {
   )
 }
 
-/** One chat row, in Happy's rhythm (MessageView): the owner's prompt a bubble, the agent's
+/** One chat row, in Happy's rhythm (MessageView): the owner's prompt a bubble (with "Fork
+ *  from here" beside its Copy key when `ForkAtContext` names its conversation), the agent's
  *  prose bare, tool calls compact rows, dividers centred muted text, everything else a
  *  folded row. Spacing is padding, never margin, because each row is measured as drawn. */
 export function ConversationItemView({ item }: { item: ConversationItem }) {
+  const forking = useContext(ForkAtContext)
   let body: React.ReactNode
   let space = 'py-0.5'
   switch (item.kind) {
-    case 'user':
-      body = <CopyMessage text={stripAnsi(item.text)} what="message"><Prompt text={item.text} /></CopyMessage>
+    case 'user': {
+      const at = item.forkAt
+      const onFork = forking && at && at.conversation === forking.conversation
+        ? () => forking.fork(at.uuid)
+        : undefined
+      body = (
+        <CopyMessage text={stripAnsi(item.text)} what="message" onFork={onFork}>
+          <Prompt text={item.text} />
+        </CopyMessage>
+      )
       space = 'pb-3 pt-1.5'
       break
+    }
     case 'assistant':
       body = (
         <div className="flex min-w-0 flex-col">

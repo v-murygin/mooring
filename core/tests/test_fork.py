@@ -63,6 +63,41 @@ def test_fork_start_args_carry_source_claude_id(conn):
     assert "resume_from" not in command["args"] and "worktree" not in command["args"]
 
 
+AT = "1B4E28BA-2FA1-41D2-883F-0016D3CCA427"
+
+
+def test_fork_at_goes_to_the_start_args_as_the_lowercase_id_only(conn):
+    mid, _ = machine(conn)
+    current_agent(conn, mid, "0.8.0")
+    src = add_session(conn, mid, state="ended")
+    status, out = fork(conn, mid, src, fork_at=AT)
+    assert status == 201, out
+    [command] = commands_for(conn, out["session_id"])
+    assert command["args"]["fork_at"] == AT.lower()
+    assert command["args"]["fork_from"] == session_row(conn, src)["claude_session_id"]
+    assert command["args"]["claude_session_id"] == session_row(conn, out["session_id"])[
+        "claude_session_id"]
+    assert session_row(conn, out["session_id"])["forked_from"] == src
+
+
+def test_fork_at_must_be_a_uuid_and_needs_fork_from(conn):
+    mid, _ = machine(conn)
+    current_agent(conn, mid, "0.8.0")
+    src = add_session(conn, mid, state="ended")
+    for bad in ("nope", "", 7, True, ["x"], {"uuid": AT}, AT + "0", "{" + AT + "}",
+                AT.replace("-", ""), "urn:uuid:" + AT, " " + AT):
+        status, out = fork(conn, mid, src, fork_at=bad)
+        assert (status, out["detail"]) == (400, "fork_at must be a UUID"), bad
+    status, out = call(conn, "POST", "/api/sessions", PANEL_TOKEN, {
+        "machine_id": mid, "cwd": "/r", "model": "opus", "effort": "high",
+        "permission_mode": "auto", "fork_at": AT})
+    assert (status, out["detail"]) == (400, "fork_at needs fork_from")
+    assert commands_for(conn, src) == []
+    # null reads as not given: a whole fork
+    status, out = fork(conn, mid, src, fork_at=None)
+    assert status == 201 and "fork_at" not in commands_for(conn, out["session_id"])[0]["args"]
+
+
 def test_fork_title_default(conn):
     mid, _ = machine(conn)
     current_agent(conn, mid)

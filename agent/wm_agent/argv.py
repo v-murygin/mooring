@@ -218,6 +218,10 @@ def validate(args: dict, config: AgentConfig) -> dict:
         if args.get("resume_from") is not None:
             raise Refused("fork_from cannot be combined with resume_from")
         out["fork_from"] = _uuid(args, "fork_from")
+    if args.get("fork_at") is not None:
+        if args.get("fork_from") is None:
+            raise Refused("fork_at needs fork_from")
+        out["fork_at"] = _uuid(args, "fork_at")
     if "worktree" in args and type(args["worktree"]) is not bool:
         raise Refused("worktree is not true or false")
     if "switch_to" in args and args["switch_to"] is not None:

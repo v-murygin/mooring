@@ -41,6 +41,7 @@ _ID_MAX = 2**31 - 1
 _LIST_OMITS = ("report", "report_attachments")
 _TEXT_MAX = 4096
 _WORKTREE_KEYS = ("path", "branch", "repo")
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
 
 # (session_id, generation) -> consecutive non-null snapshots that omitted it.
 _absences: dict[tuple[int, int], int] = {}
@@ -102,6 +103,17 @@ def _fork_from(body: dict) -> int | None:
     if value is not None and not _is_int(value):
         raise http.HttpError(400, "fork_from must be an integer")
     return value
+
+
+def _fork_at(body: dict) -> str | None:
+    """The `uuid` of the transcript line of the prompt a fork is cut after: an identifier,
+    never the prompt's text."""
+    value = body.get("fork_at")
+    if value is None:
+        return None
+    if not isinstance(value, str) or not _UUID.fullmatch(value):
+        raise http.HttpError(400, "fork_at must be a UUID")
+    return value.lower()
 
 
 def _worktree_flag(body: dict) -> bool:
@@ -297,15 +309,17 @@ def apply_effect(conn, session_id: int, effect: states.Effect, event_id: str | N
 # --- create, stop, resume, register -----------------------------------------------------------
 
 
-def require_features(conn, machine_id: int) -> None:
-    """409 for a machine whose agent predates fork, worktree and worktree_remove."""
+def require_features(conn, machine_id: int, minimum: str | None = None) -> None:
+    """409 for a machine whose agent predates `minimum`, by default the version with fork,
+    worktree and worktree_remove."""
+    minimum = minimum or machines.AGENT_FEATURES_VERSION
     row = conn.execute(
         "SELECT name, agent_version FROM machines WHERE id = %s", (machine_id,)
     ).fetchone()
-    if not machines.supports_features(row["agent_version"]):
+    if not machines.supports_features(row["agent_version"], minimum):
         raise http.HttpError(
             409, f"{row['name']} runs agent {row['agent_version'] or 'unknown'}; "
-                 f"update it to {machines.AGENT_FEATURES_VERSION} first")
+                 f"update it to {minimum} first")
 
 
 def _fork_source(conn, source_id: int, machine_id: int) -> dict:
@@ -331,12 +345,18 @@ def create(conn, body: dict, actor: str, now: datetime, *,
 
     A fork (`fork_from`, a session id) takes its folder and conversation from the source row;
     a `cwd` in the body is ignored. A fork and a worktree need an agent of 0.4.0 or later.
+    `fork_at` (the `uuid` of a prompt's transcript line, only with `fork_from`) cuts the copy
+    after that prompt's turn; it needs an agent of FORK_AT_VERSION, so an older agent never
+    starts a whole copy instead.
     `schedule_id` links a run of a schedule (schedules.tick) to the row."""
     http.refuse_nul(body)
     machine_id = body.get("machine_id")
     if not _is_int(machine_id):
         raise http.HttpError(400, "machine_id must be an integer")
     fork_from = _fork_from(body)
+    fork_at = _fork_at(body)
+    if fork_at is not None and fork_from is None:
+        raise http.HttpError(400, "fork_at needs fork_from")
     worktree = _worktree_flag(body)
     cwd = _required_text(body, "cwd") if fork_from is None else None
     model = _required_text(body, "model")
@@ -359,7 +379,10 @@ def create(conn, body: dict, actor: str, now: datetime, *,
         cwd = source["cwd"]
         if title is None:
             title = f"{source['title'] or 'cs-' + str(source['id'])} (fork)"
-    if source is not None or worktree:
+    # the newest version a start needs is the one the refusal names
+    if fork_at is not None:
+        require_features(conn, machine_id, machines.FORK_AT_VERSION)
+    elif source is not None or worktree:
         require_features(conn, machine_id)
     claude_session_id = resume_from or str(uuid.uuid4())
     session_id = _insert(
@@ -378,6 +401,8 @@ def create(conn, body: dict, actor: str, now: datetime, *,
         args["resume_from"] = resume_from
     if source is not None:
         args["fork_from"] = source["claude_session_id"]
+    if fork_at is not None:
+        args["fork_at"] = fork_at
     if worktree:
         args["worktree"] = True
     command_id = commands.insert(conn, machine_id, "start", args, session_id=session_id,
