@@ -13,6 +13,19 @@ os.environ.setdefault("WM_TELEGRAM_TOKEN", "telegram-token-for-tests")
 
 import pytest
 
+from wm_panel import presence
+
+
+@pytest.fixture(autouse=True)
+def no_presence_reports(monkeypatch):
+    """An app's lifespan starts the presence reporter, and it would PUT to whatever core
+    WM_CORE_URL names. Stubbed for every test: it only waits for the stop.
+    tests/test_presence.py drives the real `run` itself."""
+    async def run(self, stop):
+        await stop.wait()
+
+    monkeypatch.setattr(presence.PresenceReporter, "run", run)
+
 
 @pytest.fixture
 def web_dir(tmp_path):

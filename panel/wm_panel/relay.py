@@ -11,8 +11,9 @@ machine is being removed is closed once `still_paired` says so. A terminal frame
 delivered is dropped, never queued; a chat frame that cannot be sent closes its viewer with 1013, so
 the browser resumes from its own `since`. The awaited answers (an ack, a history list, a query
 answer) are each bounded by a timeout. `attach` asks the agent to replay a session's tail to the
-viewer that just opened it. Frame contents are never logged: only an op, a size, a duration and an
-outcome code.
+viewer that just opened it. A viewer's `presence` frame says whether its tab is active;
+`presence.py` reports the sessions watched that way to core. Frame contents are never logged:
+only an op, a size, a duration and an outcome code.
 """
 import asyncio
 import base64
@@ -97,6 +98,10 @@ UPLOAD_TIMEOUT_SECONDS = 30.0
 # A `mode` frame's target: a CLI mode name. The agent refuses a name it does not know.
 MAX_MODE_CHARS = 32
 
+# A viewer's `presence` frame counts this long: the browser repeats it every 15 s while it is
+# active, so a tab that froze with its socket open stops counting after two missed beats.
+PRESENCE_STALE_SECONDS = 40.0
+
 # An agent's refusal code, as it may be logged. Anything else is logged as "other": a
 # reason that is not a code could be a message, and a message could name a path.
 _REASON_CODE = re.compile(r"[a-z_]{1,32}")
@@ -142,9 +147,10 @@ def is_session_id(value) -> bool:
 class Viewer:
     """One browser connection (or one input-route call, with `ws` None). The writer claim is
     held by the connection, not the cookie: two tabs of one owner share a cookie. `viewer_id`
-    names it across processes, from a counter never reused while this process lives."""
+    names it across processes, from a counter never reused while this process lives.
+    `active` is the browser's last `presence` frame and `active_at` when it came (monotonic)."""
 
-    __slots__ = ("machine_id", "session_id", "streams", "viewer_id", "ws")
+    __slots__ = ("active", "active_at", "machine_id", "session_id", "streams", "viewer_id", "ws")
 
     def __init__(self, ws, session_id: str, machine_id: int, streams: frozenset[str],
                  viewer_id: str):
@@ -153,6 +159,8 @@ class Viewer:
         self.machine_id = machine_id
         self.streams = streams
         self.viewer_id = viewer_id
+        self.active = False
+        self.active_at = 0.0
 
 
 class Registry:
@@ -341,6 +349,20 @@ class Registry:
             self._release_locked(viewer)
             for key in [k for k, (v, _) in self._viewer_acks.items() if v is viewer]:
                 del self._viewer_acks[key]
+
+    def set_presence(self, viewer: Viewer, active: bool, now: float | None = None) -> None:
+        with self._lock:
+            viewer.active = active
+            viewer.active_at = time.monotonic() if now is None else now
+
+    def watched_sessions(self, now: float | None = None) -> list[int]:
+        """The session ids, sorted, that an attached viewer is active on: its last `presence`
+        frame said so less than PRESENCE_STALE_SECONDS ago."""
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            return sorted(int(sid) for sid, watching in self.viewers.items()
+                          if any(v.active and now - v.active_at < PRESENCE_STALE_SECONDS
+                                 for v in watching))
 
     def terminal_viewers(self, machine_id: int) -> list[Viewer]:
         with self._lock:
@@ -601,6 +623,12 @@ async def _handle_viewer_frame(viewer: Viewer, raw: str) -> None:
             # `taken` tells "you released it" from "somebody else has it now".
             await registry.send_to_viewer(displaced, json.dumps(
                 {"t": "claim", "writer": False, "taken": True}))
+        return
+
+    if kind == "presence":
+        # Any stream may say it: watching the chat is watching the session.
+        if isinstance(frame.get("active"), bool):
+            registry.set_presence(viewer, frame["active"])
         return
 
     if kind == "release":

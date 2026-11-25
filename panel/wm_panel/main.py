@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from wm_panel import access, config, internal, push, shim, telegram_shim, upstream, ws
+from wm_panel import access, config, internal, presence, push, shim, telegram_shim, upstream, ws
 
 log = logging.getLogger("wm-panel")
 
@@ -18,18 +18,19 @@ WEB_DIR = Path("web/dist")
 
 @contextlib.asynccontextmanager
 async def _lifespan(app: FastAPI):
-    """The push sender runs beside the app, on its loop, only when both VAPID keys are set."""
-    keys = push.keys_from_config()
-    if keys is None:
-        yield
-        return
+    """The presence reporter runs beside the app, on its loop, and so does the push sender, only
+    when both VAPID keys are set."""
     stop = asyncio.Event()
-    task = asyncio.create_task(push.PushSender(upstream.call, push.http_post, keys).run(stop))
+    tasks = [asyncio.create_task(presence.PresenceReporter(upstream.call).run(stop))]
+    keys = push.keys_from_config()
+    if keys is not None:
+        tasks.append(asyncio.create_task(
+            push.PushSender(upstream.call, push.http_post, keys).run(stop)))
     try:
         yield
     finally:
         stop.set()
-        await task
+        await asyncio.gather(*tasks)
 
 
 def create_app(web_dir: Path = WEB_DIR) -> FastAPI:

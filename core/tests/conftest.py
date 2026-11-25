@@ -5,7 +5,7 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
-from wm_core import db
+from wm_core import db, presence
 
 TEST_DSN = os.environ.get("WM_TEST_DSN")
 
@@ -22,6 +22,14 @@ def _database():
     except Exception as exc:
         raise RuntimeError(f"WM_TEST_DSN unreachable: {type(exc).__name__}; {hint}") from exc
     return TEST_DSN
+
+
+@pytest.fixture(autouse=True)
+def no_presence():
+    """Presence is process memory: a watched session must not leak into the next test."""
+    presence.clear()
+    yield
+    presence.clear()
 
 
 @pytest.fixture(autouse=True)
