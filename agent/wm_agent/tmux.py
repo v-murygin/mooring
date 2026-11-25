@@ -12,6 +12,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from wm_agent.launch import SESSION_SCOPED
 from wm_agent.paths import state_dir
 
 SOCKET = "wm"
@@ -186,13 +187,20 @@ def launcher_argv(spec: Path) -> list[str]:
     return [sys.executable, "-I", "-m", "wm_agent.launch", str(spec)]
 
 
+def client_env() -> dict[str, str]:
+    """This process's environment without the session-scoped names: a `new-session` that starts
+    the server hands it this, so a server the agent starts begins clean. The launcher drops the
+    same names again, for a server something else started."""
+    return {k: v for k, v in os.environ.items() if k not in SESSION_SCOPED}
+
+
 def _run_launch(session_id: int, generation: int, argv: list[str], cwd: Path,
                 env: dict[str, str], build) -> int:
     """Write the spec, run the ONE tmux invocation `build(launcher)` returns, and read the pane
     pid it prints. A refused invocation never runs the launcher, so its spec is removed here."""
     spec = write_launch_spec(session_id, generation, argv, cwd, env)
     result = subprocess.run(tmux_argv(*build(launcher_argv(spec))), check=False,
-                            capture_output=True, text=True)
+                            capture_output=True, text=True, env=client_env())
     printed = (result.stdout or "").strip()
     if result.returncode != 0:
         spec.unlink(missing_ok=True)

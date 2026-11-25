@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 
 import type { Schedule } from '@/api/schedules'
-import { Schedules } from './Schedules'
+import { SchedulePage, Schedules } from './Schedules'
 
 const NEXT = '2026-11-23T14:00:00Z'
 
@@ -60,12 +60,18 @@ const patches = (m: ReturnType<typeof vi.fn>) => m.mock.calls
   .filter(([, i]) => i?.method === 'PATCH')
   .map(([u, i]) => [u, JSON.parse(String(i.body))])
 
-function renderList() {
+/** The query the screen keeps in the URL, printed beside it. */
+function Search() {
+  return <output aria-label="search">{useLocation().search}</output>
+}
+
+function renderList(entry = '/schedules') {
   return render(
-    <MemoryRouter initialEntries={['/schedules']}>
+    <MemoryRouter initialEntries={[entry]}>
       <Routes>
-        <Route path="/schedules" element={<Schedules />} />
+        <Route path="/schedules" element={<><Schedules /><Search /></>} />
         <Route path="/schedules/new" element={<p>the form</p>} />
+        <Route path="/schedules/:id" element={<SchedulePage />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -136,5 +142,160 @@ describe('Schedules', () => {
     expect(await screen.findByText('No schedules yet')).toBeInTheDocument()
     // The empty state carries the one New schedule link.
     expect(screen.getAllByRole('link', { name: 'New schedule' })).toHaveLength(1)
+    // Nothing to filter: no filter and no "match" wording.
+    expect(screen.queryByRole('group', { name: 'Schedules to show' })).toBeNull()
+    expect(screen.queryByText('No schedules match')).toBeNull()
+  })
+})
+
+// Two Macs: studio (4) and mini (6). Release notes is a once whose time has
+// passed (finished); Hotfix check is a once still waiting for its Mac (on).
+const TWO_MACS = [
+  ...LIST,
+  schedule({
+    id: 5, name: 'Hotfix check', machine_id: 6, machine_name: 'mini', enabled: false, next_run_at: null,
+    recurrence: { kind: 'once', date: '2026-11-19', time: '10:00' }, describe: 'Once on Thu Nov 19 at 10:00',
+    last_run: { status: 'waiting', due_at: '2026-11-19T15:00:00Z', session_id: null, reason: 'offline' },
+  }),
+  schedule({
+    id: 6, name: 'Nightly backup', machine_id: 6, machine_name: 'mini', enabled: false, next_run_at: null,
+    describe: 'Every day at 02:00',
+  }),
+]
+
+/** The names of the rows on screen, in order: each row's link is named by its title. */
+const listed = () => screen.queryAllByRole('listitem').map((li) => {
+  const link = within(li).getByRole('link')
+  return document.getElementById(link.getAttribute('aria-labelledby')!)!.textContent
+})
+const segment = (name: string) => within(screen.getByRole('group', { name: 'Schedules to show' })).getByRole('button', { name })
+
+/** A core whose list answers what the switches set. */
+function stubLive(rows: Schedule[]) {
+  const live = rows.map((r) => ({ ...r }))
+  const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === '/_api/schedules' && !init?.method) return reply({ schedules: live })
+    const m = /^\/_api\/schedules\/(\d+)$/.exec(url)
+    if (m && init?.method === 'PATCH') {
+      const row = live.find((s) => s.id === Number(m[1]))!
+      Object.assign(row, JSON.parse(String(init.body)))
+      return reply({ schedule: row })
+    }
+    return reply({ detail: 'no stub' }, 404)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+describe('Schedules - filter', () => {
+  it('each segment shows its own rows and is kept in the URL', async () => {
+    stub(TWO_MACS)
+    renderList()
+    await screen.findByRole('link', { name: 'Morning triage' })
+    expect(listed()).toHaveLength(6)
+    expect(segment('All')).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(segment('On'))
+    expect(segment('On')).toHaveAttribute('aria-pressed', 'true')
+    expect(listed()).toEqual(['Morning triage', 'Berlin sync', 'Hotfix check'])
+    expect(screen.getByLabelText('search')).toHaveTextContent('?state=on')
+
+    fireEvent.click(segment('Paused'))
+    expect(listed()).toEqual(['Monthly audit', 'Nightly backup'])
+
+    fireEvent.click(segment('Finished'))
+    expect(listed()).toEqual(['Release notes'])
+
+    fireEvent.click(segment('All'))
+    expect(listed()).toHaveLength(6)
+    expect(screen.getByLabelText('search')).toBeEmptyDOMElement()
+  })
+
+  it('the machine select shows only when the rows span two machines, and narrows them', async () => {
+    stub()
+    renderList()
+    await screen.findByRole('link', { name: 'Morning triage' })
+    expect(screen.queryByLabelText('Machine')).toBeNull()
+    cleanup()
+
+    stub(TWO_MACS)
+    renderList()
+    await screen.findByRole('link', { name: 'Morning triage' })
+    const select = screen.getByLabelText('Machine')
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['All machines', 'mini', 'studio'])
+    fireEvent.change(select, { target: { value: '6' } })
+    expect(listed()).toEqual(['Hotfix check', 'Nightly backup'])
+    expect(screen.getByLabelText('search')).toHaveTextContent('?machine=6')
+    // The two filters add up.
+    fireEvent.click(segment('Paused'))
+    expect(listed()).toEqual(['Nightly backup'])
+  })
+
+  it('reads the filter from the URL', async () => {
+    stub(TWO_MACS)
+    renderList('/schedules?state=paused&machine=4')
+    await screen.findByRole('link', { name: 'Monthly audit' })
+    expect(listed()).toEqual(['Monthly audit'])
+    expect(segment('Paused')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByLabelText('Machine')).toHaveValue('4')
+  })
+
+  it('a filter that hides every row says so, and Show all clears it', async () => {
+    stub(TWO_MACS)
+    renderList('/schedules?state=finished&machine=6')
+    expect(await screen.findByText('No schedules match')).toBeInTheDocument()
+    expect(screen.queryByText('No schedules yet')).toBeNull()
+    expect(listed()).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
+    expect(listed()).toHaveLength(6)
+    expect(screen.getByLabelText('search')).toBeEmptyDOMElement()
+    expect(segment('All')).toHaveAttribute('aria-pressed', 'true')
+    // The button left with the empty state; the focus is on the filter, not lost.
+    expect(segment('All')).toHaveFocus()
+    expect(screen.getByLabelText('Machine')).toHaveValue('')
+  })
+
+  it('a row switched out of the filter stays, with its focus, until the filter changes', async () => {
+    const fetchMock = stubLive(TWO_MACS)
+    renderList('/schedules?state=paused')
+    const resume = await screen.findByRole('switch', { name: 'Enabled Monthly audit' })
+    resume.focus()
+    fireEvent.click(resume)
+    await waitFor(() => expect(patches(fetchMock)).toEqual([['/_api/schedules/2', { enabled: true }]]))
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Enabled Monthly audit' }))
+      .toHaveAttribute('aria-checked', 'true'))
+    expect(listed()).toEqual(['Monthly audit', 'Nightly backup'])
+    expect(screen.getByRole('switch', { name: 'Enabled Monthly audit' })).toHaveFocus()
+
+    fireEvent.click(segment('On'))
+    expect(listed()).toContain('Monthly audit')
+    fireEvent.click(segment('Paused'))
+    expect(listed()).toEqual(['Nightly backup'])
+  })
+
+  it("a schedule's back link returns to the list with its filter", async () => {
+    stub(TWO_MACS)
+    renderList('/schedules?state=paused&machine=4')
+    fireEvent.click(await screen.findByRole('link', { name: 'Monthly audit' }))
+    const back = await screen.findByRole('link', { name: 'Schedules' })
+    expect(back).toHaveAttribute('href', '/schedules?state=paused&machine=4')
+    fireEvent.click(back)
+    await screen.findByRole('link', { name: 'Monthly audit' })
+    expect(listed()).toEqual(['Monthly audit'])
+    expect(screen.getByLabelText('search')).toHaveTextContent('?state=paused&machine=4')
+  })
+
+  it('a schedule opened from nowhere goes back to the whole list', async () => {
+    stub(TWO_MACS)
+    renderList('/schedules/2')
+    expect(await screen.findByRole('link', { name: 'Schedules' })).toHaveAttribute('href', '/schedules')
+  })
+
+  it('once the rows are in, a machine none of them names leaves the URL', async () => {
+    stub(TWO_MACS)
+    renderList('/schedules?state=paused&machine=99')
+    await screen.findByRole('link', { name: 'Monthly audit' })
+    await waitFor(() => expect(screen.getByLabelText('search').textContent).toBe('?state=paused'))
+    expect(listed()).toEqual(['Monthly audit', 'Nightly backup'])
   })
 })

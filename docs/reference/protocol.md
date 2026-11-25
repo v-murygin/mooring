@@ -138,11 +138,11 @@ An `ack` or `answer` with `ok: false` carries a short `reason` code.
 | Frame | Reasons |
 |---|---|
 | `keys` | `not_mapped`, `dialog_open`, `dialog_changed`, `tmux_refused` |
-| `mode` | `not_mapped`, `dialog_open`, `forbidden` (the mode is in `forbidden_modes`), `bad_target`, `mode_unknown`, `mode_unreachable`, `tmux_refused` |
+| `mode` | `not_mapped`, `dialog_open`, `forbidden` (the mode is in `forbidden_modes`), `bad_target`, `busy` (a switch of this session still runs), `mode_unknown`, `mode_unreachable`, `tmux_refused` |
 | `query` | `unknown_op`, `bad_request`, `busy` (8 queries in flight), `outside_roots`, `no_folder`, `timeout` |
 | upload | `not_mapped`, `bad_name`, `bad_sequence`, `too_large`, `quota`, `io` |
 
-The `mode` ack also carries the `mode` the screen shows at the end. The agent switches mode by pressing Shift+Tab and reading the footer of the pane (see [Claude Code facts](claude-code.md#permission-modes)); it gives up after a bounded number of presses.
+The `mode` ack also carries the `mode` the screen shows at the end. The agent switches mode by pressing Shift+Tab and reading the footer of the pane (see [Claude Code facts](claude-code.md#permission-modes)); it gives up after a bounded number of presses. One switch per session runs at a time; a `mode` frame for a session whose switch still runs is refused `busy`, not queued.
 
 ### Chat
 

@@ -269,3 +269,97 @@ def test_a_failing_read_is_still_answered(smap):
     pane.read = broken
     ack, _ = _switch(smap, pane, "plan")
     assert ack == {"t": "ack", "ack": ACK, "ok": False, "mode": None, "reason": "mode_unknown"}
+
+
+class GatedPane(Pane):
+    """A pane whose reads for session 7 wait for `gate`, so a switch there stays running."""
+
+    def __init__(self, start: str):
+        super().__init__(start)
+        self.gate = threading.Event()
+        self.waiting = threading.Event()
+
+    def read(self, tmux_mod, session_id, **kwargs):
+        if session_id == 7 and not self.gate.is_set():
+            self.waiting.set()
+            assert self.gate.wait(5.0), "the gate never opened"
+        return super().read(tmux_mod, session_id, **kwargs)
+
+
+def _service(smap, pane):
+    chan = FakeChannel()
+    config = AgentConfig(roots=(Path.home(),), models=("opus",), forbidden_modes=())
+    return chan, ModeSwitch(chan, smap, config, tmux_mod=pane, read=pane.read,
+                            sleep=lambda _s: None)
+
+
+def _frame(target, ack, session="7"):
+    return {"t": "mode", "session": session, "target": target, "ack": ack}
+
+
+def _ack_for(chan, ack, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    with chan._ready:
+        while not any(a["ack"] == ack for a in chan.acks):
+            left = deadline - time.monotonic()
+            assert left > 0, f"no ack {ack}"
+            chan._ready.wait(left)
+        return next(a for a in chan.acks if a["ack"] == ack)
+
+
+def test_a_second_switch_while_one_runs_is_busy(smap):
+    smap.put(_entry(8))
+    pane = GatedPane("manual")
+    chan, svc = _service(smap, pane)
+    svc.on_frame(_frame("plan", "a" * 32))
+    assert pane.waiting.wait(5.0)
+    # the same session again: refused at once, no thread, no key
+    svc.on_frame(_frame("auto", "b" * 32))
+    assert chan.acks == [{"t": "ack", "ack": "b" * 32, "ok": False, "mode": None,
+                          "reason": "busy"}]
+    assert pane.sent == []
+    # another session is not held by session 7's switch
+    svc.on_frame(_frame("manual", "c" * 32, session="8"))
+    assert _ack_for(chan, "c" * 32) == {"t": "ack", "ack": "c" * 32, "ok": True,
+                                        "mode": "manual"}
+    pane.gate.set()
+    assert _ack_for(chan, "a" * 32) == {"t": "ack", "ack": "a" * 32, "ok": True, "mode": "plan"}
+    assert _presses(pane) == ["\x1b[Z"] * 2
+    # the first one done, the next goes through
+    svc.on_frame(_frame("auto", "d" * 32))
+    assert _ack_for(chan, "d" * 32) == {"t": "ack", "ack": "d" * 32, "ok": True, "mode": "auto"}
+    assert _presses(pane) == ["\x1b[Z"] * 3
+
+
+def test_a_retry_sent_on_the_ack_is_not_refused(smap):
+    pane = Pane("manual")
+    chan, svc = _service(smap, pane)
+    real = chan.send_control
+
+    def retry_on_first(frame):
+        real(frame)
+        if frame["ack"] == "a" * 32:
+            svc.on_frame(_frame("manual", "b" * 32))
+
+    chan.send_control = retry_on_first
+    svc.on_frame(_frame("plan", "a" * 32))
+    assert _ack_for(chan, "a" * 32)["ok"] is True
+    assert _ack_for(chan, "b" * 32) == {"t": "ack", "ack": "b" * 32, "ok": True,
+                                        "mode": "manual"}
+
+
+def test_a_thread_that_will_not_start_is_busy_and_leaves_no_mark(smap, monkeypatch):
+    pane = Pane("manual")
+    chan, svc = _service(smap, pane)
+
+    def refuse(_self):
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", refuse)
+        svc.on_frame(_frame("plan", "a" * 32))
+    assert chan.acks == [{"t": "ack", "ack": "a" * 32, "ok": False, "mode": None,
+                          "reason": "busy"}]
+    assert pane.sent == []
+    svc.on_frame(_frame("plan", "b" * 32))
+    assert _ack_for(chan, "b" * 32) == {"t": "ack", "ack": "b" * 32, "ok": True, "mode": "plan"}

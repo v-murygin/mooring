@@ -12,7 +12,9 @@ export type KeysResult = 'sent' | 'dialog_changed' | 'dialog_open' | 'not_sent'
 /** The agent's answer to a mode switch: `mode` is the mode on
  *  screen after it, in every outcome - the chip shows that, never the target.
  *  `reason` is the agent's (`mode_unreachable`, `dialog_open`,
- *  `mode_unknown`, `forbidden`, `not_mapped`, `bad_target`) or
+ *  `mode_unknown`, `busy`: a switch of this session from another tab or
+ *  device, or from before a reload, still runs,
+ *  `forbidden`, `not_mapped`, `bad_target`, `tmux_refused`) or
  *  `not_confirmed`: no answer in 10 s, the socket dropped, or it was not sent
  *  (not the writer, socket not open). */
 export type ModeResult = { ok: boolean; mode: string | null; reason?: string }
