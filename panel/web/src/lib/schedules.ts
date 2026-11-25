@@ -90,6 +90,33 @@ export function scheduleState(
   return 'paused'
 }
 
+/** The list's filter, kept in the URL as `?state=` and `?machine=`. "On"
+ *  takes a once still waiting for its Mac too, as its row reads on. */
+export type ScheduleFilter = { state: 'all' | 'on' | 'paused' | 'finished'; machine: number | null }
+
+const FILTER_STATES: readonly ScheduleFilter['state'][] = ['on', 'paused', 'finished']
+
+/** The filter a URL asks for; an unknown state or a machine that is not an id
+ *  filters nothing. */
+export function scheduleFilter(params: URLSearchParams): ScheduleFilter {
+  const state = params.get('state') as ScheduleFilter['state'] | null
+  const machine = params.get('machine') ?? ''
+  return {
+    state: state && FILTER_STATES.includes(state) ? state : 'all',
+    machine: /^[1-9][0-9]{0,17}$/.test(machine) ? Number(machine) : null,
+  }
+}
+
+export function matchesFilter(
+  s: Pick<Schedule, 'enabled' | 'recurrence' | 'last_run' | 'tz' | 'machine_id'>,
+  filter: ScheduleFilter, now: number = Date.now(),
+): boolean {
+  if (filter.machine !== null && s.machine_id !== filter.machine) return false
+  if (filter.state === 'all') return true
+  const state = scheduleState(s, now)
+  return filter.state === 'on' ? state === 'on' || state === 'waiting' : state === filter.state
+}
+
 /** A waiting run's reason is a code (`offline`, `overlap`); every other reason
  *  is core's own sentence and is printed as it is. */
 export function runReason(reason: string | null, machineName: string): string | null {

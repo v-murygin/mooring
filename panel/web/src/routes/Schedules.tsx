@@ -1,6 +1,6 @@
 import { CalendarClock, Plus } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
 import { getSchedule, listSchedules, updateSchedule, type Schedule } from '@/api/schedules'
@@ -14,13 +14,22 @@ import { AppBar, PageHeader, PageShell } from '@/components/PageShell'
 import { ProjectAvatar } from '@/components/ProjectAvatar'
 import { ScheduleForm } from '@/components/ScheduleForm'
 import { ScheduleRuns } from '@/components/ScheduleRuns'
+import { Segmented } from '@/components/Segmented'
+import { NativeSelect } from '@/components/SessionHeader'
 import { Button } from '@/components/ui/button'
-import { nextLabel, runTone, scheduleState } from '@/lib/schedules'
+import { matchesFilter, nextLabel, runTone, scheduleFilter, scheduleState } from '@/lib/schedules'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn, errorText, folderLeaf } from '@/lib/utils'
 import { usePoll } from '@/usePoll'
 
 const STATE_WORDS = { paused: 'Paused', finished: 'Finished', waiting: 'Waiting to start' } as const
+
+const STATES = [
+  { value: 'all', label: 'All' },
+  { value: 'on', label: 'On' },
+  { value: 'paused', label: 'Paused' },
+  { value: 'finished', label: 'Finished' },
+]
 
 function Dot() {
   return <span aria-hidden="true" className="px-1">·</span>
@@ -102,13 +111,35 @@ function ScheduleRow({ schedule: s, busy, onToggle }: {
 }
 
 /** `/schedules`: every schedule, by name. On a phone it has no tab:
- *  Settings leads here, and back goes there. */
+ *  Settings leads here, and back goes there. The filter (state, and the
+ *  machine once the rows span two) works on the rows already loaded and is
+ *  kept in the URL, so a reload or a shared link keeps it. */
 export function Schedules() {
   const { data, error, stale, refresh } = usePoll(listSchedules)
+  const [params, setParams] = useSearchParams()
   const wide = useMediaQuery('(min-width: 768px)')
   const [busy, setBusy] = useState<number | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
+  const machineSelect = useId()
   const kind = error instanceof ApiError && error.status === 503 ? 'misconfigured' : 'unreachable'
+
+  function setParam(key: 'state' | 'machine', value: string) {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (value && value !== 'all') next.set(key, value)
+      else next.delete(key)
+      return next
+    }, { replace: true })
+  }
+
+  // The machines the rows name, from the rows themselves: a select only once
+  // there are two. A machine none of them names filters nothing.
+  const machines = [...new Map(data?.map((s) => [s.machine_id, s.machine_name])).entries()]
+    .sort(([, a], [, b]) => a.localeCompare(b))
+  const asked = scheduleFilter(params)
+  const filter = { ...asked, machine: machines.some(([id]) => id === asked.machine) ? asked.machine : null }
+  const now = Date.now()
+  const shown = data?.filter((s) => matchesFilter(s, filter, now)) ?? []
 
   async function toggle(id: number, enabled: boolean) {
     setBusy(id)
@@ -153,8 +184,32 @@ export function Schedules() {
           </EmptyState>
         )}
         {data && data.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Segmented label="Schedules to show" value={filter.state} options={STATES}
+              onChange={(v) => setParam('state', v)} />
+            {machines.length > 1 && (
+              <>
+                <label htmlFor={machineSelect} className="sr-only">Machine</label>
+                <NativeSelect id={machineSelect} value={filter.machine === null ? '' : String(filter.machine)}
+                  onChange={(e) => setParam('machine', e.target.value)}
+                  className="h-8 w-auto min-w-0 max-w-full rounded-full text-body coarse:h-11 coarse:text-base">
+                  <option value="">All machines</option>
+                  {machines.map(([id, name]) => <option key={id} value={String(id)}>{name}</option>)}
+                </NativeSelect>
+              </>
+            )}
+          </div>
+        )}
+        {data && data.length > 0 && shown.length === 0 && (
+          <EmptyState icon={CalendarClock} action={(
+            <Button variant="pill" onClick={() => setParams({}, { replace: true })}>Show all</Button>
+          )}>
+            No schedules match
+          </EmptyState>
+        )}
+        {shown.length > 0 && (
           <ItemGroup>
-            {data.map((s) => (
+            {shown.map((s) => (
               <ScheduleRow key={s.id} schedule={s} busy={busy === s.id} onToggle={(on) => void toggle(s.id, on)} />
             ))}
           </ItemGroup>
