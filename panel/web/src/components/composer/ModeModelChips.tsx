@@ -18,15 +18,17 @@ import { modeWord, reachableModes } from '@/lib/modes'
 import { EFFORTS, MODELS, withCurrent } from '@/lib/sessionOptions'
 import { cn } from '@/lib/utils'
 
-/** The agent's refusals that say something of their own; every other reason
- *  (`not_confirmed`, `offline`, `tmux_refused`, `forbidden`...) gets the
- *  catch-all. */
+/** The agent's refusals that say something of their own (`mode_unreachable`,
+ *  `dialog_open`, `mode_unknown`, `busy`: a switch sent after the 10 s ack
+ *  timeout while the first still runs); every other reason (`not_confirmed`,
+ *  `offline`, `tmux_refused`, `forbidden`...) gets the catch-all. */
 function refusal(reason: string | undefined, target: string): string {
   if (reason === 'mode_unreachable') {
     return `${modeWord(target)} is not in this session's mode cycle - it was started without it`
   }
   if (reason === 'dialog_open') return 'Off while a dialog is open'
   if (reason === 'mode_unknown') return 'Could not read the mode on screen - check the terminal'
+  if (reason === 'busy') return 'A mode switch is already running'
   return 'Not confirmed - check the terminal'
 }
 

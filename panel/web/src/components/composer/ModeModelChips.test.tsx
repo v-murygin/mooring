@@ -137,6 +137,7 @@ describe('ModeModelChips - mode', () => {
     ['mode_unreachable', "Plan is not in this session's mode cycle - it was started without it"],
     ['dialog_open', 'Off while a dialog is open'],
     ['mode_unknown', 'Could not read the mode on screen - check the terminal'],
+    ['busy', 'A mode switch is already running'],
     ['offline', 'Not confirmed - check the terminal'],
     ['tmux_refused', 'Not confirmed - check the terminal'],
     ['forbidden', 'Not confirmed - check the terminal'],
