@@ -79,6 +79,7 @@ docker build -f panel/Dockerfile -t tether-panel .
 | `wm_panel/access.py` | Cloudflare Access verification |
 | `wm_panel/shim.py`, `telegram_shim.py`, `upstream.py` | browser API proxy to core |
 | `wm_panel/ws.py`, `relay.py` | sockets between browser and agents |
+| `wm_panel/presence.py` | reports the sessions the owner is watching to core |
 | `wm_panel/internal.py` | the internal listener |
 | `wm_panel/push.py`, `webpush.py` | web push |
 | `web/` | the React app |

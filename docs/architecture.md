@@ -115,7 +115,7 @@ Names, not links: search for them. Each component's README has its run and test 
 - `main` serves the built SPA from `web/dist` on an enumerated route list, plus `/sw.js`, the manifest and `/healthz`.
 - `access` verifies the Cloudflare Access assertion and the Origin on every browser request and socket.
 - `shim` and `telegram_shim` are the browser API under `/_api`: one core call per route, with named body fields only. `upstream` is the single door to core.
-- `ws` authenticates both socket routes. `relay` connects agents to browsers: terminal and chat frames, the writer claim, queries, history and uploads.
+- `ws` authenticates both socket routes. `relay` connects agents to browsers: terminal and chat frames, the writer claim, queries, history and uploads. `presence` reports to core the sessions a browser is actively watching.
 - `internal` is the listener for telegram's typing and History reads. `push` and `webpush` are the Web Push sender (RFC 8291 payloads, RFC 8292 VAPID).
 - `panel/web/src`: `routes` (Sessions, Session, New session, Machines, Schedules, Settings, Health), `components`, `chat` (transcript parsing and rendering), `api` (one module per core area) and `lib`. `lib/sessionOptions.ts` is the one list of models, efforts and permission modes. Design rules live in [panel/web/DESIGN.md](../panel/web/DESIGN.md).
 

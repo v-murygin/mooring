@@ -5,7 +5,7 @@ from pathlib import Path
 import uvicorn
 from fastapi.testclient import TestClient
 
-from wm_panel import access, config, internal, main, push
+from wm_panel import access, config, internal, main, presence, push
 
 ROOT = Path(__file__).resolve().parents[1]
 _PARAM = re.compile(r"(:\w+|\{[^}]+\})")
@@ -76,6 +76,21 @@ def test_the_push_sender_starts_with_the_app_only_with_keys(monkeypatch, web_dir
     assert started == []
     monkeypatch.setattr(config, "VAPID_PUBLIC_KEY", AS_PUBLIC)
     monkeypatch.setattr(config, "VAPID_PRIVATE_KEY", AS_PRIVATE)
+    with TestClient(main.create_app(web_dir)) as client:
+        assert client.get("/healthz").status_code == 200
+    assert len(started) == 1         # and the app's shutdown stopped it: the block returned
+
+
+def test_the_presence_reporter_starts_with_the_app_without_push_keys(monkeypatch, web_dir):
+    monkeypatch.setattr(access, "install", lambda app: None)
+    monkeypatch.setattr(config, "VAPID_PUBLIC_KEY", "")
+    started = []
+
+    async def run(self, stop):
+        started.append(self)
+        await stop.wait()
+
+    monkeypatch.setattr(presence.PresenceReporter, "run", run)
     with TestClient(main.create_app(web_dir)) as client:
         assert client.get("/healthz").status_code == 200
     assert len(started) == 1         # and the app's shutdown stopped it: the block returned
