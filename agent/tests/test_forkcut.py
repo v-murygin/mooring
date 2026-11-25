@@ -172,6 +172,8 @@ def test_lines_that_are_no_prompt_stay_inside_the_turn(dirs):
      False),
     ({"type": "user", "message": {"content": "  <task-notification>x"}}, False),
     ({"type": "user", "message": {"content": "<local-command-stderr>x"}}, False),
+    ({"type": "user", "message": {"content": "<bash-stdout>x</bash-stdout>"}}, False),
+    ({"type": "user", "message": {"content": "<bash-stderr>x</bash-stderr>"}}, False),
     ({"type": "user", "message": {"content": [{"type": "tool_result", "content": "x"}]}}, False),
     ({"type": "user", "message": {"content": ""}}, False),
     ({"type": "user", "message": {"content": []}}, False),
@@ -290,22 +292,40 @@ def test_the_copy_is_0600_in_a_0700_folder_whatever_the_umask(dirs):
     assert stat.S_IMODE(dest.stat().st_mode) == 0o700
 
 
-def test_the_copy_appears_whole_by_one_rename_from_a_tmp_beside_it(dirs, monkeypatch):
+def test_the_copy_appears_whole_by_one_link_from_a_tmp_beside_it(dirs, monkeypatch):
     src_dir, dest = dirs
     t = three_turns()
     source = t.write(src_dir / f"{OLD}.jsonl")
     seen = []
-    real_rename = os.rename
+    real_link = os.link
 
-    def rename(src, dst):
+    def link(src, dst):
         seen.append((Path(src).name, Path(dst).name, Path(dst).exists(),
                      stat.S_IMODE(os.stat(src).st_mode), tags(Path(src))))
-        real_rename(src, dst)
+        real_link(src, dst)
 
-    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(os, "link", link)
     forkcut.cut(source, dest, NEW, t.ids["apple"])
     assert seen == [(f"{NEW}.jsonl.tmp", f"{NEW}.jsonl", False, 0o600,
                      upto(t, "apple.last-prompt"))]
+    assert sorted(p.name for p in dest.iterdir()) == [f"{NEW}.jsonl"]
+
+
+def test_a_copy_that_appears_during_the_cut_is_not_replaced(dirs, monkeypatch):
+    src_dir, dest = dirs
+    t = three_turns()
+    source = t.write(src_dir / f"{OLD}.jsonl")
+    real_fsync = os.fsync
+
+    def racing(fd):
+        (dest / f"{NEW}.jsonl").write_text("theirs\n")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", racing)
+    with pytest.raises(CutRefused) as refused:
+        forkcut.cut(source, dest, NEW, t.ids["apple"])
+    assert refused.value.reason == "conversation already exists"
+    assert (dest / f"{NEW}.jsonl").read_text() == "theirs\n"
     assert sorted(p.name for p in dest.iterdir()) == [f"{NEW}.jsonl"]
 
 
@@ -321,6 +341,112 @@ def test_a_failed_write_leaves_no_tmp_and_no_copy(dirs, monkeypatch):
     with pytest.raises(OSError):
         forkcut.cut(source, dest, NEW, t.ids["apple"])
     assert list(dest.iterdir()) == []
+
+
+def test_a_compact_after_the_chosen_turn_stays_out_and_one_inside_it_stays(dirs):
+    src_dir, dest = dirs
+    t = Transcript()
+    t.turn("apple", "APPLE")
+    # an auto-compaction inside the turn: the answer goes on after it
+    t.add("auto.boundary", {"type": "system", "subtype": "compact_boundary"})
+    t.add("auto.summary", {"type": "user", "isCompactSummary": True,
+                           "message": {"content": "summary"}})
+    t.add("auto.answer", {"type": "assistant", "message": {"content": []}})
+    t.add("done", {"type": "system", "subtype": "turn_duration"})
+    # `/compact` typed after the turn: what Claude Code writes ahead of its command line
+    t.add("snapshot", {"type": "file-history-snapshot", "messageId": "the-command",
+                       "isSnapshotUpdate": False})
+    t.add("ai-title", {"type": "ai-title"})
+    t.add("compact.boundary", {"type": "system", "subtype": "compact_boundary"})
+    t.add("compact.summary", {"type": "user", "isCompactSummary": True,
+                              "message": {"content": "summary"}})
+    t.add("compact.caveat", {"type": "user", "isMeta": True,
+                             "message": {"content": "<local-command-caveat>x"}})
+    t.add("compact", {"type": "user", "uuid": "the-command",
+                      "message": {"content": "<command-name>/compact</command-name>"}})
+    source = t.write(src_dir / f"{OLD}.jsonl")
+    assert tags(forkcut.cut(source, dest, NEW, t.ids["apple"]).path) == \
+        upto(t, "done") + ["ai-title"]
+
+
+def test_the_next_prompts_snapshot_goes_with_it_and_a_kept_messages_snapshot_stays(dirs):
+    src_dir, dest = dirs
+    t = Transcript()
+    t.turn("apple", "APPLE")
+    t.add("update", {"type": "file-history-snapshot", "messageId": t.ids["apple"],
+                     "isSnapshotUpdate": True})
+    t.add("ahead", {"type": "file-history-snapshot", "messageId": "banana-to-be",
+                    "isSnapshotUpdate": False})
+    t.add("mode", {"type": "mode"})
+    t.prompt("banana", "BANANA", uuid="banana-to-be")
+    source = t.write(src_dir / f"{OLD}.jsonl")
+    assert tags(forkcut.cut(source, dest, NEW, t.ids["apple"]).path) == \
+        upto(t, "update") + ["mode"]
+
+
+def test_a_snake_case_session_id_of_the_source_is_rewritten_too(dirs):
+    src_dir, dest = dirs
+    t = Transcript()
+    t.prompt("apple", "APPLE", session_id=OLD)
+    t.lines.append({"tag": "other", "type": "attachment", "session_id": "someone-else"})
+    t.lines.append({"tag": "bare", "type": "summary", "session_id": OLD})
+    source = t.write(src_dir / f"{OLD}.jsonl")
+    out = [json.loads(line) for line in
+           forkcut.cut(source, dest, NEW, t.ids["apple"]).path.read_text().splitlines()]
+    assert [line.get("session_id") for line in out] == [None, None, NEW, "someone-else", NEW]
+
+
+RECORDED = sorted((Path(__file__).parent / "fixtures" / "transcripts").glob("*.jsonl"))
+_REFS = ("parentUuid", "leafUuid", "messageId", "logicalParentUuid")
+
+
+def _entries(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def _dangling(entries: list[dict]) -> set[tuple[str, str]]:
+    uuids = {e["uuid"] for e in entries if isinstance(e.get("uuid"), str)}
+    return {(key, e[key]) for e in entries for key in _REFS
+            if isinstance(e.get(key), str) and e[key] not in uuids}
+
+
+@pytest.mark.parametrize("fixture", RECORDED, ids=lambda p: p.name)
+def test_every_cut_of_a_recorded_session_is_whole_and_names_only_the_new_id(fixture, tmp_path):
+    entries = _entries(fixture)
+    old_ids = {e[key] for e in entries for key in ("sessionId", "session_id")
+               if isinstance(e.get(key), str)}
+    prompts = [e["uuid"] for e in entries if is_prompt(e)]
+    assert prompts, fixture.name
+    for n, at in enumerate(prompts):
+        new = str(uuid4())
+        out = _entries(forkcut.cut(fixture, tmp_path / str(n), new, at).path)
+        # nothing of the source's id in any top-level field
+        assert not [k for e in out for k, v in e.items()
+                    if isinstance(v, str) and v in old_ids], (fixture.name, at)
+        # every reference a kept line makes is to a kept line, unless the source's own was not
+        assert _dangling(out) <= _dangling(entries), (fixture.name, at)
+        # it ends inside the chosen turn: no line of a later prompt's
+        later = prompts[n + 1] if n + 1 < len(prompts) else None
+        assert later is None or all(e.get("messageId") != later for e in out), (fixture.name, at)
+
+
+def test_a_recorded_compact_after_the_turn_stays_out_of_its_copy(tmp_path):
+    source = Path(__file__).parent / "fixtures" / "transcripts" / "full-session.jsonl"
+    entries = _entries(source)
+    [at] = [e["uuid"] for e in entries if is_prompt(e)
+            and str(e["message"]["content"]).startswith("Think carefully")]
+    assert at.startswith("dbd6093f")
+    out = _entries(forkcut.cut(source, tmp_path, NEW, at).path)
+    kept = [e for e in out if e.get("uuid")]
+    answer = next(e for e in kept if e["type"] == "assistant" and e["parentUuid"] == at)
+    leaf = kept[-1]
+    assert (leaf["type"], leaf.get("subtype")) == ("system", "turn_duration")
+    assert [e["uuid"] for e in kept[-3:]] == [answer["uuid"], kept[-2]["uuid"], leaf["uuid"]]
+    assert not [e for e in out if e.get("subtype") == "compact_boundary"
+                or e.get("isCompactSummary") or e.get("isMeta")
+                and "local-command-caveat" in str(e["message"]["content"])]
+    assert all(e.get("leafUuid") in {k["uuid"] for k in kept} for e in out
+               if e["type"] == "last-prompt" and e.get("leafUuid"))
 
 
 def test_nothing_of_a_line_is_logged(dirs, caplog):

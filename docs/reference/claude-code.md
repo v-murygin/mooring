@@ -102,14 +102,30 @@ Claude Code 2.1.x, its hooks and an IDE's terminal set names in the environment 
 
 ### Forking from a message
 
-Measured on `claude` 2.1.332 with a three-turn conversation:
+Measured on `claude` 2.1.332 with a three-turn conversation made with `-p`:
 
-- Before each prompt the transcript has a `queue-operation` enqueue and dequeue pair, then the `user` line. Only `user`, `assistant` and `attachment` lines carry `uuid` and `parentUuid`; every line carries `sessionId`. The other line types seen are `session-owner`, `data-flow-records`, `atis-latch`, `last-prompt`, `api-request-shape`, `api-request-blob`, `api-request`, `cost-state` and `mode`.
+- Before each prompt the transcript has a `queue-operation` enqueue and dequeue pair, then the `user` line. Of the lines that conversation held, only `user`, `assistant` and `attachment` lines carried `uuid` and `parentUuid`, and every line carried `sessionId`. Its other line types were `session-owner`, `data-flow-records`, `atis-latch`, `last-prompt`, `api-request-shape`, `api-request-blob`, `api-request`, `cost-state` and `mode`.
 - A copy of a transcript cut before the `queue-operation` lines of a later prompt, with `sessionId` rewritten on every line and saved as `<new id>.jsonl` in the folder's project folder, resumes with `claude --resume <new id>`, interactively and with `-p`. The conversation ends with the last kept turn: the later prompts are gone from the screen and from the model's context.
 - A resume of such a copy keeps the copy's id: new turns are appended to `<new id>.jsonl`, and no other file is made. The source file is untouched.
 - `--resume-session-at <message uuid>` cuts a resumed conversation too, but only with `-p`, so an interactive session cannot use it.
 
-The agent cuts the copy itself (`agent/wm_agent/forkcut.py`) and starts it with `--resume <new id>`, never `--fork-session` (see [Sessions](../sessions.md#resume-fork-archive)). The copy holds only the main transcript: the subagent files and offloaded tool results under the source's `<id>/` folder stay with the source. Not measured: a cut across a compaction boundary, subagent transcripts, file-history snapshots, very long sessions.
+The recorded interactive sessions (2.1.329, `agent/tests/fixtures/transcripts/`) hold more:
+
+- `system` lines (`turn_duration`, `stop_hook_summary`, `compact_boundary`, `local_command`) carry `uuid` and `parentUuid` too.
+- `file-history-snapshot` and `file-history-delta` lines carry no `sessionId`. A snapshot's `messageId` is the `uuid` of the prompt it belongs to, and the one of a new prompt (`isSnapshotUpdate: false`) can come lines before that prompt, or after it.
+- `user`, `assistant`, `attachment` and `system` lines can carry a top-level `session_id` as well as `sessionId`, both the conversation's id.
+- A `/compact` writes a `compact_boundary`, the `isCompactSummary` line and an `isMeta` `<local-command-caveat>` line before the `<command-name>/compact` line; the summary, the caveat and the command line share one `promptId`.
+
+The agent cuts the copy itself (`agent/wm_agent/forkcut.py`) and starts it with `--resume <new id>`, never `--fork-session` (see [Sessions](../sessions.md#resume-fork-archive)). Lines written for the next prompt ahead of it stay out of the copy: its queue pair, its snapshot, and a `/compact`'s boundary, summary and caveat. A compaction inside the chosen turn stays. `sessionId`, and a `session_id` that names the source, are the new id. The copy holds only the main transcript: the subagent files and offloaded tool results under the source's `<id>/` folder stay with the source. `/rewind` backups live in `~/.claude/file-history/<session id>/`, and a fork with a new id has none: it cannot rewind file edits made before the cut.
+
+Not measured:
+
+- a resume of a copy cut across a compaction boundary;
+- subagent transcripts and offloaded tool results of the source, read from a copy;
+- a shared `slug` (the plan file name) between the source and the copy;
+- forking a running source mid-turn, which can leave a `tool_use` with no result at the cut;
+- `queue-operation` enqueue lines written mid-turn for a message typed while Claude works;
+- very long sessions.
 
 ## Extra folders
 
