@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 
 import type { Schedule } from '@/api/schedules'
-import { Schedules } from './Schedules'
+import { SchedulePage, Schedules } from './Schedules'
 
 const NEXT = '2026-11-23T14:00:00Z'
 
@@ -71,6 +71,7 @@ function renderList(entry = '/schedules') {
       <Routes>
         <Route path="/schedules" element={<><Schedules /><Search /></>} />
         <Route path="/schedules/new" element={<p>the form</p>} />
+        <Route path="/schedules/:id" element={<SchedulePage />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -169,6 +170,23 @@ const listed = () => screen.queryAllByRole('listitem').map((li) => {
 })
 const segment = (name: string) => within(screen.getByRole('group', { name: 'Schedules to show' })).getByRole('button', { name })
 
+/** A core whose list answers what the switches set. */
+function stubLive(rows: Schedule[]) {
+  const live = rows.map((r) => ({ ...r }))
+  const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === '/_api/schedules' && !init?.method) return reply({ schedules: live })
+    const m = /^\/_api\/schedules\/(\d+)$/.exec(url)
+    if (m && init?.method === 'PATCH') {
+      const row = live.find((s) => s.id === Number(m[1]))!
+      Object.assign(row, JSON.parse(String(init.body)))
+      return reply({ schedule: row })
+    }
+    return reply({ detail: 'no stub' }, 404)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
 describe('Schedules - filter', () => {
   it('each segment shows its own rows and is kept in the URL', async () => {
     stub(TWO_MACS)
@@ -232,6 +250,52 @@ describe('Schedules - filter', () => {
     expect(listed()).toHaveLength(6)
     expect(screen.getByLabelText('search')).toBeEmptyDOMElement()
     expect(segment('All')).toHaveAttribute('aria-pressed', 'true')
+    // The button left with the empty state; the focus is on the filter, not lost.
+    expect(segment('All')).toHaveFocus()
     expect(screen.getByLabelText('Machine')).toHaveValue('')
+  })
+
+  it('a row switched out of the filter stays, with its focus, until the filter changes', async () => {
+    const fetchMock = stubLive(TWO_MACS)
+    renderList('/schedules?state=paused')
+    const resume = await screen.findByRole('switch', { name: 'Enabled Monthly audit' })
+    resume.focus()
+    fireEvent.click(resume)
+    await waitFor(() => expect(patches(fetchMock)).toEqual([['/_api/schedules/2', { enabled: true }]]))
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Enabled Monthly audit' }))
+      .toHaveAttribute('aria-checked', 'true'))
+    expect(listed()).toEqual(['Monthly audit', 'Nightly backup'])
+    expect(screen.getByRole('switch', { name: 'Enabled Monthly audit' })).toHaveFocus()
+
+    fireEvent.click(segment('On'))
+    expect(listed()).toContain('Monthly audit')
+    fireEvent.click(segment('Paused'))
+    expect(listed()).toEqual(['Nightly backup'])
+  })
+
+  it("a schedule's back link returns to the list with its filter", async () => {
+    stub(TWO_MACS)
+    renderList('/schedules?state=paused&machine=4')
+    fireEvent.click(await screen.findByRole('link', { name: 'Monthly audit' }))
+    const back = await screen.findByRole('link', { name: 'Schedules' })
+    expect(back).toHaveAttribute('href', '/schedules?state=paused&machine=4')
+    fireEvent.click(back)
+    await screen.findByRole('link', { name: 'Monthly audit' })
+    expect(listed()).toEqual(['Monthly audit'])
+    expect(screen.getByLabelText('search')).toHaveTextContent('?state=paused&machine=4')
+  })
+
+  it('a schedule opened from nowhere goes back to the whole list', async () => {
+    stub(TWO_MACS)
+    renderList('/schedules/2')
+    expect(await screen.findByRole('link', { name: 'Schedules' })).toHaveAttribute('href', '/schedules')
+  })
+
+  it('once the rows are in, a machine none of them names leaves the URL', async () => {
+    stub(TWO_MACS)
+    renderList('/schedules?state=paused&machine=99')
+    await screen.findByRole('link', { name: 'Monthly audit' })
+    await waitFor(() => expect(screen.getByLabelText('search').textContent).toBe('?state=paused'))
+    expect(listed()).toEqual(['Monthly audit', 'Nightly backup'])
   })
 })

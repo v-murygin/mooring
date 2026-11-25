@@ -1,6 +1,6 @@
 import { CalendarClock, Plus } from 'lucide-react'
-import { useId, useState, type ReactNode } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
 import { getSchedule, listSchedules, updateSchedule, type Schedule } from '@/api/schedules'
@@ -61,7 +61,8 @@ function EnabledSwitch({ checked, label, disabled, onChange }: {
 /** One schedule: the project's face, the name, "<describe> . machine .
  *  folder", the next run on the schedule's own clock (core's describe names a
  *  zone other than New York beside it) or Paused / Finished, a lamp for the
- *  last run, and the Enabled switch. The link is named by the name alone. */
+ *  last run, and the Enabled switch. The link is named by the name alone, and
+ *  carries the list's filter, so the schedule's back link returns to it. */
 function ScheduleRow({ schedule: s, busy, onToggle }: {
   schedule: Schedule
   busy: boolean
@@ -69,6 +70,7 @@ function ScheduleRow({ schedule: s, busy, onToggle }: {
 }) {
   const titleId = useId()
   const subtitleId = useId()
+  const listSearch = useLocation().search
   const state = scheduleState(s)
   // A once still waiting for its Mac will run: it reads as on, and off cancels it.
   const on = state === 'on' || state === 'waiting'
@@ -78,7 +80,7 @@ function ScheduleRow({ schedule: s, busy, onToggle }: {
     <li className="group/item relative flex items-center">
       <span aria-hidden="true" data-divider=""
         className="pointer-events-none absolute left-[4.25rem] right-0 top-0 h-px bg-border group-first/item:hidden" />
-      <Link to={`/schedules/${s.id}`} aria-labelledby={titleId} aria-describedby={subtitleId}
+      <Link to={`/schedules/${s.id}`} state={{ listSearch }} aria-labelledby={titleId} aria-describedby={subtitleId}
         className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 pr-2 transition-colors duration-[80ms] hover:bg-well/50 active:bg-well focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
         <ProjectAvatar seed={`${s.machine_id}:${s.cwd}`} name={leaf} faded={!on} />
         {/* On a phone the next run is a third line, so the name keeps the
@@ -121,9 +123,15 @@ export function Schedules() {
   const [busy, setBusy] = useState<number | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
   const machineSelect = useId()
+  const toolbar = useRef<HTMLDivElement>(null)
+  // Rows switched under the current filter stay listed until it changes, so a
+  // switch never vanishes from under the focus that pressed it.
+  const [kept, setKept] = useState<{ search: string; ids: number[] }>({ search: '', ids: [] })
+  const search = params.toString()
   const kind = error instanceof ApiError && error.status === 503 ? 'misconfigured' : 'unreachable'
 
   function setParam(key: 'state' | 'machine', value: string) {
+    setKept({ search: '', ids: [] })
     setParams((prev) => {
       const next = new URLSearchParams(prev)
       if (value && value !== 'all') next.set(key, value)
@@ -137,13 +145,35 @@ export function Schedules() {
   const machines = [...new Map(data?.map((s) => [s.machine_id, s.machine_name])).entries()]
     .sort(([, a], [, b]) => a.localeCompare(b))
   const asked = scheduleFilter(params)
-  const filter = { ...asked, machine: machines.some(([id]) => id === asked.machine) ? asked.machine : null }
+  const known = machines.some(([id]) => id === asked.machine)
+  const filter = { ...asked, machine: known ? asked.machine : null }
+  const keptIds = kept.search === search ? kept.ids : []
   const now = Date.now()
-  const shown = data?.filter((s) => matchesFilter(s, filter, now)) ?? []
+  const shown = data?.filter((s) => keptIds.includes(s.id) || matchesFilter(s, filter, now)) ?? []
+
+  // Once the rows are in, a `?machine=` none of them names is dropped, so it
+  // cannot start filtering later when such a machine's schedule appears.
+  const staleMachine = data !== null && params.has('machine') && !known
+  useEffect(() => {
+    if (!staleMachine) return
+    setParams((prev) => {
+      const next = new URLSearchParams(prev)
+      next.delete('machine')
+      return next
+    }, { replace: true })
+  }, [staleMachine, setParams])
+
+  function showAll() {
+    setKept({ search: '', ids: [] })
+    setParams({}, { replace: true })
+    // The button leaves with the empty state; the focus goes to the "All" segment.
+    toolbar.current?.querySelector('button')?.focus()
+  }
 
   async function toggle(id: number, enabled: boolean) {
     setBusy(id)
     setRefusal(null)
+    setKept((prev) => ({ search, ids: prev.search === search ? [...prev.ids, id] : [id] }))
     try {
       await updateSchedule(id, { enabled })
       await refresh()
@@ -184,7 +214,7 @@ export function Schedules() {
           </EmptyState>
         )}
         {data && data.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div ref={toolbar} className="flex flex-wrap items-center gap-2">
             <Segmented label="Schedules to show" value={filter.state} options={STATES}
               onChange={(v) => setParam('state', v)} />
             {machines.length > 1 && (
@@ -202,7 +232,7 @@ export function Schedules() {
         )}
         {data && data.length > 0 && shown.length === 0 && (
           <EmptyState icon={CalendarClock} action={(
-            <Button variant="pill" onClick={() => setParams({}, { replace: true })}>Show all</Button>
+            <Button variant="pill" onClick={showAll}>Show all</Button>
           )}>
             No schedules match
           </EmptyState>
@@ -221,14 +251,15 @@ export function Schedules() {
 
 /** The frame of a schedule screen: under 768 the glass bar with a back
  *  chevron (the tab bar is hidden here), from 768 the page header with a
- *  way back to the list. */
+ *  way back to the list, with the filter the list had when the row was opened. */
 function ScheduleFrame({ title, subtitle, children }: {
   title: string
   subtitle?: string
   children: ReactNode
 }) {
   const wide = useMediaQuery('(min-width: 768px)')
-  const back = { to: '/schedules', label: 'Schedules' }
+  const listSearch = (useLocation().state as { listSearch?: unknown } | null)?.listSearch
+  const back = { to: `/schedules${typeof listSearch === 'string' && listSearch.startsWith('?') ? listSearch : ''}`, label: 'Schedules' }
   return (
     <>
       {!wide && <AppBar back={back} title={title} subtitle={subtitle} />}
