@@ -159,3 +159,14 @@ def test_the_watching_press_flips_it(core, ctx, tg, start, expected):
     assert puts(core) == [{"watching": expected}]
     label = f"Quiet while I watch in the panel: {'on' if expected else 'off'}"
     assert (label, "cf:w") in buttons(last_edit(tg)["reply_markup"])
+
+
+def test_an_older_core_without_watching_gets_no_watching_row(core, ctx, tg):
+    state = answer()
+    del state["settings"]["watching"]
+    serve(core, state)
+    settings_view.open(ctx)
+    rows = tg.sent()[0]["reply_markup"]["inline_keyboard"]
+    assert "cf:w" not in [d for _t, d in buttons({"inline_keyboard": rows})]
+    assert rows[-2] == [{"text": "Scheduled run missed: normal", "callback_data": "cf:k:u"}]
+    assert rows[-1] == [{"text": "Home", "callback_data": "h"}]

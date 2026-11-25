@@ -2,8 +2,10 @@
 `cf`).
 
 Reads and writes core's `GET/PUT /api/telegram/settings`; nothing is kept here. A press
-re-reads (a kind) or writes (a preset or a kind) and re-renders from core's answer, so the
-screen is always core's own state. Core applies the settings at claim time.
+re-reads (a kind, the watched-session quiet) or writes (a preset, a kind or the flipped
+`watching`) and re-renders from core's answer, so the screen is always core's own state. The
+"Quiet while I watch in the panel" row is shown only when core's settings carry `watching`:
+an older core has none and would refuse the press. Core applies the settings at claim time.
 """
 
 from . import nav, ui
@@ -64,9 +66,10 @@ def render(answer: dict) -> tuple[str, dict]:
     for code, kind in nav.KINDS.items():
         level = kinds.get(kind, "normal")
         rows.append([ui.button(f"{LABELS[code]}: {level}", nav.settings_kind(code))])
-    watching = "on" if settings.get("watching", True) else "off"
-    rows.append([ui.button(f"Quiet while I watch in the panel: {watching}",
-                           nav.settings_watching())])
+    if "watching" in settings:
+        watching = "on" if settings["watching"] else "off"
+        rows.append([ui.button(f"Quiet while I watch in the panel: {watching}",
+                               nav.settings_watching())])
     rows.append([ui.button("Home", nav.home())])
     return text, ui.keyboard(rows)
 
