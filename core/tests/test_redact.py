@@ -1,6 +1,8 @@
 """redact: each secret shape is hidden, ordinary text is byte-identical, a second pass changes
 nothing. Fake tokens are built by concatenation so no fixture reads as a real key."""
 
+import time
+
 import pytest
 
 from wm_core import redact
@@ -43,7 +45,26 @@ HIDDEN = [
     ("client_secret='" + "it\"s" + "'", f"client_secret='{MARK}'"),
     ("aws_secret_access_key = " + "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
      f"aws_secret_access_key = {MARK}"),
-    ("accessToken: " + "zz9", f"accessToken: {MARK}"),
+    # key: value hides only a credential-like value: 6+ characters, a letter and a digit or
+    # symbol; a short one ("zz9") or a word ("AuthConfig") is kept, see KEPT
+    ("accessToken: " + "zz9-abc1", f"accessToken: {MARK}"),
+    ("password: " + "hunter2", f"password: {MARK}"),
+    ("authorization: bearer " + "abcdef0123456789", f"authorization: bearer {MARK}"),
+    ("Authorization: Basic " + "dXNlcjpwYXNz", f"Authorization: Basic {MARK}"),
+    ("Authorization: token " + "abc", f"Authorization: token {MARK}"),
+    ("--password " + "hunter2", f"--password {MARK}"),
+    ("login --token " + "x1y2z3 --verbose", f"login --token {MARK} --verbose"),
+    ("password=" + "abc,def", f"password={MARK}"),
+    ("token=" + "x1&user=bob", f"token={MARK}&user=bob"),
+    ('{"password": "' + 'ab\\"cd' + '", "user": "bob"}',
+     f'{{"password": "{MARK}", "user": "bob"}}'),
+    ("postgres://u:" + "abc/def" + "@host/db", f"postgres://u:{MARK}@host/db"),
+    ("postgres://u:" + "p@ss" + "@host/db", f"postgres://u:{MARK}@host/db"),
+    ("https://u:" + "p" + "@host/path/@user", f"https://u:{MARK}@host/path/@user"),
+    ("sk" + "_live_" + "a1B2" * 6, MARK),
+    ("rk" + "_test_" + "a1B2" * 6, MARK),
+    ("glpat" + "-" + "x1Y2" * 5, MARK),
+    ("Basic " + "dXNlcjpwYXNzd29yZA==", f"Basic {MARK}"),
     ("WM_SECRET_KEY=" + "AAECAwQF", f"WM_SECRET_KEY={MARK}"),
     (f"before\n{PEM}\nafter", f"before\n{MARK}\nafter"),
     ("-----BEGIN " + "OPENSSH PRIVATE KEY-----\nb3Blbn", MARK),
@@ -69,6 +90,22 @@ KEPT = [
     "a bearer token is sent in the header",
     "sk-learn-is-a-python-library-name",
     "token:\n\nNext section",
+    "Add basic src/components/Panel2.tsx support",
+    "Basic Auth support added",
+    "def login(password: str, token: str)",
+    "auth: AuthConfig",
+    "OAuth: enabled",
+    "The secret: keep it simple",
+    "Fix auth: login fails",
+    "Fix authorization: login fails",
+    "token: 1200",
+    "max token: 120000",
+    "token: Optional[str]",
+    "the token: access_token.",
+    "Bearer abc",
+    "auth::login",
+    "--token-file /tmp/t",
+    "github.com:443/path",
     "```python\nx = {'a': 1}\nprint(x)\n```",
     "",
 ]
@@ -97,3 +134,24 @@ def test_tree_redacts_string_leaves_and_keeps_keys_and_other_values():
         "GITHUB_TOKEN": MARK, "n": 3, "ok": True, "list": [MARK, None, 1.5]}}
     assert redact.tree(GH) == MARK
     assert redact.tree(None) is None
+
+
+# Inputs that made an earlier set of rules restart at every word boundary: each must stay
+# linear. 200 KB is more than a report summary core keeps (64 KB).
+ADVERSARIAL = ["a.", "a-", "sk-", "eyJ.", "x=", "a://", "a://u:", "@a", "token", "password=",
+               "tokentoken ", "token: ", "token:'", "-----BEGIN ", "Bearer ", "Basic ",
+               "1234567890:", "ghp_", "--token ", '"password": "', "a:a@", "eyJaaaaaaaa.",
+               "x://u:p@", "Authorization: Bearer ", "password: a1"]
+
+
+@pytest.mark.parametrize("unit", ADVERSARIAL)
+def test_large_adversarial_text_is_linear(unit):
+    value = unit * (200_000 // len(unit))
+    start = time.perf_counter()
+    redact.text(value)
+    assert time.perf_counter() - start < 1.0
+
+
+def test_names_a_secret():
+    assert all(redact.names_a_secret(k) for k in ("GITHUB_TOKEN", "db password", "apiKey"))
+    assert not any(redact.names_a_secret(k) for k in ("max_tokens", "author", "branch"))

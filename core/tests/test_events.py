@@ -457,3 +457,13 @@ def test_a_failed_start_detail_is_stored_with_its_secrets_hidden(conn):
     assert stored["detail"] == f"env GITHUB_TOKEN={MARK} refused"
     assert stored["result"]["detail"] == stored["detail"]
     assert GH_TOKEN not in str(notifications(conn))
+
+
+def test_a_meta_value_is_hidden_whole_when_its_key_names_a_secret(conn):
+    mid, token = machine(conn)
+    sid = add_session(conn, mid)
+    post_events(conn, token, item(sid, "wm.meta", meta={
+        "GITHUB_TOKEN": "short", "db password": "plain words", "note": f"uses {GH_TOKEN}",
+        "max_tokens": "1200"}))
+    assert session_row(conn, sid)["meta"] == {
+        "GITHUB_TOKEN": MARK, "db password": MARK, "note": f"uses {MARK}", "max_tokens": "1200"}
