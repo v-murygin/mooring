@@ -141,7 +141,7 @@ CREATE TABLE IF NOT EXISTS telegram_prompts (
   created_at          timestamptz NOT NULL DEFAULT now()
 );
 
--- The owner's Telegram notification settings, one row: `{quiet, kinds}` (tgsettings.py).
+-- The owner's Telegram notification settings, one row: `{quiet, kinds, watching}` (tgsettings.py).
 CREATE TABLE IF NOT EXISTS telegram_settings (
   id         int PRIMARY KEY CHECK (id = 1),
   settings   jsonb NOT NULL DEFAULT '{}',
