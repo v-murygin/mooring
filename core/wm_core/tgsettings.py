@@ -1,14 +1,15 @@
 """The owner's Telegram notification settings: quiet hours and a level per notification kind.
 
 One row in `telegram_settings`, read and written by the bot over `/api/telegram/settings` and
-applied by `outbox.claim`, so the bot's delivery loop sends what it is given.
+applied by `outbox.claim` and `outbox.push_claim`, so the bot's delivery loop sends what it is
+given. A session's own notice while the owner watches it in the panel (`presence`) is silent.
 """
 
 import re
 
 from psycopg.types.json import Jsonb
 
-from . import http, scheduler
+from . import http, presence, scheduler
 
 # Every `notifications.kind` a writer sets: notify's builders, the scheduler's machine alerts,
 # the watchdog's ledger notices and the scheduled runs' notices (schedules.py).
@@ -19,6 +20,9 @@ KINDS = (
 LEVELS = ("normal", "silent", "off")
 # The messages the bot exists for: they may go silent, never unsent.
 NEVER_OFF = frozenset({"needs_input", "failed", "machine_down"})
+# A session's own notices: silent while the owner watches that session in the panel. A machine's,
+# the watchdog's, a command's and a schedule's notices are never.
+WATCHABLE = frozenset({"needs_input", "failed", "report", "paused"})
 
 _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
@@ -107,11 +111,14 @@ def quiet_now(settings: dict, now) -> bool:
 
 def effective(row: dict, settings: dict, now) -> str:
     """`off`, `silent` or `send` for one outbox row. A row without a kind, or of a kind this
-    module does not list, is `normal`."""
+    module does not list, is `normal`. A watched session makes its own notice silent, never
+    off: Telegram still delivers it, without sound, and web push skips it."""
     level = settings["kinds"].get(row["kind"], "normal")
     if level == "off":
         return "off"
     if row["silent"] or level == "silent" or quiet_now(settings, now):
+        return "silent"
+    if row["kind"] in WATCHABLE and presence.watched(row.get("session_id"), now):
         return "silent"
     return "send"
 

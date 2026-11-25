@@ -78,7 +78,7 @@ It installs the locked dependencies, copies `wm_core` and `db/schema.sql`, runs 
 | `wm_core/db.py`, `../db/schema.sql` | connection and the schema |
 | `wm_core/sessions.py`, `machines.py`, `joins.py`, `commands.py` | sessions, machines, pairing and commands |
 | `wm_core/scheduler.py`, `schedules.py`, `recurrence.py` | schedules |
-| `wm_core/outbox.py`, `deliveries.py`, `notify.py`, `push.py` | notifications and their delivery |
+| `wm_core/outbox.py`, `deliveries.py`, `notify.py`, `push.py`, `presence.py` | notifications and their delivery |
 | `wm_core/telegram_bot.py`, `telegram_chats.py`, `secrets.py` | the bot's stored token and chats |
 | `wm_core/redact.py` | hides secret-like text in session text before it is stored or sent |
 | `tests/` | pytest suite |
