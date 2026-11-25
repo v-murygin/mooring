@@ -158,7 +158,9 @@ def _active_machine(conn, machine_id: int) -> None:
 
 def _from_session(conn, value, body: dict) -> dict:
     """The fields a schedule takes from a session: its machine, folder (a worktree session's
-    repo, with `worktree: true`), model, effort, mode, first prompt and a name."""
+    repo, with `worktree: true`), model, effort, mode, first prompt and a name. A session whose
+    folder is in another session's worktree (a fork of it) takes that worktree's repo the same
+    way, removed or not: each run makes its own worktree and never works in that folder."""
     if not _is_int(value):
         _bad("from_session must be an integer")
     row = conn.execute(
@@ -171,7 +173,10 @@ def _from_session(conn, value, body: dict) -> dict:
     if prompt is None and "prompt" not in body:
         _bad(NO_PROMPT)
     named = prompt if prompt is not None else body["prompt"]
-    cwd, worktree, tree = row["cwd"], False, row["worktree"] or {}
+    cwd, worktree, tree = row["cwd"], False, row["worktree"]
+    if tree is None:
+        holder = sessions.worktree_holding(conn, row["machine_id"], cwd)
+        tree = holder["worktree"] if holder else {}
     path, repo = tree.get("path"), tree.get("repo")
     if isinstance(path, str) and isinstance(repo, str):
         # the same subfolder of the repo the session ran in, in a fresh worktree per run

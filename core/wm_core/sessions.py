@@ -524,18 +524,24 @@ def _removal_open(conn, session_id: int) -> bool:
     ).fetchone() is not None
 
 
-def _removed_worktree_owner(conn, machine_id: int, cwd: str | None) -> int | None:
-    """The session whose removed worktree held `cwd`, as its folder or a folder inside it. A
-    fork of a worktree session keeps the source's folder and outlives the tree."""
+def worktree_holding(conn, machine_id: int, cwd: str | None) -> dict | None:
+    """`{id, worktree}` of the session whose worktree holds `cwd`, as its folder or a folder
+    inside it, removed or not. A fork of a worktree session keeps the source's folder and has
+    no worktree of its own, so it can outlive the tree."""
     if not cwd:
         return None
-    row = conn.execute(
-        "SELECT id FROM sessions WHERE machine_id = %(mid)s AND worktree ? 'removed_at' "
+    return conn.execute(
+        "SELECT id, worktree FROM sessions WHERE machine_id = %(mid)s "
         "AND (%(cwd)s = worktree->>'path' OR starts_with(%(cwd)s, (worktree->>'path') || '/')) "
         "ORDER BY id LIMIT 1",
         {"mid": machine_id, "cwd": cwd},
     ).fetchone()
-    return row["id"] if row else None
+
+
+def _removed_worktree_owner(conn, machine_id: int, cwd: str | None) -> int | None:
+    """The session whose removed worktree held `cwd`."""
+    owner = worktree_holding(conn, machine_id, cwd)
+    return owner["id"] if owner and "removed_at" in owner["worktree"] else None
 
 
 def _refuse_removed_worktree(conn, machine_id: int, cwd: str | None) -> None:
