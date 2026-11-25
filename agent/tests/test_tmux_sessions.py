@@ -1,6 +1,7 @@
 """Platform sessions in tmux: one-invocation start and respawn, the launch spec,
 dead-pane status and the generation guard. Most tests run a real tmux on this
 run's socket with a fake `claude` that records what it was started with."""
+import json
 import os
 import signal
 import stat
@@ -14,6 +15,7 @@ import pytest
 from tests.realtmux import fake_bin_on_path, read_log, use_real_tmux, wait_for, write_fake_claude
 from wm_agent import argv as argv_mod
 from wm_agent import tmux
+from wm_agent.launch import SESSION_SCOPED
 from wm_agent.paths import state_dir
 
 
@@ -267,3 +269,73 @@ def test_use_real_tmux_runs_on_the_socket_the_variable_names(monkeypatch):
     assert use_real_tmux(monkeypatch) == "wm-test-elsewhere"
     assert tmux.socket_name() == "wm-test-elsewhere"
     assert tmux.tmux_argv("ls")[:3] == ["tmux", "-L", "wm-test-elsewhere"]
+
+
+# --- the names of an outer Claude Code session -----------------------------------------------
+
+OWNER_ENV = {"ANTHROPIC_BASE_URL": "https://llm.example.test", "CLAUDE_CODE_USE_BEDROCK": "1"}
+# Run in the pane in place of claude: writes its environment to argv[1] in one replace.
+_DUMP_ENV = ("import json, os, sys; open(sys.argv[1] + '.tmp', 'w').write(json.dumps(dict("
+             "os.environ))); os.replace(sys.argv[1] + '.tmp', sys.argv[1])")
+
+
+def _outer_env(monkeypatch) -> None:
+    """The environment of a shell inside a Claude Code session, plus the owner's own config."""
+    for name in SESSION_SCOPED:
+        monkeypatch.setenv(name, "outer")
+    for name, value in OWNER_ENV.items():
+        monkeypatch.setenv(name, value)
+
+
+def _dumped(path: Path) -> dict | None:
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def test_the_launcher_drops_the_session_scoped_names_and_the_spec_wins(tmp_path, monkeypatch):
+    _outer_env(monkeypatch)
+    dump = tmp_path / "env.json"
+    spec = tmux.write_launch_spec(49, 0, [sys.executable, "-c", _DUMP_ENV, str(dump)], tmp_path,
+                                  {"CLAUDE_EFFORT": "max", "WM_SESSION_ID": "49"})
+    result = subprocess.run(tmux.launcher_argv(spec), check=False, capture_output=True,
+                            text=True)
+    assert result.returncode == 0, result.stderr
+    env = _dumped(dump)
+    assert [name for name in SESSION_SCOPED if name in env] == ["CLAUDE_EFFORT"]
+    assert env["CLAUDE_EFFORT"] == "max" and env["WM_SESSION_ID"] == "49"
+    assert all(env[name] == value for name, value in OWNER_ENV.items())
+    assert env["WM_CONFIG_DIR"] == os.environ["WM_CONFIG_DIR"]
+    assert env["WM_STATE_DIR"] == os.environ["WM_STATE_DIR"]
+
+
+def test_a_server_started_from_a_claude_shell_still_hands_claude_none_of_its_names(
+        tmp_path, monkeypatch):
+    socket = use_real_tmux(monkeypatch)
+    _outer_env(monkeypatch)
+    # Something other than the agent starts the server, with the outer session's environment.
+    subprocess.run(["tmux", "-L", socket, "new-session", "-d", "-s", "outer", "sleep", "60"],
+                   check=True)
+    dump = tmp_path / "env.json"
+    tmux.new_session(50, tmp_path, [sys.executable, "-c", _DUMP_ENV, str(dump)], {}, 0)
+    env = wait_for(lambda: _dumped(dump))
+    assert [name for name in SESSION_SCOPED if name in env] == []
+    assert all(env[name] == value for name, value in OWNER_ENV.items())
+
+
+def test_tmux_runs_without_the_session_scoped_names(monkeypatch):
+    _outer_env(monkeypatch)
+    envs = []
+
+    def run(argv, **kwargs):
+        envs.append(kwargs["env"])
+        return subprocess.CompletedProcess(argv, 0, stdout="77\n", stderr="")
+
+    monkeypatch.setattr(tmux.subprocess, "run", run)
+    tmux.new_session(9, Path("/w"), ["claude"], {}, 0)
+    tmux.respawn(9, ["claude"], {}, 1, Path("/w"))
+    assert len(envs) == 2
+    for env in envs:
+        assert [name for name in SESSION_SCOPED if name in env] == []
+        assert all(env[name] == value for name, value in OWNER_ENV.items())
+        assert env["PATH"] == os.environ["PATH"]
+        assert env["WM_CONFIG_DIR"] == os.environ["WM_CONFIG_DIR"]
+        assert env["WM_STATE_DIR"] == os.environ["WM_STATE_DIR"]

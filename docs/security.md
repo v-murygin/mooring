@@ -103,6 +103,7 @@ No prompt, no tool input beyond its hash, no tool response and no assistant mess
 
 - Every machine command is an argv template on the agent. Owner text (a prompt, a resume message, a title) becomes one argv item, or keys typed with `send-keys`. It never reaches a shell.
 - tmux sees only the socket, `cs-<id>`, format strings, digits and the path of a 0600 launch spec. The text and the environment travel in that spec, which the pane's first process reads, deletes and execs.
+- A session never inherits another Claude Code session's identity (its id, messaging socket and token): the launcher drops those names, listed in [Sessions](sessions.md#tmux), even from a tmux server started inside a Claude Code shell.
 - A prompt that starts with `-` or names a `claude` subcommand is refused, because `claude`'s own parser would read it as an option or run the subcommand.
 - Owner text is capped at 256 KiB and may not hold a NUL.
 - Every `tether` subcommand refuses to run as root.

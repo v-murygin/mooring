@@ -22,16 +22,19 @@ from wm_agent.commands import CommandContext, make_handlers
 from wm_agent.config import DEFAULT_MODELS, AgentConfig
 from wm_agent.cswap import Cswap
 from wm_agent.install import launchd_path_env
+from wm_agent.launch import SESSION_SCOPED
 from wm_agent.session_map import Entry, SessionMap
 from wm_agent.tmux import PaneInfo, TmuxRefused
+
+# What the fake claude records of its environment.
+_ENV_NAMES = ("WM_SESSION_ID", "WM_SPOOL", "PATH", "CLAUDE_CODE_ENABLE_TODO_TOOLS",
+              "ANTHROPIC_BASE_URL", *SESSION_SCOPED)
 
 _FAKE_CLAUDE = '''#!{python}
 import json, os, sys, time
 record = {{"name": "claude", "argv": [os.path.basename(sys.argv[0]), *sys.argv[1:]],
           "pid": os.getpid(), "cwd": os.getcwd(),
-          "env": {{k: os.environ.get(k) for k in ("WM_SESSION_ID", "WM_SPOOL", "PATH",
-                                                  "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT",
-                                                  "CLAUDE_CODE_ENABLE_TODO_TOOLS")}}}}
+          "env": {{k: os.environ.get(k) for k in {names!r}}}}}
 with open({log!r}, "a") as log:
     log.write(json.dumps(record) + "\\n")
 time.sleep(60)
@@ -70,7 +73,8 @@ class Lab:
         self.work = Path(os.path.realpath(tmp_path)) / "work"
         self.work.mkdir()
         _executable(home / ".local" / "bin" / "claude",
-                    _FAKE_CLAUDE.format(python=sys.executable, log=str(self.log)))
+                    _FAKE_CLAUDE.format(python=sys.executable, log=str(self.log),
+                                        names=_ENV_NAMES))
         self.cswap_bin = _executable(tmp_path / "cswap-bin" / "cswap",
                                      _FAKE_CSWAP.format(python=sys.executable, log=str(self.log)))
         self.spool = tmp_path / "spool"
@@ -102,9 +106,11 @@ class Lab:
 
 @pytest.fixture
 def lab(tmp_path, agent_env, monkeypatch) -> Lab:
-    # The server inherits these from the first tmux client; the launcher must drop them.
-    monkeypatch.setenv("CLAUDECODE", "1")
-    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+    # An agent run from inside a Claude Code shell: none of that session's names reaches a
+    # session's claude, and the owner's own claude config does.
+    for name in SESSION_SCOPED:
+        monkeypatch.setenv(name, "outer")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://llm.example.test")
     use_real_tmux(monkeypatch)
     return Lab(tmp_path, agent_env.home, monkeypatch)
 
@@ -130,7 +136,9 @@ def test_start_argv_runs_switch_first_and_reads_the_pane_pid(lab):
     env = log[claude]["env"]
     assert env["WM_SESSION_ID"] == "9" and env["WM_SPOOL"] == str(lab.spool)
     assert env["PATH"] == launchd_path_env()
-    assert env["CLAUDECODE"] is None and env["CLAUDE_CODE_ENTRYPOINT"] is None
+    assert env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] == "1"
+    assert [name for name in SESSION_SCOPED if env[name] is not None] == []
+    assert env["ANTHROPIC_BASE_URL"] == "https://llm.example.test"
     assert log[claude]["cwd"] == str(lab.work)
     entry = ctx.session_map.get(9)
     assert entry.pane_pid == log[claude]["pid"] and entry.claude_session_id == claude_id
