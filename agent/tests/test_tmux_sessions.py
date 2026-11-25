@@ -273,7 +273,21 @@ def test_use_real_tmux_runs_on_the_socket_the_variable_names(monkeypatch):
 
 # --- the names of an outer Claude Code session -----------------------------------------------
 
-OWNER_ENV = {"ANTHROPIC_BASE_URL": "https://llm.example.test", "CLAUDE_CODE_USE_BEDROCK": "1"}
+# Also set inside a Claude Code shell, but the owner may set them on purpose: kept.
+OWNER_ENV = {"ANTHROPIC_BASE_URL": "https://llm.example.test", "CLAUDE_CODE_USE_BEDROCK": "1",
+             "GIT_EDITOR": "true", "COREPACK_ENABLE_AUTO_PIN": "0"}
+
+
+def test_the_session_scoped_names():
+    assert set(SESSION_SCOPED) == {
+        "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID",
+        "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR",
+        "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+        "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_VERSION",
+        "CLAUDE_EFFORT", "CLAUDE_PLUGIN_DATA", "CLAUDE_PLUGIN_ROOT", "CLAUDE_PROJECT_DIR",
+        "CLAUDE_ENV_FILE", "CLAUDE_CODE_SSE_PORT", "AI_AGENT", "WM_LAUNCHER_PID"}
+    assert len(SESSION_SCOPED) == len(set(SESSION_SCOPED))
+    assert not {"WM_CONFIG_DIR", "WM_STATE_DIR", *OWNER_ENV} & set(SESSION_SCOPED)
 # Run in the pane in place of claude: writes its environment to argv[1] in one replace.
 _DUMP_ENV = ("import json, os, sys; open(sys.argv[1] + '.tmp', 'w').write(json.dumps(dict("
              "os.environ))); os.replace(sys.argv[1] + '.tmp', sys.argv[1])")
