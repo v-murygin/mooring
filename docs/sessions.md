@@ -109,6 +109,8 @@ A stop presses Ctrl-C twice, sends SIGTERM to the pane pid at 5 s and SIGKILL at
 
 Otherwise it is kept and flagged "has changes" in Session info and on the Telegram card. The branch is always kept and git is never forced. Scheduled runs follow the same rule. "Remove worktree" removes it by hand once the session has ended.
 
+A session whose worktree was removed cannot be resumed: core answers "Its worktree was removed - Duplicate it instead". A fork keeps its source's folder, so a fork or any other session whose folder was inside a removed worktree is refused on Resume and as the source of a Fork, with "Its worktree was removed - Duplicate cs-<id> instead" naming the worktree's own session.
+
 ## Attachments
 
 Files from the phone or the browser go from the panel to the agent in chunks over the websocket. They land in `attachments/cs-<id>/` in the agent's state folder: folder 0700, files 0600, 10 MiB per file and 100 MiB per session. Every open refuses a symlink. The agent puts the file's absolute path into the message box, and Claude reads it with its Read tool.

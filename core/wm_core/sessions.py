@@ -309,6 +309,8 @@ def require_features(conn, machine_id: int) -> None:
 
 
 def _fork_source(conn, source_id: int, machine_id: int) -> dict:
+    """The row a fork copies its folder and conversation from; 409 when that folder was in a
+    worktree that is removed, which the fork could not start in."""
     row = conn.execute(
         "SELECT id, machine_id, cwd, title, claude_session_id FROM sessions WHERE id = %s",
         (source_id,),
@@ -319,6 +321,7 @@ def _fork_source(conn, source_id: int, machine_id: int) -> dict:
         raise http.HttpError(400, "fork_from is a session of another machine")
     if not row["claude_session_id"]:
         raise http.HttpError(409, "This session has no conversation to fork")
+    _refuse_removed_worktree(conn, machine_id, row["cwd"])
     return row
 
 
@@ -423,6 +426,7 @@ def resume(conn, session_id: int, body: dict, actor: str, now: datetime) -> dict
         raise http.HttpError(409, "The session is still running")
     if row["worktree"] and "removed_at" in row["worktree"]:
         raise http.HttpError(409, "Its worktree was removed - Duplicate it instead")
+    _refuse_removed_worktree(conn, row["machine_id"], row["cwd"])
     if _removal_open(conn, session_id):
         raise http.HttpError(409, "Its worktree is being removed - try again in a minute")
     model, effort, mode = model or row["model"], effort or row["effort"], mode or row["permission_mode"]
@@ -518,6 +522,28 @@ def _removal_open(conn, session_id: int) -> bool:
         "AND status IN ('pending', 'claimed')",
         (session_id,),
     ).fetchone() is not None
+
+
+def _removed_worktree_owner(conn, machine_id: int, cwd: str | None) -> int | None:
+    """The session whose removed worktree held `cwd`, as its folder or a folder inside it. A
+    fork of a worktree session keeps the source's folder and outlives the tree."""
+    if not cwd:
+        return None
+    row = conn.execute(
+        "SELECT id FROM sessions WHERE machine_id = %(mid)s AND worktree ? 'removed_at' "
+        "AND (%(cwd)s = worktree->>'path' OR starts_with(%(cwd)s, (worktree->>'path') || '/')) "
+        "ORDER BY id LIMIT 1",
+        {"mid": machine_id, "cwd": cwd},
+    ).fetchone()
+    return row["id"] if row else None
+
+
+def _refuse_removed_worktree(conn, machine_id: int, cwd: str | None) -> None:
+    """409 naming the worktree's own session: a Duplicate of that one makes a new worktree of
+    the same repository, while a Duplicate of a fork would reuse the missing folder."""
+    owner = _removed_worktree_owner(conn, machine_id, cwd)
+    if owner is not None:
+        raise http.HttpError(409, f"Its worktree was removed - Duplicate cs-{owner} instead")
 
 
 def _worktree_in_use(conn, row: dict, path: str) -> bool:
