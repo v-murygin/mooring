@@ -30,6 +30,7 @@ import { clearRestart, useModelRestart } from '@/lib/modelRestart'
 import { markSeen } from '@/lib/seen'
 import { openSessionSocket, type SessionSocket } from '@/lib/sessionSocket'
 import { useMediaQuery } from '@/lib/useMediaQuery'
+import { usePresence } from '@/lib/usePresence'
 import { cn } from '@/lib/utils'
 import { usePoll } from '@/usePoll'
 
@@ -91,8 +92,8 @@ function Refusal({ text }: { text: string }) {
  *  its lines); Changes, for an agent of 0.4.0 or later, mounts only while open.
  *
  *  ONE socket per screen: chat always, `terminal` only where a pane exists, so the dock
- *  works under either tab. Opening the session marks it read, and each detail poll moves
- *  the mark. Session info is a column from 1280 (open by default) and a sheet below. */
+ *  works under either tab, and says whether the owner is watching (`usePresence`). Opening
+ *  the session marks it read, and each detail poll moves the mark. Session info is a column from 1280 (open by default) and a sheet below. */
 function SessionFrame({ id }: { id: string }) {
   const sessionId = Number(id)
   const detail = usePoll(() => getSession(sessionId), [sessionId])
@@ -132,6 +133,7 @@ function SessionFrame({ id }: { id: string }) {
       setSocket(null)
     }
   }, [id, known, terminal])
+  usePresence(socket)
 
   // What the tabs are, for the parts outside this frame (SessionTabs). Read
   // from the detail once it is there; before that, none are offered.
