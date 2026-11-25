@@ -108,6 +108,8 @@ No prompt, no tool input beyond its hash, no tool response and no assistant mess
 - Owner text is capped at 256 KiB and may not hold a NUL.
 - Every `tether` subcommand refuses to run as root.
 
+A session started from the panel, Telegram or a schedule runs full Claude Code on the Mac, as the owner. It sees every MCP server in `~/.claude.json` and every skill, and works in the permission mode it was started in or switched to, `bypassPermissions` included. Tether is not a sandbox and filters no tools: the owner chooses the mode of each session and the MCP servers of each Mac.
+
 ## The Mac app
 
 Tether.app is a controller for the agent on its own Mac. It is signed with a Developer ID, uses the Hardened Runtime and is not sandboxed.
