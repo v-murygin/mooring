@@ -12,8 +12,8 @@ delivered is dropped, never queued; a chat frame that cannot be sent closes its 
 the browser resumes from its own `since`. The awaited answers (an ack, a history list, a query
 answer) are each bounded by a timeout. `attach` asks the agent to replay a session's tail to the
 viewer that just opened it. A viewer's `presence` frame says whether its tab is active;
-`presence.py` reports the sessions watched that way to core. Frame contents are never logged: only an op, a size, a duration and an
-outcome code.
+`presence.py` reports the sessions watched that way to core. Frame contents are never logged:
+only an op, a size, a duration and an outcome code.
 """
 import asyncio
 import base64

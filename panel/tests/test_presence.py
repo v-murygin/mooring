@@ -1,6 +1,7 @@
 """Presence: a viewer's `presence` frame, the relay's watched set and its reports to a fake core.
 
-One `asyncio.run` per test, as in `test_relay.py`.
+One `asyncio.run` per test, as in `test_relay.py`. conftest stubs `PresenceReporter.run` for
+every test; the real one is kept here as REAL_RUN, read when this module is imported.
 """
 import asyncio
 import json
@@ -9,6 +10,8 @@ import pytest
 from test_relay import settle, viewer
 
 from wm_panel import presence, relay
+
+REAL_RUN = presence.PresenceReporter.run
 
 
 @pytest.fixture(autouse=True)
@@ -24,8 +27,9 @@ class FakeCore:
         self.status = status
         self.error = error
 
-    def __call__(self, method, path, body=None):
+    def __call__(self, method, path, body=None, **options):
         self.calls.append((method, path, body))
+        self.options = options
         if self.error is not None:
             raise self.error
         return self.status, {"ok": True}
@@ -124,13 +128,63 @@ def test_a_failed_report_is_tried_again_after_the_refresh(core):
     asyncio.run(body())
 
 
-def test_the_reporter_stops_with_the_app():
+def test_a_set_that_shrank_is_tried_again_soon_after_a_failure():
     async def body():
         core = FakeCore()
+        reporter = presence.PresenceReporter(core, refresh=15.0)
+        _, v = await viewer("4", 1)
+        relay.registry.set_presence(v, True, now=99.0)
+        assert await reporter.run_once(100.0)
+        core.status = 500                                  # core goes down
+        relay.registry.set_presence(v, False, now=101.0)   # and the owner walks away
+        assert not await reporter.run_once(101.0)
+        assert not await reporter.run_once(102.0)          # not every poll
+        assert not await reporter.run_once(101.0 + presence.SHRINK_RETRY_SECONDS)
+        core.status = 200
+        assert await reporter.run_once(101.0 + 2 * presence.SHRINK_RETRY_SECONDS)
+        assert core.reported() == [[4], [], [], []]
+    asyncio.run(body())
+
+
+def test_a_set_that_grew_after_a_failure_waits_the_refresh():
+    async def body():
+        core = FakeCore(status=500)
+        reporter = presence.PresenceReporter(core, refresh=15.0)
+        assert not await reporter.run_once(100.0)          # core held nothing it could lose
+        _, v = await viewer("4", 1)
+        relay.registry.set_presence(v, True, now=101.0)
+        assert not await reporter.run_once(101.0 + presence.SHRINK_RETRY_SECONDS)
+        assert core.reported() == [[]]
+    asyncio.run(body())
+
+
+def test_the_reporter_stops_with_the_app_and_clears_what_core_holds():
+    async def body():
+        core = FakeCore()
+        _, v = await viewer("4", 1)
+        relay.registry.set_presence(v, True)
         stop = asyncio.Event()
-        task = asyncio.create_task(presence.PresenceReporter(core, poll=0.01).run(stop))
+        reporter = presence.PresenceReporter(core, poll=0.01)
+        task = asyncio.create_task(REAL_RUN(reporter, stop))
         await asyncio.sleep(0.05)
         stop.set()
         await asyncio.wait_for(task, 1.0)
-        assert core.reported()[0] == []
+        assert core.reported()[0] == [4] and core.reported()[-1] == []
+        assert core.options == {"read_timeout": presence.STOP_TIMEOUT_SECONDS}
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize("error", [None, OSError("down")])
+def test_the_stop_report_is_skipped_when_core_holds_nothing_and_never_raises(error):
+    async def body():
+        core = FakeCore()
+        reporter = presence.PresenceReporter(core)
+        await reporter.stop()
+        assert core.calls == []
+        _, v = await viewer("4", 1)
+        relay.registry.set_presence(v, True)
+        assert await reporter.run_once()
+        core.error = error
+        await reporter.stop()
+        assert core.reported() == [[4], []]
     asyncio.run(body())
