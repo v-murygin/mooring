@@ -111,7 +111,7 @@ Otherwise it is kept and flagged "has changes" in Session info and on the Telegr
 
 A session whose worktree was removed cannot be resumed: core answers "Its worktree was removed - Duplicate it instead". A fork keeps its source's folder, so a fork or any other session whose folder was inside a removed worktree is refused on Resume and as the source of a Fork, with "Its worktree was removed - Duplicate cs-<id> instead" naming the worktree's own session.
 
-A schedule core makes from a session (`from_session`, which the Telegram card's Schedule button sends) takes a worktree session's repository, in the same subfolder, and starts every run in a new worktree. A fork whose folder is in another session's worktree is treated the same way, whether or not that worktree was removed, so its runs never work in that folder.
+A schedule made from a session (the Telegram card's Schedule button, or the panel's "Repeat on a schedule") takes a worktree session's repository, in the same subfolder, and starts every run in a new worktree. A fork whose folder is in another session's worktree is treated the same way, whether or not that worktree was removed, so its runs never work in that folder. Core's session detail names that worktree's path and repository in `in_worktree` for the panel's form.
 
 ## Attachments
 

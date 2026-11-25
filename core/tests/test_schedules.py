@@ -252,13 +252,22 @@ def test_a_schedule_from_a_fork_in_a_worktree_makes_its_own_worktree(conn):
         assert status == 201, out
         return out["schedule"]["cwd"], out["schedule"]["worktree"]
 
+    def in_worktree(sid):
+        # the session detail's field the panel's "Repeat on a schedule" form maps the same way
+        status, out = call(conn, "GET", f"/api/sessions/{sid}", PANEL_TOKEN)
+        assert status == 200, out
+        return out["session"]["in_worktree"]
+
     assert made_from(fork) == ("/r/web", True)
     assert made_from(beside) == (path + "x", False)
+    assert in_worktree(fork) == {"path": path, "repo": "/r"}
+    assert in_worktree(beside) is None and in_worktree(tree) is None
     conn.execute("UPDATE sessions SET worktree = worktree || %s WHERE id = %s",
                  (Jsonb({"removed_at": "2026-01-01T00:00:00+00:00"}), tree))
     conn.commit()
     assert made_from(fork) == ("/r/web", True)
     assert made_from(tree) == ("/r", True)
+    assert in_worktree(fork) == {"path": path, "repo": "/r"}
 
 
 def test_from_session_without_prompt_400(conn):

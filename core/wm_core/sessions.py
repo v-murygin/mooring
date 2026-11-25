@@ -538,6 +538,17 @@ def worktree_holding(conn, machine_id: int, cwd: str | None) -> dict | None:
     ).fetchone()
 
 
+def in_worktree(conn, row: dict) -> dict | None:
+    """`{path, repo}` of another session's worktree (removed or not) that holds the folder of
+    `row`, a session with no worktree of its own: what a schedule made from it repeats in."""
+    if row["worktree"]:
+        return None
+    holder = worktree_holding(conn, row["machine_id"], row["cwd"])
+    if holder is None:
+        return None
+    return {"path": holder["worktree"]["path"], "repo": holder["worktree"]["repo"]}
+
+
 def _removed_worktree_owner(conn, machine_id: int, cwd: str | None) -> int | None:
     """The session whose removed worktree held `cwd`."""
     owner = worktree_holding(conn, machine_id, cwd)
@@ -1000,6 +1011,7 @@ def _get_route(ctx):
     out = serialize_session(row, machine_row, ctx.now)
     # what a Duplicate prefills; null for a row no `start` with a prompt began
     out["start_prompt"] = first_prompt(ctx.conn, session_id)
+    out["in_worktree"] = in_worktree(ctx.conn, row)
     return 200, {
         "session": out,
         "events": list(reversed(recent)),

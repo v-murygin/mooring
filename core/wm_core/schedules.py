@@ -173,10 +173,8 @@ def _from_session(conn, value, body: dict) -> dict:
     if prompt is None and "prompt" not in body:
         _bad(NO_PROMPT)
     named = prompt if prompt is not None else body["prompt"]
-    cwd, worktree, tree = row["cwd"], False, row["worktree"]
-    if tree is None:
-        holder = sessions.worktree_holding(conn, row["machine_id"], cwd)
-        tree = holder["worktree"] if holder else {}
+    cwd, worktree = row["cwd"], False
+    tree = row["worktree"] or sessions.in_worktree(conn, row) or {}
     path, repo = tree.get("path"), tree.get("repo")
     if isinstance(path, str) and isinstance(repo, str):
         # the same subfolder of the repo the session ran in, in a fresh worktree per run
