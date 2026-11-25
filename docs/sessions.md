@@ -110,6 +110,10 @@ A stop presses Ctrl-C twice, sends SIGTERM to the pane pid at 5 s and SIGKILL at
 
 Otherwise it is kept and flagged "has changes" in Session info and on the Telegram card. The branch is always kept and git is never forced. Scheduled runs follow the same rule. "Remove worktree" removes it by hand once the session has ended.
 
+A session whose worktree was removed cannot be resumed: core answers "Its worktree was removed - Duplicate it instead". A fork keeps its source's folder, so a fork or any other session whose folder was inside a removed worktree is refused on Resume and as the source of a Fork, with "Its worktree was removed - Duplicate cs-<id> instead" naming the worktree's own session. While a removal of that worktree is queued or running, the same Resume and Fork are refused with "Its worktree is being removed - try again in a minute".
+
+A schedule made from a session (the Telegram card's Schedule button, or the panel's "Repeat on a schedule") takes a worktree session's repository, in the same subfolder, and starts every run in a new worktree. A fork whose folder is in another session's worktree is treated the same way, whether or not that worktree was removed, so its runs never work in that folder. Core's session detail names that worktree's path and repository in `in_worktree` for the panel's form.
+
 ## Attachments
 
 Files from the phone or the browser go from the panel to the agent in chunks over the websocket. They land in `attachments/cs-<id>/` in the agent's state folder: folder 0700, files 0600, 10 MiB per file and 100 MiB per session. Every open refuses a symlink. The agent puts the file's absolute path into the message box, and Claude reads it with its Read tool.
@@ -146,7 +150,7 @@ Words are made where the notice is made (core's builders and the watchdog's resu
 
 - A bold one-line headline in plain words, naming the session by its title ("Fix login bug", else "Session 42") and the machine by its name. Never `cs-42`, command ids or labels unless nothing else tells two things apart.
 - At most one meaning line of 200 characters: no raw tool output, exit codes, URLs, paths or launchctl commands.
-- Optionally one italic context line (machine, time). Content the owner asked for (a question, a report's summary) goes in an expandable quote cut at 600 characters.
+- Optionally one italic context line (machine, time). Content the owner asked for (a question, a report's summary) goes in an expandable quote cut at 600 characters, after core has replaced secret-like text in it with `[secret hidden]` ([security.md](security.md#never-stored-never-logged)).
 - A notice is 2-4 lines on a phone, with single line breaks between them. Telegram's 4096-character limit always holds. The product is called Tether wherever a name appears.
 - A failure keeps a short reason. The raw output stays behind a Details button, which reads the full detail from core when pressed and replies with it.
 

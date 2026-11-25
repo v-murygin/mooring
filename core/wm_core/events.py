@@ -4,7 +4,8 @@ Each item runs in its own savepoint. Only a bad item is `rejected` (malformed, a
 session, unreadable fields, a `DataError`), because the agent never resends one; any other
 database error fails the whole request so the agent resends and `event_id` dedupes it.
 Unreadable fields log at WARNING, so a mapping bug is never silent. A `wm.report` event keeps only
-its `status`; the body lives on the session row.
+its `status`; the body lives on the session row. Free text (messages, questions, ask text, the
+report and meta values) passes through `redact` before anything is stored or sent.
 """
 
 import json
@@ -16,7 +17,7 @@ from datetime import UTC, datetime
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import http, sessions, states
+from . import http, redact, sessions, states
 
 log = logging.getLogger("wm-core")
 
@@ -53,6 +54,24 @@ def _stored_fields(type_: str, fields: dict) -> dict:
         status = fields.get("status")
         return {"status": status if isinstance(status, str) else None}
     return fields
+
+
+def _redacted(fields: dict) -> dict:
+    """A copy with the free text redacted: `message`, `text`, `summary` and each question's
+    `question`. Option labels, elicitation values, call keys, agent ids and paths stay byte-exact:
+    an answer matches the labels on the screen and the keys pair the hooks of one call."""
+    clean = dict(fields)
+    for key in ("message", "text", "summary"):
+        if key in fields:
+            clean[key] = redact.text(fields[key])
+    questions = fields.get("questions")
+    if isinstance(questions, list):
+        clean["questions"] = [
+            {**q, "question": redact.text(q["question"])}
+            if isinstance(q, dict) and "question" in q else q
+            for q in questions
+        ]
+    return clean
 
 
 def _session_id(value) -> int | None:
@@ -112,7 +131,8 @@ def _bounded_attachment(attachment):
 def _store_report(conn, row: dict, event_row_id: int, generation: int, fields: dict) -> None:
     """One report per generation: the first `wm.report` of the session's current generation is
     stored, on an ended session too. A late report of an older generation is recorded only, so
-    it never replaces the newer generation's."""
+    it never replaces the newer generation's. `fields` is already redacted (`_redacted`); the
+    attachments are redacted here."""
     if generation != row["generation"]:
         return
     earlier = conn.execute(
@@ -128,8 +148,9 @@ def _store_report(conn, row: dict, event_row_id: int, generation: int, fields: d
         "UPDATE sessions SET report = %s, report_status = %s, report_attachments = %s "
         "WHERE id = %s",
         (
-            _cut_report(fields.get("summary")), status if isinstance(status, str) else None,
-            Jsonb([_bounded_attachment(a) for a in attachments])
+            _cut_report(fields.get("summary")),
+            status if isinstance(status, str) else None,
+            Jsonb([_bounded_attachment(redact.tree(a)) for a in attachments])
             if isinstance(attachments, list) else None,
             row["id"],
         ),
@@ -138,7 +159,8 @@ def _store_report(conn, row: dict, event_row_id: int, generation: int, fields: d
 
 def _merge_meta(conn, row: dict, fields: dict) -> None:
     """String keys and values only; a value is cut to META_VALUE_MAX_CHARS; a key that would
-    take the row past META_MAX_KEYS is dropped, while an existing key is always updated."""
+    take the row past META_MAX_KEYS is dropped, while an existing key is always updated. A key
+    that names a secret (`GITHUB_TOKEN`) keeps only the mark as its value."""
     incoming = fields.get("meta")
     if not isinstance(incoming, dict):
         return
@@ -147,7 +169,8 @@ def _merge_meta(conn, row: dict, fields: dict) -> None:
         if not isinstance(key, str) or not isinstance(value, str):
             continue
         if key in merged or len(merged) < META_MAX_KEYS:
-            merged[key] = value[:META_VALUE_MAX_CHARS]
+            merged[key] = (redact.MARK if redact.names_a_secret(key)
+                           else redact.text(value)[:META_VALUE_MAX_CHARS])
     conn.execute("UPDATE sessions SET meta = %s WHERE id = %s", (Jsonb(merged), row["id"]))
 
 
@@ -155,7 +178,9 @@ def _ingest_one(conn, item, owned: set[int], now: datetime) -> str:
     event_id, session_id, generation, type_, at, fields, claude_session_id = _parse(item)
     if session_id not in owned:
         raise _Rejected("not a session of this machine")
-    payload = {"generation": generation, "fields": _stored_fields(type_, fields),
+    # A report's row keeps only its status, so its body is redacted after the dedupe.
+    stored = _redacted(_stored_fields(type_, fields))
+    payload = {"generation": generation, "fields": stored,
                "claude_session_id": claude_session_id}
     inserted = conn.execute(
         "INSERT INTO session_events (event_id, session_id, type, at, payload) "
@@ -164,6 +189,7 @@ def _ingest_one(conn, item, owned: set[int], now: datetime) -> str:
     ).fetchone()
     if inserted is None:
         return "duplicates"
+    fields = _redacted(fields) if type_ == "wm.report" else stored
     row, view = sessions.load_view(conn, session_id, lock=True)
     event = states.Event(event_id=event_id, type=type_, at=at, generation=generation,
                          fields=fields, claude_session_id=claude_session_id)

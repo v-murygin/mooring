@@ -168,10 +168,10 @@ const cut = (s: string, n: number): string => Array.from(s).slice(0, n).join('')
  *  `schedules._from_session`: a worktree session repeats in a new worktree of
  *  its repo, in the same subfolder when its cwd is the worktree path or under
  *  it (`cwd === path || cwd.startsWith(path + '/')`), else in the repo
- *  itself; the name is its title, else its prompt's first 40 characters, cut
- *  to 80. */
+ *  itself; a fork in another session's worktree (`in_worktree`) the same way;
+ *  the name is its title, else its prompt's first 40 characters, cut to 80. */
 function draftFromSession(src: SessionDetail['session']): Partial<Draft> {
-  const tree = src.worktree
+  const tree = src.worktree ?? src.in_worktree
   const inside = tree && (src.cwd === tree.path || src.cwd.startsWith(`${tree.path}/`))
   const cwd = tree ? tree.repo + (inside ? src.cwd.slice(tree.path.length) : '') : src.cwd
   const prompt = src.start_prompt ?? ''

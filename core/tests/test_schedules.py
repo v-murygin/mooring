@@ -229,6 +229,47 @@ def test_create_from_session_copies_settings(conn):
     assert (status, out["detail"]) == (400, "unknown field 'nope'")
 
 
+def test_a_schedule_from_a_fork_in_a_worktree_makes_its_own_worktree(conn):
+    # a fork keeps its source's folder and has no worktree of its own: its schedule takes the
+    # source worktree's repo like the source's schedule would, removed or not, and never runs
+    # in another session's folder; a folder that only shares the prefix is a plain folder
+    mid, _ = machine(conn)
+    current_agent(conn, mid, "0.4.0")
+    daily = {"kind": "daily", "time": "09:00", "days": []}
+    tree, _ = start(conn, mid, worktree=True, title="tree")
+    path = f"/r/.claude/worktrees/cs-{tree}"
+    conn.execute("UPDATE sessions SET cwd = %s, worktree = %s WHERE id = %s",
+                 (path, Jsonb({"path": path, "branch": f"wm/cs-{tree}", "repo": "/r"}), tree))
+    fork, _ = start(conn, mid, title="fork")
+    beside, _ = start(conn, mid, title="beside")
+    conn.execute("UPDATE sessions SET cwd = %s WHERE id = %s", (path + "/web", fork))
+    conn.execute("UPDATE sessions SET cwd = %s WHERE id = %s", (path + "x", beside))
+    conn.commit()
+
+    def made_from(sid):
+        status, out = call(conn, "POST", PATH, PANEL_TOKEN,
+                           {"from_session": sid, "recurrence": daily})
+        assert status == 201, out
+        return out["schedule"]["cwd"], out["schedule"]["worktree"]
+
+    def in_worktree(sid):
+        # the session detail's field the panel's "Repeat on a schedule" form maps the same way
+        status, out = call(conn, "GET", f"/api/sessions/{sid}", PANEL_TOKEN)
+        assert status == 200, out
+        return out["session"]["in_worktree"]
+
+    assert made_from(fork) == ("/r/web", True)
+    assert made_from(beside) == (path + "x", False)
+    assert in_worktree(fork) == {"path": path, "repo": "/r"}
+    assert in_worktree(beside) is None and in_worktree(tree) is None
+    conn.execute("UPDATE sessions SET worktree = worktree || %s WHERE id = %s",
+                 (Jsonb({"removed_at": "2026-01-01T00:00:00+00:00"}), tree))
+    conn.commit()
+    assert made_from(fork) == ("/r/web", True)
+    assert made_from(tree) == ("/r", True)
+    assert in_worktree(fork) == {"path": path, "repo": "/r"}
+
+
 def test_from_session_without_prompt_400(conn):
     mid, _ = machine(conn)
     sid = add_session(conn, mid, state="ended")

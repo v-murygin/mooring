@@ -4,7 +4,7 @@ automatic cleanup."""
 from datetime import timedelta
 
 from helpers import PANEL_TOKEN, call
-from test_fork import current_agent
+from test_fork import current_agent, fork
 from test_sessions import (  # noqa: F401 - fresh_absences is an autouse fixture
     add_session,
     answer,
@@ -176,6 +176,61 @@ def test_resume_refused_after_removal(conn):
     answer(conn, token, claim(conn, mid)["id"])
     status, out = resume(conn, sid)
     assert status == 409 and out["detail"] == "Its worktree was removed - Duplicate it instead"
+
+
+def test_a_fork_waits_while_its_worktree_is_being_removed(conn):
+    mid, token = machine(conn)
+    current_agent(conn, mid)
+    sid = worktree_session(conn, mid, token)
+    path = session_row(conn, sid)["worktree"]["path"]
+    status, out = fork(conn, mid, sid)
+    assert status == 201, out
+    forked = out["session_id"]
+    assert claim(conn, mid)["id"] == out["command_id"]
+    answer(conn, token, out["command_id"], data={"pane_pid": 4322, "cwd": path + "/app"})
+    for each in (sid, forked):
+        end(conn, each)
+    assert remove(conn, sid)[0] == 201
+    waiting = (409, {"detail": "Its worktree is being removed - try again in a minute"})
+    assert resume(conn, forked) == waiting
+    assert fork(conn, mid, sid) == waiting
+    assert fork(conn, mid, forked) == waiting
+    assert [c["type"] for c in commands_for(conn, forked)] == ["start"]
+    # the agent kept it: both resume again
+    answer(conn, token, claim(conn, mid)["id"], "failed", detail="dirty")
+    assert resume(conn, forked)[0] == 201
+
+
+def test_a_fork_in_a_removed_worktree_is_refused_naming_the_worktree_session(conn):
+    # the fork keeps the source's folder; a Duplicate of the fork would reuse the missing
+    # folder, so the refusal names the session whose Duplicate makes a new worktree
+    mid, token = machine(conn)
+    current_agent(conn, mid)
+    sid = worktree_session(conn, mid, token)
+    path = session_row(conn, sid)["worktree"]["path"]
+    status, out = fork(conn, mid, sid)
+    assert status == 201, out
+    forked = out["session_id"]
+    assert claim(conn, mid)["id"] == out["command_id"]
+    answer(conn, token, out["command_id"], data={"pane_pid": 4322, "cwd": path + "/app"})
+    # a folder that only shares the string prefix, "cs-1x" beside "cs-1"
+    beside = add_session(conn, mid)
+    conn.execute("UPDATE sessions SET cwd = %s WHERE id = %s", (path + "x", beside))
+    conn.commit()
+    for each in (sid, forked, beside):
+        end(conn, each)
+    assert remove(conn, sid)[0] == 201
+    answer(conn, token, claim(conn, mid)["id"])
+    before = session_row(conn, forked)
+
+    refused = (409, {"detail": f"Its worktree was removed - Duplicate cs-{sid} instead"})
+    assert resume(conn, forked) == refused
+    assert [c["type"] for c in commands_for(conn, forked)] == ["start"]
+    after = session_row(conn, forked)
+    assert (after["generation"], after["state"]) == (before["generation"], "ended")
+    assert fork(conn, mid, forked) == refused
+    assert fork(conn, mid, sid) == refused
+    assert resume(conn, beside)[0] == 201
 
 
 # --- automatic cleanup ------------------------------------------------------------------------

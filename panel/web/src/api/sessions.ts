@@ -91,6 +91,9 @@ export interface SessionDetail {
     report_attachments: unknown
     /** The first `start` command's prompt: what Duplicate prefills. */
     start_prompt?: string | null
+    /** Another session's worktree (removed or not) that holds this session's
+     *  folder, for a session with no worktree of its own, such as a fork. */
+    in_worktree?: Pick<Worktree, 'path' | 'repo'> | null
   }
   events: SessionEvent[]
   answer: AnswerOffer

@@ -1,10 +1,11 @@
 """The notification outbox: Telegram leases a delivery (one notice to one chat), sends it,
-then acknowledges, releases or refuses it. Web push leases the notice itself."""
+then acknowledges, releases or refuses it. Web push leases the notice itself, and only the
+panel may: its claim carries every subscription's keys."""
 
 import re
 from datetime import timedelta
 
-from . import http, telegram_bot, tgsettings
+from . import auth, http, telegram_bot, tgsettings
 
 # A lease older than this is taken back by the next claim: the consumer that held it
 # died between claim and ack, release or refusal.
@@ -283,10 +284,12 @@ def _id_list(body: dict, name: str) -> list[int]:
 
 
 def _push_claim_route(ctx):
+    auth.require_panel(ctx.principal)
     return 200, push_claim(ctx.conn, ctx.now)
 
 
 def _pushed_route(ctx):
+    auth.require_panel(ctx.principal)
     nid = http.path_id(ctx.params["id"])
     ok, gone, failed = (_id_list(ctx.body, n) for n in ("ok", "gone", "failed"))
     if not mark_pushed(ctx.conn, nid, ok, gone, failed, ctx.now):

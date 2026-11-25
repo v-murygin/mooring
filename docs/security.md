@@ -14,7 +14,7 @@ Who can reach what in Tether, how each caller proves who it is, and what Tether 
 | Anyone | `/api/health`, `/api/machines/pair` and the join routes | nothing | `public` |
 
 - **Front tokens.** The panel token and the telegram token are two random values, made once with `secrets.token_urlsafe(32)` and set to the same value in every app that lists them. Core compares them in constant time. An unset or empty front token never matches anything, so a deploy that lost a token refuses every request instead of accepting a header-less one.
-- **Panel-only actions.** The telegram token holds `owner` too, but the decisions the owner makes on the panel's screen behind Access require the panel as the caller: approving or denying a joining Mac, saving or removing the bot, and linking, muting, unlinking or testing a chat. With the telegram token, core answers 403.
+- **Panel-only actions.** The telegram token holds `owner` too, but the decisions the owner makes on the panel's screen behind Access require the panel as the caller: approving or denying a joining Mac, saving or removing the bot, and linking, muting, unlinking or testing a chat. All of web push is the panel's too: listing, storing, looking up and removing a device's push subscription, and the push sender's lane (claiming a notice with the subscriptions' keys and reporting the result). With the telegram token, core answers 403.
 - **Machine tokens** are bound to one machine id. A machine principal has no `read` or `owner` scope, and every machine route touches only its own machine's rows. The panel routes every frame of an agent's socket by the machine id that socket proved, never by a field of the frame, and only while that socket is the machine's registered one: a socket another connection replaced is ignored.
 
 ## Cloudflare Access
@@ -73,9 +73,10 @@ The owner pastes the bot token in the panel (Settings > Telegram). The panel che
 
 ## Never stored, never logged
 
-- **Session content stays on the Mac.** Pane bytes, transcript text, file contents, diffs and uploaded files travel from the agent through the panel's relay to the browser (or back), live, held in memory only for one frame or one request. They never reach core, Postgres or a log line. The panel logs a frame's op, size, duration and outcome code, never its contents.
+- **Session content stays on the Mac.** Pane bytes, transcript text, file contents, diffs and uploaded files travel from the agent through the panel's relay to the browser (or back), live, held in memory only for one frame or one request. They never reach core, Postgres or a log line. The panel logs a frame's op, size, duration and outcome code, never its contents. The session text that does reach core is what the [hook allowlist](#the-hook-allowlist) keeps and what a session sends on purpose with `tether report`, `tether ask` and `tether meta`.
 - **On the Mac** these live only where they already belong: the pane capture `panes/cs-<id>.log` (capped at 8 MiB) and the uploads in `attachments/cs-<id>/` (folder 0700, files 0600, deleted after 7 days) in the agent's state folder `~/.local/state/workflow-murygin`, and Claude Code's own transcripts. History reads only an id, a folder, a title and a time from each transcript.
-- **No secret** enters the repo, a log line, a test fixture or a Postgres row, other than the sha256 columns and the one encrypted bot token.
+- **No secret** enters the repo, a log line, a test fixture or a Postgres row, other than the sha256 columns and the one encrypted bot token. Session text can still quote one, so core hides it first.
+- **Secret-like text is hidden.** Before core stores or sends session text, it replaces token- and password-like parts with `[secret hidden]`: private key blocks; GitHub, GitLab, Anthropic, OpenAI, Stripe, Slack, AWS, Telegram bot and Google key shapes; Slack webhook URLs; `Bearer` and `Basic` credentials and the value of an `Authorization` header; JWTs; the password in `scheme://user:password@host`; the value of a `--password` or `--token` style flag; and the value of a `key=value` or `"key": "value"` pair whose key names a secret (password, secret, token, api_key, access_key, private_key, auth and the like). A `key: value` in prose or code is hidden only when the value looks like a credential (six or more characters with a letter and a digit or symbol), so `password: str` or `auth: AuthConfig` stays. A `tether meta` value whose key names a secret is hidden whole. This covers notification and elicitation messages, question text, `tether ask` text, a report's summary and attachments, `tether meta` values, a failed command's detail, and the title, text and quote of every notice. Option labels, form values, call keys, ids and paths stay exact, because an answer is matched against them on the screen. Long random-looking text with no known shape is kept, so paths and commit hashes stay readable. A match is never logged, and every rule runs in linear time, so a large report cannot stall core. The rules live in `core/wm_core/redact.py`.
 - **Pairing codes and link codes** are stored only as sha256. A pairing code travels to `tether pair` as one argv item and is never stored on the Mac.
 - **Health is counts only.** `/api/health` is public, so it answers the database state and outbox counts, never a notification's content.
 
@@ -107,6 +108,8 @@ No prompt, no tool input beyond its hash, no tool response and no assistant mess
 - A prompt that starts with `-` or names a `claude` subcommand is refused, because `claude`'s own parser would read it as an option or run the subcommand.
 - Owner text is capped at 256 KiB and may not hold a NUL.
 - Every `tether` subcommand refuses to run as root.
+
+A session started from the panel, Telegram or a schedule runs full Claude Code on the Mac, as the owner. It sees every MCP server in `~/.claude.json` and every skill, and works in the permission mode it was started in or switched to, `bypassPermissions` included. Tether is not a sandbox and filters no tools: the owner chooses the mode of each session and the MCP servers of each Mac.
 
 ## The Mac app
 

@@ -31,6 +31,11 @@ const SOURCE = {
   start_prompt: 'Rewrite the relay to keep one future per query.',
   worktree: { path: '/work/a/.claude/worktrees/cs-406', branch: 'wm/cs-406', repo: '/work/a' },
 }
+// A fork of SOURCE: its folder is inside SOURCE's worktree, and it has no worktree of its own.
+const FORK = {
+  ...SOURCE, id: 407, title: 'Try the relay rewrite (fork)', tmux_name: 'cs-407', worktree: null,
+  in_worktree: { path: '/work/a/.claude/worktrees/cs-406', repo: '/work/a' },
+}
 
 function reply(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status })
@@ -43,6 +48,7 @@ function stub({ preview, save }: { preview?: Answer; save?: Answer } = {}) {
     const body = init?.body ? JSON.parse(String(init.body)) : {}
     if (url === '/_api/machines') return reply({ machines })
     if (url === '/_api/sessions/406') return reply({ session: SOURCE, events: [], answer: { buttons: [], reason: null } })
+    if (url === '/_api/sessions/407') return reply({ session: FORK, events: [], answer: { buttons: [], reason: null } })
     if (url === '/_api/schedules/preview') {
       return preview ? preview(body) : reply({ describe: 'Every day at 09:00', upcoming: UPCOMING })
     }
@@ -319,6 +325,18 @@ describe('ScheduleForm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mon' }))
     expect(screen.getByText('Pick at least one day')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  })
+
+  it("from=<id> of a fork in another session's worktree repeats in a new worktree of that repo, as core's _from_session does", async () => {
+    const fetchMock = stub()
+    renderAt('/schedules/new?from=407')
+    expect(await screen.findByLabelText('Name')).toHaveValue('Try the relay rewrite (fork)')
+    expect(screen.getByText('/work/a/web')).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'New worktree' })).toHaveAttribute('aria-checked', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(bodies(fetchMock, '/_api/schedules')).toHaveLength(1))
+    expect(bodies(fetchMock, '/_api/schedules')[0]).toMatchObject({ cwd: '/work/a/web', worktree: true })
   })
 
   it("from=<id> folds the subfolder only inside the worktree's own path, as core's _from_session does", async () => {

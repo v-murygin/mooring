@@ -1,9 +1,9 @@
-"""Web push subscription routes. The outbox lane lives in `outbox.py`."""
+"""Web push subscription routes, for the panel only. The outbox lane lives in `outbox.py`."""
 
 import re
 from urllib.parse import urlsplit
 
-from . import http
+from . import auth, http
 
 _B64URL = re.compile(r"[A-Za-z0-9_-]+")
 ENDPOINT_MAX = 1024
@@ -86,6 +86,7 @@ def lookup_subscription(conn, body: dict) -> dict | None:
 
 
 def _lookup_route(ctx):
+    auth.require_panel(ctx.principal)
     found = lookup_subscription(ctx.conn, ctx.body)
     if found is None:
         raise http.HttpError(404, "not found")
@@ -93,14 +94,17 @@ def _lookup_route(ctx):
 
 
 def _list_route(ctx):
+    auth.require_panel(ctx.principal)
     return 200, {"subscriptions": list_subscriptions(ctx.conn)}
 
 
 def _create_route(ctx):
+    auth.require_panel(ctx.principal)
     return 201, {"id": upsert_subscription(ctx.conn, ctx.body)}
 
 
 def _delete_route(ctx):
+    auth.require_panel(ctx.principal)
     if not delete_subscription(ctx.conn, http.path_id(ctx.params["id"])):
         raise http.HttpError(404, "not found")
     return 204, {}
