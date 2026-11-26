@@ -14,7 +14,7 @@ from wm_telegram import bot, delivery, holder
 from wm_telegram import main as tg_main
 from wm_telegram.bot import BotContext
 from wm_telegram.core import Core
-from wm_telegram.holder import BotHolder, Follower
+from wm_telegram.holder import BotHolder, Follower, Profile
 from wm_telegram.link import LinkedChats
 
 OWNER = 42
@@ -66,8 +66,9 @@ class BotTelegram(FakeTelegram):
         return self._bots.chat
 
 
-def me(bot_id, username):
-    return {"id": bot_id, "is_bot": True, "first_name": "Bot", "username": username}
+def me(bot_id, username, topics=False):
+    return {"id": bot_id, "is_bot": True, "first_name": "Bot", "username": username,
+            "has_topics_enabled": topics}
 
 
 class Clock:
@@ -463,3 +464,74 @@ def test_a_status_report_for_a_removed_bot_is_404(fake_core):
     assert BotConfig().route("POST", "/api/telegram/status", {"ok": True})[0] == 200
     config.status_answer = (503, {"detail": "down"})
     assert config.route("POST", "/api/telegram/status", {"ok": True})[0] == 503
+
+
+def test_a_verified_bot_with_topic_mode_sets_the_profile(fake_core, clock):
+    config = BotConfig(token=TOKEN_A, chats=[OWNER])
+    bots = Bots({TOKEN_A: me(7000001, "tether_test_bot", topics=True)})
+    follow, held, _ = follower(fake_core, config, bots, clock, [])
+    assert held.profile() == Profile(False, None)
+    follow.turn()
+    assert held.profile() == Profile(True, "tether_test_bot")
+
+
+@pytest.mark.parametrize("flag", [False, "yes", None, 1])
+def test_topic_mode_is_off_when_getme_omits_it_or_says_false(fake_core, clock, flag):
+    config = BotConfig(token=TOKEN_A, chats=[OWNER])
+    answer = me(7000001, "tether_test_bot")
+    if flag is None:
+        del answer["has_topics_enabled"]
+    else:
+        answer["has_topics_enabled"] = flag
+    follow, held, _ = follower(fake_core, config, Bots({TOKEN_A: answer}), clock, [])
+    follow.turn()
+    assert held.profile() == Profile(False, "tether_test_bot")
+
+
+def test_a_toggle_is_seen_on_the_next_check_without_a_new_version(fake_core, clock):
+    config = BotConfig(token=TOKEN_A, chats=[OWNER])
+    bots = Bots({TOKEN_A: me(7000001, "tether_test_bot", topics=False)})
+    follow, held, _ = follower(fake_core, config, bots, clock, [])
+    follow.turn()
+    assert held.profile().topics is False
+    bots.me[TOKEN_A] = me(7000001, "tether_test_bot", topics=True)
+    follow.turn()  # not due yet: getMe is not asked again
+    assert held.profile().topics is False
+    clock.now += holder.CHECK_SECONDS
+    follow.turn()
+    assert held.version == 1
+    assert held.profile() == Profile(True, "tether_test_bot")
+
+
+def test_clear_and_a_refused_token_reset_the_profile(fake_core, clock):
+    config = BotConfig(token=TOKEN_A, chats=[OWNER])
+    bots = Bots({TOKEN_A: me(7000001, "tether_test_bot", topics=True)})
+    follow, held, _ = follower(fake_core, config, bots, clock, [])
+    follow.turn()
+    assert held.profile().topics is True
+    held.clear()
+    assert held.profile() == Profile(False, None)
+
+    clock.now += holder.CHECK_SECONDS
+    follow.turn()  # the holder is empty: verified again
+    assert held.profile().topics is True
+    bots.me[TOKEN_A] = refused(TOKEN_A)
+    clock.now += holder.CHECK_SECONDS
+    follow.turn()
+    assert held.client() is None
+    assert held.profile() == Profile(False, None)
+
+
+def test_swap_resets_the_profile(fake_core, clock):
+    held = BotHolder(make_client=Bots({}))
+    held.set_profile(True, "tether_test_bot")
+    held.swap(TOKEN_A, 7000001, 1)
+    assert held.profile() == Profile(False, None)
+
+
+def test_the_env_pair_sets_the_profile_too(fake_core, clock):
+    config = BotConfig()
+    bots = Bots({TOKEN_A: me(7000001, "tether_test_bot", topics=True)})
+    follow, held, _ = follower(fake_core, config, bots, clock, [], env=(TOKEN_A, OWNER))
+    follow.turn()
+    assert held.profile() == Profile(True, "tether_test_bot")

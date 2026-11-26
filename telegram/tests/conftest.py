@@ -33,6 +33,9 @@ class FakeTelegram:
     `fail_with` makes the next send raise that exception; `fail_next(exc, n)`
     queues it for the next `n` sends, `edit_fail_next(exc, n)` for the next `n`
     edits. `delete_ok` is what `delete_message` answers.
+    `send_message` records `message_thread_id` only when it is given. `create_forum_topic`
+    answers the next topic id from 9000 and `delete_forum_topic` answers `delete_topic_ok`;
+    `fail_topic_next(exc, n)` makes the next `n` of either raise `exc`.
     """
 
     def __init__(self):
@@ -41,7 +44,10 @@ class FakeTelegram:
         self._next_id = 100
         self._failures = []
         self._edit_failures = []
+        self._topic_failures = []
+        self._next_topic_id = 9000
         self.delete_ok = True
+        self.delete_topic_ok = True
 
     @property
     def fail_with(self):
@@ -57,18 +63,24 @@ class FakeTelegram:
     def edit_fail_next(self, exc, times):
         self._edit_failures = [exc] * times
 
+    def fail_topic_next(self, exc, times):
+        self._topic_failures = [exc] * times
+
     def sent(self):
         """The kwargs of every send_message call, in order."""
         return [kw for name, kw in self.calls if name == "send_message"]
 
     def send_message(self, chat_id, text, reply_markup=None, parse_mode="HTML",
                      silent=False, reply_to=None, force_reply=False, link_preview=True,
-                     force_reply_placeholder=None):
-        self.calls.append(("send_message", {
+                     force_reply_placeholder=None, message_thread_id=None):
+        call = {
             "chat_id": chat_id, "text": text, "reply_markup": reply_markup,
             "parse_mode": parse_mode, "silent": silent, "reply_to": reply_to,
             "force_reply": force_reply, "link_preview": link_preview,
-            "force_reply_placeholder": force_reply_placeholder}))
+            "force_reply_placeholder": force_reply_placeholder}
+        if message_thread_id is not None:
+            call["message_thread_id"] = message_thread_id
+        self.calls.append(("send_message", call))
         if self._failures:
             raise self._failures.pop(0)
         message_id = self._next_id
@@ -86,6 +98,20 @@ class FakeTelegram:
     def delete_message(self, chat_id, message_id):
         self.calls.append(("delete_message", {"chat_id": chat_id, "message_id": message_id}))
         return self.delete_ok
+
+    def create_forum_topic(self, chat_id, name):
+        self.calls.append(("create_forum_topic", {"chat_id": chat_id, "name": name}))
+        if self._topic_failures:
+            raise self._topic_failures.pop(0)
+        topic_id = self._next_topic_id
+        self._next_topic_id += 1
+        return topic_id
+
+    def delete_forum_topic(self, chat_id, topic_id):
+        self.calls.append(("delete_forum_topic", {"chat_id": chat_id, "topic_id": topic_id}))
+        if self._topic_failures:
+            raise self._topic_failures.pop(0)
+        return self.delete_topic_ok
 
     def set_my_commands(self, commands, chat_id):
         self.calls.append(("set_my_commands", {"commands": commands, "chat_id": chat_id}))
