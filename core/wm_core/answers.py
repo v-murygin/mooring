@@ -223,6 +223,11 @@ def reply_target(conn, chat_id: int, telegram_message_id: int) -> dict | None:
         if sent is None:
             return None
         session_id, other_prompt = sent["session_id"], None
+    return session_target(conn, session_id, other_prompt)
+
+
+def session_target(conn, session_id: int, other_prompt: dict | None) -> dict:
+    """What a reply to a session needs to know: its origin, state and open questions."""
     row = conn.execute(
         "SELECT origin, state, needs_input_kind, jsonb_array_length(markers) AS open_markers "
         "FROM sessions WHERE id = %s",

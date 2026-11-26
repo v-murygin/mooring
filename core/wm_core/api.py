@@ -14,6 +14,7 @@ from . import (
     sessions,
     telegram_bot,
     telegram_chats,
+    telegram_topics,
     tgsettings,
     watchdog,
 )
@@ -31,6 +32,7 @@ ROUTES = (
     + tgsettings.ROUTES
     + telegram_bot.ROUTES
     + telegram_chats.ROUTES
+    + telegram_topics.ROUTES
     + push.ROUTES
     + presence.ROUTES
     + schedules.ROUTES

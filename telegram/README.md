@@ -67,6 +67,7 @@ docker build -f telegram/Dockerfile -t tether-telegram .
 | `wm_telegram/home.py`, `lists.py`, `sessions_view.py`, `machines_view.py`, `schedules_view.py`, `settings_view.py` | screens |
 | `wm_telegram/answer_buttons.py`, `actions.py`, `newsession.py` | buttons and actions |
 | `wm_telegram/delivery.py`, `replies.py`, `prompts.py` | notifications and message text |
+| `wm_telegram/topics.py` | a session's topic: made, bound in core, made again when deleted |
 | `tests/` | pytest suite |
 
 ## Related docs

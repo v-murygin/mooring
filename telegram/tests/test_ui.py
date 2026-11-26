@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import urllib.error
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -13,6 +14,7 @@ import worlds
 from wm_telegram import actions, nav, ui
 from wm_telegram.bot import BotContext
 from wm_telegram.core import Core
+from wm_telegram.tgapi import TopicSender
 
 OWNER = 42
 
@@ -153,6 +155,17 @@ def test_a_failed_delete_is_ignored(ctx, tg, monkeypatch):
     assert [kw["text"] for kw in tg.sent()] == ["one", "two", "three"]
     assert ui._screens[OWNER] == 102
 
+
+
+def test_a_screen_in_a_topic_replaces_only_that_topics_screen(ctx, tg):
+    topic = replace(ctx, topic_id=77, tg=TopicSender(tg, 77))
+    assert ui.open_screen(ctx, "main") == 100
+    assert ui.open_screen(topic, "first in 77") == 101
+    assert ui.open_screen(topic, "second in 77") == 102
+    assert [kw.get("message_thread_id") for kw in tg.sent()] == [None, 77, 77]
+    assert [kw for name, kw in tg.calls if name == "delete_message"] == [
+        {"chat_id": OWNER, "message_id": 101}]
+    assert ui._screens[OWNER] == 100 and ui._screens[(OWNER, 77)] == 102
 
 def test_once_is_true_only_the_first_time():
     assert ui.once("sxc", OWNER, 9)

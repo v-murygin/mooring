@@ -108,6 +108,7 @@ Names, not links: search for them. Each component's README has its run and test 
 - `schedules` and `recurrence` hold scheduled starts. `scheduler` runs the 15-second tick.
 - `watchdog` holds the watchdog's commands, events and heartbeat.
 - `telegram_bot` and `telegram_chats` hold the owner's bot and the linked chats. `secrets` is the only module that encrypts or decrypts.
+- `telegram_topics` holds each session's Telegram topic per chat and answers the topic routes.
 - `push` stores push subscriptions. `health` serves `/api/health`.
 
 ### panel (`panel/wm_panel`, `panel/web`)
