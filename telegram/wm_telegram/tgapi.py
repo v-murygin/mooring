@@ -62,6 +62,18 @@ def retry_after(err) -> int | None:
     return seconds if isinstance(seconds, int) and seconds > 0 else None
 
 
+TOPIC_GONE_MARKERS = ("thread not found", "topic_deleted", "topic not found", "topic_id_invalid")
+
+
+def topic_gone(err) -> bool:
+    """True for a 400 that says the topic a call named no longer exists. Only an
+    optimisation: delivery never depends on it to keep a notice."""
+    if not isinstance(err, urllib.error.HTTPError) or err.code != 400:
+        return False
+    description = error_description(err).lower()
+    return any(marker in description for marker in TOPIC_GONE_MARKERS)
+
+
 class TelegramApi:
     def __init__(self, token: str):
         self.token = token
@@ -77,7 +89,8 @@ class TelegramApi:
 
     def send_message(self, chat_id, text, reply_markup=None, parse_mode="HTML",
                      silent=False, reply_to=None, force_reply=False,
-                     link_preview=True, force_reply_placeholder=None) -> dict:
+                     link_preview=True, force_reply_placeholder=None,
+                     message_thread_id=None) -> dict:
         # reply_to attaches the message to an earlier one. allow_sending_without_reply
         # is on so a deleted original degrades to a plain message rather than a
         # 400 that leaves the owner with silence.
@@ -102,6 +115,8 @@ class TelegramApi:
             payload["reply_parameters"] = {
                 "message_id": reply_to, "allow_sending_without_reply": True,
             }
+        if message_thread_id is not None:
+            payload["message_thread_id"] = message_thread_id
         return self._post("sendMessage", payload)
 
     def edit_message(self, chat_id, message_id, text, reply_markup=None) -> dict | None:
@@ -147,6 +162,26 @@ class TelegramApi:
             raise
         return True
 
+    def create_forum_topic(self, chat_id, name) -> int:
+        """Make a topic in a chat and answer its `message_thread_id`; ValueError when the
+        answer carries no integer id."""
+        result = self._post("createForumTopic", {"chat_id": chat_id, "name": name})
+        topic_id = result.get("message_thread_id") if isinstance(result, dict) else None
+        if not isinstance(topic_id, int) or isinstance(topic_id, bool):
+            raise ValueError("createForumTopic answered no topic id")  # noqa: TRY004
+        return topic_id
+
+    def delete_forum_topic(self, chat_id, topic_id) -> bool:
+        """Delete a topic with its messages; False when Telegram answers 400 (already gone,
+        or topics are off). Any other failure raises."""
+        try:
+            self._post("deleteForumTopic", {"chat_id": chat_id, "message_thread_id": topic_id})
+        except urllib.error.HTTPError as err:
+            if err.code == 400:
+                return False
+            raise
+        return True
+
     def set_my_commands(self, commands, chat_id) -> None:
         """The command menu of one chat: `commands` is `(command, description)` pairs."""
         self._post("setMyCommands", {
@@ -178,3 +213,30 @@ class TelegramApi:
         with urllib.request.urlopen(req, timeout=timeout + 10) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
         return payload.get("result", [])
+
+
+class TopicSender:
+    """A client whose sends land in one topic. When Telegram says the topic is gone the send
+    is made once more without it, to the main chat, so a notice is never lost. Every other
+    attribute is the wrapped client's."""
+
+    def __init__(self, tg, topic_id):
+        self.inner = tg
+        self.topic_id = topic_id
+
+    def send_message(self, chat_id, text, **kw):
+        try:
+            return self.inner.send_message(
+                chat_id, text, message_thread_id=self.topic_id, **kw)
+        except urllib.error.HTTPError as err:
+            if not topic_gone(err):
+                raise
+        return self.inner.send_message(chat_id, text, **kw)
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+
+def unwrap(tg):
+    """The raw client behind a TopicSender, else `tg` itself."""
+    return tg.inner if isinstance(tg, TopicSender) else tg

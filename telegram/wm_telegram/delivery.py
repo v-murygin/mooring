@@ -9,6 +9,12 @@ one linked chat, sent through the bot the holder runs at that turn.
 - A sent row whose ack fails stays claimed, NEVER released (the lease expiry costs at most one
   late second copy).
 - A core that cannot answer the claim is retried with backoff; nothing raises into the thread.
+- With topic mode on, a row whose `topic` core filled goes to its session's topic, made and bound
+  on its first notice and made again when the owner deleted it. A topic that cannot be made,
+  bound or sent into for a reason about the topic sends the notice to the main chat on the same
+  turn; so does a createForumTopic Telegram rate limits (429). Only the main-chat send decides
+  that a chat is gone. An idle turn deletes the topics of archived sessions, SWEEP_BATCH at a
+  time; a 429 on that cleanup pauses the cleanup only, never the claims.
 
 Log lines carry ids and exception type names, never titles or text.
 """
@@ -18,9 +24,9 @@ import time
 import urllib.error
 from collections.abc import Sequence
 
-from . import nav, ui
+from . import nav, topics, ui
 from .core import CoreDown, CoreRefused
-from .tgapi import error_description, esc, retry_after
+from .tgapi import error_description, esc, retry_after, topic_gone
 
 # Telegram's own cap on sendMessage `text`. Past it the API answers 400.
 MESSAGE_LIMIT = 4096
@@ -31,6 +37,8 @@ POLL_SECONDS = 5
 SEND_GAP_SECONDS = 1.0
 # Consecutive refusals of one row before the loop stops giving it back.
 SEND_ATTEMPTS = 5
+# Topics of archived sessions deleted per idle turn, SEND_GAP_SECONDS apart.
+SWEEP_BATCH = 5
 
 _MARKER = " ... (cut)"
 
@@ -134,11 +142,12 @@ def _message_id(result) -> int:
 
 
 def _post(tg, chat_id: int, row: dict, text: str, markup: dict | None,
-          link_preview: bool) -> int:
+          link_preview: bool, topic_id: int | None = None) -> int:
     """Put one step of a thread in the chat; the id of the message it ended on. A first step,
-    a row of no thread and a step with no earlier message are sent. Progress and success edit
-    the thread's message (an edit makes no sound), sent silently in its place when Telegram
-    no longer lets it be edited; a failure deletes it and is sent, so it makes a sound."""
+    a row of no thread and a step with no earlier message are sent, into `topic_id` when one is
+    given. Progress and success edit the thread's message (an edit makes no sound), sent
+    silently in its place when Telegram no longer lets it be edited; a failure deletes it and
+    is sent, so it makes a sound."""
     step, prior = row.get("thread_step"), row.get("thread_message_id")
     silent = bool(row.get("silent"))
     if prior is not None and step in ("progress", "final_ok"):
@@ -152,35 +161,81 @@ def _post(tg, chat_id: int, row: dict, text: str, markup: dict | None,
         silent = True
     elif prior is not None and step == "final_fail":
         tg.delete_message(chat_id, prior)  # False past 48 hours: it stays, the failure is sent
-    return _message_id(tg.send_message(chat_id, text, reply_markup=markup, silent=silent,
-                                       link_preview=link_preview))
+    sent = tg.send_message(chat_id, text, reply_markup=markup, silent=silent,
+                           link_preview=link_preview, message_thread_id=topic_id)
+    return _message_id(sent)
 
 
-def deliver(core, tg, row: dict) -> int | None:
+def _no_topic(err) -> bool:
+    """Whether a failure making or binding a topic sends the notice to the main chat."""
+    if isinstance(err, CoreRefused):
+        return err.status in (404, 409)  # chat unlinked, session archived, topic taken
+    if isinstance(err, urllib.error.HTTPError):  # 400, 403, 429: the main-chat send decides
+        return err.code < 500 and err.code not in BOT_WIDE_CODES
+    return False  # CoreDown, transport errors, a 5xx: release (via _verdict)
+
+
+def _topic_or_none(make):
+    """The topic `make()` answers, or None (the main chat) when it fails for a reason about the
+    topic, or Telegram's answer to making one carries no topic id; any other failure raises."""
+    try:
+        return make()
+    except ValueError:  # a garbled createForumTopic answer: the main-chat send decides
+        return None
+    except (CoreRefused, urllib.error.HTTPError) as err:
+        if _no_topic(err):
+            return None
+        raise
+
+
+def deliver(core, tg, row: dict, topics_on: bool = False) -> int | None:
     """Deliver one claimed delivery to its chat (`row["chat_id"]`); returns the Telegram message
-    id it ended on. Raises only what Telegram raises. A 400 for a row with buttons (e.g.
-    BUTTON_URL_INVALID) is permanent, so the message goes once more without a keyboard, the URL
-    buttons listed under the meaning."""
-    chat_id = row["chat_id"]
+    id it ended on. Raises what Telegram raises, and CoreDown or a 5xx CoreRefused while a topic
+    is bound. A 400 for a row with buttons (e.g. BUTTON_URL_INVALID) is permanent, so the
+    message goes once more without a keyboard, the URL buttons listed under the meaning.
+
+    With `topics_on` and a `topic` on the row the notice goes to the session's topic. A topic
+    Telegram says is gone is made again and the notice sent there once, buttons and all; any
+    other 400 or a 403 in a topic sends it to the main chat and keeps the binding, so only the
+    main-chat send decides that a chat is gone."""
+    chat_id, session_id = row["chat_id"], row.get("session_id")
     buttons = row.get("buttons") or []
     callbacks = row.get("callbacks") or []
-    markup = build_keyboard(buttons, callbacks, row.get("session_id"))
+    markup = build_keyboard(buttons, callbacks, session_id)
+    topic = row.get("topic") if topics_on else None
+    topic_id = None
+    if topic:
+        topic_id = _topic_or_none(lambda: topics.ensure(core, tg, chat_id, session_id, topic))
 
-    def post(text, markup):
+    def post(text, markup, tid):
         message = build_message_text(row.get("title"), text, row.get("facts") or [],
                                      quote=row.get("quote"))
         # A row that brings its own links as buttons is an alert, and a preview card under
         # it would only repeat one of them, larger.
-        return _post(tg, chat_id, row, message, markup, link_preview=not buttons)
+        return _post(tg, chat_id, row, message, markup, link_preview=not buttons,
+                     topic_id=tid)
+
+    def attempt(tid):
+        try:
+            return post(row.get("text"), markup, tid)
+        except urllib.error.HTTPError as err:
+            if (err.code != 400 or markup is None or _chat_gone(err)
+                    or (tid is not None and topic_gone(err))):
+                raise
+        links = [f"{b['text']} - {b['url']}" for b in buttons]
+        text = "\n".join(line for line in (row.get("text"), REFUSED_BUTTONS, *links) if line)
+        return post(text, None, tid)
 
     try:
-        return post(row.get("text"), markup)
+        return attempt(topic_id)
     except urllib.error.HTTPError as err:
-        if err.code != 400 or markup is None or _chat_gone(err):
+        if topic_id is None or err.code not in (400, 403):
             raise
-    links = [f"{b['text']} - {b['url']}" for b in buttons]
-    text = "\n".join(line for line in (row.get("text"), REFUSED_BUTTONS, *links) if line)
-    return post(text, None)
+        if topic_gone(err):  # deleted by hand: never resent without its buttons
+            new = _topic_or_none(lambda: topics.recreate(
+                core, tg, chat_id, session_id, topic_id, topic["name"]))
+            return attempt(new)  # once; a second failure goes to the loop
+        return attempt(None)  # any other 400, or a 403, in a topic: the main chat decides
 
 
 # 4xx answers about the bot, never about one row or one chat: a revoked token (401) or one
@@ -202,7 +257,10 @@ def _verdict(err) -> str:
     now. "count": the row itself is unsendable (a 4xx other than 429 and BOT_WIDE_CODES, or an
     unexpected error), refused after SEND_ATTEMPTS in a row. "release": a transport failure, a
     5xx, a 429, a bot-wide 4xx or a garbled 200 is about the moment or the bot, so an incident
-    never marks every row refused in turn."""
+    never marks every row refused in turn; so is a core that cannot bind a topic (CoreDown or a
+    5xx)."""
+    if isinstance(err, CoreDown) or (isinstance(err, CoreRefused) and err.status >= 500):
+        return "release"
     if isinstance(err, urllib.error.HTTPError):
         if _chat_gone(err):
             return "refuse"
@@ -213,14 +271,46 @@ def _verdict(err) -> str:
         else "count"
 
 
-def delivery_loop(core, holder, should_stop, sleep_fn=time.sleep, log=print) -> None:
+def sweep(core, tg, sleep_fn, log) -> Exception | None:
+    """Delete up to SWEEP_BATCH topics of archived sessions, each with its binding,
+    SEND_GAP_SECONDS apart. A topic already gone, or a chat Telegram refuses, drops the binding
+    too; any other failure ends this sweep, keeps the binding for a later idle turn and is
+    returned, so the loop can hold the next sweep back for a 429's `retry_after`."""
+    try:
+        bindings = core.archived_topics(SWEEP_BATCH)
+    except (CoreDown, CoreRefused) as err:
+        log(f"topic sweep failed: {type(err).__name__}")
+        return err
+    for binding in bindings:
+        session_id = binding.get("session_id")
+        try:
+            chat_id, topic_id = binding["chat_id"], binding["message_thread_id"]
+            try:
+                tg.delete_forum_topic(chat_id, topic_id)  # False: already gone
+            except urllib.error.HTTPError as err:
+                if not _chat_gone(err):
+                    raise
+            core.drop_topic(chat_id, session_id, topic_id)
+        except Exception as err:  # noqa: BLE001 - never crash the delivery thread
+            log(f"topic sweep failed for session {session_id}: {type(err).__name__}")
+            return err
+        sleep_fn(SEND_GAP_SECONDS)
+    return None
+
+
+def delivery_loop(core, holder, should_stop, sleep_fn=time.sleep, log=print,
+                  clock=time.monotonic) -> None:
     """Drain the notification outbox through the holder's bot, each delivery to its own chat,
     until should_stop(). One row per claim: 1 s after a send, POLL_SECONDS (or a 429's
-    `retry_after`) after an empty or failed claim or a failed send, so an outage never becomes a
-    spin. With no bot nothing is claimed."""
+    `retry_after`) after a failed send, POLL_SECONDS after an empty or failed claim, so an outage
+    never becomes a spin. With no bot nothing is claimed. With topic mode on, an empty claim
+    sweeps the topics of archived sessions first; a 429 that ends the sweep holds only the next
+    sweep back for its `retry_after`, while claims go on every POLL_SECONDS."""
     failures: dict[tuple, int] = {}
+    sweep_after = 0.0
     while not should_stop():
         tg = holder.client()
+        profile = holder.profile()
         if tg is None:
             sleep_fn(POLL_SECONDS)
             continue
@@ -231,12 +321,16 @@ def delivery_loop(core, holder, should_stop, sleep_fn=time.sleep, log=print) -> 
             sleep_fn(POLL_SECONDS)
             continue
         if row is None:
+            if profile.topics and clock() >= sweep_after:
+                wait = retry_after(sweep(core, tg, sleep_fn, log))
+                if wait:
+                    sweep_after = clock() + wait
             sleep_fn(POLL_SECONDS)
             continue
         nid, row_chat = row.get("id"), row.get("chat_id")
         key = (nid, row_chat)
         try:
-            message_id = deliver(core, tg, row)
+            message_id = deliver(core, tg, row, topics_on=profile.topics)
         except Exception as err:  # noqa: BLE001 - never crash the delivery thread
             verdict = _verdict(err)
             if verdict == "refuse":

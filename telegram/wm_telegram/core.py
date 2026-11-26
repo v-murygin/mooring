@@ -141,3 +141,27 @@ class Core:
     def event_detail(self, event_id: int) -> str | None:
         """The raw output of one watchdog event."""
         return self.call("GET", f"/api/watchdog/events/{event_id}").get("detail")
+
+    def topic(self, chat_id: int, session_id: int) -> dict:
+        """The session's topic in a chat: `{session_id, message_thread_id | None, name}`."""
+        return self.call("GET", f"/api/telegram/topics/{chat_id}/sessions/{session_id}")
+
+    def bind_topic(self, chat_id: int, session_id: int, topic_id: int) -> dict:
+        """Bind a topic to a session; the first binding wins: `{session_id, message_thread_id,
+        created}` carries the stored id."""
+        return self.call("PUT", f"/api/telegram/topics/{chat_id}/sessions/{session_id}",
+                         {"message_thread_id": topic_id})
+
+    def drop_topic(self, chat_id: int, session_id: int, topic_id: int) -> bool:
+        """Drop a binding when core still stores this id; whether it did."""
+        return self.call("POST", f"/api/telegram/topics/{chat_id}/sessions/{session_id}/drop",
+                         {"message_thread_id": topic_id}).get("dropped", False)
+
+    def topic_target(self, chat_id: int, topic_id: int) -> dict:
+        """What a message typed in a topic reaches, in the shape of a reply's target; 404 when
+        the topic is bound to no session."""
+        return self.call("GET", f"/api/telegram/topics/{chat_id}/by-id/{topic_id}")
+
+    def archived_topics(self, limit: int = 10) -> list[dict]:
+        """Bindings of archived sessions, `{chat_id, session_id, message_thread_id}` each."""
+        return self.call("GET", f"/api/telegram/topics/archived?limit={limit}").get("topics", [])

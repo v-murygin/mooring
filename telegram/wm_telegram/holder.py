@@ -12,6 +12,7 @@ in core: it is imported once and, while core cannot take it, run as is. Once a b
 Log lines name exception types only: a Telegram URL holds the token.
 """
 
+import collections
 import http.client
 import threading
 import time
@@ -33,6 +34,12 @@ _REFUSING_CODES = frozenset({401, 403, 404})
 _TRANSPORT = (urllib.error.URLError, OSError, ValueError, http.client.HTTPException)
 
 
+# What getMe says about the bot besides who it is: `topics` is `has_topics_enabled`, `username` the
+# bot's @name (None when getMe gives none). The default is a bot with no topic mode.
+Profile = collections.namedtuple("Profile", "topics username")
+_NO_PROFILE = Profile(False, None)
+
+
 def bot_id_of(token: str) -> int:
     """The bot's own user id: the numeric prefix of its token (`123456:ABC...`), 0 when the
     token has none."""
@@ -49,6 +56,7 @@ class BotHolder:
         self._client = None
         self._bot_id = 0
         self._version = None
+        self._profile = _NO_PROFILE
 
     def client(self):
         with self._lock:
@@ -69,14 +77,24 @@ class BotHolder:
         with self._lock:
             return self._version
 
+    def profile(self) -> Profile:
+        with self._lock:
+            return self._profile
+
+    def set_profile(self, topics: bool, username: str | None) -> None:
+        with self._lock:
+            self._profile = Profile(topics, username)
+
     def swap(self, token: str, bot_id: int, version: int) -> None:
         client = self._make(token)
         with self._lock:
             self._client, self._bot_id, self._version = client, bot_id, version
+            self._profile = _NO_PROFILE
 
     def clear(self) -> None:
         with self._lock:
             self._client, self._bot_id, self._version = None, 0, None
+            self._profile = _NO_PROFILE
 
 
 class Follower:
@@ -150,12 +168,14 @@ class Follower:
         verdict = self._verify(token, bot_id, version)
         if verdict is None:  # Telegram did not answer: the next turn tries again
             return
-        ok, username, error = verdict
+        ok, username, error, topics = verdict
         self._checked_now(version)
         if not ok:
             self._holder.clear()
-        elif self._holder.version != version or self._holder.client() is None:
-            self._holder.swap(token, bot_id, version)
+        else:
+            if self._holder.version != version or self._holder.client() is None:
+                self._holder.swap(token, bot_id, version)
+            self._holder.set_profile(topics, username)
         self._report(ok, username, error, version)
 
     def _run_on_env(self) -> None:
@@ -167,7 +187,7 @@ class Follower:
         verdict = self._verify(token, bot_id, "env")
         if verdict is None:
             return
-        ok, username, error = verdict
+        ok, username, error, topics = verdict
         self._checked_now(ENV_VERSION)
         if not ok:
             self._holder.clear()
@@ -177,6 +197,7 @@ class Follower:
         self._import(token, chat_id)
         if self._holder.version != ENV_VERSION:
             self._holder.swap(token, bot_id, ENV_VERSION)
+        self._holder.set_profile(topics, username)
         self._linked.use_env_chat(chat_id)
         self._report(True, username, None, None)
 
@@ -199,22 +220,23 @@ class Follower:
         self._log("telegram bot imported from the env")
 
     def _verify(self, token, bot_id, version) -> tuple | None:
-        """`(ok, username, error)` from getMe, or None when Telegram did not answer."""
+        """`(ok, username, error, topics)` from getMe, or None when Telegram did not answer."""
         try:
             me = self._make(token).get_me()
         except urllib.error.HTTPError as err:  # a URLError: first
             if err.code in _REFUSING_CODES:
                 self._log(f"telegram token refused (version {version}): {type(err).__name__}")
-                return False, None, REFUSED
+                return False, None, REFUSED, False
             self._log(f"telegram getMe failed: {type(err).__name__} {err.code}")
             return None
         except _TRANSPORT as err:
             self._log(f"telegram getMe failed: {type(err).__name__}")
             return None
         if not isinstance(me, dict) or me.get("id") != bot_id:
-            return False, None, OTHER_BOT
+            return False, None, OTHER_BOT, False
         username = me.get("username")
-        return True, username if isinstance(username, str) else None, None
+        topics = me.get("has_topics_enabled") is True
+        return True, username if isinstance(username, str) else None, None, topics
 
     def _report(self, ok: bool, username, error, version) -> None:
         try:

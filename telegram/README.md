@@ -1,6 +1,6 @@
 # telegram
 
-The Telegram bot service. It lets the owner follow and steer sessions from a chat: lists, session pages, answer buttons, new sessions, schedules, settings. It is stdlib-only by construction: it has no database driver and no dependencies, and reaches core and the panel over HTTP. Its outbound calls go to `api.telegram.org`, core and the panel.
+The Telegram bot service. It lets the owner follow and steer sessions from a chat: lists, session pages, answer buttons, new sessions, schedules, settings. When the bot has topic mode on, the notices of a session go to its own topic. It is stdlib-only by construction: it has no database driver and no dependencies, and reaches core and the panel over HTTP. Its outbound calls go to `api.telegram.org`, core and the panel.
 
 ## Run locally
 
@@ -67,6 +67,7 @@ docker build -f telegram/Dockerfile -t tether-telegram .
 | `wm_telegram/home.py`, `lists.py`, `sessions_view.py`, `machines_view.py`, `schedules_view.py`, `settings_view.py` | screens |
 | `wm_telegram/answer_buttons.py`, `actions.py`, `newsession.py` | buttons and actions |
 | `wm_telegram/delivery.py`, `replies.py`, `prompts.py` | notifications and message text |
+| `wm_telegram/topics.py` | a session's topic: made, bound in core, made again when deleted |
 | `tests/` | pytest suite |
 
 ## Related docs

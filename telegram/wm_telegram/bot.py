@@ -31,7 +31,7 @@ from . import (
 )
 from .core import Core
 from .panel_input import PanelInput
-from .tgapi import TelegramApi
+from .tgapi import TelegramApi, TopicSender
 
 # The command menu (setMyCommands, per linked chat), in menu order.
 COMMANDS = (
@@ -60,6 +60,10 @@ HELP = (
     "Reply to a session message to type into that session."
 )
 
+# The bot's own commands: in a session's topic these open their screen there, any other
+# `/word` is text for the session.
+OWN_COMMANDS = frozenset(name for name, _ in COMMANDS) | {"start"}
+
 UNKNOWN = "Unknown button"
 # A photo, a file or any other media: the bot forwards none, the panel's composer uploads files.
 NO_FILES = "Not sent - the bot takes text only. Attach images in the panel's composer"
@@ -81,6 +85,12 @@ class BotContext:
     # The numeric prefix of the bot token: a force-reply prompt is ours only when its
     # sender is this id.
     bot_id: int = 0
+    # Whether the bot's private chats have topic mode on (getMe), and the bot's username.
+    topics: bool = False
+    bot_username: str | None = None
+    # The Telegram topic this update came from: set only for a topic message while `topics`
+    # is on, and then `tg` sends into that topic.
+    topic_id: int | None = None
 
 
 def private_chat(update: dict) -> int | None:
@@ -116,6 +126,22 @@ def is_owner(update: dict, chat_id: int) -> bool:
     # The sender too: were the chat ever a group, a member's message must not reach a session.
     return ((message.get("chat") or {}).get("id") == chat_id
             and (message.get("from") or {}).get("id") == chat_id)
+
+
+def is_topic_root(reply: dict, topic_id: int) -> bool:
+    """Whether `reply` is the topic's first message: Telegram links every message typed in a
+    topic to it, so it is no reply the owner made."""
+    return reply.get("message_id") == topic_id or "forum_topic_created" in reply
+
+
+def _topic_id(source: dict) -> int | None:
+    """The topic a Message lives in: only a topic message with a valid thread id."""
+    tid = source.get("message_thread_id")
+    if source.get("is_topic_message") is not True:
+        return None
+    if not isinstance(tid, int) or isinstance(tid, bool) or tid <= 0:
+        return None
+    return tid
 
 
 def _command_name(text: str) -> str:
@@ -161,7 +187,7 @@ CALLBACKS = {
     "nw": _new_prompt,
     "h": _screen(home),
     **{prefix: _screen(sessions_view) for prefix in ("sl", "s", "sc", "sx", "sxc", "rn", "rp",
-                                                      "tp", "sa", "su", "ts", "tsp")},
+                                                      "tp", "sa", "su", "ts", "tsp", "tt")},
     **{prefix: _screen(machines_view) for prefix in ("ml", "m", "wd", "wdc", "wu", "wo",
                                                       "we")},
     **{prefix: _screen(history) for prefix in ("hm", "hi", "hg")},
@@ -222,6 +248,11 @@ def dispatch(ctx: BotContext, linked, update: dict) -> None:
     ctx = replace(ctx, chat_id=chat_id)
     callback = update.get("callback_query")
     message = update.get("message")
+    if ctx.topics:
+        source = (callback.get("message") if callback else message) or {}
+        tid = _topic_id(source)
+        if tid is not None:
+            ctx = replace(ctx, topic_id=tid, tg=TopicSender(ctx.tg, tid))
     if linked.contains(chat_id, refresh=False):
         handle_update(ctx, update)
     elif callback:
@@ -255,7 +286,20 @@ def handle_update(ctx: BotContext, update: dict) -> None:
     if any(message.get(kind) for kind in MEDIA):
         ctx.tg.send_message(ctx.chat_id, NO_FILES, reply_to=message["message_id"])
         return
-    if message.get("reply_to_message"):
+    reply = message.get("reply_to_message")
+    if ctx.topic_id is not None:
+        if reply and is_topic_root(reply, ctx.topic_id):
+            reply = None  # Telegram's link to the topic's first message, not the owner's reply
+        if reply is None:
+            text = message.get("text")
+            if not text:
+                return
+            if text.startswith("/") and _command_name(text) in OWN_COMMANDS:
+                _command(ctx, message, text)  # the bot's menu wins, its screen opens here
+            else:
+                replies.handle_topic_text(ctx, message)
+            return
+    if reply:
         replies.handle_reply(ctx, message)
         return
     text = message.get("text")
@@ -285,7 +329,9 @@ def poll_loop(ctx: BotContext, holder, linked, should_stop, log=print, sleep=Non
             continue
         if bot_id != polled_bot:
             offset, polled_bot = None, bot_id
-        turn = replace(ctx, tg=tg, bot_id=bot_id)
+        profile = holder.profile()
+        turn = replace(ctx, tg=tg, bot_id=bot_id, topics=profile.topics,
+                       bot_username=profile.username)
         try:
             updates = tg.get_updates(offset)
         except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as err:

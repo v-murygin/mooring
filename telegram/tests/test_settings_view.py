@@ -170,3 +170,23 @@ def test_an_older_core_without_watching_gets_no_watching_row(core, ctx, tg):
     assert "cf:w" not in [d for _t, d in buttons({"inline_keyboard": rows})]
     assert rows[-2] == [{"text": "Scheduled run missed: normal", "callback_data": "cf:k:u"}]
     assert rows[-1] == [{"text": "Home", "callback_data": "h"}]
+
+
+def test_settings_say_whether_topic_mode_is_on(core, ctx, tg):
+    serve(core, answer())
+    bot.handle_update(ctx, press("cf"))
+    assert "Topics</b> off - turn on topic mode for this bot in BotFather" in last_edit(tg)["text"]
+    ctx.topics = True
+    bot.handle_update(ctx, press("cf"))
+    assert ("<b>Topics</b> on - each session's notices go to its own topic"
+            in last_edit(tg)["text"])
+    # a press that re-renders from core's answer keeps the line
+    bot.handle_update(ctx, press(nav.settings_quiet(1)))
+    assert "<b>Topics</b> on" in last_edit(tg)["text"]
+
+
+def test_the_topics_line_follows_the_quiet_hours_line(core, ctx, tg):
+    ctx.topics = True
+    text, _ = settings_view.render(answer(), ctx.topics)
+    assert text.index("<b>Quiet hours</b>") < text.index("<b>Topics</b>") < text.index(
+        "<b>Notifications</b>")

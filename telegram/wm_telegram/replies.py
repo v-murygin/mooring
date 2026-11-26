@@ -38,6 +38,7 @@ NOT_A_COMMAND = ("Not sent - /{name} is not a built-in command. "
                  "Add a word after it to send a skill command")
 
 USE_BUTTONS = "Use the buttons above"
+UNBOUND_TOPIC = "No session in this topic - send a new session's prompt in the main chat"
 ANSWER_IN_PANEL = "Answer in the panel"
 OPEN_TERMINAL = "Open the terminal in the panel to answer this one."
 MACHINE_FALLBACK = "The machine"
@@ -102,6 +103,8 @@ def handle_reply(ctx, message: dict) -> None:
             answer(esc(answer_buttons.refusal_text(err)))
         elif original.get("text") in answer_buttons.PROMPT_TEXTS:  # a prompt core never recorded
             answer(answer_buttons.PROMPT_NOT_RECORDED)
+        elif ctx.topic_id is not None:  # no session message, in a topic: the topic's session
+            handle_topic_text(ctx, message)
         else:  # not a session message: a reply is a new-session draft too
             newsession.handle_draft(ctx, message)
         return
@@ -115,11 +118,28 @@ def handle_reply(ctx, message: dict) -> None:
     type_into(ctx, message, target)
 
 
+def handle_topic_text(ctx, message: dict) -> None:
+    """Text typed in a session's topic: typed into that session with a reply's checks. A topic
+    bound to no session gets one line and starts nothing."""
+    def answer(reply_text: str) -> None:
+        ctx.tg.send_message(ctx.chat_id, reply_text, reply_to=message["message_id"])
+
+    try:
+        target = ctx.core.topic_target(ctx.chat_id, ctx.topic_id)
+    except CoreRefused as err:
+        answer(UNBOUND_TOPIC if err.status == 404 else esc(answer_buttons.refusal_text(err)))
+        return
+    except CoreDown:
+        answer(answer_buttons.CORE_DOWN)
+        return
+    type_into(ctx, message, target)
+
+
 def type_into(ctx, message: dict, target: dict) -> None:
     """Type the owner's reply into the session `target` describes (`session_id`, `origin`,
     `state`, `needs_input_kind`), unless its state says a reply must not be typed there."""
     text = message["text"]
-    original = message["reply_to_message"]
+    original = message.get("reply_to_message") or {}  # text typed in a topic replies to none
 
     def answer(reply_text: str, markup: dict | None = None) -> None:
         ctx.tg.send_message(ctx.chat_id, reply_text, reply_markup=markup,

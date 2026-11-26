@@ -8,7 +8,7 @@ import pytest
 from fake_core import FakeCore
 from fake_panel import FakePanel
 
-from wm_telegram import answer_buttons, bot, newsession
+from wm_telegram import answer_buttons, bot, newsession, replies
 from wm_telegram.bot import BotContext
 from wm_telegram.core import Core
 from wm_telegram.panel_input import PanelInput
@@ -135,6 +135,17 @@ def test_a_machine_name_is_escaped(ctx, core, panel, tg):
     handle_reply(ctx, reply())
     assert answers(tg) == ["&lt;b&gt;&amp;Mac is offline - not sent"]
 
+
+
+def test_type_into_works_without_reply_to_message(ctx, core, panel, tg):
+    """Text typed in a topic replies to nothing: a dialog with no message above it is
+    answered in the panel, and nothing is typed."""
+    typed = {"message_id": 7, "chat": {"id": OWNER}, "text": "go on"}
+    replies.type_into(ctx, typed, {"session_id": 42, "origin": "platform",
+                                   "state": "needs_input", "needs_input_kind": "permission"})
+    assert answers(tg) == [replies.ANSWER_IN_PANEL]
+    assert tg.sent()[0]["reply_to"] == 7
+    assert panel.calls == []
 
 @pytest.mark.parametrize("kind", sorted(DIALOG_KINDS))
 def test_reply_during_a_dialog_answers_use_the_buttons_above(ctx, core, panel, tg, kind):

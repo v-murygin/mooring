@@ -128,6 +128,32 @@ def test_push_subscriptions_table(conn):
     assert n == 2
 
 
+def _platform_session(conn, mid):
+    return conn.execute(
+        "INSERT INTO sessions (machine_id, origin, cwd, state, created_by) "
+        "VALUES (%s, 'platform', '/x', 'running', 't') RETURNING id", (mid,)).fetchone()["id"]
+
+
+def test_telegram_topics_table(conn):
+    mid = _machine(conn)
+    sid, other = _platform_session(conn, mid), _platform_session(conn, mid)
+    sql = "INSERT INTO telegram_topics (chat_id, session_id, message_thread_id) VALUES (%s, %s, %s)"
+    conn.execute(sql, (1001, sid, 7))
+    conn.commit()
+    with pytest.raises(psycopg.errors.UniqueViolation):  # one topic id per chat
+        conn.execute(sql, (1001, other, 7))
+    conn.rollback()
+    with pytest.raises(psycopg.errors.UniqueViolation):  # one topic per session per chat
+        conn.execute(sql, (1001, sid, 8))
+    conn.rollback()
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        conn.execute(sql, (1001, 999999, 9))
+    conn.rollback()
+    conn.execute(sql, (2002, other, 7))  # another chat may reuse the id
+    row = conn.execute("SELECT created_at FROM telegram_topics WHERE chat_id = 2002").fetchone()
+    assert row["created_at"] is not None
+
+
 def _command(conn, mid, type_):
     conn.execute(
         "INSERT INTO machine_commands (id, machine_id, type, args, requested_by) "

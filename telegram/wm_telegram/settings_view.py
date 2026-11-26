@@ -45,7 +45,7 @@ def _place(tz) -> str:
     return str(tz or "").rsplit("/", 1)[-1].replace("_", " ")
 
 
-def render(answer: dict) -> tuple[str, dict]:
+def render(answer: dict, topics: bool = False) -> tuple[str, dict]:
     settings = answer.get("settings") or {}
     quiet = settings.get("quiet")
     kinds = settings.get("kinds") or {}
@@ -57,7 +57,10 @@ def render(answer: dict) -> tuple[str, dict]:
                       "In that window every message arrives without sound.")
     else:
         quiet_text = "<b>Quiet hours</b> off"
-    text = (f"<b>Settings</b>\n{quiet_text}\n\n<b>Notifications</b>\n"
+    topics_text = ("<b>Topics</b> on - each session's notices go to its own topic" if topics
+                   else "<b>Topics</b> off - turn on topic mode for this bot in BotFather to "
+                        "give each session its own topic")
+    text = (f"<b>Settings</b>\n{quiet_text}\n{topics_text}\n\n<b>Notifications</b>\n"
             "normal = as Tether sends it · silent = no sound · off = not sent")
     current = _preset_of(quiet)
     names = {0: "Off", 1: "22-08", 2: "23-07", 3: "00-08"}
@@ -83,7 +86,7 @@ def _failed(err) -> tuple[str, dict]:
 
 def _screen(ctx) -> tuple[str, dict]:
     try:
-        return render(ctx.core.call("GET", PATH))
+        return render(ctx.core.call("GET", PATH), ctx.topics)
     except (CoreDown, CoreRefused) as err:
         return _failed(err)
 
@@ -102,7 +105,7 @@ def _put(ctx, callback: dict, body: dict) -> None:
     except CoreRefused as err:
         ctx.tg.answer_callback(callback["id"], ui.short(err.detail, ui.TOAST_CHARS))
         return
-    ui.show(ctx, callback, *render(answer))
+    ui.show(ctx, callback, *render(answer, ctx.topics))
 
 
 def handle(ctx, callback: dict, route) -> None:

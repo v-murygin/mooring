@@ -35,9 +35,9 @@ def saves_default(text: str) -> bool:
 _GONE = ("message to edit not found", "message can't be edited")
 _TG_ERRORS = (urllib.error.URLError, OSError, ValueError, http.client.HTTPException)
 
-# chat id -> message id of the last screen a command opened. The bot has a single poller
-# thread, so plain containers need no lock.
-_screens: dict[int, int] = {}
+# chat id, or (chat id, topic id) in a topic -> message id of the last screen a command opened
+# there. The bot has a single poller thread, so plain containers need no lock.
+_screens: dict = {}
 # (action, chat id, message id) of every confirm already acted on: the double-tap guard.
 _done: set[tuple[str, int, int]] = set()
 
@@ -113,8 +113,9 @@ def open_screen(ctx, text: str, markup: dict | None = None) -> int:
     """Send a new screen at the bottom of the chat, then delete the previous command screen
     (best effort: older than 48 hours or already gone, it stays)."""
     message_id = ctx.tg.send_message(ctx.chat_id, text, reply_markup=markup)["message_id"]
-    previous = _screens.get(ctx.chat_id)
-    _screens[ctx.chat_id] = message_id
+    key = ctx.chat_id if ctx.topic_id is None else (ctx.chat_id, ctx.topic_id)
+    previous = _screens.get(key)
+    _screens[key] = message_id
     if previous is not None and previous != message_id:
         try:
             ctx.tg.delete_message(ctx.chat_id, previous)

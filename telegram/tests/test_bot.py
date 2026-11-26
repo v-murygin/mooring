@@ -4,8 +4,11 @@ import http.client
 import io
 import json
 import urllib.error
+from dataclasses import replace
 
 import pytest
+import worlds
+from fake_core import Topics
 
 from wm_telegram import (
     answer_buttons,
@@ -24,6 +27,7 @@ from wm_telegram import (
     tgapi,
 )
 from wm_telegram.bot import BotContext
+from wm_telegram.core import Core as CoreClient
 from wm_telegram.holder import BotHolder
 from wm_telegram.link import LinkedChats
 
@@ -227,6 +231,7 @@ SCREEN_PRESSES = [
     (nav.resume_reply(42), "prompts"),
     (nav.schedule_presets(42, "h"), "sessions"),
     (nav.schedule_preset(42, "d"), "sessions"),
+    (nav.topic(42), "sessions"),
     (nav.schedules(0), "schedules"),
     (nav.schedule(1, 0), "schedules"),
     (nav.schedule_enable(1, 0, False), "schedules"),
@@ -318,7 +323,7 @@ def test_a_photo_or_file_is_answered_with_the_panel(ctx, tg, handlers, media, re
 
 # --- the poll loop ---
 
-def run_loop(ctx, log, passes=1):
+def run_loop(ctx, log, passes=1, topics=False):
     state = {"n": 0}
 
     def stop():
@@ -327,6 +332,8 @@ def run_loop(ctx, log, passes=1):
 
     held = BotHolder(make_client=lambda _token: ctx.tg)
     held.swap("7000001:" + "A" * 35, 7000001, 1)
+    if topics:
+        held.set_profile(True, "tether_test_bot")
     linked = LinkedChats(None)
     linked.update([{"chat_id": OWNER, "muted": False}])
     bot.poll_loop(ctx, held, linked, stop, log=log.append)
@@ -338,6 +345,17 @@ def test_the_poll_loop_serves_through_the_holders_bot(ctx, tg, monkeypatch):
     tg.updates = [message("/sessions")]
     run_loop(ctx, [])
     assert seen == [(OWNER, 7000001)]
+
+
+def test_the_poll_loop_carries_the_bots_topic_mode(ctx, tg, monkeypatch):
+    seen = []
+    monkeypatch.setattr(sessions_view, "open",
+                        lambda c, *a: seen.append((c.topics, c.bot_username, c.topic_id)))
+    tg.updates = [message("/sessions")]
+    run_loop(ctx, [])
+    tg.updates = [message("/sessions")]
+    run_loop(ctx, [], topics=True)
+    assert seen == [(False, None, None), (True, "tether_test_bot", None)]
 
 
 def test_an_unlinked_chat_in_the_poll_loop_reaches_no_screen(ctx, tg, monkeypatch):
@@ -554,3 +572,264 @@ def test_esc_escapes_markup_and_renders_none_as_empty():
     assert tgapi.esc("<a> & b") == "&lt;a&gt; &amp; b"
     assert tgapi.esc(None) == ""
     assert json.dumps(tgapi.esc(5)) == '"5"'
+
+
+# --- topics: a session's Telegram topic in a chat with topic mode on ---
+
+BOT = 7000001
+TOPIC = 77
+
+
+class Panel:
+    """The panel input client: every typed text is recorded and acked."""
+
+    def __init__(self):
+        self.typed = []
+
+    def send_text(self, session_id, text):
+        self.typed.append((session_id, text))
+        return "sent"
+
+
+@pytest.fixture
+def topics():
+    return Topics()
+
+
+@pytest.fixture
+def world(fake_core, topics):
+    """Sessions 5 and 6 on one machine, core's topic routes and the messages lookup: a
+    message id in `lookups` answers its session's reply target, any other one 404."""
+    lookups = {}
+
+    def extra(method, path, body):
+        answer = topics.route(method, path, body)
+        if answer is not None:
+            return answer
+        prefix = f"/api/telegram/messages/{OWNER}/"
+        if method == "GET" and path.startswith(prefix):
+            session_id = lookups.get(int(path.removeprefix(prefix)))
+            if session_id is None:
+                return 404, {"detail": "not found"}
+            return 200, {"session_id": session_id, "origin": "platform", "state": "running",
+                         "needs_input_kind": None, "open_markers": 0, "other_prompt": None}
+        return None
+
+    worlds.serve(fake_core, [worlds.machine(1, "Mac Studio")],
+                 [worlds.session(5, 1), worlds.session(6, 1)], extra=extra)
+    return lookups
+
+
+@pytest.fixture
+def tctx(tg, fake_core, world):
+    return BotContext(core=CoreClient(fake_core.url, "t", timeout=2), tg=tg, chat_id=OWNER,
+                      panel=Panel(), panel_url="https://panel.example", bot_id=BOT,
+                      topics=True)
+
+
+@pytest.fixture
+def drafts(monkeypatch):
+    seen = []
+    monkeypatch.setattr(newsession, "handle_draft",
+                        lambda ctx, message: seen.append(message["message_id"]))
+    return seen
+
+
+def linked_chats():
+    linked = LinkedChats(None)
+    linked.update([{"chat_id": OWNER, "muted": False}])
+    return linked
+
+
+def in_topic(update, thread=TOPIC, is_topic=True):
+    """`update` with its Message in the topic `thread`; `is_topic` None leaves the flag out."""
+    source = update.get("callback_query", {}).get("message") or update["message"]
+    source["message_thread_id"] = thread
+    if is_topic is not None:
+        source["is_topic_message"] = is_topic
+    return update
+
+
+def topic_calls(fake_core):
+    return [path for _, path, _ in fake_core.calls if path.startswith("/api/telegram/topics")]
+
+
+def no_thread(tg):
+    return all("message_thread_id" not in kw for kw in tg.sent())
+
+
+@pytest.mark.parametrize("thread, is_topic", [
+    (True, True), (0, True), (-1, True), ("7", True), (None, True),
+    (TOPIC, None), (TOPIC, False)])
+def test_dispatch_reads_the_topic_id_only_when_valid(tctx, tg, fake_core, monkeypatch,
+                                                     thread, is_topic):
+    seen = []
+    real = bot.handle_update
+    monkeypatch.setattr(bot, "handle_update", lambda c, u: (seen.append(c), real(c, u)))
+    bot.dispatch(tctx, linked_chats(), in_topic(message("/help"), thread, is_topic))
+    assert [(c.topic_id, c.tg is tg) for c in seen] == [(None, True)]
+    assert [kw["text"] for kw in tg.sent()] == [bot.HELP] and no_thread(tg)
+    assert topic_calls(fake_core) == []
+
+
+def test_topics_off_ignores_message_thread_id(tctx, tg, fake_core, topics, drafts):
+    topics.bound[(OWNER, 5)] = TOPIC
+    off = replace(tctx, topics=False)
+    bot.dispatch(off, linked_chats(), in_topic(message("fix the login bug")))
+    bot.dispatch(off, linked_chats(), in_topic(message("/help")))
+    assert drafts == [5]
+    assert no_thread(tg) and topic_calls(fake_core) == []
+    assert off.panel.typed == []
+
+
+def test_topics_on_a_main_chat_message_is_todays_path(tctx, tg, fake_core, drafts):
+    bot.dispatch(tctx, linked_chats(), message("fix the login bug"))
+    assert drafts == [5]
+    assert no_thread(tg) and topic_calls(fake_core) == []
+
+
+def test_an_unbound_thread_without_is_topic_message_behaves_as_today(tctx, tg, fake_core,
+                                                                    world, drafts):
+    world[55] = 6  # the message 55 is a notice of cs-6
+    update = in_topic(message("go on", reply_to_message={"message_id": 55,
+                                                         "chat": {"id": OWNER}}),
+                      thread=55, is_topic=None)
+    bot.dispatch(tctx, linked_chats(), update)
+    assert tctx.panel.typed == [(6, "go on")]
+    assert [kw["text"] for kw in tg.sent()] == ["Sent to cs-6"]
+    # a press whose message names a thread but is no topic message answers in the main chat
+    bot.dispatch(tctx, linked_chats(), in_topic(callback("nw"), is_topic=None))
+    assert tg.sent()[-1]["text"] == "New session · send the prompt"
+    assert no_thread(tg) and topic_calls(fake_core) == [] and drafts == []
+
+
+def test_text_in_a_bound_topic_types_into_its_session(tctx, tg, fake_core, topics, drafts):
+    topics.bound[(OWNER, 5)] = TOPIC
+    bot.dispatch(tctx, linked_chats(), in_topic(message("go on")))
+    assert tctx.panel.typed == [(5, "go on")]
+    sent = tg.sent()[-1]
+    assert (sent["text"], sent["message_thread_id"], sent["reply_to"]) == (
+        "Sent to cs-5", TOPIC, 5)
+    assert topic_calls(fake_core) == [f"/api/telegram/topics/{OWNER}/by-id/{TOPIC}"]
+    assert drafts == []
+
+
+@pytest.mark.parametrize("root", [{"message_id": TOPIC},
+                                  {"message_id": 1, "forum_topic_created": {"name": "cs-5"}}])
+def test_a_topic_root_reply_is_not_a_reply(tctx, tg, fake_core, topics, drafts, root):
+    topics.bound[(OWNER, 5)] = TOPIC
+    bot.dispatch(tctx, linked_chats(), in_topic(message("go on", reply_to_message=root)))
+    assert tctx.panel.typed == [(5, "go on")]
+    assert not any(path.startswith("/api/telegram/messages/") for _, path, _ in fake_core.calls)
+    assert drafts == []
+
+
+def test_a_real_reply_in_a_topic_still_routes_as_a_reply(tctx, tg, fake_core, topics, world,
+                                                        drafts):
+    topics.bound[(OWNER, 5)] = TOPIC
+    prompt = {"message_id": 300, "from": {"id": BOT}, "text": "cs-6 · type a message"}
+    bot.dispatch(tctx, linked_chats(), in_topic(message("go on", reply_to_message=prompt)))
+    world[301] = 6
+    notice = {"message_id": 301, "from": {"id": BOT}, "text": "cs-6 needs input"}
+    bot.dispatch(tctx, linked_chats(), in_topic(message("more", reply_to_message=notice)))
+    assert tctx.panel.typed == [(6, "go on"), (6, "more")]
+    assert [kw["message_thread_id"] for kw in tg.sent()] == [TOPIC, TOPIC]
+    assert ("GET", f"/api/telegram/messages/{OWNER}/301", None) in fake_core.calls
+    assert topic_calls(fake_core) == [] and drafts == []
+
+
+def test_a_reply_to_a_non_notice_in_a_bound_topic_types_into_its_session(tctx, tg, fake_core,
+                                                                         topics, drafts):
+    topics.bound[(OWNER, 5)] = TOPIC
+    sent_line = {"message_id": 300, "from": {"id": BOT}, "text": "Sent to cs-5"}
+    bot.dispatch(tctx, linked_chats(), in_topic(message("again", reply_to_message=sent_line)))
+    assert tctx.panel.typed == [(5, "again")]
+    assert ("GET", f"/api/telegram/messages/{OWNER}/300", None) in fake_core.calls
+    assert drafts == []
+
+
+def test_a_reply_in_an_unbound_topic_starts_no_draft(tctx, tg, fake_core, drafts):
+    own = {"message_id": 300, "from": {"id": OWNER}, "text": "earlier"}
+    bot.dispatch(tctx, linked_chats(), in_topic(message("again", reply_to_message=own)))
+    assert [(kw["text"], kw["message_thread_id"]) for kw in tg.sent()] == [
+        (replies.UNBOUND_TOPIC, TOPIC)]
+    assert tctx.panel.typed == [] and drafts == []
+
+
+def test_text_in_an_unbound_topic_answers_one_line_and_starts_nothing(tctx, tg, fake_core,
+                                                                      drafts):
+    bot.dispatch(tctx, linked_chats(), in_topic(message("fix the login bug")))
+    assert [(kw["text"], kw["message_thread_id"], kw["reply_to"]) for kw in tg.sent()] == [
+        ("No session in this topic - send a new session's prompt in the main chat", TOPIC, 5)]
+    assert tctx.panel.typed == [] and drafts == []
+    assert not any(method == "POST" and path.startswith("/api/sessions")
+                   for method, path, _ in fake_core.calls)
+
+
+@pytest.mark.parametrize("command", ["/home", "/sessions", "/start", "/help@tether_test_bot"])
+def test_a_command_in_a_topic_opens_its_screen_in_that_topic(tctx, tg, fake_core, topics,
+                                                            command):
+    topics.bound[(OWNER, 5)] = TOPIC
+    bot.dispatch(tctx, linked_chats(), in_topic(message(command)))
+    assert [kw["message_thread_id"] for kw in tg.sent()] == [TOPIC]
+    assert tctx.panel.typed == [] and topic_calls(fake_core) == []
+
+
+@pytest.mark.parametrize("text, typed, answer", [
+    ("/compact", [(5, "/compact")], "Sent to cs-5"),
+    ("/review-pr 12", [(5, "/review-pr 12")], "Sent to cs-5"),
+    ("/nope", [], replies.NOT_A_COMMAND.format(name="nope")),
+])
+def test_a_builtin_slash_word_in_a_topic_is_typed_into_the_session(tctx, tg, topics, text,
+                                                                  typed, answer):
+    topics.bound[(OWNER, 5)] = TOPIC
+    bot.dispatch(tctx, linked_chats(), in_topic(message(text)))
+    assert tctx.panel.typed == typed
+    assert [(kw["text"], kw["message_thread_id"]) for kw in tg.sent()] == [(answer, TOPIC)]
+
+
+def test_model_in_a_topic_answers_use_the_model_chip(tctx, tg, topics):
+    topics.bound[(OWNER, 5)] = TOPIC
+    bot.dispatch(tctx, linked_chats(), in_topic(message("/model opus")))
+    assert tctx.panel.typed == []
+    assert [(kw["text"], kw["message_thread_id"]) for kw in tg.sent()] == [
+        (replies.USE_MODEL_CHIP, TOPIC)]
+
+
+def test_a_press_in_a_topic_answers_in_that_topic(tctx, tg, topics):
+    topics.bound[(OWNER, 5)] = TOPIC
+    bot.dispatch(tctx, linked_chats(), in_topic(callback(nav.send_card(5))))
+    sent = tg.sent()
+    assert len(sent) == 1 and sent[0]["text"].startswith("<b>cs-5")
+    assert (sent[0]["message_thread_id"], sent[0]["reply_to"]) == (TOPIC, 9)
+
+
+def test_core_down_in_a_topic_answers_core_down(tctx, tg, fake_core, drafts):
+    fake_core.stop()
+    bot.dispatch(tctx, linked_chats(), in_topic(message("go on")))
+    assert [(kw["text"], kw["message_thread_id"]) for kw in tg.sent()] == [
+        (answer_buttons.CORE_DOWN, TOPIC)]
+    assert tctx.panel.typed == [] and drafts == []
+
+
+def test_a_refused_topic_lookup_answers_its_reason(tctx, tg, fake_core, drafts):
+    fake_core.router = lambda method, path, body: (400, {"detail": "bad <id>"})
+    bot.dispatch(tctx, linked_chats(), in_topic(message("go on")))
+    assert [(kw["text"], kw["message_thread_id"]) for kw in tg.sent()] == [
+        ("Not sent: bad &lt;id&gt;", TOPIC)]
+    assert tctx.panel.typed == [] and drafts == []
+
+
+def test_media_in_a_topic_answers_no_files_in_that_topic(tctx, tg, topics):
+    topics.bound[(OWNER, 5)] = TOPIC
+    update = in_topic(message(None, photo=[{"file_id": "p1", "width": 9, "height": 9}]))
+    bot.dispatch(tctx, linked_chats(), update)
+    assert [(kw["text"], kw["message_thread_id"]) for kw in tg.sent()] == [(bot.NO_FILES, TOPIC)]
+    assert tctx.panel.typed == []
+
+
+def test_own_commands_are_the_menu_and_start():
+    assert {name for name, _ in bot.COMMANDS} | {"start"} == bot.OWN_COMMANDS
+    assert bot.is_topic_root({"message_id": TOPIC}, TOPIC)
+    assert bot.is_topic_root({"message_id": 3, "forum_topic_created": {}}, TOPIC)
+    assert not bot.is_topic_root({"message_id": 3, "text": "Sent to cs-5"}, TOPIC)

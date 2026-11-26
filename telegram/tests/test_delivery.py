@@ -11,9 +11,10 @@ import re
 import urllib.error
 
 import pytest
+from fake_core import Topics
 
 from wm_telegram import delivery, tgapi
-from wm_telegram.core import Core, CoreDown
+from wm_telegram.core import Core, CoreDown, CoreRefused
 from wm_telegram.delivery import build_keyboard, build_message_text
 from wm_telegram.holder import BotHolder
 
@@ -30,14 +31,15 @@ def row(nid=7, **fields):
     return base
 
 
-def serve(fake_core, *rows):
-    """Core answers each claim with the next row, then with no row at all."""
+def serve(fake_core, *rows, fallback=None):
+    """Core answers each claim with the next row, then with no row at all; every other path
+    goes to `fallback` (e.g. `Topics().route`) when one is given."""
     pending = list(rows)
 
     def router(method, path, body):
         if (method, path) == ("POST", "/api/outbox/claim"):
             return 200, {"notification": pending.pop(0) if pending else None}
-        return None
+        return fallback(method, path, body) if fallback is not None else None
 
     fake_core.router = router
 
@@ -54,14 +56,19 @@ def holding(tg):
     return held
 
 
-def run(fake_core, tg, passes=1, log=None, core=None):
-    """Run the loop for `passes` sleeps; returns the recorded sleeps."""
+def run(fake_core, tg, passes=1, log=None, core=None, topics=False):
+    """Run the loop for `passes` sleeps; returns the recorded sleeps. `topics` runs a bot with
+    topic mode on. The loop's clock is the sum of the sleeps so far."""
     sleeps = []
+    held = holding(tg)
+    if topics:
+        held.set_profile(True, "tether_test_bot")
     delivery.delivery_loop(
-        core or Core(fake_core.url, "tok"), holding(tg),
+        core or Core(fake_core.url, "tok"), held,
         lambda: len(sleeps) >= passes,
         sleep_fn=sleeps.append,
         log=(log.append if log is not None else lambda _m: None),
+        clock=lambda: sum(sleeps),
     )
     return sleeps
 
@@ -778,3 +785,368 @@ def test_retry_after_reads_only_a_429_body():
 @pytest.mark.parametrize("body", [b"", b"[]", b'{"parameters":{"retry_after":"x"}}'])
 def test_retry_after_ignores_a_malformed_body(body):
     assert tgapi.retry_after(http_error(429, body)) is None
+
+
+# --- topics ---
+
+SID = 5
+THREAD_GONE = b'{"ok":false,"description":"Bad Request: message thread not found"}'
+TOPICS_OFF = b'{"ok":false,"description":"Bad Request: TOPICS_DISABLED"}'
+YES = [{"text": "Yes", "data": "ab:1:y"}]
+
+
+def topic_row(nid=7, topic_id=None, name="Fix login", **fields):
+    return row(nid, session_id=SID, topic={"message_thread_id": topic_id, "name": name},
+               **fields)
+
+
+def topic_routes(fake_core, *rows):
+    served = Topics()
+    serve(fake_core, *rows, fallback=served.route)
+    return served
+
+
+def topic_paths(fake_core):
+    return [p for _, p in paths(fake_core) if p.startswith("/api/telegram/topics")]
+
+
+def outcome(fake_core):
+    """The outbox answers the loop gave, in order."""
+    return [p.rsplit("/", 1)[-1] for _, p in paths(fake_core)
+            if p.endswith(("/delivered", "/release", "/refused"))]
+
+
+@pytest.mark.parametrize("err", [CoreDown("down"), CoreRefused(500), CoreRefused(502)])
+def test_core_down_or_a_5xx_is_about_the_moment(err):
+    assert delivery._verdict(err) == "release"
+
+
+@pytest.mark.parametrize("err", [CoreRefused(400), CoreRefused(404), CoreRefused(409)])
+def test_a_core_4xx_is_counted(err):
+    assert delivery._verdict(err) == "count"
+
+
+def test_topics_off_sends_a_session_notice_to_the_main_chat_as_today(fake_core, tg):
+    served = topic_routes(fake_core, topic_row(7, callbacks=YES))
+    served.archived = {SID}
+    run(fake_core, tg, passes=2)
+    assert [("message_thread_id" in kw) for kw in tg.sent()] == [False]
+    assert topic_paths(fake_core) == []
+    assert calls(tg, "create_forum_topic", "delete_forum_topic") == []
+    assert acked(7, 100) in fake_core.calls
+
+
+def test_a_row_without_a_topic_goes_to_the_main_chat(fake_core, tg):
+    topic_routes(fake_core, row(7, session_id=SID, topic=None), row(8))
+    run(fake_core, tg, passes=2, topics=True)
+    assert [("message_thread_id" in kw) for kw in tg.sent()] == [False, False]
+    assert not any(p.startswith("/api/telegram/topics/") and "/sessions/" in p
+                   for p in topic_paths(fake_core))
+    assert calls(tg, "create_forum_topic") == []
+
+
+def test_a_first_session_notice_makes_its_topic_and_lands_there(fake_core, tg):
+    served = topic_routes(fake_core, topic_row(7))
+    run(fake_core, tg, topics=True)
+    assert calls(tg, "create_forum_topic") == [
+        ("create_forum_topic", {"chat_id": CHAT_ID, "name": "Fix login"})]
+    assert served.binds == [(CHAT_ID, SID, 9000)]
+    assert [kw.get("message_thread_id") for kw in tg.sent()] == [9000]
+    assert acked(7, 100) in fake_core.calls
+
+
+def test_a_bound_topic_is_used_without_telegram_topic_calls(fake_core, tg):
+    served = topic_routes(fake_core, topic_row(7, topic_id=77))
+    served.bound[(CHAT_ID, SID)] = 77
+    run(fake_core, tg, topics=True)
+    assert [kw.get("message_thread_id") for kw in tg.sent()] == [77]
+    assert calls(tg, "create_forum_topic", "delete_forum_topic") == []
+    assert topic_paths(fake_core) == []
+    assert acked(7, 100) in fake_core.calls
+
+
+def test_a_deleted_topic_is_made_again_and_the_notice_lands_once(fake_core, tg):
+    served = topic_routes(fake_core, topic_row(7, topic_id=77, callbacks=YES))
+    served.bound[(CHAT_ID, SID)] = 77
+    tg.fail_next(http_error(400, THREAD_GONE), 1)
+    run(fake_core, tg, topics=True)
+    first, second = tg.sent()
+    assert (first["message_thread_id"], second["message_thread_id"]) == (77, 9000)
+    assert second["reply_markup"] == first["reply_markup"] is not None
+    assert served.drops == [(CHAT_ID, SID, 77)]
+    assert served.bound[(CHAT_ID, SID)] == 9000
+    assert outcome(fake_core) == ["delivered"]
+    assert acked(7, 100) in fake_core.calls
+
+
+def test_a_deleted_topic_that_cannot_be_made_again_lands_in_the_main_chat(fake_core, tg):
+    served = topic_routes(fake_core, topic_row(7, topic_id=77))
+    served.bound[(CHAT_ID, SID)] = 77
+    tg.fail_next(http_error(400, THREAD_GONE), 1)
+    tg.fail_topic_next(http_error(400, TOPICS_OFF), 1)
+    run(fake_core, tg, topics=True)
+    assert [kw.get("message_thread_id") for kw in tg.sent()] == [77, None]
+    assert served.bound[(CHAT_ID, SID)] == 77
+    assert outcome(fake_core) == ["delivered"]
+
+
+def test_topic_mode_switched_off_sends_to_the_main_chat(fake_core, tg):
+    topic_routes(fake_core, topic_row(7))
+    tg.fail_topic_next(http_error(400, TOPICS_OFF), 1)
+    run(fake_core, tg, topics=True)
+    assert len(calls(tg, "create_forum_topic")) == 1
+    assert [("message_thread_id" in kw) for kw in tg.sent()] == [False]
+    assert outcome(fake_core) == ["delivered"]
+
+
+def test_a_create_refused_with_403_tries_the_main_chat(fake_core, tg):
+    topic_routes(fake_core, topic_row(7))
+    tg.fail_topic_next(http_error(403), 1)
+    run(fake_core, tg, topics=True)
+    assert len(calls(tg, "create_forum_topic")) == 1
+    assert [("message_thread_id" in kw) for kw in tg.sent()] == [False]
+    assert outcome(fake_core) == ["delivered"]
+
+
+def test_a_create_and_a_main_send_refused_with_403_refuse_the_delivery(fake_core, tg):
+    topic_routes(fake_core, topic_row(7))
+    tg.fail_topic_next(http_error(403), 1)
+    tg.fail_next(http_error(403), 1)
+    run(fake_core, tg, topics=True)
+    assert len(calls(tg, "create_forum_topic")) == 1
+    assert [("message_thread_id" in kw) for kw in tg.sent()] == [False]
+    assert outcome(fake_core) == ["refused"]
+
+
+def test_an_unknown_400_in_a_bound_topic_lands_in_the_main_chat(fake_core, tg):
+    served = topic_routes(fake_core, topic_row(7, topic_id=77))
+    served.bound[(CHAT_ID, SID)] = 77
+    # a session row always has Details, so the keyboard fallback is tried in the topic first
+    tg.fail_next(http_error(400, TOPICS_OFF), 2)
+    run(fake_core, tg, topics=True)
+    sends = tg.sent()
+    assert [kw.get("message_thread_id") for kw in sends] == [77, 77, None]
+    assert sends[2]["reply_markup"] == sends[0]["reply_markup"] is not None
+    assert outcome(fake_core) == ["delivered"]
+    assert served.drops == []
+    assert served.bound[(CHAT_ID, SID)] == 77
+
+
+def test_a_refused_button_row_in_a_topic_is_resent_into_that_topic(fake_core, tg):
+    served = topic_routes(fake_core, topic_row(
+        7, topic_id=77, buttons=[{"text": "Open", "url": "https://localhost/x"}]))
+    served.bound[(CHAT_ID, SID)] = 77
+    tg.fail_next(http_error(400, b'{"description":"BUTTON_URL_INVALID"}'), 1)
+    run(fake_core, tg, topics=True)
+    first, second = tg.sent()
+    assert (first["message_thread_id"], second["message_thread_id"]) == (77, 77)
+    assert first["reply_markup"] is not None
+    assert second["reply_markup"] is None
+    assert outcome(fake_core) == ["delivered"]
+
+
+def test_core_down_while_binding_releases_the_row(fake_core, tg, monkeypatch):
+    topic_routes(fake_core, *[topic_row(7)] * delivery.SEND_ATTEMPTS)
+    core = Core(fake_core.url, "tok")
+
+    def bind(chat_id, session_id, topic_id):
+        raise CoreDown("down")
+
+    monkeypatch.setattr(core, "bind_topic", bind)
+    run(fake_core, tg, passes=delivery.SEND_ATTEMPTS, core=core, topics=True)
+    assert outcome(fake_core) == ["release"] * delivery.SEND_ATTEMPTS
+    assert tg.sent() == []
+    assert len(calls(tg, "delete_forum_topic")) == delivery.SEND_ATTEMPTS
+
+
+def test_a_5xx_while_binding_releases_the_row(fake_core, tg):
+    served = topic_routes(fake_core, *[topic_row(7)] * delivery.SEND_ATTEMPTS)
+    served.bind_answer = (500, {"detail": "db down"})
+    run(fake_core, tg, passes=delivery.SEND_ATTEMPTS, topics=True)
+    assert outcome(fake_core) == ["release"] * delivery.SEND_ATTEMPTS
+    assert tg.sent() == []
+
+
+def test_a_bind_refusal_falls_back_to_the_main_chat(fake_core, tg):
+    served = topic_routes(fake_core, topic_row(7))
+    served.bind_answer = (409, {"detail": "That topic belongs to another session"})
+    run(fake_core, tg, topics=True)
+    assert [("message_thread_id" in kw) for kw in tg.sent()] == [False]
+    assert outcome(fake_core) == ["delivered"]
+    assert calls(tg, "delete_forum_topic") == [
+        ("delete_forum_topic", {"chat_id": CHAT_ID, "topic_id": 9000})]
+
+
+def test_an_unlinked_chat_on_bind_falls_back_to_the_main_chat(fake_core, tg):
+    served = topic_routes(fake_core, topic_row(7))
+    served.bind_answer = (404, {"detail": "chat not linked"})
+    run(fake_core, tg, topics=True)
+    assert [("message_thread_id" in kw) for kw in tg.sent()] == [False]
+    assert outcome(fake_core) == ["delivered"]
+    assert calls(tg, "delete_forum_topic") == [
+        ("delete_forum_topic", {"chat_id": CHAT_ID, "topic_id": 9000})]
+
+
+CHAT_NOT_FOUND = b'{"ok":false,"description":"Bad Request: chat not found"}'
+RETRY_17 = b'{"ok":false,"parameters":{"retry_after":17}}'
+
+
+def test_a_garbled_create_answer_lands_in_the_main_chat(fake_core, tg):
+    served = topic_routes(fake_core, topic_row(7))
+    tg.fail_topic_next(ValueError("createForumTopic answered no topic id"), 1)
+    run(fake_core, tg, topics=True)
+    assert len(calls(tg, "create_forum_topic")) == 1
+    assert [("message_thread_id" in kw) for kw in tg.sent()] == [False]
+    assert served.binds == []
+    assert outcome(fake_core) == ["delivered"]
+
+
+@pytest.mark.parametrize("err", [http_error(500), http_error(401)], ids=["500", "401"])
+def test_a_transient_or_bot_wide_create_failure_releases_the_row(fake_core, tg, err):
+    served = topic_routes(fake_core, topic_row(7))
+    tg.fail_topic_next(err, 1)
+    sleeps = run(fake_core, tg, topics=True)
+    assert tg.sent() == []
+    assert served.binds == []
+    assert outcome(fake_core) == ["release"]
+    assert sleeps == [delivery.POLL_SECONDS]
+
+
+def test_a_rate_limited_create_lands_in_the_main_chat_without_waiting(fake_core, tg):
+    served = topic_routes(fake_core, topic_row(7))
+    tg.fail_topic_next(http_error(429, RETRY_17), 1)
+    sleeps = run(fake_core, tg, topics=True)
+    assert len(calls(tg, "create_forum_topic")) == 1
+    assert [("message_thread_id" in kw) for kw in tg.sent()] == [False]
+    assert served.binds == []
+    assert outcome(fake_core) == ["delivered"]
+    assert sleeps == [delivery.SEND_GAP_SECONDS]
+
+
+@pytest.mark.parametrize("err", [http_error(403), http_error(400, CHAT_NOT_FOUND)],
+                         ids=["403", "chat not found"])
+def test_a_chat_refusal_in_a_topic_lets_the_main_chat_send_decide(fake_core, tg, err):
+    served = topic_routes(fake_core, topic_row(7, topic_id=77))
+    served.bound[(CHAT_ID, SID)] = 77
+    tg.fail_next(err, 1)
+    run(fake_core, tg, topics=True)
+    assert [kw.get("message_thread_id") for kw in tg.sent()] == [77, None]
+    assert outcome(fake_core) == ["delivered"]
+    assert served.bound[(CHAT_ID, SID)] == 77
+
+
+@pytest.mark.parametrize("err", [http_error(403), http_error(400, CHAT_NOT_FOUND)],
+                         ids=["403", "chat not found"])
+def test_a_chat_refusal_in_a_topic_and_the_main_chat_refuses_the_delivery(fake_core, tg, err):
+    served = topic_routes(fake_core, topic_row(7, topic_id=77))
+    served.bound[(CHAT_ID, SID)] = 77
+    tg.fail_next(err, 2)
+    run(fake_core, tg, topics=True)
+    assert [kw.get("message_thread_id") for kw in tg.sent()] == [77, None]
+    assert outcome(fake_core) == ["refused"]
+
+
+def test_a_topic_bound_meanwhile_is_used_and_the_new_one_deleted(fake_core, tg):
+    served = topic_routes(fake_core, topic_row(7, topic_id=None))
+    served.bound[(CHAT_ID, SID)] = 55  # the card's button bound one after core's claim
+    run(fake_core, tg, topics=True)
+    assert [kw.get("message_thread_id") for kw in tg.sent()] == [55]
+    assert calls(tg, "delete_forum_topic") == [
+        ("delete_forum_topic", {"chat_id": CHAT_ID, "topic_id": 9000})]
+    assert served.bound[(CHAT_ID, SID)] == 55
+    assert outcome(fake_core) == ["delivered"]
+
+
+def test_a_gone_topic_already_rebound_elsewhere_uses_the_new_binding(fake_core, tg):
+    served = topic_routes(fake_core, topic_row(7, topic_id=77, callbacks=YES))
+    served.bound[(CHAT_ID, SID)] = 66  # the card's button already made it again
+    tg.fail_next(http_error(400, THREAD_GONE), 1)
+    run(fake_core, tg, topics=True)
+    assert served.drops == [(CHAT_ID, SID, 77)]
+    assert served.bound[(CHAT_ID, SID)] == 66
+    assert calls(tg, "delete_forum_topic") == [
+        ("delete_forum_topic", {"chat_id": CHAT_ID, "topic_id": 9000})]
+    first, second = tg.sent()
+    assert (first["message_thread_id"], second["message_thread_id"]) == (77, 66)
+    assert second["reply_markup"] == first["reply_markup"] is not None
+    assert outcome(fake_core) == ["delivered"]
+
+
+# --- the archive sweep ---
+
+def archived(fake_core, bound):
+    served = topic_routes(fake_core)
+    served.archived = {SID}
+    served.bound.update(bound)
+    return served
+
+
+def test_the_idle_loop_sweeps_archived_topics(fake_core, tg):
+    served = archived(fake_core, {(1001, SID): 77})
+    sleeps = run(fake_core, tg, topics=True)
+    assert calls(tg, "delete_forum_topic") == [
+        ("delete_forum_topic", {"chat_id": 1001, "topic_id": 77})]
+    assert served.drops == [(1001, SID, 77)]
+    assert served.bound == {}
+    assert ("GET", f"/api/telegram/topics/archived?limit={delivery.SWEEP_BATCH}") \
+        in paths(fake_core)
+    assert sleeps == [delivery.SEND_GAP_SECONDS, delivery.POLL_SECONDS]
+
+
+def test_the_sweep_drops_a_topic_already_gone(fake_core, tg):
+    served = archived(fake_core, {(1001, SID): 77})
+    tg.delete_topic_ok = False
+    run(fake_core, tg, topics=True)
+    assert served.bound == {}
+
+
+def test_the_sweep_drops_the_topic_of_a_chat_telegram_refuses(fake_core, tg):
+    served = archived(fake_core, {(1001, SID): 77})
+    tg.fail_topic_next(http_error(403), 1)
+    run(fake_core, tg, topics=True)
+    assert served.bound == {}
+
+
+@pytest.mark.parametrize("err", [OSError("down"), http_error(500), http_error(429, RETRY_17)],
+                         ids=["transport", "500", "429"])
+def test_the_sweep_keeps_the_binding_on_a_transport_error(fake_core, tg, err):
+    served = archived(fake_core, {(1001, SID): 77, (1002, SID): 78})
+    tg.fail_topic_next(err, 1)
+    log = []
+    sleeps = run(fake_core, tg, log=log, topics=True)
+    assert served.drops == []
+    assert served.bound == {(1001, SID): 77, (1002, SID): 78}
+    assert len(calls(tg, "delete_forum_topic")) == 1  # the sweep ends at the first failure
+    assert log == [f"topic sweep failed for session {SID}: {type(err).__name__}"]
+    assert sleeps == [delivery.POLL_SECONDS]  # the claims never wait for the sweep
+
+
+def test_a_rate_limited_sweep_holds_back_only_the_sweep(fake_core, tg):
+    served = archived(fake_core, {(1001, SID): 77})
+    tg.fail_topic_next(http_error(429, RETRY_17), 1)
+    sleeps = run(fake_core, tg, passes=5, topics=True)
+    claims = [p for p in paths(fake_core) if p == ("POST", "/api/outbox/claim")]
+    assert len(claims) == 5  # one claim every POLL_SECONDS all along
+    deletes = calls(tg, "delete_forum_topic")
+    assert len(deletes) == 2  # at 0 s (429), then not before 17 s: at 20 s
+    assert served.bound == {}
+    assert sleeps == [delivery.POLL_SECONDS] * 4 + [delivery.SEND_GAP_SECONDS,
+                                                    delivery.POLL_SECONDS]
+
+
+def test_the_sweep_stops_when_core_cannot_answer(fake_core, tg):
+    served = archived(fake_core, {(1001, SID): 77})
+    fake_core.router = None
+    fake_core.reply("GET", "/api/telegram/topics/archived", 503, {"detail": "down"})
+    log = []
+    run(fake_core, tg, log=log, topics=True)
+    assert calls(tg, "delete_forum_topic") == []
+    assert served.bound == {(1001, SID): 77}
+    assert log == ["topic sweep failed: CoreRefused"]
+
+
+def test_no_sweep_while_topics_are_off(fake_core, tg):
+    archived(fake_core, {(1001, SID): 77})
+    run(fake_core, tg)
+    assert topic_paths(fake_core) == []
+    assert calls(tg, "delete_forum_topic") == []

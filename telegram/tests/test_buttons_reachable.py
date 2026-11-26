@@ -10,7 +10,7 @@ import urllib.parse
 import pytest
 import worlds
 from conftest import FakeTelegram
-from fake_core import FakeCore, Schedules
+from fake_core import FakeCore, Schedules, Topics
 from fake_panel import FakePanel
 
 from wm_telegram import (
@@ -116,8 +116,11 @@ class Walk:
         self.machines = make_machines(machines)
         self.sessions = make_sessions(sessions, self.machines) if machines else []
         self.schedules = make_schedules(self.machines, self.sessions)
+        self.topics = Topics()
 
         def extra(method, path, body):
+            if path.startswith("/api/telegram/topics"):
+                return self.topics.route(method, path, body)
             if path.startswith("/api/schedules"):
                 return self.schedules.route(method, path, body)
             if path == "/api/telegram/settings":
@@ -134,7 +137,8 @@ class Walk:
         self.panel.router = lambda method, path, body: (200, {"items": items})
         self.ctx = BotContext(core=Core(self.core.url, "token", timeout=2), tg=self.tg,
                               chat_id=OWNER, panel=PanelInput(self.panel.url, "tok", timeout=2),
-                              panel_url="https://panel.example")
+                              panel_url="https://panel.example", topics=True,
+                              bot_username="tether_test_bot")
         self.items = items
 
     def close(self):
@@ -203,6 +207,8 @@ class Walk:
             self.press(nav.stop(s, nav.back_home()))
             if row["origin"] != "external":  # the schedule presets of a platform card
                 self.press(nav.schedule_presets(s, nav.back_home()))
+            if row["state"] != "ended":  # its Topic button makes the topic and answers the link
+                self.press(nav.topic(s))
             if row["state"] == "ended" and not row.get("model"):
                 self.press(nav.resume_now(s, nav.back_home()))
         # the notice a reply to an ended session gets, and the other prompts' keyboards
@@ -294,3 +300,14 @@ def test_an_unregistered_prefix_is_not_a_handler(recorders):
         "message": {"message_id": CARD, "chat": {"id": OWNER}}}})
     assert recorders == []
     assert tg.calls == [("answer_callback", {"callback_id": "cb", "text": bot.UNKNOWN})]
+
+
+def test_a_topic_press_on_a_walked_card_resolves():
+    walk = Walk(1, 9)
+    try:
+        walk.render_everything()
+        assert walk.topics.binds
+        assert not [kw for name, kw in walk.tg.calls
+                    if name == "answer_callback" and kw["text"] == sessions_view.TOPIC_FAILED]
+    finally:
+        walk.close()

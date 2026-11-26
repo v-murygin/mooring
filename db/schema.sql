@@ -383,3 +383,16 @@ DO $$ BEGIN
 END $$;
 -- A chat's deliveries, for the panel's "refusing" check.
 CREATE INDEX IF NOT EXISTS idx_deliveries_chat ON notification_deliveries (chat_id, notification_id);
+-- The Telegram topic of a session in a linked chat: ids only. Made when the session's first
+-- notice reaches the chat or the owner opens its topic from the card. Dropped when the chat is
+-- unlinked, the bot is replaced or removed, the topic is found gone, or the archived session's
+-- topic is deleted.
+CREATE TABLE IF NOT EXISTS telegram_topics (
+  chat_id bigint NOT NULL,
+  session_id int NOT NULL REFERENCES sessions(id),
+  message_thread_id bigint NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (chat_id, session_id),
+  UNIQUE (chat_id, message_thread_id)
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_topics_session ON telegram_topics (session_id);

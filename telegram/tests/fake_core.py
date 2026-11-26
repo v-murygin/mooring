@@ -366,3 +366,79 @@ class BotConfig:
                 return self.code_answer
             return 201, {"code": CODE, "expires_at": in_seconds(600)}
         return None
+
+
+# --- topics ------------------------------------------------------------------------------------
+
+ARCHIVED_TOPIC = "Archived sessions have no topic"
+
+
+class Topics:
+    """Core's topic routes (R1-R5) over in-memory rows."""
+
+    def __init__(self):
+        self.bound = {}        # (chat_id, session_id) -> topic id
+        self.names = {}        # session_id -> name (default f"Session {sid}")
+        self.targets = {}      # session_id -> R4 body without other_prompt
+        self.archived = set()  # session ids: R1/R2 answer 409, R5 lists their bindings
+        self.bind_answer = None  # (status, obj) replacing R2's answer once set
+        self.binds, self.drops = [], []
+
+    def _target(self, session_id):
+        base = {"session_id": session_id, "origin": "platform", "state": "running",
+                "needs_input_kind": None, "open_markers": 0}
+        return {**base, **self.targets.get(session_id, {}), "other_prompt": None}
+
+    def _bind(self, chat_id, session_id, body):
+        self.binds.append((chat_id, session_id, (body or {}).get("message_thread_id")))
+        if self.bind_answer is not None:
+            return self.bind_answer
+        if session_id in self.archived:
+            return 409, {"detail": ARCHIVED_TOPIC}
+        topic_id = body["message_thread_id"]
+        stored = self.bound.get((chat_id, session_id))
+        if stored is not None:
+            return 200, {"session_id": session_id, "message_thread_id": stored,
+                         "created": False}
+        owner = [s for (c, s), t in self.bound.items() if c == chat_id and t == topic_id]
+        if owner:
+            return 409, {"detail": "That topic belongs to another session"}
+        self.bound[(chat_id, session_id)] = topic_id
+        return 200, {"session_id": session_id, "message_thread_id": topic_id, "created": True}
+
+    def _drop(self, chat_id, session_id, body):
+        topic_id = body["message_thread_id"]
+        self.drops.append((chat_id, session_id, topic_id))
+        dropped = self.bound.get((chat_id, session_id)) == topic_id
+        if dropped:
+            del self.bound[(chat_id, session_id)]
+        return 200, {"dropped": dropped}
+
+    def route(self, method, path, body):
+        """A FakeCore router for `/api/telegram/topics...`; None for any other path."""
+        route, _, query = path.partition("?")
+        if (method, route) == ("GET", "/api/telegram/topics/archived"):
+            limit = int(query.removeprefix("limit=") or 10)
+            rows = sorted(((s, c, t) for (c, s), t in self.bound.items() if s in self.archived))
+            return 200, {"topics": [{"chat_id": c, "session_id": s, "message_thread_id": t}
+                                    for s, c, t in rows[:limit]]}
+        match = re.fullmatch(r"/api/telegram/topics/(-?\d+)/sessions/(\d+)(/drop)?", route)
+        if match:
+            chat_id, session_id = int(match[1]), int(match[2])
+            if match[3]:
+                return self._drop(chat_id, session_id, body) if method == "POST" else None
+            if method == "GET":
+                if session_id in self.archived:
+                    return 409, {"detail": ARCHIVED_TOPIC}
+                return 200, {"session_id": session_id,
+                             "message_thread_id": self.bound.get((chat_id, session_id)),
+                             "name": self.names.get(session_id, f"Session {session_id}")}
+            return self._bind(chat_id, session_id, body) if method == "PUT" else None
+        match = re.fullmatch(r"/api/telegram/topics/(-?\d+)/by-id/(\d+)", route)
+        if match and method == "GET":
+            chat_id, topic_id = int(match[1]), int(match[2])
+            for (chat, session_id), bound in self.bound.items():
+                if chat == chat_id and bound == topic_id:
+                    return 200, self._target(session_id)
+            return 404, {"detail": "not found"}
+        return None

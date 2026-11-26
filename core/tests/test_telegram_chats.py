@@ -6,7 +6,15 @@ from datetime import timedelta
 
 import psycopg
 import pytest
-from helpers import BOT_TOKEN, PANEL_TOKEN, SECRET_KEY, TELEGRAM_TOKEN, call, save_bot
+from helpers import (
+    BOT_TOKEN,
+    PANEL_TOKEN,
+    SECRET_KEY,
+    TELEGRAM_TOKEN,
+    call,
+    make_machine,
+    save_bot,
+)
 from psycopg.rows import dict_row
 
 from wm_core import http, machines, telegram_bot, telegram_chats
@@ -290,3 +298,24 @@ def test_linking_and_unlinking_one_chat_at_once_never_deadlock(conn, _database):
     assert out == {"unlink": "ok", "link": 400}
     assert conn.execute("SELECT count(*) AS n FROM telegram_chats").fetchone()["n"] == 0
     assert conn.execute("SELECT count(*) AS n FROM telegram_link_codes").fetchone()["n"] == 0
+
+
+def test_unlink_drops_that_chats_topics_only(conn):
+    for chat_id in (1001, 1002):
+        _, minted = mint(conn, chat_id)
+        assert link(conn, minted["code"])[0] == 200
+    mid = conn.execute("SELECT id FROM machines LIMIT 1").fetchone()
+    mid = mid["id"] if mid else make_machine(conn, "m1")[0]
+    sid = conn.execute(
+        "INSERT INTO sessions (machine_id, origin, cwd, state, created_by, last_activity_at) "
+        "VALUES (%s, 'platform', '/w', 'running', 'test', now()) RETURNING id", (mid,),
+    ).fetchone()["id"]
+    for chat_id, topic in ((1001, 11), (1002, 12)):
+        conn.execute(
+            "INSERT INTO telegram_topics (chat_id, session_id, message_thread_id) "
+            "VALUES (%s, %s, %s)", (chat_id, sid, topic),
+        )
+    conn.commit()
+    assert call(conn, "DELETE", "/api/telegram/chats/1001", PANEL_TOKEN) == (200, {"ok": True})
+    rows = conn.execute("SELECT chat_id, message_thread_id FROM telegram_topics").fetchall()
+    assert [(r["chat_id"], r["message_thread_id"]) for r in rows] == [(1002, 12)]
