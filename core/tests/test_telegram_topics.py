@@ -197,7 +197,7 @@ def claim_row(sid, kind: str | None = "needs_input", chat: int = CHAT) -> dict:
 def test_for_claim_routes_session_kinds_only(conn):
     link(conn)
     sid = session(conn, title="Fix login")
-    for kind in sorted(telegram_topics.TOPIC_KINDS):
+    for kind in sorted(telegram_topics.TOPIC_KINDS - telegram_topics.BOUND_ONLY_KINDS):
         assert telegram_topics.for_claim(conn, claim_row(sid, kind)) == {
             "message_thread_id": None, "name": "Fix login"}
     assert telegram_topics.TOPIC_KINDS == {
@@ -210,6 +210,17 @@ def test_for_claim_routes_session_kinds_only(conn):
     assert telegram_topics.for_claim(conn, claim_row(sid, chat=2002))["message_thread_id"] is None
     blank = session(conn)
     assert telegram_topics.for_claim(conn, claim_row(blank))["name"] == f"Session {blank}"
+
+
+def test_for_claim_of_a_schedule_notice_needs_a_bound_topic(conn):
+    link(conn)
+    sid = session(conn, title="Nightly")
+    assert telegram_topics.BOUND_ONLY_KINDS == {"schedule"}
+    assert telegram_topics.for_claim(conn, claim_row(sid, "schedule")) is None
+    bind(conn, sid, 77)
+    assert telegram_topics.for_claim(conn, claim_row(sid, "schedule")) == {
+        "message_thread_id": 77, "name": "Nightly"}
+    assert telegram_topics.for_claim(conn, claim_row(sid, "schedule", chat=2002)) is None
 
 
 def test_for_claim_of_an_archived_session_is_none_until_unarchived(conn):

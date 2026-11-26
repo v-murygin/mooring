@@ -127,7 +127,7 @@ Names, not links: search for them. Each component's README has its run and test 
 - Screens: `home`, `sessions_view`, `machines_view`, `schedules_view`, `settings_view`, `history`, `newsession`, `lists`, `ui`.
 - `replies`, `prompts`, `answer_buttons` and `actions` turn the owner's replies and presses into answers and typing. `panel_input` calls the panel's internal route. `link` handles chat linking.
 - `core` is the client for core. `tgapi` is the client for Telegram.
-- `topics` makes a session's topic, binds it in core and makes it again when the owner deleted it. The delivery loop also sweeps, when idle, the topics of archived sessions: it deletes each and acks to core. This is no new worker, so the service still runs three threads.
+- `topics` makes a session's topic, binds it in core and makes it again when the owner deleted it. The delivery loop also sweeps, when idle, the topics of archived sessions: it deletes each and acks to core. A 429 on that cleanup holds back only the next sweep, never the claims. This is no new worker, so the service still runs three threads.
 
 ### agent (`agent/wm_agent`)
 
@@ -235,7 +235,7 @@ These rules are easy to break and hard to see in any one file.
   - A chat that is gone (403, or 400 "chat not found") refuses that one delivery at once.
   - A failure about the row itself (any other 4xx except 429, or an unexpected error) counts. After 5 in a row the delivery is marked refused, so it cannot block the rows behind it.
   - A failure about the moment or the bot (transport errors, 5xx, 429, a bot-wide 401 or 404, a garbled 200) releases the lease without counting, so an outage never burns a row.
-- Core decides at claim time whether a notice goes to a topic and what the topic is named. A topic failure never loses a notice: it goes to the main chat on the same turn and never counts towards a refusal. A deleted topic is made again at most once per send.
+- Core decides at claim time whether a notice goes to a topic and what the topic is named. A topic Telegram or core refuses (Telegram 400, 403 or 429, core 404 or 409) sends the notice to the main chat on the same turn, and that never counts towards a refusal. Core down, a 5xx, a bot-wide 401 or 404 or a transport error while a topic is made or bound releases the row for a later turn. A deleted topic is made again at most once per send, and a failure in the new topic counts like any other send failure.
 - A delivery that was sent but whose acknowledgement failed stays claimed and is never released. Core takes back a lease after 300 s, so the worst case is one late second copy.
 - Every `callback_data` is ASCII and under Telegram's 64-byte limit; each encoder asserts it.
 - The words of every notice are made in core's builders and the watchdog's results, so Telegram and web push say the same thing.

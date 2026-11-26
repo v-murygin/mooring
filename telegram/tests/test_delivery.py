@@ -58,7 +58,7 @@ def holding(tg):
 
 def run(fake_core, tg, passes=1, log=None, core=None, topics=False):
     """Run the loop for `passes` sleeps; returns the recorded sleeps. `topics` runs a bot with
-    topic mode on."""
+    topic mode on. The loop's clock is the sum of the sleeps so far."""
     sleeps = []
     held = holding(tg)
     if topics:
@@ -68,6 +68,7 @@ def run(fake_core, tg, passes=1, log=None, core=None, topics=False):
         lambda: len(sleeps) >= passes,
         sleep_fn=sleeps.append,
         log=(log.append if log is not None else lambda _m: None),
+        clock=lambda: sum(sleeps),
     )
     return sleeps
 
@@ -1000,17 +1001,26 @@ def test_a_garbled_create_answer_lands_in_the_main_chat(fake_core, tg):
     assert outcome(fake_core) == ["delivered"]
 
 
-@pytest.mark.parametrize("err, wait", [
-    (http_error(429, RETRY_17), 17), (http_error(500), delivery.POLL_SECONDS),
-    (http_error(401), delivery.POLL_SECONDS)], ids=["429", "500", "401"])
-def test_a_transient_or_bot_wide_create_failure_releases_the_row(fake_core, tg, err, wait):
+@pytest.mark.parametrize("err", [http_error(500), http_error(401)], ids=["500", "401"])
+def test_a_transient_or_bot_wide_create_failure_releases_the_row(fake_core, tg, err):
     served = topic_routes(fake_core, topic_row(7))
     tg.fail_topic_next(err, 1)
     sleeps = run(fake_core, tg, topics=True)
     assert tg.sent() == []
     assert served.binds == []
     assert outcome(fake_core) == ["release"]
-    assert sleeps == [wait]
+    assert sleeps == [delivery.POLL_SECONDS]
+
+
+def test_a_rate_limited_create_lands_in_the_main_chat_without_waiting(fake_core, tg):
+    served = topic_routes(fake_core, topic_row(7))
+    tg.fail_topic_next(http_error(429, RETRY_17), 1)
+    sleeps = run(fake_core, tg, topics=True)
+    assert len(calls(tg, "create_forum_topic")) == 1
+    assert [("message_thread_id" in kw) for kw in tg.sent()] == [False]
+    assert served.binds == []
+    assert outcome(fake_core) == ["delivered"]
+    assert sleeps == [delivery.SEND_GAP_SECONDS]
 
 
 @pytest.mark.parametrize("err", [http_error(403), http_error(400, CHAT_NOT_FOUND)],
@@ -1097,10 +1107,9 @@ def test_the_sweep_drops_the_topic_of_a_chat_telegram_refuses(fake_core, tg):
     assert served.bound == {}
 
 
-@pytest.mark.parametrize("err, wait", [
-    (OSError("down"), delivery.POLL_SECONDS), (http_error(500), delivery.POLL_SECONDS),
-    (http_error(429, RETRY_17), 17)], ids=["transport", "500", "429"])
-def test_the_sweep_keeps_the_binding_on_a_transport_error(fake_core, tg, err, wait):
+@pytest.mark.parametrize("err", [OSError("down"), http_error(500), http_error(429, RETRY_17)],
+                         ids=["transport", "500", "429"])
+def test_the_sweep_keeps_the_binding_on_a_transport_error(fake_core, tg, err):
     served = archived(fake_core, {(1001, SID): 77, (1002, SID): 78})
     tg.fail_topic_next(err, 1)
     log = []
@@ -1109,7 +1118,20 @@ def test_the_sweep_keeps_the_binding_on_a_transport_error(fake_core, tg, err, wa
     assert served.bound == {(1001, SID): 77, (1002, SID): 78}
     assert len(calls(tg, "delete_forum_topic")) == 1  # the sweep ends at the first failure
     assert log == [f"topic sweep failed for session {SID}: {type(err).__name__}"]
-    assert sleeps == [wait]  # a 429 is waited out before the next deleteForumTopic
+    assert sleeps == [delivery.POLL_SECONDS]  # the claims never wait for the sweep
+
+
+def test_a_rate_limited_sweep_holds_back_only_the_sweep(fake_core, tg):
+    served = archived(fake_core, {(1001, SID): 77})
+    tg.fail_topic_next(http_error(429, RETRY_17), 1)
+    sleeps = run(fake_core, tg, passes=5, topics=True)
+    claims = [p for p in paths(fake_core) if p == ("POST", "/api/outbox/claim")]
+    assert len(claims) == 5  # one claim every POLL_SECONDS all along
+    deletes = calls(tg, "delete_forum_topic")
+    assert len(deletes) == 2  # at 0 s (429), then not before 17 s: at 20 s
+    assert served.bound == {}
+    assert sleeps == [delivery.POLL_SECONDS] * 4 + [delivery.SEND_GAP_SECONDS,
+                                                    delivery.POLL_SECONDS]
 
 
 def test_the_sweep_stops_when_core_cannot_answer(fake_core, tg):

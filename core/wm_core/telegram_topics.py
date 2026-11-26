@@ -13,6 +13,9 @@ from . import answers, http, notify, redact
 TOPIC_KINDS = frozenset(
     {"needs_input", "failed", "report", "paused", "schedule", "command_not_done"}
 )
+# Kinds that go to a topic only when one is bound: each run of a schedule is a new session, so
+# its "started" line alone never makes a topic.
+BOUND_ONLY_KINDS = frozenset({"schedule"})
 NAME_CHARS = 100
 _BIGINT_MAX = 2**63 - 1
 _ARCHIVED = "Archived sessions have no topic"
@@ -26,7 +29,8 @@ def name_of(title: str | None, session_id: int) -> str:
 def for_claim(conn, row: dict) -> dict | None:
     """The `topic` of one claim row (its `chat_id` is the delivery's chat): None for a notice
     that is no session's or whose session is archived, else the bound topic id (or None) and
-    the name to make one with."""
+    the name to make one with. A BOUND_ONLY_KINDS notice of a session with no topic in the chat
+    is None too."""
     if row.get("session_id") is None or row.get("kind") not in TOPIC_KINDS:
         return None
     found = conn.execute(
@@ -36,6 +40,8 @@ def for_claim(conn, row: dict) -> dict | None:
         (row["chat_id"], row["session_id"]),
     ).fetchone()
     if found is None or found["archived_at"] is not None:
+        return None
+    if row["kind"] in BOUND_ONLY_KINDS and found["message_thread_id"] is None:
         return None
     return {
         "message_thread_id": found["message_thread_id"],

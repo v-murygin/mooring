@@ -12,8 +12,9 @@ one linked chat, sent through the bot the holder runs at that turn.
 - With topic mode on, a row whose `topic` core filled goes to its session's topic, made and bound
   on its first notice and made again when the owner deleted it. A topic that cannot be made,
   bound or sent into for a reason about the topic sends the notice to the main chat on the same
-  turn; only the main-chat send decides that a chat is gone. An idle turn deletes the topics of
-  archived sessions, SWEEP_BATCH at a time.
+  turn; so does a createForumTopic Telegram rate limits (429). Only the main-chat send decides
+  that a chat is gone. An idle turn deletes the topics of archived sessions, SWEEP_BATCH at a
+  time; a 429 on that cleanup pauses the cleanup only, never the claims.
 
 Log lines carry ids and exception type names, never titles or text.
 """
@@ -169,8 +170,8 @@ def _no_topic(err) -> bool:
     """Whether a failure making or binding a topic sends the notice to the main chat."""
     if isinstance(err, CoreRefused):
         return err.status in (404, 409)  # chat unlinked, session archived, topic taken
-    if isinstance(err, urllib.error.HTTPError):  # 400, 403: the main-chat send decides
-        return err.code != 429 and err.code < 500 and err.code not in BOT_WIDE_CODES
+    if isinstance(err, urllib.error.HTTPError):  # 400, 403, 429: the main-chat send decides
+        return err.code < 500 and err.code not in BOT_WIDE_CODES
     return False  # CoreDown, transport errors, a 5xx: release (via _verdict)
 
 
@@ -273,8 +274,8 @@ def _verdict(err) -> str:
 def sweep(core, tg, sleep_fn, log) -> Exception | None:
     """Delete up to SWEEP_BATCH topics of archived sessions, each with its binding,
     SEND_GAP_SECONDS apart. A topic already gone, or a chat Telegram refuses, drops the binding
-    too; any other failure ends this sweep, keeps the binding for the next idle turn and is
-    returned, so the loop can wait out a 429."""
+    too; any other failure ends this sweep, keeps the binding for a later idle turn and is
+    returned, so the loop can hold the next sweep back for a 429's `retry_after`."""
     try:
         bindings = core.archived_topics(SWEEP_BATCH)
     except (CoreDown, CoreRefused) as err:
@@ -297,13 +298,16 @@ def sweep(core, tg, sleep_fn, log) -> Exception | None:
     return None
 
 
-def delivery_loop(core, holder, should_stop, sleep_fn=time.sleep, log=print) -> None:
+def delivery_loop(core, holder, should_stop, sleep_fn=time.sleep, log=print,
+                  clock=time.monotonic) -> None:
     """Drain the notification outbox through the holder's bot, each delivery to its own chat,
     until should_stop(). One row per claim: 1 s after a send, POLL_SECONDS (or a 429's
-    `retry_after`) after an empty or failed claim or a failed send, so an outage never becomes a
-    spin. With no bot nothing is claimed. With topic mode on, an empty claim sweeps the topics of
-    archived sessions first, and a 429 that ends the sweep is waited out the same way."""
+    `retry_after`) after a failed send, POLL_SECONDS after an empty or failed claim, so an outage
+    never becomes a spin. With no bot nothing is claimed. With topic mode on, an empty claim
+    sweeps the topics of archived sessions first; a 429 that ends the sweep holds only the next
+    sweep back for its `retry_after`, while claims go on every POLL_SECONDS."""
     failures: dict[tuple, int] = {}
+    sweep_after = 0.0
     while not should_stop():
         tg = holder.client()
         profile = holder.profile()
@@ -317,8 +321,11 @@ def delivery_loop(core, holder, should_stop, sleep_fn=time.sleep, log=print) -> 
             sleep_fn(POLL_SECONDS)
             continue
         if row is None:
-            failed = sweep(core, tg, sleep_fn, log) if profile.topics else None
-            sleep_fn(retry_after(failed) or POLL_SECONDS)
+            if profile.topics and clock() >= sweep_after:
+                wait = retry_after(sweep(core, tg, sleep_fn, log))
+                if wait:
+                    sweep_after = clock() + wait
+            sleep_fn(POLL_SECONDS)
             continue
         nid, row_chat = row.get("id"), row.get("chat_id")
         key = (nid, row_chat)
