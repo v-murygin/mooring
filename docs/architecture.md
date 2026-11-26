@@ -269,6 +269,7 @@ These rules are easy to break and hard to see in any one file.
 | `telegram_bot` | The one bot row, with the encrypted token |
 | `telegram_chats`, `telegram_link_codes` | Linked private chats and their one-time link codes |
 | `telegram_prompts` | "Other..." force-reply prompts, per chat and message |
+| `telegram_topics` | The Telegram topic of a session in each linked chat: ids only |
 | `telegram_settings` | Quiet hours and the level per kind |
 | `join_requests` | Connect requests from Macs without a code |
 | `watchdog_heartbeat`, `watchdog_commands`, `watchdog_events` | The watchdog's beat, its owner commands and its ledger |
