@@ -447,3 +447,83 @@ def test_the_started_card_offers_type_details_and_open(ctx, tg, world):
         {"text": "Type", "callback_data": "tp:9"},
         {"text": "Details", "callback_data": "s:9:h"},
         {"text": "Open", "url": "https://panel.example/sessions/9"}]]}
+
+
+# --- topic mode: a started session gets its topic at once ------------------------------------
+
+TOPIC = 77
+
+
+@pytest.fixture
+def topic_world(world):
+    from fake_core import Topics
+    world.topics = Topics()
+    inner = world.router
+
+    def router(method, path, body):
+        return world.topics.route(method, path, body) or inner(method, path, body)
+
+    world.router = router
+    return world
+
+
+def _topic_ctx(ctx, tg, topic_id=None):
+    from dataclasses import replace
+
+    from wm_telegram.tgapi import TopicSender
+    sender = TopicSender(tg, topic_id) if topic_id is not None else tg
+    return replace(ctx, topics=True, bot_username="tether_test_bot", topic_id=topic_id,
+                   tg=sender)
+
+
+def test_start_from_a_topic_binds_that_topic_to_the_session(ctx, tg, topic_world):
+    tctx = _topic_ctx(ctx, tg, TOPIC)
+    confirm = _to_confirm(tctx, tg)
+    press(tctx, confirm["Start"])
+    assert topic_world.topics.bound == {(OWNER, 9): TOPIC}
+    assert not [1 for name, _ in tg.calls if name == "create_forum_topic"]
+    final = card(tg)
+    assert final["text"] == "Started cs-9 on MacBook"
+    assert [b["text"] for b in buttons(final["reply_markup"])] == ["Type", "Details", "Open"]
+
+
+def test_start_from_the_main_chat_makes_the_session_topic(ctx, tg, topic_world):
+    tctx = _topic_ctx(ctx, tg)
+    confirm = _to_confirm(tctx, tg)
+    press(tctx, confirm["Start"])
+    assert topic_world.topics.bound == {(OWNER, 9): 9000}
+    first = [kw for kw in tg.sent() if kw.get("message_thread_id") == 9000]
+    assert [kw["text"] for kw in first] == ["cs-9 started on MacBook"]
+    final = card(tg)
+    assert final["text"] == "Started cs-9 on MacBook"
+    assert final["reply_markup"]["inline_keyboard"][-1] == [
+        {"text": "Open topic", "url": "https://t.me/tether_test_bot/9000"}]
+
+
+def test_a_topic_bound_to_another_session_still_starts(ctx, tg, topic_world):
+    topic_world.topics.bound[(OWNER, 5)] = TOPIC  # a second Start in a session's topic
+    tctx = _topic_ctx(ctx, tg, TOPIC)
+    confirm = _to_confirm(tctx, tg)
+    press(tctx, confirm["Start"])
+    assert len(topic_world.posts) == 1
+    assert topic_world.topics.bound == {(OWNER, 5): TOPIC}
+    assert card(tg)["text"] == "Started cs-9 on MacBook"
+
+
+def test_a_failed_topic_make_still_reports_the_start(ctx, tg, topic_world):
+    import urllib.error
+    tg.fail_topic_next(urllib.error.HTTPError("u", 400, "Bad Request", {}, None), 1)
+    tctx = _topic_ctx(ctx, tg)
+    confirm = _to_confirm(tctx, tg)
+    press(tctx, confirm["Start"])
+    assert topic_world.topics.bound == {}
+    final = card(tg)
+    assert final["text"] == "Started cs-9 on MacBook"
+    assert [b["text"] for b in buttons(final["reply_markup"])] == ["Type", "Details", "Open"]
+
+
+def test_topic_mode_off_makes_no_topic_call(ctx, tg, topic_world):
+    confirm = _to_confirm(ctx, tg)
+    press(ctx, confirm["Start"])
+    assert topic_world.topics.binds == []
+    assert not [1 for name, _ in tg.calls if name == "create_forum_topic"]

@@ -38,7 +38,6 @@ NOT_A_COMMAND = ("Not sent - /{name} is not a built-in command. "
                  "Add a word after it to send a skill command")
 
 USE_BUTTONS = "Use the buttons above"
-UNBOUND_TOPIC = "No session in this topic - send a new session's prompt in the main chat"
 ANSWER_IN_PANEL = "Answer in the panel"
 OPEN_TERMINAL = "Open the terminal in the panel to answer this one."
 MACHINE_FALLBACK = "The machine"
@@ -119,15 +118,18 @@ def handle_reply(ctx, message: dict) -> None:
 
 
 def handle_topic_text(ctx, message: dict) -> None:
-    """Text typed in a session's topic: typed into that session with a reply's checks. A topic
-    bound to no session gets one line and starts nothing."""
+    """Text typed in a session's topic: typed into that session with a reply's checks. In a topic
+    bound to no session it is a new session's draft, whose Start binds the topic."""
     def answer(reply_text: str) -> None:
         ctx.tg.send_message(ctx.chat_id, reply_text, reply_to=message["message_id"])
 
     try:
         target = ctx.core.topic_target(ctx.chat_id, ctx.topic_id)
     except CoreRefused as err:
-        answer(UNBOUND_TOPIC if err.status == 404 else esc(answer_buttons.refusal_text(err)))
+        if err.status == 404:
+            newsession.handle_draft(ctx, message)
+        else:
+            answer(esc(answer_buttons.refusal_text(err)))
         return
     except CoreDown:
         answer(answer_buttons.CORE_DOWN)

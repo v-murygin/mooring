@@ -4,17 +4,23 @@ A plain message becomes one card walking machine -> account -> folder -> model -
 button carries the whole state in its callback_data, so the bot keeps no per-card memory beyond
 the double-tap guard `_started`. "Continue a past dialog" picks a conversation from the
 machine's history, whose folder replaces the chosen one.
+
+With topic mode on, a started session gets its topic at once: the topic its draft was typed in,
+or else a new one with a first line in it.
 """
 
 import hashlib
+import logging
 import re
 import urllib.parse
 from dataclasses import dataclass, replace
 
-from . import history, nav, ui
+from . import history, nav, topics, ui
 from .core import CoreDown, CoreRefused
 from .lists import switch_warning
-from .tgapi import esc
+from .tgapi import esc, unwrap
+
+log = logging.getLogger("wm-telegram")
 
 MODELS = (("o", "opus", "Opus"), ("f", "fable", "Fable"), ("s", "sonnet", "Sonnet"),
           ("h", "haiku", "Haiku"))
@@ -419,6 +425,32 @@ def _post(ctx, message_id: int, mach: dict, body: dict, suffix: str = "") -> Non
         tg.edit_message(ctx.chat_id, message_id, "May not have started - check /sessions")
         return
     session_id = created["session_id"]
+    markup = history.started_markup(ctx, session_id)
+    topic_id = _session_topic(ctx, session_id, mach["name"])
+    link = topics.url(ctx.bot_username, topic_id) if topic_id is not None else None
+    if link is not None and ctx.topic_id is None:  # the card sits outside the session's topic
+        markup["inline_keyboard"].append([ui.url_button("Open topic", link)])
     tg.edit_message(ctx.chat_id, message_id,
                     f"Started cs-{session_id} on {esc(mach['name'])}{suffix}",
-                    reply_markup=history.started_markup(ctx, session_id))
+                    reply_markup=markup)
+
+
+def _session_topic(ctx, session_id: int, machine_name: str) -> int | None:
+    """The topic of a session just started, with topic mode on: the topic its card is in, bound
+    to it; else one made for it, with a first line to type under. None with topic mode off, or
+    when core or Telegram refuse - the session's first notice makes its topic then."""
+    if not ctx.topics:
+        return None
+    try:
+        if ctx.topic_id is not None:
+            # the first binding wins: a topic already bound to another session stays its
+            return ctx.core.bind_topic(ctx.chat_id, session_id,
+                                       ctx.topic_id)["message_thread_id"]
+        raw = unwrap(ctx.tg)
+        topic_id = topics.ensure(ctx.core, raw, ctx.chat_id, session_id)
+        raw.send_message(ctx.chat_id, f"cs-{session_id} started on {esc(machine_name)}",
+                         message_thread_id=topic_id)
+        return topic_id
+    except (CoreDown, CoreRefused, *ui._TG_ERRORS) as err:
+        log.warning("new session topic failed: %s", type(err).__name__)
+        return None

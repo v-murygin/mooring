@@ -748,22 +748,34 @@ def test_a_reply_to_a_non_notice_in_a_bound_topic_types_into_its_session(tctx, t
     assert drafts == []
 
 
-def test_a_reply_in_an_unbound_topic_starts_no_draft(tctx, tg, fake_core, drafts):
+def test_a_reply_in_an_unbound_topic_is_a_draft(tctx, tg, fake_core, drafts):
     own = {"message_id": 300, "from": {"id": OWNER}, "text": "earlier"}
     bot.dispatch(tctx, linked_chats(), in_topic(message("again", reply_to_message=own)))
-    assert [(kw["text"], kw["message_thread_id"]) for kw in tg.sent()] == [
-        (replies.UNBOUND_TOPIC, TOPIC)]
-    assert tctx.panel.typed == [] and drafts == []
+    assert drafts == [5]
+    assert tctx.panel.typed == [] and tg.sent() == []
 
 
-def test_text_in_an_unbound_topic_answers_one_line_and_starts_nothing(tctx, tg, fake_core,
-                                                                      drafts):
+def test_text_in_an_unbound_topic_is_a_new_session_draft(tctx, tg, fake_core, drafts):
     bot.dispatch(tctx, linked_chats(), in_topic(message("fix the login bug")))
-    assert [(kw["text"], kw["message_thread_id"], kw["reply_to"]) for kw in tg.sent()] == [
-        ("No session in this topic - send a new session's prompt in the main chat", TOPIC, 5)]
-    assert tctx.panel.typed == [] and drafts == []
-    assert not any(method == "POST" and path.startswith("/api/sessions")
-                   for method, path, _ in fake_core.calls)
+    assert drafts == [5]
+    assert tctx.panel.typed == [] and tg.sent() == []
+    assert topic_calls(fake_core) == [f"/api/telegram/topics/{OWNER}/by-id/{TOPIC}"]
+
+
+def test_a_draft_card_in_an_unbound_topic_is_sent_into_it(tctx, tg, fake_core):
+    fake_core_router = fake_core.router
+
+    def router(method, path, body):
+        if (method, path) == ("GET", "/api/machines"):
+            return 200, {"machines": [{"id": 1, "name": "Studio", "online": True,
+                                       "recent_folders": ["/x"], "accounts": {}}]}
+        return fake_core_router(method, path, body)
+
+    fake_core.router = router
+    bot.dispatch(tctx, linked_chats(), in_topic(message("fix the login bug")))
+    sent = tg.sent()
+    assert [(kw["text"].split("\n")[0], kw["message_thread_id"]) for kw in sent] == [
+        ("Studio: which folder?", TOPIC)]
 
 
 @pytest.mark.parametrize("command", ["/home", "/sessions", "/start", "/help@tether_test_bot"])
