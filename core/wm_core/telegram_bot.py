@@ -86,6 +86,7 @@ def _drop_chats(conn) -> None:
     conn.execute("SELECT chat_id FROM telegram_chats ORDER BY chat_id FOR UPDATE")
     deliveries.drop_open(conn, None)
     conn.execute("DELETE FROM telegram_link_codes")
+    conn.execute("DELETE FROM telegram_topics")
     conn.execute("DELETE FROM telegram_chats")
 
 

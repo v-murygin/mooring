@@ -231,6 +231,7 @@ SCREEN_PRESSES = [
     (nav.resume_reply(42), "prompts"),
     (nav.schedule_presets(42, "h"), "sessions"),
     (nav.schedule_preset(42, "d"), "sessions"),
+    (nav.topic(42), "sessions"),
     (nav.schedules(0), "schedules"),
     (nav.schedule(1, 0), "schedules"),
     (nav.schedule_enable(1, 0, False), "schedules"),

@@ -1,10 +1,14 @@
 """The Sessions list and the Session card: filters, machines, pages, the card by state, and
 the Stop / Resume / Type / Resume-with-message presses."""
 
+import io
+import json
+import urllib.error
 import urllib.parse
 
 import pytest
 import worlds
+from fake_core import Topics
 
 from wm_telegram import bot, sessions_view, ui
 from wm_telegram.bot import BotContext
@@ -383,6 +387,139 @@ def test_send_card_replies_under_the_notice_and_leaves_it(ctx, tg, fake_core):
     bot.handle_update(ctx, press("sc:42", message_id=77, cb_id="cb3"))
     assert names(tg)[2:] == ["answer_callback", "answer_callback"]
     assert answers(tg)[1:] == ["cs-43 not found", "Tether's server is unreachable"]
+
+
+# --- the Topic button --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def topic_ctx(fake_core, tg):
+    return BotContext(core=Core(fake_core.url, "t", timeout=2), tg=tg, chat_id=OWNER,
+                      panel=None, panel_url="https://panel.example", topics=True,
+                      bot_username="tether_test_bot")
+
+
+@pytest.fixture
+def routes(fake_core):
+    served = Topics()
+    worlds.serve(fake_core, [STUDIO], [worlds.session(42, 1)], extra=served.route)
+    return served
+
+
+def http_error(code, description):
+    body = json.dumps({"ok": False, "error_code": code, "description": description}).encode()
+    return urllib.error.HTTPError("https://api.telegram.org/bot/x", code, "err", None,
+                                  io.BytesIO(body))
+
+
+def topic_calls(tg, name):
+    return [kw for call, kw in tg.calls if call == name]
+
+
+def test_the_card_shows_topic_only_in_topic_mode(ctx, topic_ctx, tg, fake_core):
+    worlds.serve(fake_core, [STUDIO], [worlds.session(42, 1)])
+    bot.handle_update(ctx, press("s:42:h"))
+    assert data_rows(edits(tg)[-1]["reply_markup"])[-2] == [
+        "https://panel.example/sessions/42", "s:42:h", "ts:42:h"]
+    bot.handle_update(topic_ctx, press("s:42:h"))
+    assert data_rows(edits(tg)[-1]["reply_markup"])[-2] == [
+        "https://panel.example/sessions/42", "s:42:h", "ts:42:h", "tt:42"]
+    assert edits(tg)[-1]["reply_markup"]["inline_keyboard"][-2][-1]["text"] == "Topic"
+
+
+def test_an_archived_card_has_no_topic_button(topic_ctx, tg, fake_core):
+    worlds.serve(fake_core, [STUDIO], [worlds.session(
+        42, 1, state="ended", archived_at=worlds.iso_ago(60))])
+    bot.handle_update(topic_ctx, press("s:42:h"))
+    rows = data_rows(edits(tg)[-1]["reply_markup"])
+    assert all("tt:42" not in row for row in rows)
+
+
+def test_topic_press_makes_the_topic_and_answers_its_link(topic_ctx, tg, routes):
+    routes.names[42] = "Fix login"
+    bot.handle_update(topic_ctx, press("tt:42", message_id=77))
+    assert topic_calls(tg, "create_forum_topic") == [{"chat_id": OWNER, "name": "Fix login"}]
+    assert routes.binds == [(OWNER, 42, 9000)]
+    probe, card = tg.sent()
+    assert probe["message_thread_id"] == 9000
+    assert probe["text"] == "cs-42 - opened from its card"
+    assert card["reply_to"] == 77 and card["text"] == "cs-42 topic"
+    assert "message_thread_id" not in card
+    assert data_rows(card["reply_markup"]) == [["https://t.me/tether_test_bot/9000"]]
+    assert card["reply_markup"]["inline_keyboard"][0][0]["text"] == "Open topic"
+    assert answers(tg) == [None]
+
+
+def test_topic_press_without_a_username_says_where_the_topic_is(topic_ctx, tg, routes):
+    topic_ctx.bot_username = None
+    bot.handle_update(topic_ctx, press("tt:42", message_id=77))
+    card = tg.sent()[-1]
+    assert card["text"] == "cs-42 topic is open in the topic list"
+    assert card["reply_markup"] is None
+
+
+def test_topic_press_reuses_a_bound_topic(topic_ctx, tg, routes):
+    routes.bound[(OWNER, 42)] = 77
+    bot.handle_update(topic_ctx, press("tt:42"))
+    assert topic_calls(tg, "create_forum_topic") == []
+    assert routes.binds == []
+    probe, card = tg.sent()
+    assert probe["message_thread_id"] == 77
+    assert data_rows(card["reply_markup"]) == [["https://t.me/tether_test_bot/77"]]
+
+
+def test_topic_press_recreates_a_deleted_topic(topic_ctx, tg, routes):
+    routes.bound[(OWNER, 42)] = 77
+    routes.names[42] = "Fix login"
+    tg.fail_next(http_error(400, "Bad Request: message thread not found"), 1)
+    bot.handle_update(topic_ctx, press("tt:42"))
+    assert topic_calls(tg, "create_forum_topic") == [{"chat_id": OWNER, "name": "Fix login"}]
+    assert routes.drops == [(OWNER, 42, 77)]
+    assert routes.bound == {(OWNER, 42): 9000}
+    assert [kw.get("message_thread_id") for kw in tg.sent()] == [77, 9000, None]
+    assert data_rows(tg.sent()[-1]["reply_markup"]) == [["https://t.me/tether_test_bot/9000"]]
+
+
+def test_topic_press_from_another_topic_sends_the_probe_to_the_raw_client(
+        topic_ctx, tg, routes):
+    from wm_telegram.tgapi import TopicSender
+    topic_ctx.tg = TopicSender(tg, 555)
+    bot.handle_update(topic_ctx, press("tt:42"))
+    probe, card = tg.sent()
+    assert probe["message_thread_id"] == 9000
+    assert card["message_thread_id"] == 555  # the card answers in the topic of the press
+
+
+def test_topic_press_toasts_when_core_is_down(topic_ctx, tg, routes, fake_core):
+    fake_core.stop()
+    bot.handle_update(topic_ctx, press("tt:42"))
+    assert answers(tg) == [ui.CORE_DOWN]
+    assert tg.sent() == []
+
+
+def test_topic_press_toasts_when_telegram_refuses(topic_ctx, tg, routes):
+    tg.fail_topic_next(http_error(400, "Bad Request: topics are disabled"), 1)
+    bot.handle_update(topic_ctx, press("tt:42"))
+    assert answers(tg) == [sessions_view.TOPIC_FAILED]
+    assert sessions_view.TOPIC_FAILED == "Telegram did not make the topic - try again"
+    assert tg.sent() == [] and routes.binds == []
+
+
+def test_topic_press_toasts_a_core_refusal(topic_ctx, tg, routes):
+    routes.archived.add(42)
+    bot.handle_update(topic_ctx, press("tt:42"))
+    assert answers(tg) == ["Archived sessions have no topic"]
+    assert tg.sent() == []
+
+
+def test_topic_press_with_topic_mode_off_only_toasts(ctx, tg, routes, fake_core):
+    routes.bound[(OWNER, 42)] = 77
+    bot.handle_update(ctx, press("tt:42"))
+    assert answers(tg) == [sessions_view.TOPICS_OFF]
+    assert sessions_view.TOPICS_OFF == (
+        "Topics are off - turn on topic mode for this bot in BotFather")
+    assert names(tg) == ["answer_callback"]
+    assert not any("/api/telegram/topics" in path for _, path, _ in fake_core.calls)
 
 
 def test_open_card_from_a_deep_link_backs_to_home(ctx, tg, fake_core):

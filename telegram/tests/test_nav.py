@@ -52,6 +52,7 @@ def encoded(s=7, mid=3, b="h", f="n", m=0, p=2, h="abcdef0123", c="r", n=1, k="d
         (nav.schedule_preset(s, "w"), "tsp", {"s": s, "k": "w"}),
         (nav.command_details(t), "wo", {"id": t}),
         (nav.event_details(t), "we", {"id": t}),
+        (nav.topic(s), "tt", {"s": s}),
     ]
 
 
@@ -112,6 +113,8 @@ def test_every_encoder_stays_under_64_bytes_at_the_largest_ids():
     "rn:1:h:", "rn:1:h:x", "rn:1:h:os", "rn:1:h:O", "rn:1:h:o:o",
     # overlong
     "s:1:h" + "0" * 60, "h" * 64,
+    # the card's Topic button
+    "tt", "tt:", "tt:0", "tt:2147483648", "tt:1:h",
 ])
 def test_parse_refuses_garbage_overlong_ids_and_unknown_prefixes(data):
     with pytest.raises(ValueError):

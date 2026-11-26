@@ -187,7 +187,7 @@ CALLBACKS = {
     "nw": _new_prompt,
     "h": _screen(home),
     **{prefix: _screen(sessions_view) for prefix in ("sl", "s", "sc", "sx", "sxc", "rn", "rp",
-                                                      "tp", "sa", "su", "ts", "tsp")},
+                                                      "tp", "sa", "su", "ts", "tsp", "tt")},
     **{prefix: _screen(machines_view) for prefix in ("ml", "m", "wd", "wdc", "wu", "wo",
                                                       "we")},
     **{prefix: _screen(history) for prefix in ("hm", "hi", "hg")},

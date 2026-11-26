@@ -69,6 +69,7 @@ _GRAMMAR = {prefix: re.compile(pattern, re.ASCII) for prefix, pattern in {
     "tdc": rf"tdc:(?P<t>{_ID}):(?P<p>{_PAGE})",
     "ts": rf"ts:(?P<s>{_ID}):(?P<b>{_BACK})",
     "tsp": rf"tsp:(?P<s>{_ID}):(?P<k>[{PRESETS}])",
+    "tt": rf"tt:(?P<s>{_ID})",
 }.items()}
 _BACK_RE = re.compile(rf"(?:h|l(?P<f>[{FILTERS}])\.(?P<m>{_ID})\.(?P<p>{_PAGE})"
                       rf"|m(?P<mid>{_ID}))", re.ASCII)
@@ -252,6 +253,11 @@ def schedule_presets(s: int, b: str) -> str:
 def schedule_preset(s: int, k: str) -> str:
     """`k` is a code of PRESETS."""
     return _out(f"tsp:{s}:{k}")
+
+
+def topic(s: int) -> str:
+    """The card's Topic button: open (making it when needed) the session's Telegram topic."""
+    return _out(f"tt:{s}")
 
 
 # --- the parser --------------------------------------------------------------------------------

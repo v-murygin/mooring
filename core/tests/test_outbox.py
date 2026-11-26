@@ -3,6 +3,8 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 import pytest
 from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, call, make_machine
+from test_archive import archive
+from test_telegram_topics import session
 
 from wm_core import db, outbox, scheduler
 
@@ -586,3 +588,69 @@ def test_test_notice_counts_its_chats(conn, monkeypatch):
     conn.execute("DELETE FROM telegram_chats")
     conn.commit()
     assert call(conn, "POST", "/api/telegram/test", PANEL_TOKEN) == (200, {"chats": 0})
+
+
+OTHER = 1002
+
+
+def _bind(conn, sid, topic, chat_id=CHAT):
+    conn.execute(
+        "INSERT INTO telegram_topics (chat_id, session_id, message_thread_id) VALUES (%s, %s, %s)",
+        (chat_id, sid, topic),
+    )
+    conn.commit()
+
+
+def _notice(conn, sid, kind):
+    nid, _ = db.insert_notification(conn, "T", "x", session_id=sid, kind=kind)
+    conn.commit()
+    return nid
+
+
+def test_claim_answers_a_null_topic_for_machine_and_chat_notices(conn):
+    sid = session(conn)
+    _notice(conn, None, "machine_down")
+    assert _claim(conn)["topic"] is None
+    _notice(conn, None, None)
+    assert _claim(conn)["topic"] is None
+    _notice(conn, None, "command_not_done")
+    assert _claim(conn)["topic"] is None
+    _notice(conn, sid, "machine_down")
+    assert _claim(conn)["topic"] is None
+
+
+def test_claim_answers_the_topic_of_a_session_notice(conn):
+    sid = session(conn, title="Fix login")
+    _notice(conn, sid, "needs_input")
+    assert _claim(conn)["topic"] == {"message_thread_id": None, "name": "Fix login"}
+    _bind(conn, sid, 77)
+    _notice(conn, sid, "needs_input")
+    assert _claim(conn)["topic"] == {"message_thread_id": 77, "name": "Fix login"}
+
+
+def test_claim_topic_is_per_chat(conn):
+    _link(conn, OTHER)
+    sid = session(conn)
+    _bind(conn, sid, 77)
+    _notice(conn, sid, "needs_input")
+    rows = {}
+    for _ in range(2):
+        row = _claim(conn)
+        rows[row["chat_id"]] = row["topic"]["message_thread_id"]
+    assert rows == {CHAT: 77, OTHER: None}
+
+
+def test_a_silent_claim_carries_the_topic_too(conn):
+    sid = session(conn)
+    _set(conn, {"kinds": {"paused": "silent"}})
+    _notice(conn, sid, "paused")
+    row = _claim(conn)
+    assert row["silent"] is True
+    assert row["topic"] == {"message_thread_id": None, "name": f"Session {sid}"}
+
+
+def test_an_archived_sessions_notice_goes_to_the_main_chat(conn):
+    sid = session(conn, state="ended")
+    _notice(conn, sid, "command_not_done")
+    assert archive(conn, sid)[0] == 200
+    assert _claim(conn)["topic"] is None

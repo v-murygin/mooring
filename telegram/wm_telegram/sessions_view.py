@@ -10,9 +10,9 @@ re-renders the card. Resume of a session with no model of its own asks Opus or S
 
 import posixpath
 
-from . import actions, nav, prompts, schedules_view, ui
+from . import actions, nav, prompts, schedules_view, topics, ui
 from .core import CoreDown, CoreRefused
-from .tgapi import esc
+from .tgapi import esc, topic_gone, unwrap
 
 PAGE_ROWS = 8
 OFFLINE_STATE = "unknown - machine offline"
@@ -58,6 +58,8 @@ PRESETS = {
     "m": ("Mondays 09:00", {"kind": "daily", "time": "09:00", "days": [1]}),
     "h": ("Every hour", {"kind": "interval", "every_minutes": 60}),
 }
+TOPIC_FAILED = "Telegram did not make the topic - try again"
+TOPICS_OFF = "Topics are off - turn on topic mode for this bot in BotFather"
 SCHEDULE_NOTE = "The same machine, folder, model and first prompt. Times are New York time."
 
 
@@ -268,6 +270,8 @@ def _card_markup(ctx, row: dict, answer: dict, b: str) -> dict:
            ui.button("Refresh", nav.card(s, b))]
     if row.get("origin") in ("platform", "local"):
         two.append(ui.button("Schedule", nav.schedule_presets(s, b)))
+    if ctx.topics and not row.get("archived_at"):
+        two.append(ui.button("Topic", nav.topic(s)))
     return ui.keyboard(_row_one(row, answer, b) + [
         two,
         [ui.button("Back", nav.back_target(b)), ui.button("Machine", nav.machine(row["machine_id"])),
@@ -502,6 +506,53 @@ def _preset(ctx, callback: dict, s: int, k: str) -> None:
         [ui.button("Open schedule", nav.schedule(view["id"], 0))]]))
 
 
+def _open_topic(ctx, s: int) -> int:
+    """The session's topic, made when it has none, and proven alive by a probe message; a topic
+    the owner deleted by hand is made again. Raises what core and Telegram raise."""
+    raw = unwrap(ctx.tg)  # the press may come from another topic
+    known = ctx.core.topic(ctx.chat_id, s)
+    topic_id = topics.ensure(ctx.core, raw, ctx.chat_id, s, known)
+    probe = f"cs-{s} - opened from its card"
+    try:
+        raw.send_message(ctx.chat_id, probe, message_thread_id=topic_id)
+    except ui._TG_ERRORS as err:
+        if not topic_gone(err):
+            raise
+        topic_id = topics.recreate(ctx.core, raw, ctx.chat_id, s, topic_id, known["name"])
+        raw.send_message(ctx.chat_id, probe, message_thread_id=topic_id)
+    return topic_id
+
+
+def _topic(ctx, callback: dict, s: int) -> None:
+    """`tt`: open the session's topic and reply under the card with a link to it. A press from
+    an older card after topic mode went off makes no topic call."""
+    if not ctx.topics:
+        ctx.tg.answer_callback(callback["id"], TOPICS_OFF)
+        return
+    try:
+        topic_id = _open_topic(ctx, s)
+    except CoreDown:
+        ctx.tg.answer_callback(callback["id"], ui.CORE_DOWN)
+        return
+    except CoreRefused as err:
+        ctx.tg.answer_callback(callback["id"], ui.short(err.detail, ui.TOAST_CHARS))
+        return
+    except ui._TG_ERRORS as err:
+        ui._failed("createForumTopic", err)
+        ctx.tg.answer_callback(callback["id"], TOPIC_FAILED)
+        return
+    ctx.tg.answer_callback(callback["id"])
+    link = topics.url(ctx.bot_username, topic_id)
+    if link is None:
+        text, markup = f"cs-{s} topic is open in the topic list", None
+    else:
+        text, markup = f"cs-{s} topic", ui.keyboard([[ui.url_button("Open topic", link)]])
+    try:
+        ui.reply_card(ctx, callback["message"]["message_id"], text, markup)
+    except ui._TG_ERRORS as err:
+        ui._failed("sendMessage", err)
+
+
 def handle(ctx, callback: dict, route) -> None:
     args = route.args
     if route.prefix == "sl":
@@ -524,5 +575,7 @@ def handle(ctx, callback: dict, route) -> None:
         _presets(ctx, callback, args["s"], args["b"])
     elif route.prefix == "tsp":
         _preset(ctx, callback, args["s"], args["k"])
+    elif route.prefix == "tt":
+        _topic(ctx, callback, args["s"])
     else:
         ctx.tg.answer_callback(callback["id"], "Unknown button")

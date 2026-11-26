@@ -126,6 +126,39 @@ def test_remove_then_env_never_used_again(conn):
     assert config(conn)["version"] == 2
 
 
+def _bind_topic(conn, chat_id: int, topic: int) -> None:
+    found = conn.execute("SELECT id FROM machines LIMIT 1").fetchone()
+    mid = found["id"] if found else make_machine(conn, "m-topic")[0]
+    sid = conn.execute(
+        "INSERT INTO sessions (machine_id, origin, cwd, state, created_by, last_activity_at) "
+        "VALUES (%s, 'platform', '/w', 'running', 'test', now()) RETURNING id", (mid,),
+    ).fetchone()["id"]
+    conn.execute(
+        "INSERT INTO telegram_topics (chat_id, session_id, message_thread_id) VALUES (%s, %s, %s)",
+        (chat_id, sid, topic),
+    )
+    conn.commit()
+
+
+def test_replacing_the_bot_or_removing_it_drops_every_topic(conn):
+    def topics():
+        n = conn.execute("SELECT count(*) AS n FROM telegram_topics").fetchone()["n"]
+        conn.rollback()
+        return n
+
+    save_bot(conn)
+    link_chat(conn, 1001)
+    _bind_topic(conn, 1001, 77)
+    assert topics() == 1
+    assert save_bot(conn, OTHER_TOKEN, "newbot")[0] == 200
+    assert topics() == 0
+    link_chat(conn, 1001)
+    _bind_topic(conn, 1001, 78)
+    assert topics() == 1
+    assert call(conn, "DELETE", "/api/telegram/bot", PANEL_TOKEN)[0] == 200
+    assert topics() == 0
+
+
 def test_token_route_needs_the_bot_scope(conn):
     save_bot(conn)
     _, machine_token = make_machine(conn, "m1", has_watchdog=True)

@@ -168,6 +168,7 @@ def unlink(conn, chat_id: int) -> bool:
     deliveries.drop_open(conn, chat_id)
     notice_to(conn, chat_id, *UNLINKED_NOTICE)
     conn.execute("DELETE FROM telegram_link_codes WHERE chat_id = %s", (chat_id,))
+    conn.execute("DELETE FROM telegram_topics WHERE chat_id = %s", (chat_id,))
     conn.execute("DELETE FROM telegram_chats WHERE chat_id = %s", (chat_id,))
     log.info("telegram chat unlinked: %s by panel", chat_id)
     return True

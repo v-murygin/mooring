@@ -63,7 +63,7 @@ A third tab, Chat | Terminal | Changes (Chat | Changes for an ended or external 
 
 ## Archive
 
-An ended session can be archived (a running one cannot: "A running session cannot be archived"): it leaves the Ended and All lists and the Telegram ended list, and the Archived view lists it. A resume brings it back. The panel offers Archive beside Resume on an ended session, in Session info and in the row menu; the Ended list has "Archive all ended" (asks with the count) and a final "Show archived (N)" row. Telegram: Archive and Unarchive on an ended session's card, and an Archived list reached from the Ended list.
+An ended session can be archived (a running one cannot: "A running session cannot be archived"): it leaves the Ended and All lists and the Telegram ended list, and the Archived view lists it. A resume brings it back. The panel offers Archive beside Resume on an ended session, in Session info and in the row menu; the Ended list has "Archive all ended" (asks with the count) and a final "Show archived (N)" row. Telegram: Archive and Unarchive on an ended session's card, and an Archived list reached from the Ended list. In a bot with topic mode on, archiving also deletes the session's Telegram topic and its messages, and "Archive all ended" does this for each session; unarchive or resume makes no topic until the next notice.
 
 ## Web push
 
