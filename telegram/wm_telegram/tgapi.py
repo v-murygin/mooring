@@ -74,9 +74,23 @@ def topic_gone(err) -> bool:
     return any(marker in description for marker in TOPIC_GONE_MARKERS)
 
 
+def rich_refused(err) -> bool:
+    """True for a 4xx other than 429 on a rich send or edit: Telegram does not know the method
+    or cannot take the rich content, and the plain text is sent instead."""
+    return isinstance(err, urllib.error.HTTPError) and 400 <= err.code < 500 and err.code != 429
+
+
+def method_unknown(err) -> bool:
+    """True for the 404 Telegram answers to a method it does not know."""
+    return isinstance(err, urllib.error.HTTPError) and err.code == 404
+
+
 class TelegramApi:
     def __init__(self, token: str):
         self.token = token
+        # False once Telegram answered sendRichMessage with "method unknown": this bot then
+        # sends every screen as plain HTML.
+        self.rich_messages = True
 
     def _post(self, method: str, payload: dict):
         url = f"{API_BASE}/bot{self.token}/{method}"
@@ -128,6 +142,33 @@ class TelegramApi:
             "message_id": message_id,
             "text": str(text),
             "parse_mode": "HTML",
+        }
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        return self._edit("editMessageText", payload)
+
+    def send_rich_message(self, chat_id, html, reply_markup=None, reply_to=None,
+                          message_thread_id=None) -> dict:
+        """sendRichMessage with `rich_message.html` (Bot API 10.1). `reply_to` is kept as in
+        send_message: a deleted original degrades to a plain message."""
+        payload = {"chat_id": chat_id, "rich_message": {"html": str(html)}}
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        if reply_to is not None:
+            payload["reply_parameters"] = {
+                "message_id": reply_to, "allow_sending_without_reply": True,
+            }
+        if message_thread_id is not None:
+            payload["message_thread_id"] = message_thread_id
+        return self._post("sendRichMessage", payload)
+
+    def edit_rich_message(self, chat_id, message_id, html, reply_markup=None) -> dict | None:
+        """editMessageText with `rich_message` in place of `text`; "not modified" is None, as in
+        edit_message."""
+        payload = {
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "rich_message": {"html": str(html)},
         }
         if reply_markup is not None:
             payload["reply_markup"] = reply_markup
@@ -232,6 +273,16 @@ class TopicSender:
             if not topic_gone(err):
                 raise
         return self.inner.send_message(chat_id, text, **kw)
+
+    def send_rich_message(self, chat_id, html, **kw):
+        """The same for a rich send."""
+        try:
+            return self.inner.send_rich_message(
+                chat_id, html, message_thread_id=self.topic_id, **kw)
+        except urllib.error.HTTPError as err:
+            if not topic_gone(err):
+                raise
+        return self.inner.send_rich_message(chat_id, html, **kw)
 
     def __getattr__(self, name):
         return getattr(self.inner, name)

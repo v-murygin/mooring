@@ -3,6 +3,11 @@
 A press edits its screen (`show`); a command sends a fresh one and deletes the previous command
 screen. A press is answered exactly once on every path; a slow one shows a loading line first. A
 message that can no longer be edited is sent anew; nothing here retries on a timer.
+
+A screen with a rich form (`rich.Screen`) is sent with sendRichMessage and edited with
+editMessageText's `rich_message`. When Telegram refuses that (a 4xx other than 429) the plain
+text goes instead, and a 404 to sendRichMessage turns rich off for the bot. An edit keeps the kind
+of the message it edits: a plain screen over a rich message goes as rich paragraphs.
 """
 
 import http.client
@@ -12,8 +17,8 @@ import time
 import urllib.error
 from datetime import UTC, datetime
 
-from . import nav
-from .tgapi import error_description, esc, retry_after
+from . import nav, rich
+from .tgapi import error_description, esc, method_unknown, retry_after, rich_refused, unwrap
 
 log = logging.getLogger("wm-telegram")
 
@@ -40,6 +45,9 @@ _TG_ERRORS = (urllib.error.URLError, OSError, ValueError, http.client.HTTPExcept
 _screens: dict = {}
 # (action, chat id, message id) of every confirm already acted on: the double-tap guard.
 _done: set[tuple[str, int, int]] = set()
+# (chat id, message id) of every message known to be rich: sent or edited rich here, or pressed
+# while Telegram described it as rich.
+_rich: set[tuple[int, int]] = set()
 
 
 def _busy(err) -> str:
@@ -63,21 +71,88 @@ def _failed(method: str, err) -> None:
                 f" {code}" if code else "")
 
 
+def _rich_on(ctx) -> bool:
+    return getattr(unwrap(ctx.tg), "rich_messages", False)
+
+
+def _rich_refused(ctx, method: str, err) -> None:
+    """Log a refused rich call; a sendRichMessage Telegram does not know turns rich off for this
+    bot."""
+    _failed(method, err)
+    if method == "sendRichMessage" and method_unknown(err):
+        unwrap(ctx.tg).rich_messages = False
+        log.warning("telegram has no rich messages for this bot: screens go as plain text")
+
+
+def _seen(ctx, message: dict) -> None:
+    """Note the kind of a message Telegram just described (a pressed one)."""
+    key = (ctx.chat_id, message.get("message_id"))
+    if message.get("rich_message") is not None:
+        _rich.add(key)
+    elif message.get("text") is not None:
+        _rich.discard(key)
+
+
+def _send(ctx, text: str, markup: dict | None, reply_to: int | None = None) -> int:
+    """Send a screen, rich when it has a rich form and Telegram takes it; its message id."""
+    html = getattr(text, "rich", None)
+    if html is not None and _rich_on(ctx):
+        try:
+            message_id = ctx.tg.send_rich_message(ctx.chat_id, html, reply_markup=markup,
+                                                  reply_to=reply_to)["message_id"]
+            _rich.add((ctx.chat_id, message_id))
+            return message_id
+        except urllib.error.HTTPError as err:
+            if not rich_refused(err):
+                raise
+            _rich_refused(ctx, "sendRichMessage", err)
+    kw = {} if reply_to is None else {"reply_to": reply_to}
+    return ctx.tg.send_message(ctx.chat_id, text, reply_markup=markup, **kw)["message_id"]
+
+
+def _edit(ctx, message_id: int, text: str, markup: dict | None) -> None:
+    """Edit a message into a screen, keeping a rich message rich; the plain text when Telegram
+    refuses the rich edit. Raises whatever else Telegram raises."""
+    key = (ctx.chat_id, message_id)
+    html = getattr(text, "rich", None)
+    if html is None and key in _rich:
+        html = rich.from_plain(text)
+    if html is not None and _rich_on(ctx):
+        try:
+            ctx.tg.edit_rich_message(ctx.chat_id, message_id, html, reply_markup=markup)
+            _rich.add(key)
+            return
+        except urllib.error.HTTPError as err:
+            if message_gone(err) or not rich_refused(err):
+                raise
+            _rich_refused(ctx, "editMessageText", err)
+    ctx.tg.edit_message(ctx.chat_id, message_id, text, reply_markup=markup)
+    _rich.discard(key)
+
+
+def edit(ctx, message: dict, text: str, markup: dict | None = None) -> None:
+    """Edit the pressed `message` into a screen (rich or plain, as `_edit`); raises what
+    Telegram raises."""
+    _seen(ctx, message)
+    _edit(ctx, message["message_id"], text, markup)
+
+
 def _write(ctx, message_id: int, text: str, markup: dict | None) -> int:
     """Edit `message_id`, or send the screen anew when that message is gone; the id of the
     message showing it. Raises whatever else Telegram raises."""
     try:
-        ctx.tg.edit_message(ctx.chat_id, message_id, text, reply_markup=markup)
+        _edit(ctx, message_id, text, markup)
         return message_id
     except urllib.error.HTTPError as err:
         if not message_gone(err):
             raise
-    return ctx.tg.send_message(ctx.chat_id, text, reply_markup=markup)["message_id"]
+    return _send(ctx, text, markup)
 
 
 def show(ctx, callback: dict, text: str, markup: dict | None = None,
          toast: str | None = None) -> None:
     """Render a screen in place of the pressed message, then answer the press once."""
+    _seen(ctx, callback["message"])
     try:
         _write(ctx, callback["message"]["message_id"], text, markup)
     except _TG_ERRORS as err:
@@ -92,6 +167,7 @@ def loading(ctx, callback: dict, text: str) -> int:
     a slow call runs; the id of the message to `put` the result on."""
     ctx.tg.answer_callback(callback["id"])
     message_id = callback["message"]["message_id"]
+    _seen(ctx, callback["message"])
     try:
         return _write(ctx, message_id, text, None)
     except _TG_ERRORS as err:
@@ -112,7 +188,7 @@ def put(ctx, message_id: int, text: str, markup: dict | None = None) -> int:
 def open_screen(ctx, text: str, markup: dict | None = None) -> int:
     """Send a new screen at the bottom of the chat, then delete the previous command screen
     (best effort: older than 48 hours or already gone, it stays)."""
-    message_id = ctx.tg.send_message(ctx.chat_id, text, reply_markup=markup)["message_id"]
+    message_id = _send(ctx, text, markup)
     key = ctx.chat_id if ctx.topic_id is None else (ctx.chat_id, ctx.topic_id)
     previous = _screens.get(key)
     _screens[key] = message_id
@@ -126,8 +202,7 @@ def open_screen(ctx, text: str, markup: dict | None = None) -> int:
 
 def reply_card(ctx, reply_to: int, text: str, markup: dict | None = None) -> int:
     """Send a screen as a reply to `reply_to` (a notice); it is not a command screen."""
-    return ctx.tg.send_message(ctx.chat_id, text, reply_markup=markup,
-                               reply_to=reply_to)["message_id"]
+    return _send(ctx, text, markup, reply_to=reply_to)
 
 
 def once(action: str, chat_id: int, message_id: int) -> bool:

@@ -65,6 +65,7 @@ docker build -f telegram/Dockerfile -t tether-telegram .
 | `wm_telegram/bot.py`, `tgapi.py` | update handling and the Bot API client |
 | `wm_telegram/core.py`, `panel_input.py` | clients for core and the panel |
 | `wm_telegram/home.py`, `lists.py`, `sessions_view.py`, `machines_view.py`, `schedules_view.py`, `settings_view.py` | screens |
+| `wm_telegram/rich.py` | the rich form of a screen: rich HTML blocks for `sendRichMessage` |
 | `wm_telegram/answer_buttons.py`, `actions.py`, `newsession.py` | buttons and actions |
 | `wm_telegram/delivery.py`, `replies.py`, `prompts.py` | notifications and message text |
 | `wm_telegram/topics.py` | a session's topic: made, bound in core, made again when deleted |

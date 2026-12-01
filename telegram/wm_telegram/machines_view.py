@@ -12,7 +12,7 @@ flow in `lists` ends on.
 import time
 from datetime import UTC, datetime
 
-from . import actions, nav, prompts, ui
+from . import actions, nav, prompts, rich, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
@@ -56,6 +56,10 @@ def _gone() -> tuple[str, dict]:
 
 
 def _list_line(machine: dict) -> str:
+    return " · ".join(_list_parts(machine))
+
+
+def _list_parts(machine: dict) -> list[str]:
     if machine.get("online"):
         state = "online"
     else:
@@ -66,7 +70,7 @@ def _list_line(machine: dict) -> str:
     if active is not None:
         parts.append(f"#{active}")
     parts.append(_noun(machine.get("non_ended_sessions") or 0, "session"))
-    return " · ".join(parts)
+    return parts
 
 
 def render_list(ctx) -> tuple[str, dict]:
@@ -79,7 +83,14 @@ def render_list(ctx) -> tuple[str, dict]:
     rows = [[ui.button(ui.short(m.get("name"), NAME_BUTTON), nav.machine(m["id"]))]
             for m in machines]
     rows.append([ui.button("Home", nav.home())])
-    return "<b>Machines</b>\n" + "\n".join(_list_line(m) for m in machines), ui.keyboard(rows)
+    text = "<b>Machines</b>\n" + "\n".join(_list_line(m) for m in machines)
+    return rich.screen(text, rich.title("Machines"), _list_rich(machines)), ui.keyboard(rows)
+
+
+def _list_rich(machines: list[dict]) -> str:
+    """The machines as a table: the name, then the rest of its line."""
+    return rich.table([(parts[0], " · ".join(parts[1:]))
+                       for parts in map(_list_parts, machines)], head=("Machine", "State"))
 
 
 # --- the card ----------------------------------------------------------------------------------
@@ -231,7 +242,42 @@ def render_card(ctx, mid: int, note: str | None = None) -> tuple[str, dict]:
     ])
     if not machine.get("online"):
         text += "\n" + "\n".join(OFFLINE_HELP + ((WATCHDOG_ALIVE,) if alive else ()))
-    return (f"{note}\n" if note else "") + text, _buttons(machine)
+    text = rich.screen((f"{note}\n" if note else "") + text,
+                       _card_rich(machine, sessions, watchdog, alive, note))
+    return text, _buttons(machine)
+
+
+def _card_rich(machine: dict, sessions: list[dict], watchdog: str, alive: bool,
+               note: str | None) -> str:
+    """The card in rich HTML: the head line, a table of fields, the accounts, the versions in
+    details."""
+    blocks = [rich.line(note)] if note else []
+    blocks += [rich.line(_head(machine)), rich.table([
+        ("Sessions", _sessions_block(machine, sessions).removeprefix("<b>Sessions</b> ")),
+        ("Watchdog", watchdog.removeprefix("<b>Agent watchdog</b> ")),
+    ])]
+    accounts = machine.get("accounts")
+    if not accounts:
+        blocks.append(rich.line("<b>Accounts</b> no report yet"))
+    else:
+        rows = [(f"#{esc(a.get('number'))}",
+                 esc(ui.short(a.get("alias") or a.get("email") or "-", ACCOUNT_TEXT))
+                 + (" · <b>active</b>" if a.get("active") else ""),
+                 _pct(a.get("usage"), "fiveHour"), _pct(a.get("usage"), "sevenDay"))
+                for a in accounts.get("accounts") or []]
+        blocks += [rich.line("<b>Accounts</b>"),
+                   rich.table(rows, head=("#", "Account", "5h", "7d")) if rows
+                   else rich.line("none")]
+    if not machine.get("online"):
+        blocks += [rich.line(esc(step)) for step in OFFLINE_HELP]
+        if alive:
+            blocks.append(rich.line(WATCHDOG_ALIVE))
+    blocks.append(rich.details("Versions", rich.table([
+        ("Agent", esc(machine.get("agent_version") or "-")),
+        ("cswap", esc(machine.get("cswap_version") or "-")),
+        ("cswap auto", _auto(machine).removeprefix("cswap auto ")),
+    ])))
+    return "".join(blocks)
 
 
 # --- entry points ------------------------------------------------------------------------------

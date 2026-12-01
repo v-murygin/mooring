@@ -80,5 +80,4 @@ def handle_switch_callback(ctx, callback: dict) -> None:
             text, markup = f"{ui.CORE_DOWN} - not switched", None
         except CoreRefused as err:
             text, markup = f"Not switched: {esc(err.detail)}", None
-    ctx.tg.edit_message(ctx.chat_id, callback["message"]["message_id"], text,
-                        reply_markup=markup)
+    ui.edit(ctx, callback["message"], text, markup)
