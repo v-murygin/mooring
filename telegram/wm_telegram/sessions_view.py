@@ -115,8 +115,7 @@ def _row_line(row: dict) -> str:
         what, stamp = "state unknown", row.get("last_activity_at")
     else:
         what, stamp = state, row.get("last_activity_at")
-    return " · ".join(esc(part) for part in (what, ui.short(row.get("machine_name"), 60),
-                                              ui.age(stamp)))
+    return " · ".join((esc(what), esc(ui.short(row.get("machine_name"), 60)), ui.ago(stamp)))
 
 
 def _machine_rows(f: str, m: int, machines: list[dict]) -> list[list]:
@@ -180,7 +179,7 @@ def _state_line(row: dict) -> str:
         line = f"Ended - {esc(row.get('end_reason') or 'ended')}"
         if row.get("exit_status") not in (None, 0):
             line += f" (exit {esc(row['exit_status'])})"
-        return f"{line} {ui.age(row.get('ended_at'))} ago"
+        return f"{line} {ui.ago(row.get('ended_at'))}"
     if state == "needs_input":
         return f"Needs input - {esc(CARD_KIND_WORDS.get(_kind(row), 'waiting'))}"
     return {"running": "Running", "starting": "Starting",
@@ -210,8 +209,8 @@ def _card_text(row: dict, answer: dict) -> str:
         *(["Archived"] if row.get("archived_at") else []),
         " · ".join(esc(part) for part in where),
         f"<code>{esc(ui.short(row.get('cwd'), CWD_CHARS))}</code>",
-        (f"Active {ui.age(row.get('last_activity_at'))} ago · started "
-         f"{ui.age(row.get('created_at'))} ago · generation {esc(row.get('generation'))}"),
+        (f"Active {ui.ago(row.get('last_activity_at'))} · started "
+         f"{ui.ago(row.get('created_at'))} · generation {esc(row.get('generation'))}"),
     ]
     if line := _worktree_line(row):
         lines.append(line)
@@ -501,7 +500,7 @@ def _preset(ctx, callback: dict, s: int, k: str) -> None:
         return
     view = answer["schedule"]
     text = (f"Scheduled <b>{esc(ui.short(view.get('name'), 60))}</b> - next "
-            f"{esc(schedules_view.next_words(view))}")
+            f"{schedules_view.next_words(view)}")
     ui.show(ctx, callback, text, ui.keyboard([
         [ui.button("Open schedule", nav.schedule(view["id"], 0))]]))
 

@@ -4,6 +4,7 @@
 as core's `serialize_session` does, so a test can change a list between two presses.
 """
 
+import re
 import urllib.parse
 from datetime import UTC, datetime, timedelta
 
@@ -15,6 +16,20 @@ _ORIGINS = ("platform", "local", "external")
 def iso_ago(seconds: float) -> str:
     """An ISO timestamp `seconds` before now, the way core writes one."""
     return (datetime.now(UTC) - timedelta(seconds=seconds)).isoformat()
+
+
+_TG_TIME = re.compile(r'<tg-time unix="\d+" format="(?:r|dt)">(.*?)</tg-time>')
+
+
+def untag(text: str) -> str:
+    """`text` with each `<tg-time>` as its fallback text, to compare the words of a screen."""
+    return _TG_TIME.sub(r"\1", text)
+
+
+def tg_time(iso: str, fmt: str, fallback: str) -> str:
+    """The `<tg-time>` a screen shows for `iso`."""
+    unix = int(datetime.fromisoformat(iso).timestamp())
+    return f'<tg-time unix="{unix}" format="{fmt}">{fallback}</tg-time>'
 
 
 def account(number: int, active: bool = False, email: str | None = None,

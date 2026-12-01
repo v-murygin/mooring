@@ -178,16 +178,21 @@ def short(text, n: int) -> str:
     return value if len(value) <= n else value[:n - 3] + "..."
 
 
-def age(iso: str | None, now: float | None = None) -> str:
-    """How long ago `iso` was: "now", "45s", "4m", "3h", "2d"; "-" when unknown."""
+def _at(iso) -> datetime | None:
     if not iso:
-        return "-"
+        return None
     try:
         then = datetime.fromisoformat(iso)
     except (TypeError, ValueError):
+        return None
+    return then if then.tzinfo is not None else then.replace(tzinfo=UTC)
+
+
+def age(iso: str | None, now: float | None = None) -> str:
+    """How long ago `iso` was: "now", "45s", "4m", "3h", "2d"; "-" when unknown."""
+    then = _at(iso)
+    if then is None:
         return "-"
-    if then.tzinfo is None:
-        then = then.replace(tzinfo=UTC)
     seconds = int((time.time() if now is None else now) - then.timestamp())
     if seconds < 5:
         return "now"
@@ -195,6 +200,22 @@ def age(iso: str | None, now: float | None = None) -> str:
         if seconds >= size:
             return f"{seconds // size}{unit}"
     return f"{seconds}s"
+
+
+def tg_time(unix: float, fmt: str, fallback: str) -> str:
+    """Telegram's `<tg-time>`: the client shows the moment `unix` relative ("r", "22 minutes
+    ago") or as a date and time in the reader's zone ("dt"); an old client shows `fallback`."""
+    return f'<tg-time unix="{int(unix)}" format="{fmt}">{esc(fallback)}</tg-time>'
+
+
+def ago(iso: str | None, now: float | None = None) -> str:
+    """How long ago `iso` was as a relative `<tg-time>`, "4m ago" (or "now") for an old client;
+    "-" when unknown."""
+    then = _at(iso)
+    if then is None:
+        return "-"
+    text = age(iso, now)
+    return tg_time(then.timestamp(), "r", text if text == "now" else f"{text} ago")
 
 
 def session_url(ctx, s: int) -> str:

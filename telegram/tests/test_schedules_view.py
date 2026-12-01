@@ -80,7 +80,7 @@ def test_list_lines_and_buttons(ctx, tg, fake_core, world):
               next_run_at=in_seconds(45 * 60 + 30))
     bot.handle_update(ctx, command("/schedules"))
     sent = tg.sent()[0]
-    assert sent["text"].split("\n") == [
+    assert worlds.untag(sent["text"]).split("\n") == [
         "<b>Schedules</b> · 1-4 of 4",
         "",
         "<b>Board review</b> - Once on Mon Nov 2 at 09:00 (Berlin) - finished",
@@ -91,6 +91,9 @@ def test_list_lines_and_buttons(ctx, tg, fake_core, world):
     assert rows(sent["reply_markup"]) == [
         [("Board review", "t:3:0")], [("Daily report", "t:1:0")], [("Hourly <sync>", "t:4:0")],
         [("Weekly digest", "t:2:0")], [("Home", "h")]]
+    assert sent["text"].split("\n")[3] == (
+        "<b>Daily report</b> - Every day at 09:00 - next "
+        + worlds.tg_time(world.rows[1]["next_run_at"], "r", "in 14h"))
 
 
 def test_list_pages_by_eight_and_clamps(ctx, tg, fake_core, world):
@@ -142,8 +145,12 @@ def test_card_text_and_last_runs(ctx, tg, fake_core, world):
         ("If it cannot run: skip a run while the last one is still going; runs when the Mac is "
          "back within 12 h"),
     ]
-    assert lines[6].startswith("Next: Mon Jan 4 09:00 (in ") and lines[6].endswith("d)")
-    assert lines[7:] == [
+    relative = worlds.tg_time(FAR, "r", "in ").removesuffix("</tg-time>")
+    assert lines[6].startswith(f"Next: {worlds.tg_time(FAR, 'dt', 'Mon Jan 4 09:00')} ({relative}")
+    assert worlds.untag(lines[6]).startswith("Next: Mon Jan 4 09:00 (in ")
+    assert worlds.untag(lines[6]).endswith("d)")
+    assert lines[9] == worlds.tg_time(MON_9, "dt", "Mon 09:00") + " - started cs-42 (running)"
+    assert [worlds.untag(line) for line in lines[7:]] == [
         "",
         "<b>Last runs</b>",
         "Mon 09:00 - started cs-42 (running)",
@@ -196,7 +203,7 @@ def test_a_done_once_with_a_waiting_run_shows_waiting(ctx, tg, fake_core, world)
     edit = edits(tg)[0]
     assert "\nWaiting - MacBook Air offline\n" in edit["text"]
     assert "Finished" not in edit["text"]
-    assert "Mon 09:00 - waiting, MacBook Air offline" in edit["text"]
+    assert "Mon 09:00 - waiting, MacBook Air offline" in worlds.untag(edit["text"])
     assert rows(edit["reply_markup"])[0] == [
         ("Pause", "te:1:0:0"), ("Run now", "tr:1:0"), ("Delete", "td:1:0")]
     bot.handle_update(ctx, press("tl:0", cb_id="cb2"))
@@ -327,7 +334,7 @@ def test_delete_confirm_posts_once(ctx, tg, fake_core, world):
     bot.handle_update(ctx, press("tdc:1:0", cb_id="cb3"))
     assert writes(fake_core) == [("DELETE", "/api/schedules/1", None)]
     assert answers(tg) == [None, "Schedule deleted", schedules_view.ALREADY_SENT]
-    assert edits(tg)[1]["text"] == "<b>Schedules</b> · 1-1 of 1\n\n" + (
+    assert worlds.untag(edits(tg)[1]["text"]) == "<b>Schedules</b> · 1-1 of 1\n\n" + (
         "<b>Other</b> - Every day at 09:00 - next in 14h")
 
 
@@ -378,8 +385,8 @@ def test_presets_post_from_session_once(ctx, tg, fake_core, world):
                                            "days": [1, 2, 3, 4, 5]}})]
     assert answers(tg) == [None, None, schedules_view.ALREADY_SENT, schedules_view.ALREADY_SENT]
     done = edits(tg)[1]
-    assert done["text"].startswith("Scheduled <b>Nightly tests</b> - next ")
-    assert done["text"].endswith("(in 10h)")
+    assert done["text"].startswith("Scheduled <b>Nightly tests</b> - next <tg-time unix=")
+    assert worlds.untag(done["text"]).endswith("(in 10h)")
     assert rows(done["reply_markup"]) == [[("Open schedule", "t:1:0")]]
     assert world.rows[1]["created_by"] == "telegram"
 

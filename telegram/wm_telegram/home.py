@@ -33,7 +33,7 @@ def _count_line(rows) -> str:
 
 def _machine_lines(machine: dict, rows) -> list[str]:
     head = f"<b>{esc(ui.short(machine.get('name'), 60))}</b> · "
-    head += "online" if machine.get("online") else f"offline {ui.age(machine.get('last_seen_at'))}"
+    head += "online" if machine.get("online") else f"offline {ui.ago(machine.get('last_seen_at'))}"
     active = (machine.get("accounts") or {}).get("active")
     if active is not None:
         head += f" · #{active}"

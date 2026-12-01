@@ -75,9 +75,10 @@ def test_machines_list_one_button_per_machine(ctx, core, tg):
     worlds.serve(core, [studio, air], sessions)
     bot.handle_update(ctx, press("ml"))
     edit = last_edit(tg)
+    offline = worlds.tg_time(air["last_seen_at"], "r", "2h ago")
     assert edit["text"] == ("<b>Machines</b>\n"
                             "<b>Mac &lt;Studio&gt;</b> · online · #2 · 2 sessions\n"
-                            "<b>MacBook Air</b> · offline 2h · 1 session")
+                            f"<b>MacBook Air</b> · offline {offline} · 1 session")
     assert labels(edit["reply_markup"]) == [["Mac <Studio>"], ["MacBook Air"], ["Home"]]
     assert data_of(edit["reply_markup"]) == ["m:1", "m:2", "h"]
 
@@ -95,8 +96,9 @@ def test_machine_card_text(ctx, core, tg):
                 worlds.session(3, 1, state="starting"), worlds.session(4, 1, state="idle")]
     worlds.serve(core, [studio], sessions)
     bot.handle_update(ctx, press("m:1"))
+    seen = worlds.tg_time(studio["last_seen_at"], "r", "12s ago")
     assert last_edit(tg)["text"] == (
-        "<b>Mac Studio</b> · online · seen 12s ago\n"
+        f"<b>Mac Studio</b> · online · seen {seen}\n"
         "Agent 0.2.1 · cswap 0.29.0 · cswap auto off\n"
         "<b>Accounts</b>\n"
         "#1 · a@x.com · 5h 34% · 7d 12%\n"
@@ -109,7 +111,7 @@ def test_machine_card_text(ctx, core, tg):
     worlds.serve(core, [worlds.machine(1, "Mac Studio", online=False)], sessions)
     bot.handle_update(ctx, press("m:1"))
     text = last_edit(tg)["text"]
-    assert text.startswith("<b>Mac Studio</b> · offline · seen 2h ago\n")
+    assert worlds.untag(text).startswith("<b>Mac Studio</b> · offline · seen 2h ago\n")
     assert "<b>Sessions</b> 4 active, state unknown (offline)" in text
 
     # no accounts report, no sessions, usage missing, an alias beats the email
@@ -152,8 +154,9 @@ def test_watchdog_rows_only_with_a_watchdog(ctx, core, tg):
                           worlds.machine(2, "B", has_watchdog=False)])
     bot.handle_update(ctx, press("m:1"))
     edit = last_edit(tg)
-    assert edit["text"].endswith(
+    assert worlds.untag(edit["text"]).endswith(
         "<b>Agent watchdog</b> beat 20s ago · 0.2.1 · last: restart done 3h ago")
+    assert edit["text"].count('<tg-time unix="') == 3  # seen, beat, last command
     assert {"wd:1:r", "wu:1"} <= set(data_of(edit["reply_markup"]))
     assert labels(edit["reply_markup"])[0] == ["Sessions here", "History"]
     assert data_of(edit["reply_markup"])[:2] == ["sl:a:1:0", "hm:1:0"]
