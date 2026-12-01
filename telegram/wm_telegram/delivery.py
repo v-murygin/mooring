@@ -12,9 +12,12 @@ one linked chat, sent through the bot the holder runs at that turn.
 - With topic mode on, a row whose `topic` core filled goes to its session's topic, made and bound
   on its first notice and made again when the owner deleted it. A topic that cannot be made,
   bound or sent into for a reason about the topic sends the notice to the main chat on the same
-  turn; so does a createForumTopic Telegram rate limits (429). Only the main-chat send decides
+  turn; so does a createForumTopic Telegram rate limits (429) without a `retry_after` (with one,
+  the main-chat send is held too and the row released). Only the main-chat send decides
   that a chat is gone. An idle turn deletes the topics of archived sessions, SWEEP_BATCH at a
-  time; a 429 on that cleanup pauses the cleanup only, never the claims.
+  time; a 429 on that cleanup holds the bot like any other (tgapi's pacer).
+- A 429 seen by any call of the bot, in this loop or the poll loop, holds the bot: until it
+  passes every send fails at once as a 429 and the row is released, uncounted.
 
 Log lines carry ids and exception type names, never titles or text.
 """
@@ -304,8 +307,8 @@ def delivery_loop(core, holder, should_stop, sleep_fn=time.sleep, log=print,
     until should_stop(). One row per claim: 1 s after a send, POLL_SECONDS (or a 429's
     `retry_after`) after a failed send, POLL_SECONDS after an empty or failed claim, so an outage
     never becomes a spin. With no bot nothing is claimed. With topic mode on, an empty claim
-    sweeps the topics of archived sessions first; a 429 that ends the sweep holds only the next
-    sweep back for its `retry_after`, while claims go on every POLL_SECONDS."""
+    sweeps the topics of archived sessions first; a 429 that ends the sweep holds the next sweep
+    back for its `retry_after`, and the bot's pacer holds the sends meanwhile."""
     failures: dict[tuple, int] = {}
     sweep_after = 0.0
     while not should_stop():

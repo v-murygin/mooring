@@ -4,10 +4,18 @@ Stdlib only. One method per Bot API call the bot makes; every call is one
 authenticated POST (getUpdates is a GET) and returns Telegram's `result`.
 A failed call raises what urllib raises: HTTPError for an answer, URLError or
 OSError for a transport failure. Callers decide what each means.
+
+Each client carries one Pacer, shared by every thread that calls through it: a 429 with a
+`retry_after` on any call holds the calls after it for that long, and a held call fails fast with
+a 429 of its own carrying the seconds left, so callers handle it like Telegram's. getUpdates is
+not paced.
 """
 
 import html
 import json
+import math
+import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -74,11 +82,62 @@ def topic_gone(err) -> bool:
     return any(marker in description for marker in TOPIC_GONE_MARKERS)
 
 
+class Pacer:
+    """The hold one bot is under after a 429. Thread safe: the poll and delivery loops share it."""
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._until = 0.0
+
+    def hold(self, seconds: int) -> None:
+        """Hold every call for `seconds` from now; a longer hold already set stays."""
+        with self._lock:
+            self._until = max(self._until, self._clock() + seconds)
+
+    def remaining(self) -> int:
+        """Whole seconds left on the hold, rounded up; 0 when there is none."""
+        with self._lock:
+            left = self._until - self._clock()
+        return math.ceil(left) if left > 0 else 0
+
+
+def held(method: str, seconds: int) -> urllib.error.HTTPError:
+    """The 429 a held call raises without reaching Telegram, read by `retry_after` like
+    Telegram's own. Its URL carries no token."""
+    err = urllib.error.HTTPError(f"{API_BASE}/{method}", 429, "Too Many Requests", None, None)
+    err._wm_body = json.dumps({
+        "ok": False, "error_code": 429, "description": f"Too Many Requests: retry after {seconds}",
+        "parameters": {"retry_after": seconds}})
+    return err
+
+
+# Never held, only able to set a hold: it stops a button's spinner and carries the
+# "Telegram is busy" toast.
+UNHELD = frozenset({"answerCallbackQuery"})
+
+
 class TelegramApi:
-    def __init__(self, token: str):
+    def __init__(self, token: str, clock=time.monotonic):
         self.token = token
+        self.pacer = Pacer(clock)
 
     def _post(self, method: str, payload: dict):
+        """One call through the pacer: while held it fails fast; a 429 with `retry_after` holds
+        the calls after it."""
+        if method not in UNHELD:
+            seconds = self.pacer.remaining()
+            if seconds:
+                raise held(method, seconds)
+        try:
+            return self._call(method, payload)
+        except urllib.error.HTTPError as err:
+            seconds = retry_after(err)
+            if seconds:
+                self.pacer.hold(seconds)
+            raise
+
+    def _call(self, method: str, payload: dict):
         url = f"{API_BASE}/bot{self.token}/{method}"
         body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
