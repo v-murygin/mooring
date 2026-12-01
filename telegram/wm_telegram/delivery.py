@@ -115,17 +115,21 @@ def _fit(pieces: list[str], i: int, render, limit: int) -> str:
     return cut(low)
 
 
+SHOW_SESSION = "Show session"
+
+
 def build_keyboard(buttons: list[dict], callbacks: list[dict],
                    session_id: int | None = None) -> dict | None:
-    """One inline keyboard: each callback `{text, data}` as its own row of one
+    """One inline keyboard: each callback `{text, data, style?}` as its own row of one
     callback_data button, first, then ONE last row of the URL buttons `{text, url}`
-    behind `[Details]` (`sc:<session id>`) when the row has a `session_id`. A row
+    behind `[Show session]` (`sc:<session id>`) when the row has a `session_id`. A row
     without one lists each URL button on its own row, as before. None when nothing."""
-    rows = [[{"text": c["text"], "callback_data": c["data"]}] for c in callbacks]
+    rows = [[{"text": c["text"], "callback_data": c["data"],
+              **({"style": c["style"]} if c.get("style") else {})}] for c in callbacks]
     urls = [{"text": b["text"], "url": b["url"]} for b in buttons]
     if (isinstance(session_id, int) and not isinstance(session_id, bool)
             and 1 <= session_id <= nav.ID_MAX):
-        rows.append([{"text": "Details", "callback_data": nav.send_card(session_id)}] + urls)
+        rows.append([{"text": SHOW_SESSION, "callback_data": nav.send_card(session_id)}] + urls)
     else:
         rows.extend([u] for u in urls)
     return {"inline_keyboard": rows} if rows else None

@@ -431,21 +431,25 @@ def test_the_delivered_row_records_the_message_it_ended_on(fake_core, tg):
 # --- keyboard ---
 
 def test_url_buttons_and_answer_buttons_render_as_one_inline_keyboard():
-    kb = build_keyboard([{"text": "Open", "url": "https://h/sessions/3"}],
-                        [{"text": "Allow", "data": "ans:3:1:0"},
-                         {"text": "Deny", "data": "ans:3:1:2"}], session_id=3)
-    assert kb == {"inline_keyboard": [[{"text": "Allow", "callback_data": "ans:3:1:0"}],
-                                      [{"text": "Deny", "callback_data": "ans:3:1:2"}],
-                                      [{"text": "Details", "callback_data": "sc:3"},
-                                       {"text": "Open", "url": "https://h/sessions/3"}]]}
+    kb = build_keyboard([{"text": "Open in panel", "url": "https://h/sessions/3"}],
+                        [{"text": "Allow", "data": "ans:3:1:0", "style": "success"},
+                         {"text": "Always", "data": "ans:3:1:1"},
+                         {"text": "Deny", "data": "ans:3:1:2", "style": "danger"}],
+                        session_id=3)
+    assert kb == {"inline_keyboard": [
+        [{"text": "Allow", "callback_data": "ans:3:1:0", "style": "success"}],
+        [{"text": "Always", "callback_data": "ans:3:1:1"}],
+        [{"text": "Deny", "callback_data": "ans:3:1:2", "style": "danger"}],
+        [{"text": "Show session", "callback_data": "sc:3"},
+         {"text": "Open in panel", "url": "https://h/sessions/3"}]]}
     assert build_keyboard([], []) is None
 
 
-def test_a_session_row_gets_details_beside_open(fake_core, tg):
+def test_a_session_row_gets_show_session_beside_open(fake_core, tg):
     serve(fake_core, row(7, session_id=3, buttons=[{"text": "Open", "url": "https://h/sessions/3"}]))
     run(fake_core, tg)
     assert tg.sent()[0]["reply_markup"] == {"inline_keyboard": [
-        [{"text": "Details", "callback_data": "sc:3"},
+        [{"text": "Show session", "callback_data": "sc:3"},
          {"text": "Open", "url": "https://h/sessions/3"}]]}
 
 
@@ -463,7 +467,7 @@ def test_a_refused_keyboard_falls_back_without_details(fake_core, tg):
     first, second = tg.sent()
     assert first["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "sc:3"
     assert second["reply_markup"] is None
-    assert "Details" not in second["text"]
+    assert "Show session" not in second["text"]
 
 
 def test_a_refused_button_url_is_resent_without_buttons(fake_core, tg):

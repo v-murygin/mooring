@@ -179,9 +179,11 @@ def test_link_mute_unlink_queue_notices_to_that_chat_only(conn):
     for chat_id in (1001, 1002):
         _, minted = mint(conn, chat_id)
         assert link(conn, minted["code"])[0] == 200
-    linked = ("This chat is linked to Tether",
+    linked = ("✅ Linked to Tether · this chat",
               "Notices arrive here. Send /help to see what you can do.")
     assert notices(conn) == [(1001, *linked), (1002, *linked)]
+    # the owner just linked it: no sound
+    assert {r["silent"] for r in conn.execute("SELECT silent FROM notifications")} == {True}
 
     status, row = call(conn, "PATCH", "/api/telegram/chats/1001", PANEL_TOKEN, {"muted": True})
     assert status == 200 and row["muted"] is True
@@ -194,7 +196,7 @@ def test_link_mute_unlink_queue_notices_to_that_chat_only(conn):
     assert len(notices(conn)) == 2
 
     assert call(conn, "DELETE", "/api/telegram/chats/1001", PANEL_TOKEN) == (200, {"ok": True})
-    unlinked = ("This chat is no longer linked to Tether", "Send /start to link it again.")
+    unlinked = ("ℹ️ Unlinked from Tether · this chat", "Send /start to link it again.")
     assert notices(conn)[2:] == [(1001, *unlinked)]
     assert [c["chat_id"] for c in call(conn, "GET", "/api/telegram/chats", PANEL_TOKEN)[1][
         "chats"]] == [1002]

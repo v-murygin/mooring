@@ -3,13 +3,14 @@ and the reopen of an answer the panel could not deliver."""
 
 import copy
 import re
+import types
 import urllib.error
 
 import pytest
 from fake_core import FakeCore
 from fake_panel import FakePanel
 
-from wm_telegram import bot, newsession
+from wm_telegram import answer_buttons, bot, newsession
 from wm_telegram.answer_buttons import PROMPT_NOT_RECORDED, parse_answer
 from wm_telegram.bot import BotContext
 from wm_telegram.core import Core
@@ -22,6 +23,18 @@ SID = 7
 CARD = 900
 NOT_OPEN = "This question is no longer open"
 CARD_TEXT = "cs-7 needs permission\nBash: ls -la"
+# 2026-11-30 10:42 UTC: the press time every answered line shows
+PRESSED = 1796035320
+
+
+@pytest.fixture(autouse=True)
+def _frozen_clock(monkeypatch):
+    monkeypatch.setattr(answer_buttons, "time", types.SimpleNamespace(time=lambda: PRESSED))
+
+
+def answered(label: str) -> str:
+    return (f'\u2714\ufe0f {label} · '
+            f'<tg-time unix="{PRESSED}" format="t">10:42 UTC</tg-time>')
 
 PERMISSION = {
     "marker": {"id": 3, "kind": "permission", "tool_name": "Bash", "options": [],
@@ -222,7 +235,7 @@ def test_allow_allow_always_and_deny_send_their_mapped_keys_and_edit(ctx, core, 
         # the callback is answered before the panel call, which can block for seconds
         assert ("answer_callback", {"callback_id": "cb1", "text": None}) in before
         assert not any(name == "edit_message" for name, _ in before)
-        assert card_texts(tg) == [f"{CARD_TEXT}\n\n{button['label']} - sent"]
+        assert card_texts(tg) == [f"{CARD_TEXT}\n\n{answered(button['label'])}"]
         assert [kw["reply_markup"] for kw in calls(tg, "edit_reply_markup")] == [None]
         assert [kw["callback_id"] for kw in calls(tg, "answer_callback")] == ["cb1"]
         assert core.reopen_posts() == []
@@ -235,7 +248,7 @@ def test_ask_user_question_buttons_plus_other_force_reply_reaches_the_free_text_
     core.load(QUESTION)
     press(ctx, QUESTION, "0")
     assert panel_bodies(panel) == [{"keys": "1", "expect": "Red"}]
-    assert card_texts(tg) == [f"{CARD_TEXT}\n\nRed - sent"]
+    assert card_texts(tg) == [f"{CARD_TEXT}\n\n{answered('Red')}"]
 
     core.load(QUESTION)
     panel.calls.clear()
@@ -270,7 +283,7 @@ def test_elicitation_enum_and_boolean_get_buttons_others_point_to_panel(ctx, cor
         panel.calls.clear()
         press(ctx, dialog, "1")
         assert panel_bodies(panel) == [dict(zip(("keys", "expect"), dialog["keys"]["1"]))]
-        assert card_texts(tg)[-1] == f"{CARD_TEXT}\n\n{dialog['buttons'][1]['label']} - sent"
+        assert card_texts(tg)[-1] == f"{CARD_TEXT}\n\n{answered(dialog['buttons'][1]['label'])}"
 
     core.load(ENUM)
     core.reason = "Answer in the panel"
@@ -334,7 +347,7 @@ def test_a_press_while_the_mac_is_offline_reopens_the_question(ctx, core, panel,
 
     panel.script = [(200, {"sent": True})]  # the owner presses again once the Mac is back
     press(ctx, PERMISSION, "always", cb_id="cb2")
-    assert card_texts(tg)[-1] == f"{CARD_TEXT}\n\nYes, always (option 2) - sent"
+    assert card_texts(tg)[-1] == f"{CARD_TEXT}\n\n{answered('Yes, always (option 2)')}"
 
 
 def test_a_changed_dialog_is_not_typed_and_points_to_the_panel(ctx, core, panel, tg):
@@ -360,7 +373,7 @@ def test_a_double_tap_sends_keys_once(ctx, core, panel, tg):
     assert len(core.answer_posts()) == 2
     assert len(panel.calls) == 1
     assert calls(tg, "answer_callback")[-1] == {"callback_id": "cb2", "text": NOT_OPEN}
-    assert card_texts(tg) == [f"{CARD_TEXT}\n\nYes - sent"]
+    assert card_texts(tg) == [f"{CARD_TEXT}\n\n{answered('Yes')}"]
 
 
 def test_two_open_markers_answer_in_the_panel(ctx, core, panel, tg):
@@ -446,7 +459,7 @@ def test_the_card_text_is_escaped_for_html(ctx, core, panel, tg):
         "id": "cb1", "data": f"ans:{SID}:3:allow", "from": {"id": OWNER},
         "message": {"message_id": CARD, "chat": {"id": OWNER}, "text": "cat <a> & b",
                     "reply_markup": keyboard(PERMISSION)}}})
-    assert card_texts(tg) == ["cat &lt;a&gt; &amp; b\n\nYes - sent"]
+    assert card_texts(tg) == [f"cat &lt;a&gt; &amp; b\n\n{answered('Yes')}"]
 
 
 @pytest.mark.parametrize("first", ["replies", "answer_buttons", "bot"])
@@ -487,7 +500,7 @@ def test_a_failed_keyboard_removal_still_sends_the_keys_once(ctx, core, panel, t
     failing(tg, ["edit_reply_markup"], exc)
     press(ctx, PERMISSION, "allow")
     assert panel_bodies(panel) == [{"keys": "1", "expect": "Yes"}]
-    assert card_texts(tg) == [f"{CARD_TEXT}\n\nYes - sent"]
+    assert card_texts(tg) == [f"{CARD_TEXT}\n\n{answered('Yes')}"]
     assert core.reopen_posts() == [] and core.session["state"] == "running"
 
     press(ctx, PERMISSION, "allow", cb_id="cb2")  # the keyboard stayed: a second press
@@ -581,6 +594,12 @@ def test_a_card_near_the_cap_is_cut_so_the_edit_fits(ctx, core, panel, tg):
                     "reply_markup": keyboard(PERMISSION)}}})
     text = card_texts(tg)[-1]
     assert len(text) <= MESSAGE_LIMIT
-    assert text.endswith(" ... (cut)\n\nYes, always (option 2) - sent")
+    assert text.endswith(f" ... (cut)\n\n{answered('Yes, always (option 2)')}")
     assert text.startswith("x" * 3990 + "&amp;")
-    assert text.removesuffix(" ... (cut)\n\nYes, always (option 2) - sent").endswith("&amp;")
+    assert text.removesuffix(f" ... (cut)\n\n{answered('Yes, always (option 2)')}").endswith("&amp;")
+
+
+def test_the_answered_line_is_the_choice_escaped_and_the_press_time():
+    assert answer_buttons.answered_line("Yes & <go>") == (
+        '✔️ Yes &amp; &lt;go&gt; · '
+        f'<tg-time unix="{PRESSED}" format="t">10:42 UTC</tg-time>')

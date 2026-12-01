@@ -74,7 +74,7 @@ def test_a_request_creates_one_pending_command_and_tells_the_owner(conn):
     ]
     [note] = notifications(conn)
     assert note["source"] == "watchdog"
-    assert note["title"] == "Restarting the agent on studio"
+    assert note["title"] == "⏳ Restarting the agent · studio"
 
 
 def test_every_watchdog_notification_carries_the_watchdog_kind_and_can_be_off(conn):
@@ -224,7 +224,7 @@ def test_a_pending_command_older_than_15_minutes_expires_instead_of_running(conn
         ("core", "expired"),
     ]
     last = notifications(conn)[-1]
-    assert last["title"] == "The agent on studio was not restarted"
+    assert last["title"] == "❌ Agent restart not picked up · studio"
     assert last["text"] == (
         "Its watchdog did not pick it up within 15 minutes - it may not be running. "
         "Check the Mac.")
@@ -294,7 +294,7 @@ def test_finish_records_the_result_and_tells_the_owner(conn):
     assert done["detail"] == "kickstarted pid 412"
     assert done["finished_at"] is not None
     assert events(conn)[-1]["type"] == "done"
-    assert notifications(conn)[-1]["title"] == "Agent restarted on studio"
+    assert notifications(conn)[-1]["title"] == "✅ Agent restarted · studio"
     assert "kickstarted" not in notifications(conn)[-1]["text"]
 
 
@@ -423,7 +423,7 @@ def test_a_reported_event_lands_on_the_ledger_and_in_the_outbox(conn):
     )
     [note] = notifications(conn)
     assert note["text"] == "It had stopped responding; the watchdog restarted it."
-    assert note["title"] == "The agent on studio was restarted"
+    assert note["title"] == "✅ Agent restarted · studio"
 
 
 def test_an_event_naming_another_machines_command_is_a_lookup_error(conn):
@@ -702,7 +702,7 @@ def test_the_watchdog_reports_an_event(conn):
     assert status == 201, body
     [e] = events(conn)
     assert e["type"] == "gave_up"
-    assert notifications(conn)[0]["title"] == "The agent on studio keeps stopping"
+    assert notifications(conn)[0]["title"] == "⚠️ Agent keeps stopping · studio"
 
 
 @pytest.mark.parametrize(
@@ -886,19 +886,19 @@ def test_final_fail_has_a_details_button_under_64_bytes(conn):
         "SELECT id FROM watchdog_events WHERE type = 'restarted' ORDER BY id LIMIT 1"
     ).fetchone()["id"]
     conn.rollback()
-    details = [{"text": "Details", "data": f"wo:{with_detail}"}]
+    details = [{"text": "Show output", "data": f"wo:{with_detail}"}]
     assert _callbacks(conn) == [
         [], [], details,
         [], [], [],
         [], [],
-        [{"text": "Details", "data": f"we:{event}"}], [], [],
+        [{"text": "Show output", "data": f"we:{event}"}], [], [],
     ]
     assert all(len(c["data"].encode()) < 64 for row in _callbacks(conn) for c in row)
     # the widest id a serial column holds still fits Telegram's 64 bytes with room
     assert len(f"wo:{2**31 - 1}".encode()) == 13
 
 
-def test_a_command_pushes_its_request_and_its_end_but_not_its_progress(conn):
+def test_a_command_pushes_only_its_failure(conn):
     push.upsert_subscription(conn, {"endpoint": "https://push.example.com/1",
                                     "keys": {"p256dh": "B" * 87, "auth": "a" * 22}})
     mid, _ = wd(conn)
@@ -914,4 +914,9 @@ def test_a_command_pushes_its_request_and_its_end_but_not_its_progress(conn):
         pushed.append(row["thread_step"])
         outbox.mark_pushed(conn, row["id"], [], [], [], http.utcnow())
         conn.commit()
-    assert pushed == ["first", "final_ok", "first", "final_fail"]
+    # the owner's own press and its success arrive silent: only the failure makes a sound
+    assert pushed == ["final_fail"]
+    silent = [(r["thread_step"], r["silent"]) for r in conn.execute(
+        "SELECT thread_step, silent FROM notifications ORDER BY id")]
+    assert silent == [("first", True), ("progress", True), ("final_ok", True),
+                      ("first", True), ("progress", True), ("final_fail", False)]

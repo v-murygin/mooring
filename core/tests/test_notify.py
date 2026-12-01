@@ -32,13 +32,13 @@ def test_command_not_done_for_stop_and_switch_only(monkeypatch):
                    detail="not claimed within 60 s")
     n = notify.command_not_done("studio", stop)
     assert (n.title, n.text, n.dedupe_key, n.facts, n.silent, n.kind) == (
-        "Session 7 was not stopped", "studio is offline, so the stop never reached it.",
+        "❌ Not stopped · Session 7", "studio is offline, so the stop never reached it.",
         f"command:{stop['id']}:expired", (), False, "command_not_done")
     switch = command("switch_account", "failed", args={"account": 2}, detail="cswap said no",
                      result={"status": "failed", "detail": "cswap said no", "data": None})
     n = notify.command_not_done("studio", switch, account="work")
     assert (n.title, n.text, n.dedupe_key) == (
-        "studio did not switch to work", "cswap said no",
+        "❌ Not switched to work · studio", "cswap said no",
         f"command:{switch['id']}:failed")
     timed_out = command("stop", "failed", session_id=7, detail="no result within 90 s")
     assert notify.command_not_done("studio", timed_out).text == (
@@ -54,7 +54,7 @@ def test_keys_have_the_exact_shapes():
     assert notify.key_boot(4, BOOT) == "machine:4:boot:2026-11-20T08:30:00+00:00"
     n = notify.restarted("studio", 2, 4, BOOT)
     assert (n.title, n.text, n.dedupe_key, n.facts) == (
-        "studio restarted", "2 sessions ended. Resume them from the panel.",
+        "⚠️ Restarted · studio", "2 sessions ended. Resume them from the panel.",
         "machine:4:boot:2026-11-20T08:30:00+00:00", ())
     assert notify.restarted("studio", 1, 4, BOOT).text == "1 session ended. Resume it from the panel."
 
@@ -68,17 +68,17 @@ def test_one_boot_is_one_key_whatever_its_offset():
 
 def test_open_button_uses_the_public_url(monkeypatch):
     monkeypatch.delenv("WM_PANEL_PUBLIC_URL", raising=False)
-    assert notify.open_button(7) == {"text": "Open", "url": "https://agents.murygin.app/sessions/7"}
+    assert notify.open_button(7) == {"text": "Open in panel", "url": "https://agents.murygin.app/sessions/7"}
     monkeypatch.setenv("WM_PANEL_PUBLIC_URL", "https://panel.example.test/")
-    assert notify.open_button(9) == {"text": "Open", "url": "https://panel.example.test/sessions/9"}
+    assert notify.open_button(9) == {"text": "Open in panel", "url": "https://panel.example.test/sessions/9"}
 
 
 def test_report_excerpt_is_cut_at_600_characters():
     n = notify.report(view(title="fix tests"), "done", "x" * 601, 2)
     assert (n.title, n.quote, n.dedupe_key) == (
-        "fix tests is done", "x" * 600 + "...", "platform:7:g2:report")
+        "✅ Done · fix tests", "x" * 600 + "...", "platform:7:g2:report")
     n = notify.report(view(), "failed", "y" * 600, 2)
-    assert (n.title, n.quote) == ("Session 7 could not finish", "y" * 600)
+    assert (n.title, n.quote) == ("⚠️ Could not finish · Session 7", "y" * 600)
 
 
 def test_failed_and_ended_texts():
@@ -87,7 +87,7 @@ def test_failed_and_ended_texts():
     assert notify.ended(v, "vanished").text == "Its terminal closed unexpectedly."
     detail = "The machine did not pick up the start (machine unreachable)."
     n = notify.ended(v, "start_failed", detail)
-    assert (n.title, n.text, n.kind, n.silent) == ("Session 7 did not start", detail, "failed", False)
+    assert (n.title, n.text, n.kind, n.silent) == ("❌ Did not start · Session 7", detail, "failed", False)
     for reason in ("stopped", "exited", "rebooted"):
         assert notify.ended(v, reason) is None
     assert notify.ended(view(origin="local"), "vanished").dedupe_key == "platform:7:g2:end"
@@ -96,7 +96,7 @@ def test_failed_and_ended_texts():
     assert (n.text, n.dedupe_key) == ("Claude stopped with an error.", "platform:7:e:e-9")
     p = notify.paused(v, "e-9")
     assert (p.title, p.silent, p.dedupe_key) == (
-        "Session 7 paused at the usage limit", True, "platform:7:e:e-9")
+        "💤 Paused at the usage limit · Session 7", True, "platform:7:e:e-9")
 
 
 def test_write_passes_buttons_callbacks_and_source_platform(monkeypatch):

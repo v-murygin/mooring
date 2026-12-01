@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, call, free_port, make_machine
+from psycopg.types.json import Jsonb
 
 from wm_core import tgsettings
 
@@ -22,12 +23,11 @@ def _put(conn, body, token=TELEGRAM_TOKEN):
     return call(conn, "PUT", PATH, token, body)
 
 
-def test_settings_default_to_no_quiet_and_every_kind_normal(conn):
+def test_settings_default_to_no_quiet_and_sound_only_where_the_owner_must_act(conn):
     status, body = call(conn, "GET", PATH, TELEGRAM_TOKEN)
     assert status == 200
     assert body == {
-        "settings": {"quiet": None, "kinds": {k: "normal" for k in tgsettings.KINDS},
-                     "watching": True},
+        "settings": {"quiet": None, "kinds": dict(tgsettings.DEFAULTS), "watching": True},
         "quiet_now": False,
         "tz": "America/New_York",
     }
@@ -41,7 +41,7 @@ def test_put_merges_and_get_reads_it_back(conn):
     assert status == 200
     status, body = _put(conn, {"kinds": {"paused": "off"}}, token=PANEL_TOKEN)
     assert status == 200
-    expected = {k: "normal" for k in tgsettings.KINDS}
+    expected = dict(tgsettings.DEFAULTS)
     expected.update(report="silent", machine_back="off", paused="off")
     status, got = call(conn, "GET", PATH, TELEGRAM_TOKEN)
     assert status == 200 and got["tz"] == "America/New_York"
@@ -58,6 +58,29 @@ def test_put_merges_and_get_reads_it_back(conn):
     assert conn.execute("SELECT count(*) AS n FROM telegram_settings").fetchone()["n"] == 1
 
 
+def test_the_defaults_make_a_sound_only_where_the_owner_must_act():
+    assert set(tgsettings.DEFAULTS) == set(tgsettings.KINDS)
+    audible = {k for k, level in tgsettings.DEFAULTS.items() if level == "normal"}
+    assert audible == {"needs_input", "failed", "machine_down", "restarted", "command_not_done",
+                       "watchdog", "schedule_missed"}
+    assert {k for k, level in tgsettings.DEFAULTS.items() if level == "silent"} == {
+        "report", "paused", "machine_back", "schedule"}
+
+
+def test_a_saved_level_wins_and_an_unset_kind_follows_the_default(conn):
+    # a row an older core wrote holds every kind; its levels stay
+    conn.execute("INSERT INTO telegram_settings (id, settings) VALUES (1, %s)",
+                 (Jsonb({"quiet": None, "kinds": {"report": "normal"}}),))
+    assert _put(conn, {"quiet": {"start": "22:00", "end": "08:00"}})[0] == 200
+    stored = conn.execute("SELECT settings FROM telegram_settings").fetchone()["settings"]
+    assert stored["kinds"] == {"report": "normal"}
+    kinds = call(conn, "GET", PATH, TELEGRAM_TOKEN)[1]["settings"]["kinds"]
+    assert (kinds["report"], kinds["schedule"], kinds["failed"]) == ("normal", "silent", "normal")
+    assert _put(conn, {"kinds": {"schedule": "normal"}})[0] == 200
+    stored = conn.execute("SELECT settings FROM telegram_settings").fetchone()["settings"]
+    assert stored["kinds"] == {"report": "normal", "schedule": "normal"}
+
+
 def test_off_is_refused_for_needs_input_failed_and_machine_down(conn):
     for kind in ("needs_input", "failed", "machine_down"):
         status, body = _put(conn, {"kinds": {kind: "off"}})
@@ -68,7 +91,7 @@ def test_off_is_refused_for_needs_input_failed_and_machine_down(conn):
                             "kinds": {"report": "off", "failed": "off"}})
     assert status == 400
     settings = call(conn, "GET", PATH, TELEGRAM_TOKEN)[1]["settings"]
-    assert settings["quiet"] is None and settings["kinds"]["report"] == "normal"
+    assert settings["quiet"] is None and settings["kinds"]["report"] == "silent"
     assert tgsettings.NEVER_OFF == {"needs_input", "failed", "machine_down"}
 
 

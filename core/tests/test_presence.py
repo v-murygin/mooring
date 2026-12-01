@@ -88,6 +88,7 @@ def test_machine_and_other_kinds_are_never_quieted(conn):
     sid = _session(conn)
     presence.report([sid], T0)
     settings = tgsettings.load(conn)
+    settings["kinds"] = dict.fromkeys(tgsettings.KINDS, "normal")
     for kind in [*sorted(set(tgsettings.KINDS) - tgsettings.WATCHABLE), None]:
         row = {"kind": kind, "silent": False, "session_id": sid}
         assert tgsettings.effective(row, settings, T0) == "send", kind

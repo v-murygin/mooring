@@ -362,7 +362,7 @@ def test_the_test_message_is_one_notice_to_every_unmuted_chat(conn):
     assert call(conn, "POST", "/api/telegram/test", PANEL_TOKEN) == (200, {"chats": 2})
     rows = conn.execute("SELECT id, chat_id, title FROM notifications").fetchall()
     conn.rollback()
-    assert [(r["chat_id"], r["title"]) for r in rows] == [(None, "Tether test message")]
+    assert [(r["chat_id"], r["title"]) for r in rows] == [(None, "ℹ️ Test message · Tether")]
     assert chats_of(conn, rows[0]["id"]) == [1001, 1002]
 
 

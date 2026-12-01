@@ -286,7 +286,7 @@ def test_sandbox_permission_prompt_without_permission_request_enters_notify():
     assert (v.state, v.needs_input_kind, kinds(v)) == ("needs_input", "notify", ["notify"])
     assert v.markers[0].notified is True
     assert [(n.title, n.text, n.marker_id) for n in notices] == [
-        ("Session 7 is waiting for you", "A sandboxed command needs network access",
+        ("⏸️ Needs input · Session 7", "A sandboxed command needs network access",
          v.markers[0].id)]
     v, notices = run(v, [note("permission_prompt")])
     assert notices == [] and kinds(v) == ["notify"]
@@ -319,7 +319,7 @@ def test_rate_limit_stop_failure_is_silent_paused():
     assert (effect.state, effect.markers, effect.last_error) == ("idle", (), "usage_limit")
     (n,) = effect.notices
     assert (n.kind, n.title, n.silent, n.dedupe_key) == (
-        "paused", "Session 7 paused at the usage limit", True, notify.key_event(7, e.event_id))
+        "paused", "💤 Paused at the usage limit · Session 7", True, notify.key_event(7, e.event_id))
 
 
 def test_other_stop_failure_sends_failed():
@@ -328,7 +328,7 @@ def test_other_stop_failure_sends_failed():
     assert (effect.state, effect.markers, effect.last_error) == ("idle", (), "server_error")
     (n,) = effect.notices
     assert (n.kind, n.title, n.text, n.silent, n.dedupe_key) == (
-        "failed", "Session 7 stopped on an error", "Anthropic's servers had a problem.", False,
+        "failed", "❌ Stopped on an error · Session 7", "Anthropic's servers had a problem.", False,
         notify.key_event(7, e.event_id))
 
 
@@ -398,7 +398,7 @@ def test_permission_message_waits_for_permission_prompt():
     v, notices = run(view(), [perm("k1", tool="Edit"), note("permission_prompt"),
                               note("permission_prompt")])
     assert [(n.kind, n.title, n.text, n.marker_id, n.facts) for n in notices] == [
-        ("needs_input", "Session 7 needs your OK", "Claude wants to use Edit.", 1, ("studio",))]
+        ("needs_input", "⏸️ Needs your OK · Session 7", "Claude wants to use Edit.", 1, ("studio",))]
     assert v.markers[0].notified is True
 
 

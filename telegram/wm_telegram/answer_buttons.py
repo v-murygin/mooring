@@ -2,7 +2,8 @@
 
 `callback_data` is `ans:<session>:<marker id>:<choice>`, as core's `callbacks_for` writes it. A
 press asks core to consume the marker (409 for a double tap, a stale button or a press that lost
-to the panel), takes the keyboard off, then types core's keys through the panel. After the
+to the panel), takes the keyboard off, then types core's keys through the panel and ends the
+message with what was chosen and when ("✔️ Yes · 10:42"). After the
 consume every Telegram call is guarded, so nothing stops the keys or the reopen; an answer the
 panel could not deliver is reopened in core.
 """
@@ -10,6 +11,8 @@ panel could not deliver is reopened in core.
 import http.client
 import logging
 import re
+import time
+from datetime import UTC, datetime
 
 from . import replies, ui
 from .core import CoreDown, CoreRefused
@@ -25,6 +28,7 @@ PROMPT_NOT_RECORDED = "This prompt was not recorded - press Other... again"
 PROMPT_TEXTS = frozenset({TYPE_YOUR_ANSWER, PROMPT_NOT_RECORDED})
 ANSWER_BOX_OPEN = "Not sent: the answer box is open - finish in the panel"
 OTHER = "other"
+ANSWERED = "✔️"
 
 # Results after which the dialog still waits for this answer: the owner may press again.
 _RETRYABLE = frozenset({"panel_typing", "offline", "unreachable", "core_unreachable"})
@@ -128,6 +132,16 @@ def _pressed_label(message: dict, data: str) -> str:
     return ""
 
 
+def answered_line(label: str, now: float | None = None) -> str:
+    """`✔️ <label> · <time>` (HTML): the line an answered notice ends with. The time is a
+    `<tg-time>`, which the reader's client shows in the reader's zone; its text, read where
+    the tag is not drawn, is the time in UTC."""
+    at = int(time.time() if now is None else now)
+    fallback = f"{datetime.fromtimestamp(at, UTC):%H:%M} UTC"
+    return (f"{ANSWERED} {esc(label)} · "
+            f'<tg-time unix="{at}" format="t">{fallback}</tg-time>')
+
+
 def handle_answer_callback(ctx, callback: dict) -> None:
     callback_id = callback["id"]
     message = callback.get("message") or {}
@@ -203,7 +217,7 @@ def handle_answer_callback(ctx, callback: dict) -> None:
     result = ctx.panel.send_keys(session_id, answer["keys"], answer.get("expect"))
     if result == "sent":
         _tg_safe(ctx.tg.edit_message, ctx.chat_id, card_id,
-                 _card_text(message, f"\n\n{esc(_pressed_label(message, data))} - sent"))
+                 _card_text(message, f"\n\n{answered_line(_pressed_label(message, data))}"))
         return
     reopened = _reopen(ctx, session_id, marker_id, generation)
     _tg_safe(ctx.tg.edit_message, ctx.chat_id, card_id,

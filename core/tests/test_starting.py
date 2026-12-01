@@ -174,7 +174,7 @@ def test_an_expired_stop_does_not_hide_a_later_crash(conn):
     assert (row["state"], row["end_reason"]) == ("ended", "crashed")
     assert len(failed_rows(conn)) == 1
     titles = [n["title"] for n in notifications(conn)]
-    assert titles == ["build was not stopped", "build stopped"]
+    assert titles == ["❌ Not stopped · build", "❌ Crashed · build"]
 
 
 def test_an_expired_or_failed_stop_and_switch_are_reported(conn):
@@ -196,7 +196,7 @@ def test_an_expired_or_failed_stop_and_switch_are_reported(conn):
     commands.expire_stale(conn, http.utcnow() + timedelta(seconds=61))
     conn.commit()
     [row] = notifications(conn)
-    assert row["title"] == f"Session {sid} was not stopped"
+    assert row["title"] == f"❌ Not stopped · Session {sid}"
     assert row["dedupe_key"] == f"command:{expired}:expired" and row["session_id"] == sid
     commands.expire_stale(conn, http.utcnow() + timedelta(seconds=62))
     conn.commit()
@@ -238,7 +238,7 @@ def test_a_claimed_stop_with_no_answer_still_counts_as_a_stop(conn):
     row = session_row(conn, sid)
     assert (row["state"], row["end_reason"]) == ("ended", "stopped")
     assert failed_rows(conn) == []
-    assert [n["title"] for n in notifications(conn)] == ["build was not stopped"]
+    assert [n["title"] for n in notifications(conn)] == ["❌ Not stopped · build"]
 
 
 def test_a_stop_the_agent_answered_failed_does_not_hide_a_later_crash(conn):
@@ -325,7 +325,7 @@ def test_command_expiry_locks_the_sessions_it_names_in_id_order(conn, monkeypatc
                         if q.startswith("UPDATE machine_commands"))
     assert statements.index(session_locks[0]) < first_update
     assert [n["title"] for n in notifications(conn)] == [
-        f"Session {high} was not stopped", f"Session {low} was not stopped"]
+        f"❌ Not stopped · Session {high}", f"❌ Not stopped · Session {low}"]
 
 
 def test_a_result_locks_its_session_before_the_command_row(conn, monkeypatch):

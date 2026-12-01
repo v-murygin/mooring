@@ -43,7 +43,7 @@ def test_events_are_deduplicated_by_event_id(conn):
         200, {"accepted": 3, "duplicates": 0, "rejected": 0})
     assert post_events(conn, token, *batch) == (
         200, {"accepted": 0, "duplicates": 3, "rejected": 0})
-    assert [n["title"] for n in notifications(conn)] == [f"Session {sid} needs your OK", f"Session {sid} asks you"]
+    assert [n["title"] for n in notifications(conn)] == [f"⏸️ Needs your OK · Session {sid}", f"⏸️ Asks you · Session {sid}"]
     assert len(events_of(conn, sid)) == 3
     row = session_row(conn, sid)
     assert [m["kind"] for m in row["markers"]] == ["permission", "ask"]
@@ -213,7 +213,7 @@ def test_a_report_after_end_sends_no_second_state_message(conn):
     row = session_row(conn, sid)
     assert (row["report"], row["report_status"], row["report_attachments"]) == (
         "all good", "done", [])
-    assert [n["title"] for n in notifications(conn)] == [f"Session {sid} stopped"]
+    assert [n["title"] for n in notifications(conn)] == [f"❌ Crashed · Session {sid}"]
 
 
 def test_a_second_end_through_another_path_changes_nothing(conn):
