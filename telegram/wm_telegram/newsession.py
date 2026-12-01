@@ -220,7 +220,7 @@ def _past_list(name: str, machine_id: int, items: list, page: int) -> tuple[str,
     rows = []
     for n, item in enumerate(shown, page * history.PAGE + 1):
         lines.append(f"{n}. {esc(ui.short(history.title(item), 60))} · "
-                     f"{esc(ui.short(history.folder(item), 60))} · {ui.age(item.get('last_at'))}")
+                     f"{esc(ui.short(history.folder(item), 60))} · {ui.ago(item.get('last_at'))}")
         rows.append([{"text": ui.short(history.title(item), 32), "callback_data": encode_ns(
             NsState(machine_id, None, None, None,
                     history=nav.history_hash(item["claude_session_id"])), "")}])

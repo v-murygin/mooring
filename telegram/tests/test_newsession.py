@@ -1,6 +1,7 @@
 """The new-session short form: draft -> machine -> account -> folder -> model -> confirm."""
 
 import pytest
+import worlds
 from fake_panel import FakePanel
 
 from wm_telegram import nav, newsession
@@ -380,6 +381,14 @@ def test_the_past_dialog_list_pages_by_eight(past_ctx, tg, panel):
     tap(past_ctx, tg, "Next >")
     assert card(tg)["text"].split("\n")[:2] == [
         "MacBook: continue which past dialog? 9-10 of 10", "9. t8 · past1 · -"]
+
+
+def test_the_past_dialog_list_shows_when_as_a_tg_time(past_ctx, tg, panel):
+    last_at = worlds.iso_ago(3700)
+    panel.items = [{**PAST[0], "last_at": last_at}]
+    _to_past_list(past_ctx, tg)
+    assert card(tg)["text"].split("\n")[1] == (
+        "1. past &lt;1&gt; · past1 · " + worlds.tg_time(last_at, "r", "1h ago"))
 
 
 def test_past_dialog_start_re_resolves_and_re_asks_when_the_item_moved(past_ctx, tg, world,

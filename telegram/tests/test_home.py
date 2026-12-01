@@ -64,13 +64,14 @@ def test_home_counts_by_display_state_and_per_machine(ctx, tg, fake_core):
     assert gets(fake_core) == ["/api/sessions?view=active", "/api/machines", "/api/schedules"]
     assert [name for name, _ in tg.calls] == ["send_message"]
     sent = tg.sent()[0]
+    offline = worlds.tg_time(machines[1]["last_seen_at"], "r", "2h ago")
     assert sent["text"] == (
         "<b>Tether</b>\n"
         "1 needs input · 2 running · 3 idle\n"
         "\n"
         "<b>Mac Studio</b> · online · #2\n"
         "1 needs input · 2 running · 3 idle\n"
-        "<b>MacBook Air</b> · offline 2h · #1\n"
+        f"<b>MacBook Air</b> · offline {offline} · #1\n"
         "1 session, state unknown")
     # the offline session counts only in All sessions
     assert sent["reply_markup"] == grid((1, 2, 7))

@@ -59,7 +59,7 @@ def _list_line(machine: dict) -> str:
     if machine.get("online"):
         state = "online"
     else:
-        since = ui.age(machine.get("last_seen_at"))
+        since = ui.ago(machine.get("last_seen_at"))
         state = "offline" if since == "-" else f"offline {since}"
     parts = [f"<b>{_name(machine)}</b>", state]
     active = (machine.get("accounts") or {}).get("active")
@@ -133,9 +133,9 @@ def _last_command(status: dict) -> str | None:
     if not commands:
         return None
     last = commands[0]
-    text = f"{last.get('command')} {last.get('status')}"
-    since = ui.age(last.get("finished_at"))
-    return text if since == "-" else f"{text} {since} ago"
+    text = esc(f"{last.get('command')} {last.get('status')}")
+    since = ui.ago(last.get("finished_at"))
+    return text if since == "-" else f"{text} {since}"
 
 
 def _fresh(beat: dict | None) -> bool:
@@ -161,10 +161,10 @@ def _watchdog_block(ctx, machine: dict) -> tuple[str, bool]:
         return "<b>Agent watchdog</b> status unavailable", False
     beat = status.get("heartbeat")
     parts = ["no heartbeat"] if not beat else [
-        f"beat {ui.age(beat.get('at'))} ago", esc(beat.get("version") or "-")]
+        f"beat {ui.ago(beat.get('at'))}", esc(beat.get("version") or "-")]
     last = _last_command(status)
     if last:
-        parts.append(f"last: {esc(last)}")
+        parts.append(f"last: {last}")
     return "<b>Agent watchdog</b> " + " · ".join(parts), _fresh(beat)
 
 
@@ -182,8 +182,8 @@ def account_name(account: dict) -> str:
 
 
 def _head(machine: dict) -> str:
-    since = ui.age(machine.get("last_seen_at"))
-    seen = "never seen" if since == "-" else "seen now" if since == "now" else f"seen {since} ago"
+    since = ui.ago(machine.get("last_seen_at"))
+    seen = "never seen" if since == "-" else f"seen {since}"
     state = "online" if machine.get("online") else "offline"
     return f"<b>{_name(machine)}</b> · {state} · {seen}"
 

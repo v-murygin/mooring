@@ -149,7 +149,7 @@ def test_the_list_loads_first_then_pages_of_eight(ctx, tg, panel):
     lines = page["text"].split("\n")
     assert lines[0] == "<b>History</b> · Mac Studio · 1-8 of 17"
     assert lines[2] == "&lt;b&gt;hostile&lt;/b&gt; &amp; co"
-    assert lines[3] == "proj1 · 1h"
+    assert lines[3] == "proj1 · " + worlds.tg_time(panel.items[1][0]["last_at"], "r", "1h ago")
     keyboard = rows(page["reply_markup"])
     assert len(keyboard) == 10
     assert keyboard[0] == [("<b>hostile</b> & co", f"hi:1:{h(panel.items[1][0])}:0")]
@@ -177,12 +177,12 @@ def test_an_item_running_as_a_session_offers_details(ctx, tg, panel, world):
     first = panel.items[1][0]
     world.sessions.append(worlds.session(42, 1, claude_session_id=first["claude_session_id"]))
     press(ctx, "hm:1:0")
-    assert "proj1 · 1h · running as cs-42" in screen(tg)["text"]
+    assert "proj1 · 1h ago · running as cs-42" in worlds.untag(screen(tg)["text"])
     press(ctx, f"hi:1:{h(first)}:0")
     card = screen(tg)
     assert card["text"].split("\n") == [
         "<b>fix flaky tests</b>", "Mac Studio · <code>/Users/me/dev/proj1</code>",
-        "Last active 1h ago", "Running as cs-42"]
+        "Last active " + worlds.tg_time(first["last_at"], "r", "1h ago"), "Running as cs-42"]
     assert rows(card["reply_markup"]) == [[("Details", "s:42:h")],
                                           [("Back", "hm:1:0"), ("Home", "h")]]
 
@@ -202,10 +202,10 @@ def test_an_item_of_an_ended_session_offers_resume(ctx, tg, panel, world):
 def test_an_item_without_a_folder_cannot_continue(ctx, tg, panel):
     panel.items[1] = [item(1, "no cwd", cwd=None)]
     press(ctx, "hm:1:0")
-    assert "no cwd\nno folder · 1h" in screen(tg)["text"]
+    assert "no cwd\nno folder · 1h ago" in worlds.untag(screen(tg)["text"])
     press(ctx, f"hi:1:{h(panel.items[1][0])}:0")
     card = screen(tg)
-    assert card["text"].split("\n")[1:] == [
+    assert worlds.untag(card["text"]).split("\n")[1:] == [
         "Mac Studio · no folder", "Last active 1h ago",
         "No folder recorded - cannot continue from here"]
     assert rows(card["reply_markup"]) == [[("Back", "hm:1:0"), ("Home", "h")]]

@@ -82,9 +82,11 @@ def test_inbox_lists_needs_input_with_kind_words(ctx, tg, fake_core):
         "/api/machines", "/api/sessions?view=active&state=needs_input"]
     assert names(tg) == ["send_message"]
     sent = tg.sent()[0]
-    assert sent["text"] == ("<b>Needs input</b> · all machines · 1-2 of 2\n\n"
-                            "cs-42 fix flaky tests\npermission · Mac Studio · 4m\n"
-                            "cs-51 refactor auth\nquestion · Mac Studio · 12m")
+    assert worlds.untag(sent["text"]) == ("<b>Needs input</b> · all machines · 1-2 of 2\n\n"
+                                          "cs-42 fix flaky tests\npermission · Mac Studio · 4m ago\n"
+                                          "cs-51 refactor auth\nquestion · Mac Studio · 12m ago")
+    assert sent["text"].split("\n")[3] == "permission · Mac Studio · " + worlds.tg_time(
+        sessions[0]["last_activity_at"], "r", "4m ago")
     assert sent["reply_markup"] == {"inline_keyboard": [
         filter_row("n"),
         [{"text": "cs-42 fix flaky tests", "callback_data": "s:42:ln.0.0"}],
@@ -112,15 +114,17 @@ def test_active_orders_input_running_idle_offline(ctx, tg, fake_core):
     sent = tg.sent()[0]
     assert [row[0]["callback_data"] for row in sent["reply_markup"]["inline_keyboard"][2:-1]] == [
         "s:5:la.0.0", "s:3:la.0.0", "s:4:la.0.0", "s:1:la.0.0", "s:2:la.0.0"]
-    assert sent["text"].split("\n")[2:] == [
-        "cs-5 proj5", "permission · Mac Studio · 50s",
-        "cs-3 proj3", "running · Mac Studio · 30s",
-        "cs-4 proj4", "starting · Mac Studio · 40s",
-        "cs-1 proj1", "idle · Mac Studio · 10s",
-        "cs-2 proj2", "state unknown · MacBook Air · 20s"]
+    assert worlds.untag(sent["text"]).split("\n")[2:] == [
+        "cs-5 proj5", "permission · Mac Studio · 50s ago",
+        "cs-3 proj3", "running · Mac Studio · 30s ago",
+        "cs-4 proj4", "starting · Mac Studio · 40s ago",
+        "cs-1 proj1", "idle · Mac Studio · 10s ago",
+        "cs-2 proj2", "state unknown · MacBook Air · 20s ago"]
     # ended rows: their end reason and the age of ended_at
     bot.handle_update(ctx, press("sl:e:0:0"))
-    assert edits(tg)[0]["text"].split("\n")[2:] == ["cs-6 proj6", "exited · Mac Studio · 10m"]
+    assert edits(tg)[0]["text"].split("\n")[2:] == [
+        "cs-6 proj6", "exited · Mac Studio · " + worlds.tg_time(sessions[5]["ended_at"], "r",
+                                                                "10m ago")]
 
 
 def test_running_filter_includes_starting(ctx, tg, fake_core):
@@ -280,12 +284,15 @@ def _card_world(fake_core, case):
 @pytest.mark.parametrize("case", list(CASES))
 def test_card_text_by_state(ctx, tg, fake_core, case):
     _, _, extra, mach, _, line2, more, _ = CASES[case]
-    _card_world(fake_core, case)
+    row = _card_world(fake_core, case)
     bot.handle_update(ctx, press("s:42:h"))
     where = [mach["name"], f"account #{mach['accounts']['active']}"]
     if extra.get("origin") != "external":
         where += ["opus", "high", "auto"]
-    assert edits(tg)[0]["text"] == "\n".join([
+    assert (f"\nActive {worlds.tg_time(row['last_activity_at'], 'r', '4m ago')} · started "
+            f"{worlds.tg_time(row['created_at'], 'r', '2h ago')} · generation 1"
+            ) in edits(tg)[0]["text"]
+    assert worlds.untag(edits(tg)[0]["text"]) == "\n".join([
         "<b>cs-42 fix flaky tests</b>", line2, " · ".join(where),
         "<code>/Users/me/dev/proj42</code>",
         "Active 4m ago · started 2h ago · generation 1", *more])
@@ -575,10 +582,12 @@ def test_stop_asks_then_stops_once(ctx, tg, fake_core):
 
 
 def test_stop_on_an_ended_session_re_renders_the_card(ctx, tg, fake_core):
-    _accepting(fake_core, [worlds.session(42, 1, state="ended")])
+    row = worlds.session(42, 1, state="ended")
+    _accepting(fake_core, [row])
     bot.handle_update(ctx, press("sx:42:h"))
     assert posts(fake_core) == []
-    assert edits(tg)[0]["text"].split("\n")[1] == "Ended - exited 10m ago"
+    assert edits(tg)[0]["text"].split("\n")[1] == "Ended - exited " + worlds.tg_time(
+        row["ended_at"], "r", "10m ago")
     assert answers(tg) == [None]
 
 
@@ -684,7 +693,7 @@ def test_a_refused_resume_is_toasted_and_the_card_re_rendered(ctx, tg, fake_core
                refuse={"/api/sessions/42/resume": refusal})
     bot.handle_update(ctx, press("rn:42:h"))
     assert posts(fake_core) == [("/api/sessions/42/resume", {})]
-    assert edits(tg)[0]["text"].split("\n")[1] == "Ended - exited 10m ago"
+    assert worlds.untag(edits(tg)[0]["text"]).split("\n")[1] == "Ended - exited 10m ago"
     assert answers(tg) == [refusal]
     # core did nothing, so the guard is not spent
     bot.handle_update(ctx, press("rn:42:h", cb_id="cb2"))
@@ -823,7 +832,7 @@ def test_archive_posts_once_and_rerenders_with_unarchive(ctx, tg, fake_core):
     assert posts(fake_core) == [("/api/sessions/42/archive", {})]
     assert names(tg) == ["edit_message", "answer_callback"]
     edit = edits(tg)[0]
-    assert edit["text"].splitlines()[:3] == ["<b>cs-42 fix flaky tests</b>",
+    assert worlds.untag(edit["text"]).splitlines()[:3] == ["<b>cs-42 fix flaky tests</b>",
                                              "Ended - exited 10m ago", "Archived"]
     assert [(c["text"], c["callback_data"]) for c in edit["reply_markup"]["inline_keyboard"][0]
             ][-1] == ("Unarchive", "su:42:le.0.0")
@@ -923,7 +932,7 @@ def test_card_worktree_line(ctx, tg, fake_core, case):
     worlds.serve(fake_core, [STUDIO], [row], details={42: worlds.detail(row)})
     bot.handle_update(ctx, press("s:42:h"))
     sent = edits(tg)[0]
-    assert sent["text"] == "\n".join([
+    assert worlds.untag(sent["text"]) == "\n".join([
         "<b>cs-42 fix flaky tests</b>", "Ended - exited 10m ago",
         "Mac Studio · account #2 · opus · high · auto",
         "<code>/Users/me/dev/proj42</code>",

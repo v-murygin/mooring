@@ -152,7 +152,7 @@ def _list(mach: dict, items: list, page: int, live: list[dict]) -> tuple[str, di
         lines = [f"{head} · {first}-{first + len(shown) - 1} of {len(items)}", ""]
     rows = []
     for item in shown:
-        meta = [esc(ui.short(folder(item), 60)), ui.age(item.get("last_at"))]
+        meta = [esc(ui.short(folder(item), 60)), ui.ago(item.get("last_at"))]
         session = running_as(live, item["claude_session_id"])
         if session is not None:
             meta.append(f"running as cs-{session['id']}")
@@ -186,7 +186,7 @@ def _item(ctx, mach: dict, item: dict, page: int, live: list[dict],
     lines = [f"<b>{esc(ui.short(title(item), 60))}</b>",
              f"{esc(ui.short(mach['name'], 60))} · "
              + (f"<code>{esc(cwd)}</code>" if cwd else "no folder"),
-             f"Last active {ui.age(item.get('last_at'))} ago"]
+             f"Last active {ui.ago(item.get('last_at'))}"]
     rows = []
     running = running_as(live, csid)
     resumable = _resumable(ended, csid)

@@ -224,6 +224,21 @@ def test_age_reads_the_clock_without_now():
     assert ui.age(worlds.iso_ago(270)) == "4m"
 
 
+def test_tg_time_escapes_the_fallback_and_truncates_unix():
+    assert ui.tg_time(1796085472.9, "dt", "Mon <9> & co") == (
+        '<tg-time unix="1796085472" format="dt">Mon &lt;9&gt; &amp; co</tg-time>')
+
+
+@pytest.mark.parametrize("iso, expected", [
+    ("2026-11-21T11:55:30+00:00", '<tg-time unix="1795262130" format="r">4m ago</tg-time>'),
+    ("2026-11-21T09:00:00", '<tg-time unix="1795251600" format="r">3h ago</tg-time>'),
+    ("2026-11-21T12:00:00+00:00", '<tg-time unix="1795262400" format="r">now</tg-time>'),
+    (None, "-"), ("yesterday", "-"),
+])
+def test_ago_is_a_relative_tg_time(iso, expected):
+    assert ui.ago(iso, now=NOW) == expected
+
+
 def test_building_blocks(ctx):
     assert ui.button("Stop", "sxc:1:h", style="danger") == {
         "text": "Stop", "callback_data": "sxc:1:h", "style": "danger"}

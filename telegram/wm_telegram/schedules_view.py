@@ -2,8 +2,8 @@
 
 Every press re-reads core. Pause and Resume send only `{"enabled": ...}` (idempotent, no
 double-tap guard); Run now and Delete ask first and post once per card message. Telegram creates
-a schedule only from a session card's presets (`sessions_view`). Times are on the schedule's own
-wall clock.
+a schedule only from a session card's presets (`sessions_view`). Times are `<tg-time>` tags the
+client shows in the reader's zone; an old client shows the schedule's own wall clock.
 """
 
 from datetime import UTC, datetime
@@ -65,6 +65,12 @@ def until(iso, now: float | None = None) -> str:
     return f"in {seconds}s"
 
 
+def _stamp(iso, fmt: str, text: str) -> str:
+    """`text` as a `<tg-time>` of `iso` in `fmt`; "-" when unknown."""
+    then = _at(iso)
+    return "-" if then is None else ui.tg_time(then.timestamp(), fmt, text)
+
+
 def _waiting(view: dict) -> bool:
     return ((view.get("last_run") or {}).get("status")) == "waiting"
 
@@ -84,16 +90,19 @@ def _done_once(view: dict) -> bool:
 
 
 def next_words(view: dict) -> str:
-    """`Mon Nov 23 09:00 (in 14h)` for the next run, or "-" when core has none."""
-    if not view.get("next_run_at"):
+    """`Mon Nov 23 09:00 (in 14h)` for the next run as two `<tg-time>` tags, date and time and
+    relative, or "-" when core has none."""
+    at = view.get("next_run_at")
+    if not at:
         return "-"
-    return f"{wall(view['next_run_at'], view['tz'])} ({until(view['next_run_at'])})"
+    return f"{_stamp(at, 'dt', wall(at, view['tz']))} ({_stamp(at, 'r', until(at))})"
 
 
 def _state(view: dict) -> str:
     """The list line's tail: "next in 14h", "paused" or "finished"."""
     if view.get("enabled"):
-        return f"next {until(view.get('next_run_at'))}"
+        at = view.get("next_run_at")
+        return f"next {_stamp(at, 'r', until(at))}"
     if _done_once(view):
         return "waiting" if _waiting(view) else "finished"
     return "paused"
@@ -157,10 +166,11 @@ def _run_line(run: dict, view: dict) -> str:
         if run.get("status") == "waiting":
             reason = _reason_words(reason, view)
         parts.append(reason)
-    line = f"{wall(run.get('due_at'), view['tz'], date=False)} - {', '.join(parts)}"
+    line = ", ".join(parts)
     if run.get("display_state"):
         line += f" ({run['display_state']})"
-    return esc(line)
+    due = run.get("due_at")
+    return f"{_stamp(due, 'dt', wall(due, view['tz'], date=False))} - {esc(line)}"
 
 
 def _reason_words(reason, view: dict) -> str:
