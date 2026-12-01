@@ -162,7 +162,7 @@ def test_a_platform_session_runs_needs_input_and_ends(core_server, owner, paired
     wait_state(owner, sid, "needs_input", kind="permission", timeout=20)
     drained = drain_until(outbox, lambda rows: needs_input_rows(rows, sid),
                           "the needs-input row")
-    assert [r["title"] for r in needs_input_rows(drained, sid)] == ["it needs your OK"]
+    assert [r["title"] for r in needs_input_rows(drained, sid)] == ["⏸️ Needs your OK · it"]
     (work / "allow").touch()
     wait_state(owner, sid, "idle", timeout=20)
     seen = [e["type"] for e in session_of(owner, sid)["events"]]
@@ -178,7 +178,7 @@ def test_a_platform_session_runs_needs_input_and_ends(core_server, owner, paired
     assert session["end_reason"] == "crashed"
     assert session["exit_status"] == 128 + signal.SIGKILL
     failed = needs_input_rows(outbox(), sid)
-    assert [r["title"] for r in failed] == ["it stopped"]          # exactly one
+    assert [r["title"] for r in failed] == ["❌ Crashed · it"]     # exactly one
 
 
 def test_an_external_claude_is_registered_and_ended_after_an_agent_restart(
