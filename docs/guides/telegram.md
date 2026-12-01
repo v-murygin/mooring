@@ -31,4 +31,4 @@ The bot serves the owner's chat only; anything from another chat or user is drop
 - "Telegram did not make the topic - try again" - the Topic button could not create the topic, for example because topic mode was just turned off; nothing changed.
 - "Topics are off - turn on topic mode for this bot in BotFather" - the Topic button is on a card shown while topic mode was on, and the bot now reads it as off; nothing changed.
 - "Unknown button" - the button is older than the bot's grammar (an old message); open the screen again.
-- "Telegram is busy - try again in Ns" - Telegram rate-limited an edit.
+- "Telegram is busy - try again in Ns" - Telegram rate-limited the bot, on this screen or on a notice; the bot sends nothing until the time passes.

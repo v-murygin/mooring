@@ -1014,7 +1014,8 @@ def test_a_transient_or_bot_wide_create_failure_releases_the_row(fake_core, tg, 
 
 def test_a_rate_limited_create_lands_in_the_main_chat_without_waiting(fake_core, tg):
     served = topic_routes(fake_core, topic_row(7))
-    tg.fail_topic_next(http_error(429, RETRY_17), 1)
+    # with a retry_after the bot's pacer would hold the main-chat send too (test_pacer)
+    tg.fail_topic_next(http_error(429), 1)
     sleeps = run(fake_core, tg, topics=True)
     assert len(calls(tg, "create_forum_topic")) == 1
     assert [("message_thread_id" in kw) for kw in tg.sent()] == [False]
