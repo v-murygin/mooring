@@ -11,7 +11,7 @@ import http.client
 import logging
 import re
 
-from . import replies, ui
+from . import replies, rich, sessions_view, ui
 from .core import CoreDown, CoreRefused
 from .delivery import MESSAGE_LIMIT
 from .tgapi import esc
@@ -119,6 +119,15 @@ def _not_sent(result: str, session_id: int, machine: str) -> str:
     return f"Not sent: {text}"
 
 
+def _result_text(message: dict, read: dict, suffix: str) -> str:
+    """The pressed message with `suffix`: a notice keeps its own text; a rich session card,
+    whose text Telegram does not hand back, is the card again from `read` (the body read before
+    the answer), in both forms."""
+    if message.get("rich_message") is not None:
+        return rich.append(sessions_view.card_screen(read), suffix)
+    return _card_text(message, suffix)
+
+
 def _pressed_label(message: dict, data: str) -> str:
     keyboard = (message.get("reply_markup") or {}).get("inline_keyboard") or []
     for row in keyboard:
@@ -202,12 +211,13 @@ def handle_answer_callback(ctx, callback: dict) -> None:
     _tg_safe(ctx.tg.edit_reply_markup, ctx.chat_id, card_id, None)
     result = ctx.panel.send_keys(session_id, answer["keys"], answer.get("expect"))
     if result == "sent":
-        _tg_safe(ctx.tg.edit_message, ctx.chat_id, card_id,
-                 _card_text(message, f"\n\n{esc(_pressed_label(message, data))} - sent"))
+        _tg_safe(ui.edit, ctx, message,
+                 _result_text(message, read, f"\n\n{esc(_pressed_label(message, data))} - sent"))
         return
     reopened = _reopen(ctx, session_id, marker_id, generation)
-    _tg_safe(ctx.tg.edit_message, ctx.chat_id, card_id,
-             _card_text(message, f"\n\n{_not_sent(result, session_id, _machine(session))}"))
+    _tg_safe(ui.edit, ctx, message,
+             _result_text(message, read,
+                          f"\n\n{_not_sent(result, session_id, _machine(session))}"))
     if reopened and result in _RETRYABLE and message.get("reply_markup"):
         _tg_safe(ctx.tg.edit_reply_markup, ctx.chat_id, card_id, message["reply_markup"])
 

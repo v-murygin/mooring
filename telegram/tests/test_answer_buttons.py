@@ -230,6 +230,22 @@ def test_allow_allow_always_and_deny_send_their_mapped_keys_and_edit(ctx, core, 
                                            "generation": 2}
 
 
+def test_a_press_on_a_rich_session_card_edits_the_card_again_rich_with_the_result(
+        ctx, core, panel, tg):
+    tg.rich_messages = True
+    bot.handle_update(ctx, {"update_id": 1, "callback_query": {
+        "id": "cb1", "data": f"ans:{SID}:3:allow", "from": {"id": OWNER},
+        "message": {"message_id": CARD, "chat": {"id": OWNER}, "rich_message": {"blocks": []},
+                    "reply_markup": keyboard(PERMISSION)}}})
+    assert panel_bodies(panel) == [{"keys": "1", "expect": "Yes"}]
+    assert card_texts(tg) == []
+    edit = calls(tg, "edit_rich_message")
+    assert len(edit) == 1 and edit[0]["message_id"] == CARD
+    assert edit[0]["html"].startswith(f"<p><b>cs-{SID} ")
+    assert edit[0]["html"].endswith("<p>Yes - sent</p>")
+    assert edit[0]["reply_markup"] is None
+
+
 def test_ask_user_question_buttons_plus_other_force_reply_reaches_the_free_text_option(
         ctx, core, panel, tg):
     core.load(QUESTION)

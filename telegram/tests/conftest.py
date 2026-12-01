@@ -11,9 +11,11 @@ from wm_telegram import ui
 
 @pytest.fixture(autouse=True)
 def fresh_screens():
-    """`ui` keeps the last command screen and the double-tap guard per process."""
+    """`ui` keeps the last command screen, the double-tap guard and the rich messages per
+    process."""
     ui._screens.clear()
     ui._done.clear()
+    ui._rich.clear()
 
 
 @pytest.fixture
@@ -36,6 +38,9 @@ class FakeTelegram:
     `send_message` records `message_thread_id` only when it is given. `create_forum_topic`
     answers the next topic id from 9000 and `delete_forum_topic` answers `delete_topic_ok`;
     `fail_topic_next(exc, n)` makes the next `n` of either raise `exc`.
+    `rich_messages` is False, so screens go as plain text; a test of rich screens sets it True.
+    `send_rich_message` and `edit_rich_message` record like their plain twins;
+    `rich_fail_next(exc, n)` and `rich_edit_fail_next(exc, n)` make the next `n` raise `exc`.
     """
 
     def __init__(self):
@@ -48,6 +53,36 @@ class FakeTelegram:
         self._next_topic_id = 9000
         self.delete_ok = True
         self.delete_topic_ok = True
+        self.rich_messages = False
+        self._rich_failures = []
+        self._rich_edit_failures = []
+
+    def rich_fail_next(self, exc, times):
+        self._rich_failures = [exc] * times
+
+    def rich_edit_fail_next(self, exc, times):
+        self._rich_edit_failures = [exc] * times
+
+    def send_rich_message(self, chat_id, html, reply_markup=None, reply_to=None,
+                          message_thread_id=None):
+        call = {"chat_id": chat_id, "html": html, "reply_markup": reply_markup,
+                "reply_to": reply_to}
+        if message_thread_id is not None:
+            call["message_thread_id"] = message_thread_id
+        self.calls.append(("send_rich_message", call))
+        if self._rich_failures:
+            raise self._rich_failures.pop(0)
+        message_id = self._next_id
+        self._next_id += 1
+        return {"message_id": message_id}
+
+    def edit_rich_message(self, chat_id, message_id, html, reply_markup=None):
+        self.calls.append(("edit_rich_message", {
+            "chat_id": chat_id, "message_id": message_id, "html": html,
+            "reply_markup": reply_markup}))
+        if self._rich_edit_failures:
+            raise self._rich_edit_failures.pop(0)
+        return {"message_id": message_id}
 
     @property
     def fail_with(self):

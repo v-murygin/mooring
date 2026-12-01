@@ -125,6 +125,7 @@ Names, not links: search for them. Each component's README has its run and test 
 - `main` starts three workers: the poll loop (`bot`), the delivery loop (`delivery`) and the config loop (`holder`), and touches its alive file while all three turn.
 - `bot` and `nav` hold the screen-based UI: a button edits the screen it is on, a command sends a fresh screen. `nav` encodes every `callback_data`.
 - Screens: `home`, `sessions_view`, `machines_view`, `schedules_view`, `settings_view`, `history`, `newsession`, `lists`, `ui`.
+- `rich` builds the rich form of a screen (rich HTML for `sendRichMessage`) beside its plain text; the session and machine cards and lists have one. `ui` sends and edits a screen rich, keeps the kind of the message it edits, and sends the plain text when Telegram refuses; a 404 to `sendRichMessage` turns rich off for that bot. Notices stay plain.
 - `replies`, `prompts`, `answer_buttons` and `actions` turn the owner's replies and presses into answers and typing. `panel_input` calls the panel's internal route. `link` handles chat linking.
 - `core` is the client for core. `tgapi` is the client for Telegram, with one pacer per bot that every call goes through (see Notifications).
 - `topics` makes a session's topic, binds it in core and makes it again when the owner deleted it. The delivery loop also sweeps, when idle, the topics of archived sessions: it deletes each and acks to core. A 429 on that cleanup holds the bot like any other call. This is no new worker, so the service still runs three threads.

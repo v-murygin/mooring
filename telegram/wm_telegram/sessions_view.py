@@ -10,7 +10,7 @@ re-renders the card. Resume of a session with no model of its own asks Opus or S
 
 import posixpath
 
-from . import actions, nav, prompts, schedules_view, topics, ui
+from . import actions, nav, prompts, rich, schedules_view, topics, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import esc, topic_gone, unwrap
 
@@ -165,7 +165,16 @@ def render_list(ctx, f: str, m: int, p: int) -> tuple[str, dict]:
     if f == "e":
         keyboard.append([ui.button("Archived", nav.sessions("x", m, 0))])
     keyboard.append([ui.button("Home", nav.home())])
-    return "\n".join(lines), ui.keyboard(keyboard)
+    text = rich.screen("\n".join(lines), rich.line(head), _list_rich(shown, empty))
+    return text, ui.keyboard(keyboard)
+
+
+def _list_rich(shown: list[dict], empty: str) -> str:
+    """The rows of a list page as a table: the session, then its state line."""
+    if not shown:
+        return rich.line(empty)
+    return rich.table([(esc(ui.short(_name(row), 60)), _row_line(row)) for row in shown],
+                      head=("Session", "State"))
 
 
 # --- the card ----------------------------------------------------------------------------------
@@ -216,18 +225,54 @@ def _card_text(row: dict, answer: dict) -> str:
         lines.append(line)
     if row.get("last_error"):
         lines.append(f"Last error: {esc(str(row['last_error']).replace('_', ' '))}")
-    if row.get("origin") == "external":
-        lines.append(EXTERNAL_NOTE)
-    if row.get("state") == "needs_input" and row.get("origin") != "external":
-        kind = _kind(row)
-        if kind in TERMINAL_KINDS:
-            lines.append(TERMINAL_NOTE)
-        elif kind in DIALOG_KINDS and not (answer.get("buttons") and _open_marker(row)):
-            lines.append(esc(answer.get("reason") or "Answer in the panel"))
+    lines += _notes(row, answer)
     if row.get("report"):
         status = f" - {esc(row['report_status'])}" if row.get("report_status") else ""
         lines += ["", f"<b>Last report{status}</b>", esc(ui.short(row["report"], REPORT_CHARS + 3))]
     return "\n".join(lines)
+
+
+def _notes(row: dict, answer: dict) -> list[str]:
+    """The card's notes: read-only, answer in the terminal, or why no answer buttons."""
+    notes = []
+    if row.get("origin") == "external":
+        notes.append(EXTERNAL_NOTE)
+    if row.get("state") == "needs_input" and row.get("origin") != "external":
+        kind = _kind(row)
+        if kind in TERMINAL_KINDS:
+            notes.append(TERMINAL_NOTE)
+        elif kind in DIALOG_KINDS and not (answer.get("buttons") and _open_marker(row)):
+            notes.append(esc(answer.get("reason") or "Answer in the panel"))
+    return notes
+
+
+def _card_rich(row: dict, answer: dict) -> str:
+    """The card in rich HTML: the name, a table of fields, the report and the rest in
+    details."""
+    state = _state_line(row) + (" · archived" if row.get("archived_at") else "")
+    fields = [("State", state), ("Machine", esc(ui.short(row.get("machine_name"), 60)))]
+    if row.get("account") is not None:
+        fields.append(("Account", f"#{esc(row['account'])}"))
+    setup = [row[key] for key in ("model", "effort", "permission_mode") if row.get(key)]
+    if setup:
+        fields.append(("Model", " · ".join(esc(part) for part in setup)))
+    fields += [("Folder", f"<code>{esc(ui.short(row.get('cwd'), CWD_CHARS))}</code>"),
+               ("Active", f"{ui.age(row.get('last_activity_at'))} ago")]
+    if line := _worktree_line(row):
+        fields.append(("Worktree", line))
+    if row.get("last_error"):
+        fields.append(("Last error", esc(str(row["last_error"]).replace("_", " "))))
+    blocks = [rich.title(esc(ui.short(_name(row), 60))), rich.table(fields)]
+    blocks += [rich.line(note) for note in _notes(row, answer)]
+    if row.get("report"):
+        status = f" - {esc(row['report_status'])}" if row.get("report_status") else ""
+        blocks.append(rich.details(f"<b>Last report{status}</b>",
+                                   rich.lines(esc(ui.short(row["report"], REPORT_CHARS + 3))),
+                                   open=True))
+    blocks.append(rich.details("More", rich.table([
+        ("Started", f"{ui.age(row.get('created_at'))} ago"),
+        ("Generation", esc(row.get("generation")))])))
+    return "".join(blocks)
 
 
 def _open_marker(row: dict) -> int | None:
@@ -293,9 +338,15 @@ def _detail(ctx, s: int) -> dict | None:
         raise
 
 
+def card_screen(body: dict) -> str:
+    """The card's text, plain and rich, of a `GET /api/sessions/<s>` body."""
+    answer = body.get("answer") or {}
+    return rich.screen(_card_text(body["session"], answer), _card_rich(body["session"], answer))
+
+
 def _card_of(ctx, body: dict, b: str) -> tuple[str, dict]:
     answer = body.get("answer") or {}
-    return _card_text(body["session"], answer), _card_markup(ctx, body["session"], answer, b)
+    return card_screen(body), _card_markup(ctx, body["session"], answer, b)
 
 
 def render_card(ctx, s: int, b: str) -> tuple[str, dict]:
