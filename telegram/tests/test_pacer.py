@@ -52,7 +52,8 @@ def too_many(seconds):
 
 @pytest.fixture
 def telegram(monkeypatch):
-    """The fake answers every Bot API URL; core's loopback double is reached as before."""
+    """The fake answers every Bot API URL; any other URL (core's loopback double) goes to the
+    real urlopen."""
     fake, real = FakeTelegram(), urllib.request.urlopen
 
     def urlopen(req, timeout=None):

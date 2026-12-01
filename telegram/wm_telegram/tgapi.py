@@ -209,7 +209,7 @@ class TelegramApi:
     def send_rich_message(self, chat_id, html, reply_markup=None, reply_to=None,
                           message_thread_id=None) -> dict:
         """sendRichMessage with `rich_message.html` (Bot API 10.1). `reply_to` is kept as in
-        send_message: a deleted original degrades to a plain message."""
+        send_message: a deleted original still sends, as no reply."""
         payload = {"chat_id": chat_id, "rich_message": {"html": str(html)}}
         if reply_markup is not None:
             payload["reply_markup"] = reply_markup

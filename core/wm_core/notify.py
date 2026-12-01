@@ -41,9 +41,7 @@ STOP_FAILURE_TEXTS = {
 }
 STOP_FAILURE_FALLBACK = "Claude stopped with an error."
 
-# The one emoji that starts a headline, by status (the words that follow say it again): waiting
-# for the owner, failed, warning, offline, done, back, in progress, started, skipped, paused,
-# information.
+# The one emoji that starts a headline, by status; the words after it say the status again.
 WAITING = "\u23f8\ufe0f"
 FAILED = "\u274c"
 WARNING = "\u26a0\ufe0f"

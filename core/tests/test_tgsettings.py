@@ -67,7 +67,7 @@ def test_the_defaults_make_a_sound_only_where_the_owner_must_act():
 
 
 def test_a_saved_level_wins_and_an_unset_kind_follows_the_default(conn):
-    # a row an older core wrote holds every kind; its levels stay
+    # a level already stored stays; a kind not stored follows the default
     conn.execute("INSERT INTO telegram_settings (id, settings) VALUES (1, %s)",
                  (Jsonb({"quiet": None, "kinds": {"report": "normal"}}),))
     assert _put(conn, {"quiet": {"start": "22:00", "end": "08:00"}})[0] == 200

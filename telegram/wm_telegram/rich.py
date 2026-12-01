@@ -1,6 +1,6 @@
 """rich.py - the rich form of a screen: rich HTML for Telegram's sendRichMessage.
 
-A view builds its plain HTML text as before and its rich HTML from the blocks here; `screen`
+A view builds its plain HTML text, and its rich HTML from the blocks here; `screen`
 joins the two into a `Screen`, a str that is the plain text and carries the rich HTML in
 `.rich`. `ui` sends `.rich` and falls back to the plain text when Telegram refuses it, so code
 that reads a screen as text sees the same words either way. Every value passed in is already

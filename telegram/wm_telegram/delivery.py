@@ -126,7 +126,7 @@ def build_keyboard(buttons: list[dict], callbacks: list[dict],
     """One inline keyboard: each callback `{text, data, style?}` as its own row of one
     callback_data button, first, then ONE last row of the URL buttons `{text, url}`
     behind `[Show session]` (`sc:<session id>`) when the row has a `session_id`. A row
-    without one lists each URL button on its own row, as before. None when nothing."""
+    without one lists each URL button on its own row. None when nothing."""
     rows = [[{"text": c["text"], "callback_data": c["data"],
               **({"style": c["style"]} if c.get("style") else {})}] for c in callbacks]
     urls = [{"text": b["text"], "url": b["url"]} for b in buttons]
