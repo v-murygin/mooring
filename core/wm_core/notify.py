@@ -345,10 +345,11 @@ def command_not_done(
         text = plain_line(command.get("detail")) or "It did not work."
     else:
         return None
+    # A worktree that was not removed simply stays, so nothing waits on the owner: no sound.
     return Notice(
         kind="command_not_done", title=title, text=text,
-        dedupe_key=f"command:{command['id']}:{status}", silent=False, facts=(),
-        marker_id=None,
+        dedupe_key=f"command:{command['id']}:{status}", silent=kind == "worktree_remove",
+        facts=(), marker_id=None,
     )
 
 

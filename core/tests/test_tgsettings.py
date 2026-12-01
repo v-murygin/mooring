@@ -61,10 +61,9 @@ def test_put_merges_and_get_reads_it_back(conn):
 def test_the_defaults_make_a_sound_only_where_the_owner_must_act():
     assert set(tgsettings.DEFAULTS) == set(tgsettings.KINDS)
     audible = {k for k, level in tgsettings.DEFAULTS.items() if level == "normal"}
-    assert audible == {"needs_input", "failed", "machine_down", "restarted", "command_not_done",
-                       "watchdog", "schedule_missed"}
+    assert audible == {"needs_input", "failed", "machine_down", "command_not_done", "watchdog"}
     assert {k for k, level in tgsettings.DEFAULTS.items() if level == "silent"} == {
-        "report", "paused", "machine_back", "schedule"}
+        "report", "paused", "machine_back", "restarted", "schedule", "schedule_missed"}
 
 
 def test_a_saved_level_wins_and_an_unset_kind_follows_the_default(conn):

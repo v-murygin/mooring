@@ -136,7 +136,8 @@ def test_command_not_done_texts():
     ]
     for notice, expected in rows:
         assert (notice.title, notice.text, notice.quote, notice.facts) == (*expected, "", ())
-        assert (notice.kind, notice.silent) == ("command_not_done", False)
+        silent = notice.title.startswith("❌ Worktree not removed")
+        assert (notice.kind, notice.silent) == ("command_not_done", silent)
 
 
 def test_machine_down_and_back_texts():

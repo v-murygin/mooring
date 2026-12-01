@@ -19,12 +19,13 @@ KINDS = (
 )
 LEVELS = ("normal", "silent", "off")
 # The level of a kind the owner never set: a sound only where the owner must act. A report, a
-# pause, a Mac back and a scheduled run's start or skip are news, so they arrive silent.
+# pause, a Mac back, a restart (the owner's own, or one "offline" already sounded for) and a
+# scheduled run's start, skip or miss are news, so they arrive silent.
 DEFAULTS = {
     "needs_input": "normal", "failed": "normal", "report": "silent", "paused": "silent",
-    "machine_down": "normal", "machine_back": "silent", "restarted": "normal",
+    "machine_down": "normal", "machine_back": "silent", "restarted": "silent",
     "command_not_done": "normal", "watchdog": "normal", "schedule": "silent",
-    "schedule_missed": "normal",
+    "schedule_missed": "silent",
 }
 # The messages the bot exists for: they may go silent, never unsent.
 NEVER_OFF = frozenset({"needs_input", "failed", "machine_down"})
