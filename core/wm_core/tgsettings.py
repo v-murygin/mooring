@@ -18,6 +18,14 @@ KINDS = (
     "command_not_done", "watchdog", "schedule", "schedule_missed",
 )
 LEVELS = ("normal", "silent", "off")
+# The level of a kind the owner never set: a sound only where the owner must act. A report, a
+# pause, a Mac back and a scheduled run's start or skip are news, so they arrive silent.
+DEFAULTS = {
+    "needs_input": "normal", "failed": "normal", "report": "silent", "paused": "silent",
+    "machine_down": "normal", "machine_back": "silent", "restarted": "normal",
+    "command_not_done": "normal", "watchdog": "normal", "schedule": "silent",
+    "schedule_missed": "normal",
+}
 # The messages the bot exists for: they may go silent, never unsent.
 NEVER_OFF = frozenset({"needs_input", "failed", "machine_down"})
 # A session's own notices: silent while the owner watches that session in the panel. A machine's,
@@ -28,16 +36,16 @@ _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
 def _normalized(stored: dict) -> dict:
-    """Every kind present: a kind never set is `normal`. `watching` (quiet while the owner
-    watches the session in the panel) is on until it is turned off."""
+    """Every kind present: a kind never set is at its DEFAULTS level. `watching` (quiet while
+    the owner watches the session in the panel) is on until it is turned off."""
     kinds = stored.get("kinds") or {}
-    return {"quiet": stored.get("quiet"), "kinds": {k: kinds.get(k, "normal") for k in KINDS},
+    return {"quiet": stored.get("quiet"), "kinds": {k: kinds.get(k, DEFAULTS[k]) for k in KINDS},
             "watching": stored.get("watching", True)}
 
 
 def load(conn) -> dict:
-    """`{quiet, kinds, watching}`; no row yet is no quiet window, every kind `normal` and
-    `watching` on."""
+    """`{quiet, kinds, watching}`; no row yet is no quiet window, every kind at its DEFAULTS
+    level and `watching` on."""
     row = conn.execute("SELECT settings FROM telegram_settings WHERE id = 1").fetchone()
     return _normalized(row["settings"] if row else {})
 
@@ -71,7 +79,8 @@ def _kinds(value) -> dict:
 def save(conn, body: dict) -> dict:
     """Merge `{quiet?, kinds?, watching?}` into the stored settings and return them: `quiet`
     replaces the window (null clears it), `kinds` sets the levels it names, `watching` turns
-    the watched session's quiet on or off. 400 for anything else."""
+    the watched session's quiet on or off. 400 for anything else. Only the levels ever set are
+    stored, so a kind the owner never set keeps following DEFAULTS."""
     http.refuse_nul(body)
     unknown = sorted(set(body) - {"quiet", "kinds", "watching"})
     if unknown:
@@ -85,17 +94,17 @@ def save(conn, body: dict) -> dict:
     row = conn.execute(
         "SELECT settings FROM telegram_settings WHERE id = 1 FOR UPDATE"
     ).fetchone()
-    settings = _normalized(row["settings"])
+    stored = dict(row["settings"])
     if "quiet" in body:
-        settings["quiet"] = quiet
-    settings["kinds"].update(kinds)
+        stored["quiet"] = quiet
+    stored["kinds"] = {**(stored.get("kinds") or {}), **kinds}
     if "watching" in body:
-        settings["watching"] = body["watching"]
+        stored["watching"] = body["watching"]
     conn.execute(
         "UPDATE telegram_settings SET settings = %s, updated_at = now() WHERE id = 1",
-        (Jsonb(settings),),
+        (Jsonb(stored),),
     )
-    return settings
+    return _normalized(stored)
 
 
 def _minutes(hhmm: str) -> int:

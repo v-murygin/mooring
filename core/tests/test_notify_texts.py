@@ -4,7 +4,7 @@ meaning, an italic context line and, apart, the content the owner asked for."""
 import re
 from datetime import UTC, datetime, timedelta
 
-from wm_core import notify, scheduler, schedules, watchdog
+from wm_core import notify, scheduler, schedules, telegram_chats, watchdog
 from wm_core.states import Marker, SessionView
 
 BOOT = datetime(2026, 11, 22, 8, 30, tzinfo=UTC)
@@ -28,21 +28,21 @@ MAC = ("MacBook",)
 
 NEEDS_INPUT_ROWS = [
     ("permission", "Bash",
-     ("Fix login bug needs your OK", "Claude wants to use Bash.", "", MAC)),
+     ("⏸️ Needs your OK · Fix login bug", "Claude wants to use Bash.", "", MAC)),
     ("question", "Which database?",
-     ("Fix login bug has a question", "", "Which database?", MAC)),
+     ("⏸️ Has a question · Fix login bug", "", "Which database?", MAC)),
     ("elicitation", "Pick a color",
-     ("Fix login bug needs an answer", "", "Pick a color", MAC)),
+     ("⏸️ Needs an answer · Fix login bug", "", "Pick a color", MAC)),
     ("notify", "A sandboxed command needs network access",
-     ("Fix login bug is waiting for you", "A sandboxed command needs network access", "", MAC)),
+     ("⏸️ Needs input · Fix login bug", "A sandboxed command needs network access", "", MAC)),
     ("notify", "Claude is waiting for your input",
-     ("Fix login bug is waiting for you", "", "", MAC)),
+     ("⏸️ Needs input · Fix login bug", "", "", MAC)),
     ("quota", "Usage limit reached",
-     ("Fix login bug hit the usage limit",
+     ("⏸️ Usage limit · Fix login bug",
       "Choose to wait for the reset or switch accounts.", "", MAC)),
-    ("ask", "Ship it?", ("Fix login bug asks you", "", "Ship it?", MAC)),
+    ("ask", "Ship it?", ("⏸️ Asks you · Fix login bug", "", "Ship it?", MAC)),
     ("startup", "",
-     ("Fix login bug is waiting to start",
+     ("⏸️ Waiting to start · Fix login bug",
       "Claude wants an answer in its terminal first. Open it in the panel.", "", MAC)),
 ]
 
@@ -65,22 +65,22 @@ def test_needs_input_keeps_its_marker_and_buttons():
 
 def test_report_texts():
     done = notify.report(view(), "done", "All green.", 2)
-    assert shown(done) == ("Fix login bug is done", "", "All green.", MAC)
+    assert shown(done) == ("✅ Done · Fix login bug", "", "All green.", MAC)
     failed = notify.report(view(), "failed", "Tests broke.", 2)
-    assert shown(failed) == ("Fix login bug could not finish", "", "Tests broke.", MAC)
+    assert shown(failed) == ("⚠️ Could not finish · Fix login bug", "", "Tests broke.", MAC)
     assert (done.kind, done.silent, done.dedupe_key) == ("report", False, "platform:42:g2:report")
     assert notify.report(view(), "done", "", 2).quote == ""
 
 
 def test_failed_texts():
     rows = [
-        ("crashed", 1, ("Fix login bug stopped",
+        ("crashed", 1, ("❌ Crashed · Fix login bug",
                         "Claude quit unexpectedly. Resume it from the panel.", "", MAC)),
-        ("vanished", None, ("Fix login bug stopped", "Its terminal closed unexpectedly.", "", MAC)),
+        ("vanished", None, ("❌ Stopped · Fix login bug", "Its terminal closed unexpectedly.", "", MAC)),
         ("start_failed", "The folder is outside every root.\nSecond line",
-         ("Fix login bug did not start", "The folder is outside every root.", "", MAC)),
+         ("❌ Did not start · Fix login bug", "The folder is outside every root.", "", MAC)),
         ("stop_failure", "authentication_failed",
-         ("Fix login bug stopped on an error", "Claude could not sign in.", "", MAC)),
+         ("❌ Stopped on an error · Fix login bug", "Claude could not sign in.", "", MAC)),
     ]
     for reason, detail, expected in rows:
         n = notify.failed(view(), reason, detail, "e-1")
@@ -94,13 +94,13 @@ def test_paused_text():
     n = notify.paused(view(), "e-1")
     assert (n.kind, n.silent, shown(n)) == (
         "paused", True,
-        ("Fix login bug paused at the usage limit",
+        ("💤 Paused at the usage limit · Fix login bug",
          "It can go on after the limit resets, or on another account.", "", MAC))
 
 
 def test_restarted_text():
     n = notify.restarted("MacBook", 2, 4, BOOT)
-    assert shown(n) == ("MacBook restarted", "2 sessions ended. Resume them from the panel.",
+    assert shown(n) == ("⚠️ Restarted · MacBook", "2 sessions ended. Resume them from the panel.",
                         "", ())
     assert notify.restarted("MacBook", 1, 4, BOOT).text == "1 session ended. Resume it from the panel."
 
@@ -114,25 +114,25 @@ def test_command_not_done_texts():
     stop = notify.command_not_done
     rows = [
         (stop("MacBook", _command("stop", "expired"), "Fix login bug"),
-         ("Fix login bug was not stopped", "MacBook is offline, so the stop never reached it.")),
+         ("❌ Not stopped · Fix login bug", "MacBook is offline, so the stop never reached it.")),
         (stop("MacBook", _command("stop", "failed"), "Fix login bug"),
-         ("Fix login bug was not stopped", "MacBook did not answer in time.")),
+         ("❌ Not stopped · Fix login bug", "MacBook did not answer in time.")),
         (stop("MacBook", _command("stop", "failed", result={"status": "failed"},
                                   detail="Not running.\nmore"), "Fix login bug"),
-         ("Fix login bug was not stopped", "Not running.")),
+         ("❌ Not stopped · Fix login bug", "Not running.")),
         (stop("MacBook", _command("worktree_remove", "expired"), "Fix login bug"),
-         ("The worktree of Fix login bug was not removed",
+         ("❌ Worktree not removed · Fix login bug",
           "MacBook is offline, so the removal never reached it.")),
         (stop("MacBook", _command("worktree_remove", "failed"), "Fix login bug"),
-         ("The worktree of Fix login bug was not removed", "MacBook did not answer in time.")),
+         ("❌ Worktree not removed · Fix login bug", "MacBook did not answer in time.")),
         (stop("MacBook", _command("worktree_remove", "failed", result={"status": "failed"},
                                   detail="It has changes."), "Fix login bug"),
-         ("The worktree of Fix login bug was not removed", "It has changes.")),
+         ("❌ Worktree not removed · Fix login bug", "It has changes.")),
         (stop("MacBook", _command("switch_account", "expired", args={"account": 2}), None, "work"),
-         ("MacBook did not switch to work",
+         ("❌ Not switched to work · MacBook",
           "MacBook is offline, so the switch never reached it.")),
         (stop("MacBook", _command("switch_account", "failed", args={"account": 2}), None, "work"),
-         ("MacBook did not switch to work", "MacBook did not answer in time.")),
+         ("❌ Not switched to work · MacBook", "MacBook did not answer in time.")),
     ]
     for notice, expected in rows:
         assert (notice.title, notice.text, notice.quote, notice.facts) == (*expected, "", ())
@@ -144,11 +144,11 @@ def test_machine_down_and_back_texts():
     assert (down.kind, down.silent, down.source, down.dedupe_key) == (
         "machine_down", False, "scheduler", "k1")
     assert shown(down) == (
-        "MacBook is offline",
+        "🔴 Offline · MacBook",
         DOWN, "", ())
     back = notify.machine_back("MacBook", "32 min", "k2")
     assert (back.kind, back.silent, back.source) == ("machine_back", True, "scheduler")
-    assert shown(back) == ("MacBook is back online", "It was offline for 32 min.", "", ())
+    assert shown(back) == ("🟢 Back online · MacBook", "It was offline for 32 min.", "", ())
 
 
 EXPIRED = (
@@ -172,30 +172,30 @@ def test_watchdog_command_texts():
     texts = watchdog.command_texts
     update = _row("update", "v0.6.0")
     table = [
-        (update, "requested", "Updating MacBook to 0.6.0", "Waiting for MacBook's watchdog to pick it up."),
-        (update, "claimed", "Updating MacBook to 0.6.0",
+        (update, "requested", "⏳ Updating to 0.6.0 · MacBook", "Waiting for MacBook's watchdog to pick it up."),
+        (update, "claimed", "⏳ Updating to 0.6.0 · MacBook",
          "Installing - the agent restarts when it is done."),
-        (update, "done", "MacBook updated to 0.6.0", "The agent runs the new version."),
-        (update, "failed", "MacBook was not updated to 0.6.0", "Installing failed."),
-        (update, "expired", "MacBook was not updated to 0.6.0",
+        (update, "done", "✅ Updated to 0.6.0 · MacBook", "The agent runs the new version."),
+        (update, "failed", "❌ Update to 0.6.0 failed · MacBook", "Installing failed."),
+        (update, "expired", "❌ Update to 0.6.0 not picked up · MacBook",
          EXPIRED),
-        (_row("restart"), "requested", "Restarting the agent on MacBook",
+        (_row("restart"), "requested", "⏳ Restarting the agent · MacBook",
          "Waiting for MacBook's watchdog to pick it up."),
-        (_row("restart"), "claimed", "Restarting the agent on MacBook", "Working on it."),
-        (_row("restart"), "done", "Agent restarted on MacBook", ""),
-        (_row("restart"), "failed", "The agent on MacBook did not restart", "It did not work."),
-        (_row("restart"), "expired", "The agent on MacBook was not restarted",
+        (_row("restart"), "claimed", "⏳ Restarting the agent · MacBook", "Working on it."),
+        (_row("restart"), "done", "✅ Agent restarted · MacBook", ""),
+        (_row("restart"), "failed", "❌ Agent restart failed · MacBook", "It did not work."),
+        (_row("restart"), "expired", "❌ Agent restart not picked up · MacBook",
          EXPIRED),
-        (_row("start"), "claimed", "Starting the agent on MacBook", "Working on it."),
-        (_row("start"), "done", "Agent started on MacBook", ""),
-        (_row("start"), "failed", "The agent on MacBook did not start", "It did not work."),
-        (_row("start"), "expired", "The agent on MacBook was not started",
+        (_row("start"), "claimed", "⏳ Starting the agent · MacBook", "Working on it."),
+        (_row("start"), "done", "✅ Agent started · MacBook", ""),
+        (_row("start"), "failed", "❌ Agent start failed · MacBook", "It did not work."),
+        (_row("start"), "expired", "❌ Agent start not picked up · MacBook",
          EXPIRED),
-        (_row("stop"), "claimed", "Stopping the agent on MacBook", "Working on it."),
-        (_row("stop"), "done", "Agent stopped on MacBook",
+        (_row("stop"), "claimed", "⏳ Stopping the agent · MacBook", "Working on it."),
+        (_row("stop"), "done", "✅ Agent stopped · MacBook",
          "Sessions keep running in tmux; start it again from here, the panel or the Mac."),
-        (_row("stop"), "failed", "The agent on MacBook did not stop", "It did not work."),
-        (_row("stop"), "expired", "The agent on MacBook was not stopped",
+        (_row("stop"), "failed", "❌ Agent stop failed · MacBook", "It did not work."),
+        (_row("stop"), "expired", "❌ Agent stop not picked up · MacBook",
          EXPIRED),
     ]
     for row, step, title, text in table:
@@ -217,17 +217,17 @@ def test_a_05_watchdog_failure_gets_the_plain_line():
 def test_watchdog_event_texts():
     texts = watchdog.event_texts
     rows = [
-        ("restarted", {"ok": True}, None, "The agent on MacBook was restarted",
+        ("restarted", {"ok": True}, None, "✅ Agent restarted · MacBook",
          "It had stopped responding; the watchdog restarted it."),
-        ("restarted", {"ok": False}, None, "The agent on MacBook could not be restarted",
+        ("restarted", {"ok": False}, None, "❌ Agent restart failed · MacBook",
          "The watchdog tries again on its next pass."),
-        ("gave_up", {"restarts": 3}, None, "The agent on MacBook keeps stopping",
+        ("gave_up", {"restarts": 3}, None, "⚠️ Agent keeps stopping · MacBook",
          GAVE_UP),
-        ("launcher_fallback", None, None, "MacBook starts its agent without Tether",
+        ("launcher_fallback", None, None, "⚠️ Agent starts without Tether · MacBook",
          "Tether.app is gone from the Mac, so the agent now starts directly."),
-        ("disk_full", None, "The disk is full.\nmore", "MacBook's watchdog: disk full",
+        ("disk_full", None, "The disk is full.\nmore", "⚠️ Watchdog: disk full · MacBook",
          "The disk is full."),
-        ("disk_full", None, None, "MacBook's watchdog: disk full", ""),
+        ("disk_full", None, None, "⚠️ Watchdog: disk full · MacBook", ""),
     ]
     for type_, payload, detail, title, text in rows:
         assert texts("MacBook", type_, payload, detail) == (title, text), (type_, payload)
@@ -250,10 +250,10 @@ NOW_SAME_DAY = datetime(2026, 11, 23, 15, 0, tzinfo=UTC)
 def test_schedule_texts(monkeypatch):
     started = _noticed(monkeypatch, schedules._notify_started, SCHEDULE, STUDIO, 1, 42)
     assert (started.kind, started.silent, shown(started)) == (
-        "schedule", True, ("Daily review started", "", "", MAC))
+        "schedule", True, ("▶️ Started · Daily review", "", "", MAC))
     skipped = _noticed(monkeypatch, schedules._notify_skipped, SCHEDULE, 1, 41)
     assert (skipped.kind, skipped.silent, shown(skipped)) == (
-        "schedule", True, ("Daily review skipped", "The previous run is still going.", "", ()))
+        "schedule", True, ("⏭️ Skipped · Daily review", "The previous run is still going.", "", ()))
     rows = [
         ("offline", "", "MacBook was offline at 09:00."),
         ("core_down", "", "Tether's server was down at 09:00."),
@@ -264,17 +264,17 @@ def test_schedule_texts(monkeypatch):
         n = _noticed(monkeypatch, schedules._notify_missed, SCHEDULE, STUDIO, 1, "missed", DUE,
                      NOW_SAME_DAY, cause, detail)
         assert (n.kind, n.silent, shown(n)) == (
-            "schedule_missed", False, ("Daily review did not run", text, "", ())), cause
+            "schedule_missed", False, ("❌ Did not run · Daily review", text, "", ())), cause
 
 
 def test_untitled_session_is_session_42():
     assert notify.name_of(view(title=None)) == "Session 42"
     assert notify.name_of(view(title="  ")) == "Session 42"
     assert notify.name_of(view(title="Fix login bug\nsecond line")) == "Fix login bug"
-    assert notify.needs_input(view(title=None), "ask", "Ship it?", "e-1").title == "Session 42 asks you"
-    assert notify.report(view(title=None), "done", "ok", 2).title == "Session 42 is done"
+    assert notify.needs_input(view(title=None), "ask", "Ship it?", "e-1").title == "⏸️ Asks you · Session 42"
+    assert notify.report(view(title=None), "done", "ok", 2).title == "✅ Done · Session 42"
     note = notify.command_not_done("MacBook", _command("stop", "expired"), None)
-    assert note.title == "Session 42 was not stopped"
+    assert note.title == "❌ Not stopped · Session 42"
 
 
 def test_switch_names_alias_then_local_part_then_account_n():
@@ -335,6 +335,11 @@ def test_quote_cut_at_600():
 
 
 FORBIDDEN = [r"rc=", r"cs-", r"#\d", r"http", r"launchctl", r"/Users", r"~/"]
+EMOJIS = (notify.WAITING, notify.FAILED, notify.WARNING, notify.OFFLINE, notify.DONE,
+          notify.BACK, notify.PROGRESS, notify.STARTED, notify.SKIPPED, notify.PAUSED,
+          notify.INFO)
+EMOJI = re.compile("|".join(map(re.escape, EMOJIS)))
+HEADLINE = re.compile(f"(?:{EMOJI.pattern}) [A-Z][^·]* · [^·]+")
 
 
 def test_no_built_text_carries_codes_ids_urls_or_paths(monkeypatch):
@@ -363,14 +368,26 @@ def test_no_built_text_carries_codes_ids_urls_or_paths(monkeypatch):
     for cause in ("offline", "core_down", "busy", "removed", "failed"):
         built.append(_noticed(monkeypatch, schedules._notify_missed, SCHEDULE, STUDIO, 1,
                               "missed", DUE, NOW_SAME_DAY, cause, "No such folder."))
-    texts = [n.title for n in built] + [n.text for n in built] + [f for n in built for f in n.facts]
+    titles = [n.title for n in built]
+    texts = [n.text for n in built] + [f for n in built for f in n.facts]
     for command in watchdog.COMMANDS:
         for step in ("requested", "claimed", "done", "failed", "expired"):
             row = _row(command, "v0.6.0" if command == "update" else None)
-            texts += watchdog.command_texts("MacBook", row, step)
+            title, text = watchdog.command_texts("MacBook", row, step)
+            titles.append(title)
+            texts.append(text)
     for type_, payload in [("restarted", {"ok": True}), ("restarted", {"ok": False}),
                            ("gave_up", None), ("launcher_fallback", None), ("other", None)]:
-        texts += watchdog.event_texts("MacBook", type_, payload, None)
+        title, text = watchdog.event_texts("MacBook", type_, payload, None)
+        titles.append(title)
+        texts.append(text)
+    titles += [telegram_chats.LINKED_NOTICE[0], telegram_chats.UNLINKED_NOTICE[0],
+               telegram_chats.TEST_NOTICE[0]]
+    for title in titles:
+        # one emoji, only at the start, then the status in words and the subject
+        assert HEADLINE.fullmatch(title), title
+        assert not EMOJI.search(title.split(" ", 1)[1]), title
+    texts += titles
     assert texts and all(isinstance(t, str) for t in texts)
     for text in texts:
         for pattern in FORBIDDEN:

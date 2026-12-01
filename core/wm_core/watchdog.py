@@ -78,18 +78,21 @@ def _machine_name(conn, machine_id: int) -> str:
     return row["name"] if row else f"machine {machine_id}"
 
 
-# (in progress, done, failed) headlines per command; `{m}` is the machine, `{v}` the release.
+# (in progress, done, failed, expired) statuses per command; `{v}` is the release. The machine
+# is the headline's subject.
 _HEADLINES = {
-    "update": ("Updating {m} to {v}", "{m} updated to {v}", "{m} was not updated to {v}",
-               "{m} was not updated to {v}"),
-    "restart": ("Restarting the agent on {m}", "Agent restarted on {m}",
-                "The agent on {m} did not restart", "The agent on {m} was not restarted"),
-    "start": ("Starting the agent on {m}", "Agent started on {m}",
-              "The agent on {m} did not start", "The agent on {m} was not started"),
-    "stop": ("Stopping the agent on {m}", "Agent stopped on {m}",
-             "The agent on {m} did not stop", "The agent on {m} was not stopped"),
+    "update": ("Updating to {v}", "Updated to {v}", "Update to {v} failed",
+               "Update to {v} not picked up"),
+    "restart": ("Restarting the agent", "Agent restarted", "Agent restart failed",
+                "Agent restart not picked up"),
+    "start": ("Starting the agent", "Agent started", "Agent start failed",
+              "Agent start not picked up"),
+    "stop": ("Stopping the agent", "Agent stopped", "Agent stop failed",
+             "Agent stop not picked up"),
 }
 _STEP_COLUMN = {"requested": 0, "claimed": 0, "done": 1, "failed": 2, "expired": 3}
+_STEP_EMOJI = {"requested": notify.PROGRESS, "claimed": notify.PROGRESS, "done": notify.DONE,
+               "failed": notify.FAILED, "expired": notify.FAILED}
 _PLAIN_FAILURE = {"update": "Installing failed."}
 _GAVE_UP_TEXT = (
     "The watchdog restarted it 3 times in an hour and stopped trying. "
@@ -107,7 +110,8 @@ def command_texts(name: str, row: dict, type_: str) -> tuple[str, str]:
     the plain line a 0.5 watchdog gets."""
     command = row["command"]
     tag = ((row.get("args") or {}).get("tag") or "").removeprefix("v")
-    title = _HEADLINES[command][_STEP_COLUMN[type_]].format(m=name, v=tag)
+    status = _HEADLINES[command][_STEP_COLUMN[type_]].format(v=tag)
+    title = notify.headline(_STEP_EMOJI[type_], status, name)
     if type_ == "requested":
         text = f"Waiting for {name}'s watchdog to pick it up."
     elif type_ == "claimed":
@@ -126,18 +130,20 @@ def command_texts(name: str, row: dict, type_: str) -> tuple[str, str]:
 
 def event_texts(name: str, type_: str, payload: dict | None, detail: str | None) -> tuple[str, str]:
     """The headline and the meaning line of an event the watchdog reports on its own."""
+    headline = notify.headline
     if type_ == "restarted":
         if (payload or {}).get("ok") is False:
-            return (f"The agent on {name} could not be restarted",
+            return (headline(notify.FAILED, "Agent restart failed", name),
                     "The watchdog tries again on its next pass.")
-        return (f"The agent on {name} was restarted",
+        return (headline(notify.DONE, "Agent restarted", name),
                 "It had stopped responding; the watchdog restarted it.")
     if type_ == "gave_up":
-        return (f"The agent on {name} keeps stopping", _GAVE_UP_TEXT)
+        return headline(notify.WARNING, "Agent keeps stopping", name), _GAVE_UP_TEXT
     if type_ == "launcher_fallback":
-        return (f"{name} starts its agent without Tether",
+        return (headline(notify.WARNING, "Agent starts without Tether", name),
                 "Tether.app is gone from the Mac, so the agent now starts directly.")
-    return f"{name}'s watchdog: {type_.replace('_', ' ')}", notify.plain_line(detail)
+    return (headline(notify.WARNING, f"Watchdog: {type_.replace('_', ' ')}", name),
+            notify.plain_line(detail))
 
 
 def _record_event(conn, machine_id, actor, type_, title, text, *, command_id=None, payload=None,
@@ -154,7 +160,7 @@ def _record_event(conn, machine_id, actor, type_, title, text, *, command_id=Non
     callbacks = []
     if details is not None:
         data = f"wo:{command_id}" if details == "command" else f"we:{event_id}"
-        callbacks = [{"text": "Details", "data": data}]
+        callbacks = [{"text": "Show output", "data": data}]
     thread_key, thread_step = thread or (None, None)
     db.insert_notification(
         conn, title, text, source=_SOURCE, kind=_SOURCE, silent=silent, callbacks=callbacks,
@@ -179,6 +185,8 @@ def _command_changed(conn, row, actor, type_):
         text,
         command_id=row["id"],
         payload={"command": row["command"], "status": row["status"], "detail": row["detail"]},
+        # the owner's own press is no news: only a failure or an expiry makes a sound
+        silent=type_ in ("requested", "claimed", "done"),
         thread=(f"watchdog:command:{row['id']}", _THREAD_STEPS[type_]),
         details="command" if type_ == "failed" and _has_output(row["detail"]) else None,
     )

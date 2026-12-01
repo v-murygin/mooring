@@ -81,13 +81,22 @@ def offer(session: dict) -> dict:
 
 
 def callbacks_for(session_id: int, marker: states.Marker) -> list[dict]:
-    """Telegram inline buttons for `marker`: `[{text, data: "ans:<session>:<marker>:<choice>"}]`."""
+    """Telegram inline buttons for `marker`: `[{text, data: "ans:<session>:<marker>:<choice>"}]`,
+    a permission's allow with `style` `success` and its deny with `danger`. The labels are the
+    dialog's own."""
     found = []
     for button in _buttons(marker):
         data = f"ans:{session_id}:{marker.id}:{button['choice']}"
         assert len(data.encode()) < CALLBACK_MAX_BYTES, "callback_data over Telegram's 64 bytes"
-        found.append({"text": button["label"], "data": data})
+        callback = {"text": button["label"], "data": data}
+        if button["choice"] in _STYLES:
+            callback["style"] = _STYLES[button["choice"]]
+        found.append(callback)
     return found
+
+
+# The go-ahead in green, the refusal in red (Bot API `InlineKeyboardButton.style`).
+_STYLES = {"allow": "success", "deny": "danger"}
 
 
 # --- consume and reopen ---------------------------------------------------------------------

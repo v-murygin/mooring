@@ -399,9 +399,9 @@ def test_the_needs_input_message_carries_answer_buttons_for_one_mapped_marker(co
            message="Claude needs your permission to use Bash")
     [message] = notifications(conn)
     assert message["callbacks"] == [
-        {"text": "Yes", "data": f"ans:{sid}:{marker_id}:allow"},
+        {"text": "Yes", "data": f"ans:{sid}:{marker_id}:allow", "style": "success"},
         {"text": "Yes, always (option 2)", "data": f"ans:{sid}:{marker_id}:always"},
-        {"text": "No", "data": f"ans:{sid}:{marker_id}:deny"},
+        {"text": "No", "data": f"ans:{sid}:{marker_id}:deny", "style": "danger"},
     ]
     # a second dialog: its message says nothing a button could answer
     needs_permission(conn, session=(sid, token), key="k2")

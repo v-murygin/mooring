@@ -41,6 +41,21 @@ STOP_FAILURE_TEXTS = {
 }
 STOP_FAILURE_FALLBACK = "Claude stopped with an error."
 
+# The one emoji that starts a headline, by status (the words that follow say it again): waiting
+# for the owner, failed, warning, offline, done, back, in progress, started, skipped, paused,
+# information.
+WAITING = "\u23f8\ufe0f"
+FAILED = "\u274c"
+WARNING = "\u26a0\ufe0f"
+OFFLINE = "\U0001f534"
+DONE = "\u2705"
+BACK = "\U0001f7e2"
+PROGRESS = "\u23f3"
+STARTED = "\u25b6\ufe0f"
+SKIPPED = "\u23ed\ufe0f"
+PAUSED = "\U0001f4a4"
+INFO = "\u2139\ufe0f"
+
 
 @dataclass(frozen=True)
 class Notice:
@@ -73,7 +88,12 @@ def key_boot(machine_id: int, boot_time: datetime) -> str:
 
 def open_button(session_id: int) -> dict:
     base = os.environ.get(_PUBLIC_URL_ENV) or _DEFAULT_PUBLIC_URL
-    return {"text": "Open", "url": f"{base.rstrip('/')}/sessions/{session_id}"}
+    return {"text": "Open in panel", "url": f"{base.rstrip('/')}/sessions/{session_id}"}
+
+
+def headline(emoji: str, status: str, subject: str) -> str:
+    """`<emoji> <status> · <subject>`: the line a push preview and the chat list show."""
+    return f"{emoji} {status} · {subject}"
 
 
 def name_of(view: SessionView) -> str:
@@ -176,22 +196,22 @@ def needs_input(
                  if answers.offer(session)["buttons"] else ())
     name, text, quote = name_of(view), "", ""
     if kind == "permission":
-        title = f"{name} needs your OK"
+        title = headline(WAITING, "Needs your OK", name)
         text = f"Claude wants to use {detail}." if detail else "Claude wants to use a tool."
     elif kind == "question":
-        title, quote = f"{name} has a question", quote_of(detail)
+        title, quote = headline(WAITING, "Has a question", name), quote_of(detail)
     elif kind == "elicitation":
-        title, quote = f"{name} needs an answer", quote_of(detail)
+        title, quote = headline(WAITING, "Needs an answer", name), quote_of(detail)
     elif kind == "ask":
-        title, quote = f"{name} asks you", quote_of(detail)
+        title, quote = headline(WAITING, "Asks you", name), quote_of(detail)
     elif kind == "quota":
-        title = f"{name} hit the usage limit"
+        title = headline(WAITING, "Usage limit", name)
         text = "Choose to wait for the reset or switch accounts."
     elif kind == "startup":
-        title = f"{name} is waiting to start"
+        title = headline(WAITING, "Waiting to start", name)
         text = "Claude wants an answer in its terminal first. Open it in the panel."
     else:
-        title = f"{name} is waiting for you"
+        title = headline(WAITING, "Needs input", name)
         message = plain_line(detail, MEANING_CHARS)
         if message.rstrip(".").lower() != STOCK_WAITING.rstrip("."):
             text = message
@@ -203,7 +223,8 @@ def needs_input(
 
 def report(view: SessionView, status: str, summary: str, generation: int) -> Notice:
     name = name_of(view)
-    title = f"{name} is done" if status == "done" else f"{name} could not finish"
+    title = (headline(DONE, "Done", name) if status == "done"
+             else headline(WARNING, "Could not finish", name))
     return Notice(
         kind="report", title=title, text="",
         dedupe_key=key_generation(view.id, generation, "report"), silent=False,
@@ -215,13 +236,14 @@ def _failed_texts(view: SessionView, reason: str, detail: str | int | None) -> t
     """The headline and the meaning line of a session that stopped."""
     name = name_of(view)
     if reason == "crashed":
-        return f"{name} stopped", "Claude quit unexpectedly. Resume it from the panel."
+        return (headline(FAILED, "Crashed", name),
+                "Claude quit unexpectedly. Resume it from the panel.")
     if reason == "vanished":
-        return f"{name} stopped", "Its terminal closed unexpectedly."
+        return headline(FAILED, "Stopped", name), "Its terminal closed unexpectedly."
     if reason == "stop_failure":
-        return (f"{name} stopped on an error",
+        return (headline(FAILED, "Stopped on an error", name),
                 STOP_FAILURE_TEXTS.get(str(detail), STOP_FAILURE_FALLBACK))
-    return (f"{name} did not start",
+    return (headline(FAILED, "Did not start", name),
             plain_line(detail) if isinstance(detail, str) and plain_line(detail)
             else "Claude did not start.")
 
@@ -246,7 +268,7 @@ def failed(
 
 def paused(view: SessionView, event_id: str) -> Notice:
     return Notice(
-        kind="paused", title=f"{name_of(view)} paused at the usage limit",
+        kind="paused", title=headline(PAUSED, "Paused at the usage limit", name_of(view)),
         text="It can go on after the limit resets, or on another account.",
         dedupe_key=key_event(view.id, event_id), silent=True, facts=_machine(view),
         marker_id=None,
@@ -270,7 +292,7 @@ def restarted(machine_name: str, count: int, machine_id: int, boot_time: datetim
     else:
         text = f"{count} sessions ended. Resume them from the panel."
     return Notice(
-        kind="restarted", title=f"{machine_name} restarted", text=text,
+        kind="restarted", title=headline(WARNING, "Restarted", machine_name), text=text,
         dedupe_key=key_boot(machine_id, boot_time), silent=False, facts=(), marker_id=None,
     )
 
@@ -278,7 +300,7 @@ def restarted(machine_name: str, count: int, machine_id: int, boot_time: datetim
 def machine_down(name: str, since: str, age: str, dedupe_key: str) -> Notice:
     """`since` is the clock time of the last beat, `age` how long ago it was."""
     return Notice(
-        kind="machine_down", title=f"{name} is offline",
+        kind="machine_down", title=headline(OFFLINE, "Offline", name),
         text=f"No word from its Tether agent since {since} ({age}). "
              "Its sessions show as unknown until it is back.",
         dedupe_key=dedupe_key, silent=False, facts=(), marker_id=None, source="scheduler",
@@ -287,7 +309,7 @@ def machine_down(name: str, since: str, age: str, dedupe_key: str) -> Notice:
 
 def machine_back(name: str, down_for: str, dedupe_key: str) -> Notice:
     return Notice(
-        kind="machine_back", title=f"{name} is back online",
+        kind="machine_back", title=headline(BACK, "Back online", name),
         text=f"It was offline for {down_for}.", dedupe_key=dedupe_key, silent=True, facts=(),
         marker_id=None, source="scheduler",
     )
@@ -309,11 +331,11 @@ def command_not_done(
         return None
     name = first_line(session_title, 100) or f"Session {command.get('session_id')}"
     if kind == "stop":
-        title = f"{name} was not stopped"
+        title = headline(FAILED, "Not stopped", name)
     elif kind == "worktree_remove":
-        title = f"The worktree of {name} was not removed"
+        title = headline(FAILED, "Worktree not removed", name)
     else:
-        title = f"{machine_name} did not switch to {account or 'that account'}"
+        title = headline(FAILED, f"Not switched to {account or 'that account'}", machine_name)
     noun = _NOT_DONE_NOUNS[kind]
     if status == "expired":
         text = f"{machine_name} is offline, so the {noun} never reached it."

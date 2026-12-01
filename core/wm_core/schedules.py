@@ -302,13 +302,15 @@ def _notice(schedule: dict, run_id: int, status: str, title: str, text: str, *,
 
 
 def _notify_started(conn, schedule: dict, machine: dict, run_id: int, session_id: int) -> None:
-    notice = _notice(schedule, run_id, "started", f"{schedule['name']} started", "",
+    notice = _notice(schedule, run_id, "started",
+                     notify.headline(notify.STARTED, "Started", schedule["name"]), "",
                      missed=False, facts=notify.context(machine["name"]))
     notify.write(conn, notice, session_id=session_id)
 
 
 def _notify_skipped(conn, schedule: dict, run_id: int, live_id: int) -> None:
-    notice = _notice(schedule, run_id, "skipped", f"{schedule['name']} skipped",
+    notice = _notice(schedule, run_id, "skipped",
+                     notify.headline(notify.SKIPPED, "Skipped", schedule["name"]),
                      "The previous run is still going.", missed=False)
     notify.write(conn, notice, session_id=live_id)
 
@@ -331,7 +333,7 @@ def _notify_missed(conn, schedule: dict, machine: dict, run_id: int, status: str
                    now: datetime, cause: str, detail: str = "") -> None:
     """`cause`: `offline`, `core_down`, `busy`, `removed`, or `failed` (`detail` = the refusal)."""
     notice = _notice(
-        schedule, run_id, status, f"{schedule['name']} did not run",
+        schedule, run_id, status, notify.headline(notify.FAILED, "Did not run", schedule["name"]),
         _missed_text(schedule, machine, due, now, cause, detail), missed=True,
     )
     notify.write(conn, notice, session_id=None)

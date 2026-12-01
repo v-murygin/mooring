@@ -101,7 +101,7 @@ def test_boot_time_ends_platform_and_external_rows_with_one_message_per_boot(con
     assert session_row(conn, resumed)["state"] == "running"
     [row] = notifications(conn)
     assert row["dedupe_key"] == f"machine:{mid}:boot:{boot.isoformat()}"
-    assert row["title"] == "studio restarted"
+    assert row["title"] == "⚠️ Restarted · studio"
     assert row["text"] == "2 sessions ended. Resume them from the panel."
     assert row["session_id"] is None
     reconcile(conn, mid, [alive(resumed, generation=1)], now + timedelta(seconds=15),

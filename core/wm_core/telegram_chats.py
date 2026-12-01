@@ -11,7 +11,7 @@ import threading
 from collections import deque
 from datetime import timedelta
 
-from . import auth, db, deliveries, http, machines, telegram_bot
+from . import auth, db, deliveries, http, machines, notify, telegram_bot
 
 log = logging.getLogger("wm-core")
 
@@ -23,10 +23,12 @@ FAILED_LINKS_HOUR = 10
 RATE_TEXT = "A code was sent a moment ago - use that one, or try again in a few minutes."
 INVALID_CODE = "This code is not valid or has expired - send /start again"
 TOO_MANY_TRIES = "Too many tries - wait a few minutes"
-LINKED_NOTICE = ("This chat is linked to Tether",
+LINKED_NOTICE = (notify.headline(notify.DONE, "Linked to Tether", "this chat"),
                  "Notices arrive here. Send /help to see what you can do.")
-UNLINKED_NOTICE = ("This chat is no longer linked to Tether", "Send /start to link it again.")
-TEST_NOTICE = ("Tether test message", "Notices from Tether arrive in this chat.")
+UNLINKED_NOTICE = (notify.headline(notify.INFO, "Unlinked from Tether", "this chat"),
+                   "Send /start to link it again.")
+TEST_NOTICE = (notify.headline(notify.INFO, "Test message", "Tether"),
+               "Notices from Tether arrive in this chat.")
 _HOUR = timedelta(hours=1)
 _BIGINT = 2**63
 
@@ -41,9 +43,10 @@ def _sha256(value: str) -> str:
 
 
 def notice_to(conn, chat_id: int, title: str, text: str) -> int:
-    """Queue a notice for one chat only; its id. Never commits."""
+    """Queue a notice for one chat only, without sound (the link and unlink the owner just
+    made); its id. Never commits."""
     notification_id, _ = db.insert_notification(conn, title, text, source="telegram",
-                                                 chat_id=chat_id)
+                                                 chat_id=chat_id, silent=True)
     return notification_id
 
 
