@@ -257,7 +257,7 @@ def _card_rich(row: dict, answer: dict) -> str:
     if setup:
         fields.append(("Model", " · ".join(esc(part) for part in setup)))
     fields += [("Folder", f"<code>{esc(ui.short(row.get('cwd'), CWD_CHARS))}</code>"),
-               ("Active", f"{ui.age(row.get('last_activity_at'))} ago")]
+               ("Active", ui.ago(row.get('last_activity_at')))]
     if line := _worktree_line(row):
         fields.append(("Worktree", line))
     if row.get("last_error"):
@@ -270,7 +270,7 @@ def _card_rich(row: dict, answer: dict) -> str:
                                    rich.lines(esc(ui.short(row["report"], REPORT_CHARS + 3))),
                                    open=True))
     blocks.append(rich.details("More", rich.table([
-        ("Started", f"{ui.age(row.get('created_at'))} ago"),
+        ("Started", ui.ago(row.get('created_at'))),
         ("Generation", esc(row.get("generation")))])))
     return "".join(blocks)
 

@@ -305,10 +305,9 @@ def test_screens_without_rich_messages_on_the_bot_are_plain(fake_core):
     assert names(tg) == ["send_message"]
 
 
-def test_rich_form_keeps_time_fallback_not_tag():
+def test_rich_form_keeps_time_tags():
     from wm_telegram import rich, ui
     tag = ui.tg_time(1700000000, "r", "4m ago")
     made = rich.screen(f"seen {tag}", rich.line(f"seen {tag}"))
-    assert tag in str(made)
-    assert "<tg-time" not in made.rich and "seen 4m ago" in made.rich
-    assert "<tg-time" not in rich.from_plain(f"seen {tag}")
+    assert tag in str(made) and tag in made.rich
+    assert tag in rich.from_plain(f"seen {tag}")

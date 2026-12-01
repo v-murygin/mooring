@@ -5,18 +5,8 @@ joins the two into a `Screen`, a str that is the plain text and carries the rich
 `.rich`. `ui` sends `.rich` and falls back to the plain text when Telegram refuses it, so code
 that reads a screen as text sees the same words either way. Every value passed in is already
 escaped HTML. The layout: a bold title line, a striped compact table of fields, details for
-what is secondary. Rich HTML is not documented to take `<tg-time>`, so a time tag in the rich
-form is replaced by its fallback text.
+what is secondary.
 """
-
-import re
-
-_TG_TIME = re.compile(r"<tg-time [^>]*>(.*?)</tg-time>", re.DOTALL)
-
-
-def untimed(html: str) -> str:
-    """`html` with every `<tg-time>` replaced by its (escaped) fallback text."""
-    return _TG_TIME.sub(r"\1", html)
 
 
 class Screen(str):
@@ -26,7 +16,7 @@ class Screen(str):
 
     def __new__(cls, text: str, rich: str):
         made = super().__new__(cls, text)
-        made.rich = untimed(rich)
+        made.rich = rich
         return made
 
 
@@ -72,7 +62,7 @@ def details(summary: str, body: str, open: bool = False) -> str:
 
 def from_plain(text: str) -> str:
     """A plain screen in rich HTML, for an edit that must keep a rich message rich."""
-    return lines(untimed(str(text)))
+    return lines(str(text))
 
 
 def append(text: str, suffix: str) -> str:
