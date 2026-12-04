@@ -29,6 +29,9 @@ _LIST_LIMIT = "5"
 _STATES = {"OPEN": "open", "MERGED": "merged", "CLOSED": "closed"}
 _REVIEWS = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes_requested",
             "REVIEW_REQUIRED": "required"}
+# A session on one of these, or on the repository's default branch, has no pull request of its
+# own: the branch's pull request is the project's release, not the session's work.
+MAIN_BRANCHES = frozenset({"main", "master", "develop", "dev"})
 _FAILED_RUNS = frozenset({"FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED",
                           "STARTUP_FAILURE"})
 _FAILED_CONTEXTS = frozenset({"ERROR", "FAILURE"})
@@ -93,6 +96,18 @@ def _branch(folder: Path) -> tuple[Path, str] | None:
     return (top, branch) if done.returncode == 0 and branch else None
 
 
+def _is_main(top: Path, branch: str) -> bool:
+    if branch in MAIN_BRANCHES:
+        return True
+    try:
+        done = run_git(["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"], top,
+                       GIT_TIMEOUT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    default = os.fsdecode(done.stdout.strip()).removeprefix("origin/")
+    return done.returncode == 0 and default == branch
+
+
 class PrReader:
     """`read(panes)` -> `{session id: summary or None}`; a lookup that failed is absent."""
 
@@ -117,7 +132,7 @@ class PrReader:
         if self._auth_at is not None and now - self._auth_at < AUTH_RECHECK_SECONDS:
             return self._auth_ok
         try:
-            ok = self._run(gh, ["auth", "status"]).returncode == 0
+            ok = self._run(gh, ["auth", "status", "--hostname", "github.com"]).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             ok = False
         if ok != self._auth_ok or self._auth_at is None:
@@ -161,7 +176,7 @@ class PrReader:
             if where is None:
                 continue
             if where not in found:
-                found[where] = self._lookup(gh, *where)
+                found[where] = (True, None) if _is_main(*where) else self._lookup(gh, *where)
             ok, value = found[where]
             if ok:
                 out[pane.session_id] = value

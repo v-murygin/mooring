@@ -219,3 +219,24 @@ def test_read_skips_pull_requests_from_forks(gh, tmp_path):
     assert prs.PrReader(gh=str(gh.path)).read([pane(5, top)]) == {5: prs.summarize(own)}
     gh.set(out=json.dumps([fork]))
     assert prs.PrReader(gh=str(gh.path)).read([pane(5, top)]) == {5: None}
+
+
+@pytest.mark.parametrize("branch", ["main", "master", "develop", "dev"])
+def test_read_main_and_integration_branches_have_no_pr(gh, tmp_path, branch):
+    assert prs.PrReader(gh=str(gh.path)).read([pane(5, repo(tmp_path / "r", branch))]) == {5: None}
+    assert gh.lists() == []
+
+
+def test_read_the_default_branch_has_no_pr(gh, tmp_path):
+    top = repo(tmp_path / "r", "trunk")
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/trunk", "HEAD"], cwd=top, check=True)
+    subprocess.run(["git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"],
+                   cwd=top, check=True)
+    assert prs.PrReader(gh=str(gh.path)).read([pane(5, top)]) == {5: None}
+    assert gh.lists() == []
+
+
+def test_signed_in_is_checked_for_github_com_only(gh, tmp_path):
+    prs.PrReader(gh=str(gh.path)).read([pane(5, repo(tmp_path / "r"))])
+    [auth] = [c for c in gh.calls() if c["argv"][:1] == ["auth"]]
+    assert auth["argv"] == ["auth", "status", "--hostname", "github.com"]
