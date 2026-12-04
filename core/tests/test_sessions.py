@@ -113,7 +113,10 @@ def session_row(conn, sid: int) -> dict:
 
 
 def notifications(conn) -> list[dict]:
-    rows = conn.execute("SELECT * FROM notifications ORDER BY id").fetchall()
+    """Every row but the remote-action notices a start or resume from a front adds
+    (test_remote.py covers those)."""
+    rows = conn.execute("SELECT * FROM notifications WHERE kind IS DISTINCT FROM "
+                        "'remote_action' ORDER BY id").fetchall()
     conn.commit()
     return rows
 

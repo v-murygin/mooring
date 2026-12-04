@@ -12,10 +12,11 @@ from psycopg.types.json import Jsonb
 from . import http, presence, scheduler
 
 # Every `notifications.kind` a writer sets: notify's builders, the scheduler's machine alerts,
-# the watchdog's ledger notices and the scheduled runs' notices (schedules.py).
+# the watchdog's ledger notices, the scheduled runs' notices (schedules.py) and the notice of an
+# action taken from the panel or Telegram (remote.py).
 KINDS = (
     "needs_input", "failed", "report", "paused", "machine_down", "machine_back", "restarted",
-    "command_not_done", "watchdog", "schedule", "schedule_missed",
+    "command_not_done", "watchdog", "schedule", "schedule_missed", "remote_action",
 )
 LEVELS = ("normal", "silent", "off")
 # The level of a kind the owner never set: a sound only where the owner must act. A report, a
@@ -25,7 +26,7 @@ DEFAULTS = {
     "needs_input": "normal", "failed": "normal", "report": "silent", "paused": "silent",
     "machine_down": "normal", "machine_back": "silent", "restarted": "silent",
     "command_not_done": "normal", "watchdog": "normal", "schedule": "silent",
-    "schedule_missed": "silent",
+    "schedule_missed": "silent", "remote_action": "silent",
 }
 # The messages the bot exists for: they may go silent, never unsent.
 NEVER_OFF = frozenset({"needs_input", "failed", "machine_down"})

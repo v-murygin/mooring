@@ -23,6 +23,20 @@ def fresh_registry(monkeypatch):
     monkeypatch.setattr(relay, "_route_locks", {})
 
 
+@pytest.fixture(autouse=True)
+def typed_reports(monkeypatch):
+    """Every `POST /api/sessions/<id>/typed` the relay makes, instead of a real core."""
+    reports = []
+
+    def call(method, path, body=None, **_):
+        reports.append((method, path, body))
+        return 200, {"noticed": False}
+
+    monkeypatch.setattr(relay, "_typed_at", {})
+    monkeypatch.setattr(relay.upstream, "call", call)
+    return reports
+
+
 class FakeWs:
     """A socket: `receive()` reads `inbox`, `send_text` appends to `sent`.
 
@@ -188,6 +202,65 @@ def test_keys_without_the_writer_claim_are_dropped():
         await settle()
         assert a.frames("keys") == [{"t": "keys", "session": "1", "text": "a"}]
         assert a.frames("resize") == []
+
+    asyncio.run(body())
+
+
+def test_browser_keys_are_reported_to_core_once_a_minute_per_session(typed_reports,
+                                                                    monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(relay, "_typed_clock", lambda: clock[0])
+
+    async def body():
+        w1, _ = await viewer("1", 1, ("terminal",))
+        w2, _ = await viewer("2", 1, ("terminal",))
+        await agent(1)
+        assert await claim(w1) is True and await claim(w2) is True
+        w1.push({"t": "keys", "text": "a"})
+        w1.push({"t": "keys", "text": "b"})
+        w2.push({"t": "keys", "text": "c"})
+        w1.push({"t": "resize", "cols": 80, "rows": 24})
+        await settle()
+        await asyncio.sleep(0.05)
+        # the reports run in threads, so they may land in either order
+        assert sorted(typed_reports) == [("POST", "/api/sessions/1/typed", {}),
+                                         ("POST", "/api/sessions/2/typed", {})]
+        clock[0] += relay.TYPED_REPORT_SECONDS
+        w1.push({"t": "keys", "text": "d"})
+        await settle()
+        await asyncio.sleep(0.05)
+        assert typed_reports[-1] == ("POST", "/api/sessions/1/typed", {})
+        assert len(typed_reports) == 3
+
+    asyncio.run(body())
+
+
+def test_keys_that_never_reach_an_agent_are_not_reported(typed_reports):
+    async def body():
+        w, _ = await viewer("1", 1, ("terminal",))
+        w.push({"t": "keys", "text": "a"})  # no writer claim
+        await settle()
+        await asyncio.sleep(0.05)
+        assert typed_reports == []
+
+    asyncio.run(body())
+
+
+def test_a_core_that_is_down_does_not_stop_the_keys(typed_reports, monkeypatch):
+    def down(*args, **kwargs):
+        raise relay.upstream.UpstreamDown("ConnectError")
+
+    monkeypatch.setattr(relay.upstream, "call", down)
+
+    async def body():
+        w, _ = await viewer("1", 1, ("terminal",))
+        a = await agent(1)
+        assert await claim(w) is True
+        w.push({"t": "keys", "text": "a"})
+        w.push({"t": "keys", "text": "b"})
+        await settle()
+        await asyncio.sleep(0.05)
+        assert [f["text"] for f in a.frames("keys")] == ["a", "b"]
 
     asyncio.run(body())
 

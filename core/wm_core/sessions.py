@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 
 from psycopg.types.json import Jsonb
 
-from . import answers, commands, http, machines, notify, states
+from . import answers, commands, http, machines, notify, remote, states
 
 log = logging.getLogger("wm-core")
 
@@ -1044,7 +1044,10 @@ def _get_route(ctx):
 
 
 def _create_route(ctx):
-    return 201, create(ctx.conn, ctx.body, ctx.principal.actor, ctx.now)
+    out = create(ctx.conn, ctx.body, ctx.principal.actor, ctx.now)
+    remote.session_action(ctx.conn, ctx.principal.actor, "start", out["session_id"],
+                          out["command_id"])
+    return 201, out
 
 
 def _stop_route(ctx):
@@ -1052,8 +1055,11 @@ def _stop_route(ctx):
 
 
 def _resume_route(ctx):
-    return 201, resume(ctx.conn, http.path_id(ctx.params["id"]), ctx.body, ctx.principal.actor,
-                       ctx.now)
+    out = resume(ctx.conn, http.path_id(ctx.params["id"]), ctx.body, ctx.principal.actor,
+                 ctx.now)
+    remote.session_action(ctx.conn, ctx.principal.actor, "resume", out["session_id"],
+                          out["command_id"])
+    return 201, out
 
 
 def _archive_route(ctx):

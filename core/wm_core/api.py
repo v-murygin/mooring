@@ -10,6 +10,7 @@ from . import (
     outbox,
     presence,
     push,
+    remote,
     schedules,
     sessions,
     telegram_bot,
@@ -36,4 +37,5 @@ ROUTES = (
     + push.ROUTES
     + presence.ROUTES
     + schedules.ROUTES
+    + remote.ROUTES
 )

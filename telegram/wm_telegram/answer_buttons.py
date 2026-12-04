@@ -14,7 +14,7 @@ import re
 import time
 from datetime import UTC, datetime
 
-from . import replies, rich, sessions_view, ui
+from . import actions, replies, rich, sessions_view, ui
 from .core import CoreDown, CoreRefused
 from .delivery import MESSAGE_LIMIT
 from .tgapi import esc
@@ -224,6 +224,7 @@ def handle_answer_callback(ctx, callback: dict) -> None:
     _tg_safe(ctx.tg.edit_reply_markup, ctx.chat_id, card_id, None)
     result = ctx.panel.send_keys(session_id, answer["keys"], answer.get("expect"))
     if result == "sent":
+        actions.typed(ctx, session_id)
         _tg_safe(ui.edit, ctx, message,
                  _result_text(message, read,
                               f"\n\n{answered_line(_pressed_label(message, data))}"))
@@ -274,6 +275,7 @@ def handle_other_reply(ctx, message: dict, target: dict) -> None:
         _reopen(ctx, session_id, marker_id, generation)
         answer(replies.outcome_text(result, session_id, machine))
         return
+    actions.typed(ctx, session_id)
     # One acked frame with no dialog guard: the question's marker on the Mac stays open until
     # this text is submitted, so a guarded route text would always be refused here.
     result = ctx.panel.send_keys(session_id, text, enter=True)

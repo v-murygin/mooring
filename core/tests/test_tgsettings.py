@@ -63,7 +63,8 @@ def test_the_defaults_make_a_sound_only_where_the_owner_must_act():
     audible = {k for k, level in tgsettings.DEFAULTS.items() if level == "normal"}
     assert audible == {"needs_input", "failed", "machine_down", "command_not_done", "watchdog"}
     assert {k for k, level in tgsettings.DEFAULTS.items() if level == "silent"} == {
-        "report", "paused", "machine_back", "restarted", "schedule", "schedule_missed"}
+        "report", "paused", "machine_back", "restarted", "schedule", "schedule_missed",
+        "remote_action"}
 
 
 def test_a_saved_level_wins_and_an_unset_kind_follows_the_default(conn):

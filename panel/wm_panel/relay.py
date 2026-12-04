@@ -53,6 +53,9 @@ MAX_TERMINAL_DIMENSION = 1000
 # client closes the whole channel (1009) on a frame past its 1 MiB `max_size`, while uvicorn
 # takes 16 MiB; 8192 characters is a very long pasted command and at most 32 KiB of UTF-8.
 MAX_KEYS_CHARS = 8192
+# Browser keys that reached an agent are reported to core's `POST /api/sessions/<id>/typed` at
+# most this often per session; core notices the first input after its own quiet stretch.
+TYPED_REPORT_SECONDS = 60.0
 
 # An answer-button press: the option label the agent checks is on screen, and
 # the browser's own id for the ack it waits for.
@@ -490,6 +493,30 @@ registry = Registry()
 
 # Route viewers' ids: never handed to a browser and never in `registry.viewers`.
 _route_seq = itertools.count(1)
+# Session id -> when its browser keys were last reported to core (monotonic).
+_typed_at: dict[str, float] = {}
+_typed_tasks: set[asyncio.Task] = set()
+_typed_clock = time.monotonic
+
+
+def _note_typed(session_id: str) -> None:
+    """Report browser keys to core, at most once per TYPED_REPORT_SECONDS per session, in the
+    background: a slow or absent core never holds the keys."""
+    now = _typed_clock()
+    last = _typed_at.get(session_id)
+    if last is not None and now - last < TYPED_REPORT_SECONDS:
+        return
+    _typed_at[session_id] = now
+    task = asyncio.create_task(_report_typed(session_id))
+    _typed_tasks.add(task)
+    task.add_done_callback(_typed_tasks.discard)
+
+
+async def _report_typed(session_id: str) -> None:
+    try:
+        await run_in_threadpool(upstream.call, "POST", f"/api/sessions/{session_id}/typed", {})
+    except Exception as exc:  # noqa: BLE001 - a lost report only loses one quiet notice
+        log.warning("typed report for session %s failed: %s", session_id, type(exc).__name__)
 
 
 def _ack_frame(browser_ack: str, answer: dict) -> str:
@@ -681,7 +708,8 @@ async def _handle_viewer_frame(viewer: Viewer, raw: str) -> None:
         return
     browser_ack = frame.get("ack")
     if browser_ack is None:
-        await registry.send_to_agent(viewer.machine_id, json.dumps(out))
+        if await registry.send_to_agent(viewer.machine_id, json.dumps(out)):
+            _note_typed(viewer.session_id)
         return
 
     # The relay's own id on the agent's socket, never the browser's: a browser
@@ -692,6 +720,8 @@ async def _handle_viewer_frame(viewer: Viewer, raw: str) -> None:
     if not await registry.send_to_agent(viewer.machine_id, json.dumps(out)):
         # Not sent: answered offline now (a no-op if a detach already did).
         registry.resolve_ack(viewer.machine_id, ack_id, OFFLINE)
+        return
+    _note_typed(viewer.session_id)
 
 
 async def _viewer_mode(viewer: Viewer, frame: dict) -> None:

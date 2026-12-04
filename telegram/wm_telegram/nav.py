@@ -17,7 +17,7 @@ FILTERS = "anriex"
 # Notification kind codes of the Settings screen.
 KINDS = {"n": "needs_input", "f": "failed", "r": "report", "p": "paused", "d": "machine_down",
          "b": "machine_back", "x": "restarted", "c": "command_not_done", "w": "watchdog",
-         "t": "schedule", "u": "schedule_missed"}
+         "t": "schedule", "u": "schedule_missed", "a": "remote_action"}
 # Agent watchdog command codes.
 WATCHDOG = {"r": "restart", "s": "start", "t": "stop"}
 # Resume model codes: the model step of a session that has none of its own.

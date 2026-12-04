@@ -98,8 +98,10 @@ def test_reply_goes_to_the_input_route_and_says_sent_only_after_ack(ctx, core, p
     assert tg.sent()[-1]["text"] == "Sent to cs-42"
     assert tg.sent()[-1]["reply_to"] == 7
 
-    # The panel answers 503: the machine name comes from the session, fetched only now.
-    assert not any(path.startswith("/api/sessions/") for _, path, _ in core.calls)
+    # The keys landed: core hears of it (remote.py); the panel answers 503: the machine name
+    # comes from the session, fetched only now.
+    assert [(m, p) for m, p, _ in core.calls if p.startswith("/api/sessions/")] == [
+        ("POST", "/api/sessions/42/typed")]
     core.session(42, "Mac Studio")
     panel.script = [(503, {"reason": "offline"})]
     handle_reply(ctx, reply(to=555, text="go on"))
@@ -111,6 +113,7 @@ def test_reply_goes_to_the_input_route_and_says_sent_only_after_ack(ctx, core, p
     handle_reply(ctx, reply(to=555, text="go on"))
     assert tg.sent()[-1]["text"] == "Tether's panel is unreachable - not sent"
     assert not any(text.startswith("Sent") for text in answers(tg)[1:])
+    assert [p for _, p, _ in core.calls].count("/api/sessions/42/typed") == 1
 
 
 def test_reply_while_the_panel_types_answers_panel_is_typing(ctx, core, panel, tg):

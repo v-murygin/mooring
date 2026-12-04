@@ -243,6 +243,29 @@ def test_allow_allow_always_and_deny_send_their_mapped_keys_and_edit(ctx, core, 
                                            "generation": 2}
 
 
+def typed_posts(core):
+    return [path for method, path, _ in core.calls if method == "POST" and path.endswith("/typed")]
+
+
+def test_keys_that_landed_are_reported_to_core_and_refused_ones_are_not(ctx, core, panel, tg):
+    panel.script = [(503, {"reason": "offline"})]
+    press(ctx, PERMISSION, "always")
+    assert typed_posts(core) == []
+    panel.script = [(200, {"sent": True})]
+    press(ctx, PERMISSION, "always", cb_id="cb2")
+    assert typed_posts(core) == [f"/api/sessions/{SID}/typed"]
+
+
+def test_an_other_answer_is_reported_once(ctx, core, panel, tg):
+    core.load(QUESTION)
+    press(ctx, QUESTION, "other")
+    bot.handle_update(ctx, {"update_id": 2, "message": {
+        "message_id": 11, "chat": {"id": OWNER}, "from": {"id": OWNER}, "text": "Green",
+        "reply_to_message": {"message_id": 100, "chat": {"id": OWNER}}}})
+    assert len(panel_bodies(panel)) == 2
+    assert typed_posts(core) == [f"/api/sessions/{SID}/typed"]
+
+
 def test_a_press_on_a_rich_session_card_edits_the_card_again_rich_with_the_result(
         ctx, core, panel, tg):
     tg.rich_messages = True

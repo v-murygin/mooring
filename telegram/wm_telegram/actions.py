@@ -41,6 +41,16 @@ def resume(ctx, s: int, message: str | None = None,
     return _post(ctx, f"/api/sessions/{s}/resume", body, "Resume sent", "not resumed")
 
 
+def typed(ctx, s: int) -> None:
+    """Tell core that keys reached the session from Telegram (`remote.py` notices the first
+    input after a quiet stretch). Best effort: a failure here never changes what the owner
+    reads about the keys themselves."""
+    try:
+        ctx.core.call("POST", f"/api/sessions/{s}/typed", {})
+    except (CoreDown, CoreRefused):
+        pass
+
+
 def watchdog(ctx, mid: int, command: str, machine_name: str,
              tag: str | None = None) -> tuple[bool, str]:
     """`command` is the watchdog's word (`restart`, `start`, `stop`, `update` with `tag`)."""

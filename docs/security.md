@@ -73,6 +73,16 @@ What they stop and what they do not:
 
 `tether doctor` reports the hooks check as failed while a rule is missing, and Repair install puts it back.
 
+## Actions from the panel or Telegram
+
+The panel sits behind Cloudflare Access and Telegram has two-step login, but someone who got into either could start sessions on a Mac. So every such action leaves a trace: core writes a `remote_action` notice to the bot's main chat when
+
+- a session is started or resumed from the panel or Telegram (a scheduled run is not);
+- a Mac's account is switched from either;
+- keys reach a session from either, the first time after 30 minutes with no typing from the panel or Telegram. The panel and the bot report each time keys land with `POST /api/sessions/<id>/typed`, since the keys themselves never pass through core; core keeps only the time in `session_events`.
+
+The notice says what happened, where and from which side ("Started from the panel · build", "cs-42 on Mac Studio."), never what was typed. It arrives silent out of the box. Set to normal in Settings it makes a sound and also goes out by web push, so an action taken in Telegram shows on the panel's devices too; off turns it off.
+
 ## The Telegram bot token
 
 The owner pastes the bot token in the panel (Settings > Telegram). The panel checks it with Telegram's `getMe`, and core stores it.

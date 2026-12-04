@@ -8,7 +8,7 @@ usage-limit menu, a lone `/word` that is no built-in command. "Sent" only after 
 
 import re
 
-from . import answer_buttons, nav, newsession, prompts, ui
+from . import actions, answer_buttons, nav, newsession, prompts, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
@@ -171,6 +171,8 @@ def type_into(ctx, message: dict, target: dict) -> None:
         answer(NOT_A_COMMAND.format(name=esc(lone[1])))
         return
     result = ctx.panel.send_text(session_id, text)
+    if result == "sent":
+        actions.typed(ctx, session_id)
     if result == "dialog_open":  # the agent saw a dialog core did not know of yet
         answer(dialog_answer)
         return

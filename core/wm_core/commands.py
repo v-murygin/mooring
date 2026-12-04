@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 from psycopg.types.json import Jsonb
 
-from . import db, http, redact, sessions
+from . import db, http, redact, remote, sessions
 
 COMMAND_TYPES = ("start", "stop", "resume", "switch_account", "list_dir", "worktree_remove")
 PENDING_TTL_SECONDS = 60
@@ -292,6 +292,7 @@ def _switch_account_route(ctx):
         ctx.conn, machine_id, "switch_account", {"account": account}, session_id=None,
         requested_by=ctx.principal.actor,
     )
+    remote.account_switch(ctx.conn, ctx.principal.actor, machine_id, account, command_id)
     return 201, {"command_id": command_id}
 
 

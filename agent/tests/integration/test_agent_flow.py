@@ -126,7 +126,8 @@ def wait_forwarded(pid: int, sid: int) -> None:
 
 
 def needs_input_rows(rows: list[dict], sid: int) -> list[dict]:
-    return [r for r in rows if r["session_id"] == sid]
+    """The session's rows but the note that the panel started it (remote_action)."""
+    return [r for r in rows if r["session_id"] == sid and r.get("kind") != "remote_action"]
 
 
 def drain_until(outbox, predicate, what: str, timeout: float = 20) -> list[dict]:

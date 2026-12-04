@@ -9,7 +9,8 @@ from wm_telegram.core import Core
 
 OWNER = 42
 KINDS = ["needs_input", "failed", "report", "paused", "machine_down", "machine_back",
-         "restarted", "command_not_done", "watchdog", "schedule", "schedule_missed"]
+         "restarted", "command_not_done", "watchdog", "schedule", "schedule_missed",
+         "remote_action"]
 
 
 @pytest.fixture
@@ -92,8 +93,9 @@ def test_settings_lists_two_new_kinds(core, ctx, tg):
     serve(core, answer(schedule="silent"))
     settings_view.open(ctx)
     kind_rows = buttons({"inline_keyboard": tg.sent()[0]["reply_markup"]["inline_keyboard"][1:-2]})
-    assert kind_rows[-2:] == [("Scheduled runs: silent", "cf:k:t"),
-                              ("Scheduled run missed: normal", "cf:k:u")]
+    assert kind_rows[-3:] == [("Scheduled runs: silent", "cf:k:t"),
+                              ("Scheduled run missed: normal", "cf:k:u"),
+                              ("Remote actions: normal", "cf:k:a")]
     assert nav.KINDS["t"] == "schedule" and nav.KINDS["u"] == "schedule_missed"
     # neither is never-off: both cycle through off, as core allows
     bot.handle_update(ctx, press("cf:k:t"))
@@ -168,7 +170,7 @@ def test_an_older_core_without_watching_gets_no_watching_row(core, ctx, tg):
     settings_view.open(ctx)
     rows = tg.sent()[0]["reply_markup"]["inline_keyboard"]
     assert "cf:w" not in [d for _t, d in buttons({"inline_keyboard": rows})]
-    assert rows[-2] == [{"text": "Scheduled run missed: normal", "callback_data": "cf:k:u"}]
+    assert rows[-2] == [{"text": "Remote actions: normal", "callback_data": "cf:k:a"}]
     assert rows[-1] == [{"text": "Home", "callback_data": "h"}]
 
 
