@@ -18,6 +18,7 @@ public final class HealthNotifier {
     private let isEnabled: () -> Bool
     private var limiter = NoticeLimiter()
     private var seenOwnerAction: Date?
+    private var lastEvaluated: Date?
     private var started = false
     private var timer: Task<Void, Never>?
     private var wakeObserver: NSObjectProtocol?
@@ -83,8 +84,14 @@ public final class HealthNotifier {
         onOpen(NotificationCenterPoster.tab(from: userInfo))
     }
 
-    public func evaluate() async {
+    /// `afterChange` is a pass a status change started: one that comes after a wake, before
+    /// the overdue tick or the wake notification, finds a gap of over two ticks and quiets first.
+    public func evaluate(afterChange: Bool = false) async {
         let now = clock()
+        if afterChange, let lastEvaluated, now.timeIntervalSince(lastEvaluated) > 2 * Self.tickSeconds {
+            deviceWoke()
+        }
+        lastEvaluated = now
         if status.lastOwnerAction != seenOwnerAction {
             seenOwnerAction = status.lastOwnerAction
             if seenOwnerAction != nil {
@@ -92,7 +99,10 @@ public final class HealthNotifier {
             }
         }
         let agent = status.agent ?? status.wm?.agent
-        let raw = HealthRules.raw(wm: status.wm, agent: agent, watchdog: status.watchdog, now: status.now())
+        let raw = HealthRules.raw(
+            wm: status.wm, agent: agent, watchdog: status.watchdog, now: status.now(),
+            fileMissingSince: status.agentFileMissingSince
+        )
         let notices = limiter.step(raw: raw, now: now, facts: HealthRules.facts(wm: status.wm, agent: agent))
         guard isEnabled() else { return }
         for notice in notices {
@@ -116,7 +126,7 @@ public final class HealthNotifier {
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }
         }
-        Task { await evaluate() }
+        Task { await evaluate(afterChange: true) }
     }
 
     private static let logger = Logger(

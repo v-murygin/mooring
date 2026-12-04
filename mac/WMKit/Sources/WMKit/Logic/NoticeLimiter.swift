@@ -22,7 +22,7 @@ public struct HealthNotice: Equatable, Sendable {
             "Sessions keep running in tmux, but the panel and Telegram cannot reach them. Open to start it."
         )
         case .fuse: (
-            "The agent stopped itself after repeated crashes",
+            "The agent keeps crashing",
             facts.fuseNote.flatMap { $0.split(separator: "\n").first }.map { String($0.prefix(120)) }
                 ?? "Clear and start it in Settings > Agent."
         )
@@ -36,7 +36,7 @@ public struct HealthNotice: Equatable, Sendable {
             "Pair this Mac again in Settings > Connection."
         )
         case .watchdogGaveUp: (
-            "The watchdog gave up restarting the agent",
+            "The watchdog gave up",
             "Start the agent to reset it."
         )
         case .watchdogDown: (

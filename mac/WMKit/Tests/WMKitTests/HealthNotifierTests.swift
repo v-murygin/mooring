@@ -210,7 +210,10 @@ struct HealthNotifierTests {
         )
         notifier.start()
         defer { notifier.stop() }
-        clock.advance(180)
+        for _ in 0..<6 {                         // the ticks of the launch quiet time
+            clock.advance(30)
+            await notifier.evaluate()
+        }
         var object = try ContractFiles.object("wm-status-v1.json")
         object["fuse"] = ["tripped": true, "since": NSNull(), "note": "5 crashes"]
         try wm.answer(String(decoding: try ContractFiles.json(object), as: UTF8.self))
@@ -236,14 +239,14 @@ struct HealthNotifierTests {
         #expect(notice(.agentDown).title == "The agent is not running")
         #expect(notice(.agentDown).body
             == "Sessions keep running in tmux, but the panel and Telegram cannot reach them. Open to start it.")
-        #expect(notice(.fuse).title == "The agent stopped itself after repeated crashes")
+        #expect(notice(.fuse).title == "The agent keeps crashing")
         #expect(notice(.fuse).body == String(repeating: "n", count: 120))
         #expect(notice(.coreUnreachable).title == "Cannot reach agents.murygin.app")
         #expect(notice(.coreUnreachable).body
             == "For 7 minutes: ConnectError: timed out. Sessions keep running here.")
         #expect(notice(.tokenRefused).title == "The server refused this Mac")
         #expect(notice(.tokenRefused).body == "Pair this Mac again in Settings > Connection.")
-        #expect(notice(.watchdogGaveUp).title == "The watchdog gave up restarting the agent")
+        #expect(notice(.watchdogGaveUp).title == "The watchdog gave up")
         #expect(notice(.watchdogGaveUp).body == "Start the agent to reset it.")
         #expect(notice(.watchdogDown).title == "The watchdog is not running")
         #expect(notice(.watchdogDown).body
@@ -251,5 +254,48 @@ struct HealthNotifierTests {
         #expect(HealthNotice.recovered(facts).title == "The agent is back")
         #expect(HealthNotice.recovered(HealthFacts()).body == "This Mac is online again.")
         #expect(HealthNotice.summary.title == "More agent problems - open the app")
+    }
+
+    @Test func aChangeAfterAGapLongerThanTwoTicksIsAWake() async throws {
+        let (status, wm) = try await Self.store()
+        let clock = ManualClock(Self.fixtureNow.addingTimeInterval(3600))
+        let poster = RecordingPoster()
+        let notifier = HealthNotifier(
+            status: status, poster: poster, limiterClock: { clock.now }, onOpen: { _ in }
+        )
+        clock.advance(NoticeLimiter.quietAfterWake + 1)
+        await notifier.evaluate()                // healthy, the launch quiet time over
+        var object = try ContractFiles.object("wm-status-v1.json")
+        object["fuse"] = ["tripped": true, "since": NSNull(), "note": "5 crashes"]
+        try wm.answer(String(decoding: try ContractFiles.json(object), as: UTF8.self))
+        await status.refresh()
+        clock.advance(2 * HealthNotifier.tickSeconds + 1)
+        await notifier.evaluate(afterChange: true)   // the Mac slept: a wake, quiet
+        for _ in 0..<5 {
+            clock.advance(HealthNotifier.tickSeconds)
+            await notifier.evaluate()
+        }
+        #expect(await poster.posted.isEmpty)
+        clock.advance(HealthNotifier.tickSeconds + 1)
+        await notifier.evaluate()
+        #expect(await poster.posted.map(\.id) == ["fuse"])
+    }
+
+    @Test func aChangeATickAfterTheLastPassIsToldAtOnce() async throws {
+        let (status, wm) = try await Self.store()
+        let clock = ManualClock(Self.fixtureNow.addingTimeInterval(3600))
+        let poster = RecordingPoster()
+        let notifier = HealthNotifier(
+            status: status, poster: poster, limiterClock: { clock.now }, onOpen: { _ in }
+        )
+        clock.advance(NoticeLimiter.quietAfterWake + 1)
+        await notifier.evaluate()
+        var object = try ContractFiles.object("wm-status-v1.json")
+        object["fuse"] = ["tripped": true, "since": NSNull(), "note": "5 crashes"]
+        try wm.answer(String(decoding: try ContractFiles.json(object), as: UTF8.self))
+        await status.refresh()
+        clock.advance(HealthNotifier.tickSeconds)
+        await notifier.evaluate(afterChange: true)
+        #expect(await poster.posted.map(\.id) == ["fuse"])
     }
 }

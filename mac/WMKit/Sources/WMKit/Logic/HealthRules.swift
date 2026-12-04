@@ -58,8 +58,11 @@ public enum HealthRules {
     public static let staleWatchdogSeconds: TimeInterval = 60
     public static let coreFailingSeconds: TimeInterval = 300
 
+    /// `fileMissingSince` is since when `status.json` has been missing, while it is: a job that
+    /// runs without writing one for longer than `staleAgentSeconds` is down too.
     public static func raw(
-        wm: WmStatus?, agent: AgentStatus?, watchdog: WatchdogStatus?, now: Date
+        wm: WmStatus?, agent: AgentStatus?, watchdog: WatchdogStatus?, now: Date,
+        fileMissingSince: Date? = nil
     ) -> Set<HealthCondition> {
         var raw: Set<HealthCondition> = []
         // A watchdog that stopped writing says nothing current; watchdog_down tells that.
@@ -72,7 +75,7 @@ public enum HealthRules {
         }
         // The fuse and the watchdog's give-up already say the agent is down.
         if raw.isDisjoint(with: [.fuse, .watchdogGaveUp]), let job = wm?.jobs.agent,
-           agentDown(job, agent: agent, now: now)
+           agentDown(job, agent: agent, missingSince: fileMissingSince, now: now)
         {
             raw.insert(.agentDown)
         }
@@ -92,12 +95,17 @@ public enum HealthRules {
 
     /// A job the owner disabled is never down, and neither is one launchd did not describe;
     /// the same holds for the watchdog's job.
-    private static func agentDown(_ job: JobState, agent: AgentStatus?, now: Date) -> Bool {
+    private static func agentDown(
+        _ job: JobState, agent: AgentStatus?, missingSince: Date?, now: Date
+    ) -> Bool {
         guard job.enabled == true else { return false }
         if job.loaded == false || (job.loaded == true && job.running == false) {
             return true
         }
-        guard job.running == true, let agent else { return false }
+        guard job.running == true else { return false }
+        guard let agent else {
+            return missingSince.map { now.timeIntervalSince($0) > staleAgentSeconds } ?? false
+        }
         return now.timeIntervalSince(agent.writtenAt) > staleAgentSeconds
     }
 
