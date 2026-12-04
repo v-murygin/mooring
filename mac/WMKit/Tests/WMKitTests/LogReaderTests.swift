@@ -134,14 +134,14 @@ struct LogReaderTests {
 
     @Test func aBearerTokenOrATokenValueIsRedacted() throws {
         let text = """
-            2026-11-22 05:01:12,345 INFO wm_agent.http Authorization: Bearer abc.DEF-123_x
+            2026-11-22 05:01:12,345 INFO wm_agent.http sent Bearer abc.DEF-123_x
             2026-11-22 05:01:12,345 INFO wm_agent.http GET /join?token=s3cr3t&name=mac done
             2026-11-22 05:01:12,345 INFO wm_agent.http a token word stays
 
             """
         let (folder, url) = try Self.file(text)
         #expect(LogReader.tail(url).map(\.text) == [
-            "2026-11-22 05:01:12,345 INFO wm_agent.http Authorization: Bearer (redacted)",
+            "2026-11-22 05:01:12,345 INFO wm_agent.http sent Bearer (redacted)",
             "2026-11-22 05:01:12,345 INFO wm_agent.http GET /join?token=(redacted)&name=mac done",
             "2026-11-22 05:01:12,345 INFO wm_agent.http a token word stays",
         ])
