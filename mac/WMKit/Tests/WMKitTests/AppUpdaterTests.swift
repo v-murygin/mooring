@@ -13,6 +13,7 @@ struct AppUpdaterTests {
         var blocker: String?
         var sleeps: [Duration] = []
         var sleepsAllowed = Int.max
+        var idle = true
     }
 
     /// One updater over a world, with everything it would ask the system answered by fakes.
@@ -57,6 +58,7 @@ struct AppUpdaterTests {
                 blocker: { knobs.blocker },
                 terminate: { events.lines.append("terminate") },
                 quitCheckLimit: quitCheckLimit,
+                idle: { knobs.idle },
                 sleep: { duration in
                     try await MainActor.run {
                         knobs.sleeps.append(duration)
@@ -418,16 +420,12 @@ struct AppUpdaterTests {
         #expect(rig.updater.state.button == .tryAgain)
     }
 
-    @Test func anAutomaticCheckFailsSilentlyAManualOneShowsIt() async throws {
+    @Test func anAutomaticCheckThatFailsOnTheNetworkStaysSilentAManualOneShowsIt() async throws {
         let rig = try Rig(world: UpdateWorld())
         try rig.world.answer("view.err", "error connecting to api.github.com\n")
         try rig.world.answer("view.exit", "1")
         await rig.updater.check(manual: false)
         #expect(rig.updater.state == .idle)
-        rig.ghFound = false
-        await rig.updater.check(manual: false)
-        #expect(rig.updater.state == .idle)
-        rig.ghFound = true
         await rig.updater.check(manual: true)
         #expect(rig.updater.state.line(app: SemVer(0, 5, 0)) == "Cannot reach GitHub: error connecting to api.github.com")
     }
@@ -950,5 +948,46 @@ final class MountList: @unchecked Sendable {
     var paths: [String] {
         get { lock.withLock { stored } }
         set { lock.withLock { stored = newValue } }
+    }
+}
+
+extension AppUpdaterTests {
+    // MARK: Automatic updates
+
+    @Test func automaticUpdatesDownloadAndRelaunchOnceNoSessionRuns() async throws {
+        let rig = try Rig(world: UpdateWorld())
+        rig.preferences.appUpdatesAutomatic = true
+        rig.knobs.idle = false
+        rig.sleepsAllowed = 2                    // two idle rechecks, then the test ends the wait
+        try rig.world.publish("0.6.1")
+        await rig.updater.check(manual: false)
+        await #expect(throws: CancellationError.self) { try await rig.updater.installAutomatically() }
+        #expect(rig.updater.state == .ready(Self.release("0.6.1")))
+        #expect(rig.sleeps == [AppUpdater.idleRecheck, AppUpdater.idleRecheck, AppUpdater.idleRecheck])
+        #expect(!rig.events.lines.contains("terminate"))
+
+        rig.knobs.idle = true
+        try await rig.updater.installAutomatically()
+        try await waitUntil { rig.events.lines.last == "terminate" }
+    }
+
+    @Test func manualUpdatesOnlySayWhatIsOut() async throws {
+        let rig = try Rig(world: UpdateWorld())
+        try rig.world.publish("0.6.1")
+        await rig.updater.check(manual: false)
+        try await rig.updater.installAutomatically()
+        #expect(rig.updater.state == .available(Self.release("0.6.1")))
+    }
+
+    @Test func anAutomaticCheckThatCannotRunSaysWhy() async throws {
+        let rig = try Rig(world: UpdateWorld())
+        rig.ghFound = false
+        await rig.updater.check(manual: false)
+        #expect(rig.updater.state == .needsGh(UpdateFailureText.ghMissing))
+
+        rig.ghFound = true
+        try rig.world.answer("view.exit", "4")
+        await rig.updater.check(manual: false)
+        #expect(rig.updater.state == .needsGh(UpdateFailureText.signedOut))
     }
 }

@@ -81,6 +81,8 @@ public final class AppUpdater {
 
     public static let firstCheck: Duration = .seconds(60)
     public static let checkInterval: Duration = .seconds(86_400)
+    /// How often an automatic update that waits for the sessions to end looks again.
+    public static let idleRecheck: Duration = .seconds(300)
 
     public private(set) var state: AppUpdateState = .idle
     /// Set by the first launch after an update, for that launch only.
@@ -92,6 +94,8 @@ public final class AppUpdater {
     @ObservationIgnored private let preferences: Preferences
     @ObservationIgnored private let locateGh: @MainActor () -> URL?
     @ObservationIgnored private let blocker: @MainActor () -> String?
+    /// No session runs: an automatic update may relaunch the app and restart the agent.
+    @ObservationIgnored private let idle: @MainActor () -> Bool
     @ObservationIgnored private let terminate: @MainActor () -> Void
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
@@ -114,6 +118,7 @@ public final class AppUpdater {
         blocker: @escaping @MainActor () -> String?,
         terminate: @escaping @MainActor () -> Void,
         quitCheckLimit: Duration = .seconds(15),
+        idle: @escaping @MainActor () -> Bool = { true },
         now: @escaping () -> Date = Date.init,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
@@ -122,6 +127,7 @@ public final class AppUpdater {
         self.preferences = preferences
         self.locateGh = locateGh
         self.blocker = blocker
+        self.idle = idle
         self.terminate = terminate
         self.now = now
         self.sleep = sleep
@@ -163,6 +169,7 @@ public final class AppUpdater {
             try await sleep(Self.firstCheck)
             while !Task.isCancelled {
                 await check(manual: false)
+                try await installAutomatically()
                 try await sleep(Self.checkInterval)
             }
         } catch {
@@ -170,10 +177,22 @@ public final class AppUpdater {
         }
     }
 
+    /// With automatic updates on: download what the check found, then relaunch onto it once no
+    /// session runs, looking again every `idleRecheck` while one does.
+    func installAutomatically() async throws {
+        guard preferences.appUpdatesAutomatic else { return }
+        if case .available = state { await download() }
+        while case .ready = state, !idle() {
+            try await sleep(Self.idleRecheck)
+        }
+        if case .ready = state, preferences.appUpdatesAutomatic { relaunch() }
+    }
+
     // MARK: Check
 
-    /// Asks gh for the latest release. An automatic check that cannot run or fails changes
-    /// nothing on screen; only a manual one shows why.
+    /// Asks gh for the latest release. An automatic check that fails on the network changes
+    /// nothing on screen, but one that cannot run at all (gh missing or signed out) says why, so
+    /// updates never stop in silence; a manual one shows every failure.
     public func check(manual: Bool) async {
         guard !state.isWorking else { return }
         if blocker() != nil {
@@ -181,7 +200,7 @@ public final class AppUpdater {
             return
         }
         guard let gh = locateGh() else {
-            if manual { state = .needsGh(UpdateFailureText.ghMissing) }
+            if manual || Self.quiet(state) { state = .needsGh(UpdateFailureText.ghMissing) }
             return
         }
         let before = state
@@ -213,7 +232,19 @@ public final class AppUpdater {
         case .success(.noAssets(let tag)):
             state = manual ? .failed(UpdateFailure(message: UpdateFailureText.noAssets(tag: tag), release: nil)) : before
         case .failure(let failed):
-            state = manual ? failed.state : before
+            if case .needsGh = failed.state, Self.quiet(before) {
+                state = failed.state
+            } else {
+                state = manual ? failed.state : before
+            }
+        }
+    }
+
+    /// A state an automatic check may replace with why it cannot run: nothing on offer or on its way.
+    private static func quiet(_ state: AppUpdateState) -> Bool {
+        switch state {
+        case .idle, .upToDate, .needsGh: true
+        default: false
         }
     }
 
