@@ -13,7 +13,8 @@ log = logging.getLogger("wm.config")
 DEFAULT_MODELS = ("opus", "fable", "sonnet", "haiku")
 # Each `[keep_awake]` key and the values it takes.
 KEEP_AWAKE_CHOICES = {"when": ("off", "sessions", "always"), "power": ("ac", "any"),
-                      "display": ("allow", "on")}
+                      "display": ("allow", "on"), "lid": ("off", "sessions", "always"),
+                      "battery_floor": ("10", "20", "30", "40", "50")}
 ROOTS_PROTECTED_NOTE = (
     "Folders inside Desktop, Documents, Downloads, iCloud Drive or external disks are protected "
     "by macOS. The agent may be refused there, or macOS asks once whether {who} may access the "
@@ -38,6 +39,10 @@ class KeepAwakeConfig:
     when: str = "sessions"
     power: str = "ac"
     display: str = "allow"
+    # Remote access: when the Mac stays awake with its lid closed (`lidguard`), and the battery
+    # percent under which it may sleep again.
+    lid: str = "off"
+    battery_floor: str = "20"
 
 
 @dataclass(frozen=True)

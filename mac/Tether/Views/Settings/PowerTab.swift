@@ -5,7 +5,7 @@ import WMKit
 struct PowerTab: View {
     @Environment(StatusStore.self) private var status
     @Environment(ConfigStore.self) private var config
-    @Environment(LidSleep.self) private var lid
+    @Environment(RemoteAccess.self) private var remote
 
     var body: some View {
         Form {
@@ -13,7 +13,7 @@ struct PowerTab: View {
             if let power = status.wm?.power {
                 sleepSettings(power)
                 if PowerText.showsLidBox(power) {
-                    lidBox(power)
+                    remoteBox
                 }
             } else {
                 Section("This Mac's sleep settings") {
@@ -151,51 +151,80 @@ struct PowerTab: View {
         }
     }
 
-    // MARK: Lid
+    // MARK: Remote access
 
-    private func lidBox(_ power: PowerFacts) -> some View {
-        Section("Lid closed") {
-            Text(PowerText.lidExplanation)
+    private var remoteState: RemoteAccessState? {
+        status.agent?.keepAwake?.remote
+    }
+
+    private var remoteMode: KeepAwakeWhen? {
+        current?.lid?.value
+    }
+
+    private var remoteBox: some View {
+        Section {
+            Text(RemoteAccessText.explanation)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Link(LidText.closedDisplayLink, destination: LidText.closedDisplayURL)
-            lidState
-            Text(LidText.measured)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if current?.lid == nil {
+                Text("Update the agent to use remote access.")
+                    .foregroundStyle(.secondary)
+            } else {
+                choice(
+                    "Remote access", key: "keep_awake.lid", value: current?.lid,
+                    options: [
+                        (.off, "Off"),
+                        (.sessions, "While sessions run"),
+                        (.always, "Always"),
+                    ],
+                    note: remoteMode == .always
+                        ? "Close the lid and walk away: sessions start from the panel or Telegram."
+                        : nil
+                )
+                if remoteMode != .off {
+                    choice(
+                        "Battery floor", key: "keep_awake.battery_floor", value: current?.batteryFloor,
+                        options: RemoteBatteryFloor.allCases.map { ($0, "\($0.rawValue)%") },
+                        note: "On battery, under this level the Mac may sleep again."
+                    )
+                    LabeledContent("Now") {
+                        Label(RemoteAccessText.line(remoteState), systemImage: remoteSymbol)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            permissionRow
+            Link(RemoteAccessText.closedDisplayLink, destination: RemoteAccessText.closedDisplayURL)
+        } header: {
+            Text("Remote access with the lid closed")
+        }
+        .onAppear { remote.refresh() }
+    }
+
+    private var remoteSymbol: String {
+        switch remoteState?.state.value {
+        case .on?: "checkmark.circle.fill"
+        case .needsPermission?, .pausedHot?, .pausedBattery?: "exclamationmark.triangle.fill"
+        default: "moon.zzz"
         }
     }
 
-    private var lidState: some View {
-        let state = lid.state
-        return VStack(alignment: .leading, spacing: 8) {
+    private var permissionRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                if state == .awake {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .accessibilityHidden(true)
-                }
-                Text(LidText.row(state))
+                Text(remote.granted ? RemoteAccessText.granted : RemoteAccessText.missing)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                if state != .sleeps {
-                    Button(LidText.undoButton) { Task { await lid.undo() } }
-                        .disabled(!state.canUndo || lid.working)
-                        .help(state == .unknown ? LidText.unknownHelp : "")
-                }
-                if state != .awake {
-                    Button(LidText.enableButton) { Task { await askToEnable() } }
-                        .disabled(!state.canEnable || lid.working)
-                        .help(state == .unknown ? LidText.unknownHelp : "")
+                if remote.granted {
+                    Button(RemoteAccessText.removeButton) { Task { await remote.remove() } }
+                        .disabled(remote.working)
+                } else {
+                    Button(RemoteAccessText.allowButton) { Task { await askToAllow() } }
+                        .disabled(remote.working)
                 }
             }
-            if state == .unknown {
-                Text(LidText.unknownHelp)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            if let message = lid.message {
+            if let message = remote.message {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
@@ -204,13 +233,13 @@ struct PowerTab: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func askToEnable() async {
-        lid.askToEnable()
-        guard lid.confirming else { return }
-        if LidConfirmAlert.make(LidText.confirm).run() {
-            await lid.confirmEnable()
+    private func askToAllow() async {
+        remote.askToAllow()
+        guard remote.confirming else { return }
+        if LidConfirmAlert.make(RemoteAccessText.confirm).run() {
+            await remote.confirmAllow()
         } else {
-            lid.cancelConfirm()
+            remote.cancelConfirm()
         }
     }
 }

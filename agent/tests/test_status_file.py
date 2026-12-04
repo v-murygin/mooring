@@ -39,7 +39,8 @@ ACCOUNTS = {"active": 2, "auto_running": False, "accounts": [
                "sevenDay": {"pct": 72, "resetsAt": "2026-11-25T00:00:00Z"}},
      "login_expires_at": None}]}
 KEEP_AWAKE = {"when": "sessions", "power": "ac", "display": "allow", "active": True,
-              "since": "2026-11-22T03:10:05Z", "pid": 5120, "reason": "1 live session, on power"}
+              "since": "2026-11-22T03:10:05Z", "pid": 5120, "reason": "1 live session, on power",
+              "remote": {"mode": "off", "battery_floor": 20, "state": "off"}}
 
 
 class Wall:

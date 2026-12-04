@@ -57,7 +57,7 @@ describe('a Mac asleep', () => {
     expect(help.title).toBe('studio is asleep - last heartbeat 5m ago.')
     expect(help.steps.map((s) => s.text)).toEqual([
       'Nothing starts or answers until it wakes. Sessions keep their state and show again.',
-      'To reach it with the lid closed, turn on Keep awake with the lid closed in the Tether app (Settings > Power).',
+      'To reach it with the lid closed, turn on Remote access in the Tether app (Settings > Power).',
     ])
     expect(help.action).toBeNull()
   })

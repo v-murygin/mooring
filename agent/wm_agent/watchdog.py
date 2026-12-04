@@ -211,6 +211,11 @@ class Watchdog:
 
     # -- what launchd and the files say ----------------------------------------------
 
+    def _release_lid(self) -> None:
+        """An agent that died holding remote access leaves the Mac unable to sleep: let it."""
+        from wm_agent import lidguard  # lidguard imports this module
+        lidguard.release(self.run, self.state_dir / lidguard.MARKER)
+
     def probe(self) -> dict:
         job = job_state(self.agent_label, run=self.run)
         try:
@@ -744,6 +749,8 @@ class Watchdog:
         self._claim_unless_busy()
         health = self._call("GET", "/api/health")
         agent = self.probe()
+        if agent["running"] is False:
+            self._release_lid()
         # Read last before judging: a `wm ctl` start during this pass's core calls is not
         # followed by an automatic restart of the agent it just started.
         self._take_owner_marker()

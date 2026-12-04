@@ -114,7 +114,7 @@ def make_daemon(*, client=None, forwarder=None, external=None, panes=list,
                 accounts=lambda: {"active": 1, "accounts": [], "auto_running": False},
                 folders=list, cswap_version=lambda: "claude-swap 0.29.0",
                 extra_threads=(), monotonic=None, now=lambda: NOW, timings=None, status=None,
-                keep_awake=None, launcher_pid=None, sleep_state=None):
+                keep_awake=None, launcher_pid=None, sleep_state=None, lid_guard=None):
     components = Components(
         client=client or FakeClient(), handlers=handlers or {}, panes=panes,
         session_map=session_map if session_map is not None else SessionMap(),
@@ -122,7 +122,7 @@ def make_daemon(*, client=None, forwarder=None, external=None, panes=list,
         startup_check=startup_check, accounts=accounts, folders=folders,
         cswap_version=cswap_version,
         config=AgentConfig(roots=(Path("~/work"),), models=("opus",), forbidden_modes=()),
-        extra_threads=extra_threads, status=status, keep_awake=keep_awake,
+        extra_threads=extra_threads, status=status, keep_awake=keep_awake, lid_guard=lid_guard,
         launcher_pid=launcher_pid, sleep_state=sleep_state)
     return Daemon(components, now=now, timings=timings or Timings(), monotonic=monotonic or time.monotonic)
 
@@ -937,3 +937,26 @@ def test_a_heartbeat_without_a_sleep_reader_has_no_power(agent_env):
     client = FakeClient()
     make_daemon(client=client).heartbeat_once()
     assert "power" not in client.posted(HEARTBEAT)[-1]
+
+
+class RecordingLidGuard:
+    def __init__(self):
+        self.ticks, self.stopped = [], False
+
+    def tick(self, live, config):
+        self.ticks.append((live, config))
+        return {"mode": config.lid, "battery_floor": 20, "state": "off"}
+
+    def stop(self):
+        self.stopped = True
+
+
+def test_remote_access_ticks_with_keep_awake_and_lands_in_its_state(agent_env):
+    status = _status()
+    lid = RecordingLidGuard()
+    d = make_daemon(status=status, keep_awake=RecordingKeepAwake(), lid_guard=lid)
+    d.alive_once()
+    assert len(lid.ticks) == 1
+    written = json.loads(paths.status_path().read_text())["keep_awake"]
+    assert written["remote"] == {"mode": "off", "battery_floor": 20, "state": "off"}
+    status.remove()

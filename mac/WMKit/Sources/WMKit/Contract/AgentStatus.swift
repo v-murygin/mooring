@@ -119,4 +119,31 @@ public struct KeepAwakeState: Decodable, Sendable, Equatable {
     /// caffeinate's pid while it runs.
     public let pid: Int?
     public let reason: String?
+    /// Remote access; nil from an agent before it.
+    public let remote: RemoteAccessState?
+}
+
+/// `keep_awake.remote`: what remote access does now.
+public struct RemoteAccessState: Decodable, Sendable, Equatable {
+    public let mode: ContractEnum<KeepAwakeWhen>
+    public let batteryFloor: Int
+    public let state: ContractEnum<RemoteAccessPhase>
+}
+
+public enum RemoteAccessPhase: String, Sendable, CaseIterable {
+    case off
+    case on
+    case waiting
+    case pausedBattery = "paused_battery"
+    case pausedHot = "paused_hot"
+    case needsPermission = "needs_permission"
+}
+
+/// The battery percent under which remote access lets the Mac sleep again.
+public enum RemoteBatteryFloor: String, Sendable, CaseIterable {
+    case ten = "10"
+    case twenty = "20"
+    case thirty = "30"
+    case forty = "40"
+    case fifty = "50"
 }

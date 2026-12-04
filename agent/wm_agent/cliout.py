@@ -24,7 +24,7 @@ ERRORS: dict[str, str] = {
     "install_failed": "uv tool install failed (exit {exit})",
     "not_paired": "This Mac is not paired - pair it first",
     "bad_key": "Unknown setting {key}; known: roots, keep_awake.when, keep_awake.power, "
-               "keep_awake.display",
+               "keep_awake.display, keep_awake.lid, keep_awake.battery_floor",
     "bad_value": "{key}: {reason}",
     "config_unreadable": "config.toml is not valid TOML ({detail}); nothing was changed",
     "config_unknown_key": "config.toml has a key tether does not manage: {key}; edit the file by hand",

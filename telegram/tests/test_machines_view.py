@@ -397,7 +397,7 @@ def test_asleep_machine_card_says_asleep_and_what_wakes_it(ctx, core, tg):
     assert "<b>MacBook</b> · asleep · seen" in text
     assert text.endswith(
         "Asleep: nothing starts or answers until it wakes. Sessions keep their state.\n"
-        "To reach it, open its lid, or turn on Keep awake with the lid closed in the Tether app.")
+        "To reach it, open its lid, or turn on Remote access in the Tether app.")
     assert HELP_1 not in text
     bot.handle_update(ctx, press("ml:0"))
     assert "<b>MacBook</b> · asleep " in last_edit(tg)["text"]

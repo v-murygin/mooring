@@ -8,7 +8,7 @@ public enum AdminScriptResult: Sendable, Equatable {
     case failed(String)
 }
 
-/// Runs one of the `LidScripts`. Tests and fixtures answer instead of running AppleScript.
+/// Runs one of the `RemoteAccessScripts`. Tests and fixtures answer instead of running AppleScript.
 public protocol AdminScriptRunning: Sendable {
     func run(_ source: String) async -> AdminScriptResult
 }

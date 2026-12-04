@@ -95,7 +95,9 @@ struct ConfigStoreTests {
         await config.load()
 
         #expect(config.config?.exists == false)
-        let defaults = KeepAwakeSettings(when: .sessions, power: .ac, display: .allow)
+        let defaults = KeepAwakeSettings(
+            when: .sessions, power: .ac, display: .allow, lid: .off, batteryFloor: .twenty
+        )
         #expect(config.config?.config.keepAwake == defaults)
     }
 }

@@ -3,6 +3,7 @@
 A write keeps every key the file holds, refuses a file with a key wm does not manage, and
 backs up a file whose text wm would not have written itself (comments, order) first."""
 import argparse
+import dataclasses
 import json
 import os
 import sys
@@ -132,8 +133,7 @@ def get() -> dict:
             "config": {"roots": roots, "roots_effective": roots or [str(Path.home())],
                        "models": list(data.get("models", DEFAULT_MODELS)),
                        "forbidden_modes": list(data.get("forbidden_modes", [])),
-                       "keep_awake": {"when": keep_awake.when, "power": keep_awake.power,
-                                      "display": keep_awake.display}}}
+                       "keep_awake": dataclasses.asdict(keep_awake)}}
 
 
 def set_key(key: str, raw: str) -> dict:
@@ -190,7 +190,8 @@ def _print_get(answer: dict) -> None:
           f"roots: {roots}\n"
           f"models: {', '.join(config['models'])}\n"
           f"forbidden modes: {', '.join(config['forbidden_modes']) or 'none'}\n"
-          f"keep awake: when {keep['when']}, power {keep['power']}, display {keep['display']}")
+          f"keep awake: when {keep['when']}, power {keep['power']}, display {keep['display']}\n"
+          f"remote access: {keep['lid']}, battery floor {keep['battery_floor']}%")
 
 
 def _print_set(answer: dict) -> None:

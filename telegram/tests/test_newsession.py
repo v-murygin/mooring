@@ -136,7 +136,7 @@ def test_a_mac_asleep_is_named_with_what_wakes_it(ctx, tg, world):
                       machine(2, "MacBook", online=False, asleep=True)]
     newsession.handle_draft(ctx, draft_message())
     assert card(tg)["text"] == (
-        "MacBook is asleep - open its lid, or turn on Keep awake with the lid closed in the "
+        "MacBook is asleep - open its lid, or turn on Remote access in the "
         "Tether app - nothing started")
 
 

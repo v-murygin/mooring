@@ -21,6 +21,7 @@ from wm_agent.channel import BACKOFF_CAP_SECONDS, backoff_delays
 from wm_agent.config import AgentConfig, load_keep_awake
 from wm_agent.http import CoreClient, CoreUnreachable
 from wm_agent.keepawake import KeepAwake
+from wm_agent.lidguard import LidGuard
 from wm_agent.localstatus import LocalStatus, http_failure
 from wm_agent.session_map import Entry, SessionMap
 from wm_agent.tmux import PaneInfo
@@ -113,6 +114,7 @@ class Components:
     attachments_sweep: Callable[[float], object] | None = None
     status: LocalStatus | None = None
     keep_awake: KeepAwake | None = None
+    lid_guard: LidGuard | None = None
     # The launcher this agent was started through (`launcher.take_pid`), or None.
     launcher_pid: int | None = None
     # The heartbeat's `power` object (`power.sleep_state`), so core can tell a Mac asleep from
@@ -230,7 +232,11 @@ class Daemon:
             if stamp != self._config_stamp:
                 self._config_stamp = stamp
                 self._keep_awake = load_keep_awake()
-            status.note_keep_awake(awake.tick(status.sessions_live(), self._keep_awake))
+            live = status.sessions_live()
+            state = awake.tick(live, self._keep_awake)
+            if self._c.lid_guard is not None:
+                state = {**state, "remote": self._c.lid_guard.tick(live, self._keep_awake)}
+            status.note_keep_awake(state)
         except Exception as error:  # noqa: BLE001 - keep-awake must not end the alive loop
             text = type(error).__name__
             if text != self._keep_awake_error:
@@ -602,5 +608,7 @@ class Daemon:
             c.status.remove()
         if c.keep_awake is not None:
             c.keep_awake.stop()
+        if c.lid_guard is not None:
+            c.lid_guard.stop()
         for thread in threads:
             thread.join(5)

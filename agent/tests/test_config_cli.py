@@ -40,7 +40,8 @@ def test_get_without_a_file_gives_defaults_and_the_home_root(agent_env, capsys):
                                  "models": ["opus", "fable", "sonnet", "haiku"],
                                  "forbidden_modes": [],
                                  "keep_awake": {"when": "sessions", "power": "ac",
-                                                "display": "allow"}}}
+                                                "display": "allow", "lid": "off",
+                                                "battery_floor": "20"}}}
     assert not config_path().exists()
 
 
@@ -52,7 +53,8 @@ def test_get_reads_the_file(agent_env, capsys):
                                 "roots_effective": [str(agent_env.home / "code")],
                                 "models": ["opus"], "forbidden_modes": [],
                                 "keep_awake": {"when": "always", "power": "ac",
-                                               "display": "allow"}}
+                                               "display": "allow", "lid": "off",
+                                               "battery_floor": "20"}}
 
 
 def test_get_in_human_form(agent_env, capsys):
@@ -193,7 +195,7 @@ def test_unknown_key_is_bad_key(agent_env, capsys):
     assert answer["error"] == {
         "code": "bad_key",
         "message": "Unknown setting models; known: roots, keep_awake.when, keep_awake.power, "
-                   "keep_awake.display"}
+                   "keep_awake.display, keep_awake.lid, keep_awake.battery_floor"}
     assert not config_path().exists()
 
 

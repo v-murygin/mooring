@@ -164,7 +164,7 @@ def test_gh_is_only_asked_for_release_view_or_download(tmp_path):
 # AppleScript keywords ignore case.
 ADMIN_SCRIPT = (re.compile(r"do\s+shell\s+" + "script", re.IGNORECASE),
                 re.compile(r"with\s+administrator\s+" + "privileges", re.IGNORECASE))
-ADMIN_SCRIPT_FILE = Path("WMKit/Sources/WMKit/Lid/LidScripts.swift")
+ADMIN_SCRIPT_FILE = Path("WMKit/Sources/WMKit/Lid/RemoteAccess.swift")
 
 
 def admin_script_files(root: Path) -> list[str]:

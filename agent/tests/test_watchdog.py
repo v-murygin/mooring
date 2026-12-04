@@ -1402,3 +1402,22 @@ def test_main_takes_the_launcher_pid_out_of_the_environment(monkeypatch):
     monkeypatch.setattr(watchdog, "Watchdog", Recorder)
     assert watchdog.main([]) == 0
     assert built == [4320, None]
+
+
+# --- remote access -------------------------------------------------------------
+
+
+def test_an_agent_that_died_holding_remote_access_lets_the_mac_sleep(wd, launchd):
+    from wm_agent import lidguard
+    marker = paths.state_dir() / lidguard.MARKER
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch()
+    launchd.pid = 4242                                    # the agent runs: the flag stays
+    wd.run_pass()
+    assert launchd.of(lidguard.SUDO) == [] and marker.exists()
+    launchd.pid = None                                    # gone
+    wd.run_pass()
+    assert launchd.of(lidguard.SUDO)[0][-3:] == ["-a", "disablesleep", "0"]
+    assert not marker.exists()
+    wd.run_pass()
+    assert len(launchd.of(lidguard.SUDO)) == 1           # nothing of ours is left to clear
