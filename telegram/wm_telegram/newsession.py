@@ -149,14 +149,15 @@ def _account_numbers(machine: dict) -> list[int]:
 
 def _card(ctx, machines: list[dict], state: NsState, draft: str) -> tuple[str, dict | None]:
     """The card for the first step `state` has not answered."""
-    online = [m for m in machines if m.get("online")]
+    online = [m for m in machines if ui.reachable(m)]
     if state.machine is None:
         rows = [[{"text": m["name"], "callback_data": encode_ns(NsState(m["id"], None, None, None), "")}]
                 for m in online]
         return "Start a session - pick a machine.", {"inline_keyboard": rows}
     mach = next((m for m in online if m["id"] == state.machine), None)
     if mach is None:
-        return "That machine is not online - nothing started", None
+        picked = next((m for m in machines if m["id"] == state.machine), None)
+        return f"{ui.unreachable_text(machines, picked)} - nothing started", None
     name = esc(mach["name"])
     if state.history is not None:  # a past dialog was picked: its folder, the active account
         return _models(name, state)
@@ -284,9 +285,9 @@ def handle_draft(ctx, message) -> None:
         ctx.tg.send_message(ctx.chat_id, f"{ui.CORE_DOWN} - nothing started",
                             reply_to=message["message_id"])
         return
-    online = [m for m in machines if m.get("online")]
+    online = [m for m in machines if ui.reachable(m)]
     if not online:
-        ctx.tg.send_message(ctx.chat_id, "No machine is online - nothing started",
+        ctx.tg.send_message(ctx.chat_id, f"{ui.unreachable_text(machines)} - nothing started",
                             reply_to=message["message_id"])
         return
     state = NsState(online[0]["id"] if len(online) == 1 else None, None, None, None)
@@ -329,7 +330,7 @@ def handle_ns_callback(ctx, callback) -> None:
     except (CoreDown, CoreRefused):
         tg.edit_message(ctx.chat_id, card["message_id"], f"{ui.CORE_DOWN} - nothing started")
         return
-    mach = next((m for m in machines if m["id"] == state.machine and m.get("online")), None)
+    mach = next((m for m in machines if m["id"] == state.machine and ui.reachable(m)), None)
     past = state.page is not None or (state.history is not None and state.model is not None)
     if past and mach is not None:
         text, markup = _past_card(ctx, card["message_id"], mach, state)
@@ -352,9 +353,11 @@ def _start(ctx, key, state: NsState, draft: str) -> None:
     except CoreDown:
         tg.edit_message(ctx.chat_id, message_id, f"Not started: {ui.CORE_DOWN}")
         return
-    mach = next((m for m in machines if m["id"] == state.machine and m.get("online")), None)
+    mach = next((m for m in machines if m["id"] == state.machine and ui.reachable(m)), None)
     if mach is None:
-        tg.edit_message(ctx.chat_id, message_id, "Not started: that machine is not online")
+        picked = next((m for m in machines if m["id"] == state.machine), None)
+        tg.edit_message(ctx.chat_id, message_id,
+                        f"Not started: {ui.unreachable_text(machines, picked)}")
         return
     if past:
         _start_past(ctx, key, mach, state, draft)

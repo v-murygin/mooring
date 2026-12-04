@@ -80,6 +80,7 @@ export function statusTone(status: string | null | undefined): Tone {
     case 'starting': case 'running': return 'running'
     case 'needs_input': return 'blocked'
     case 'unknown - machine offline': return 'warn'
+    case 'unknown - machine asleep': return 'idle'
     case 'done': return 'good'
     case 'failed': return 'bad'
     default: return 'idle'
@@ -95,6 +96,7 @@ export function statusLabel(status: string): string {
   switch (status) {
     case 'needs_input': return 'needs input'
     case 'unknown - machine offline': return 'machine offline'
+    case 'unknown - machine asleep': return 'machine asleep'
     default: return status
   }
 }

@@ -50,3 +50,15 @@ describe('offlineHelp', () => {
     expect(offlineHelp({ ...machine, last_seen_at: null }, null, NOW).title).toBe('studio is offline - no heartbeat yet.')
   })
 })
+
+describe('a Mac asleep', () => {
+  it('says asleep and what wakes it, with no watchdog action', () => {
+    const help = offlineHelp({ ...machine, asleep: true }, beat(10), NOW)
+    expect(help.title).toBe('studio is asleep - last heartbeat 5m ago.')
+    expect(help.steps.map((s) => s.text)).toEqual([
+      'Nothing starts or answers until it wakes. Sessions keep their state and show again.',
+      'To reach it with the lid closed, turn on Keep awake with the lid closed in the Tether app (Settings > Power).',
+    ])
+    expect(help.action).toBeNull()
+  })
+})

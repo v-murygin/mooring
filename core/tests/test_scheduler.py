@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 from helpers import make_machine
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from wm_core import db, scheduler
 
@@ -482,3 +483,63 @@ def test_run_tick_runs_schedules_in_own_savepoint(conn, monkeypatch):
     conn.rollback()
     assert run["status"] == "started" and run["session_id"] is not None
     assert len(logs) == 1
+
+
+def _power(conn, machine_id, power):
+    conn.execute("UPDATE machines SET power = %s WHERE id = %s",
+                 (None if power is None else Jsonb(power), machine_id))
+    conn.commit()
+
+
+LID_CLOSED = {"lid": "closed", "sleep_disabled": False, "dark_wake": False}
+DARK_WAKE = {"lid": "closed", "sleep_disabled": False, "dark_wake": True}
+
+
+def test_a_mac_asleep_with_its_lid_closed_is_never_announced(conn):
+    m = _machine(conn, "MacBook", NOW - timedelta(minutes=20))
+    _power(conn, m, LID_CLOSED)
+    _tick(conn, NOW, _watched())
+    assert _alerts(conn) == []
+
+
+def test_dark_wakes_are_neither_down_nor_back(conn):
+    """The lid closed: sleep, a Power Nap beat, sleep again - hours of it, and not one message."""
+    m = _machine(conn, "MacBook", NOW - timedelta(minutes=20))
+    _power(conn, m, DARK_WAKE)
+    state = _watched()
+    for step in range(6):
+        now = NOW + timedelta(minutes=17 * step)
+        _seen(conn, m, now - timedelta(minutes=16))      # the last dark wake's beat
+        _tick(conn, now, state)
+        _seen(conn, m, now)                               # the next dark wake beats
+        _tick(conn, now, state)
+    assert _alerts(conn) == []
+
+
+def test_a_closed_lid_with_sleep_disabled_is_an_outage(conn):
+    """Sleep disabled: the Mac should be awake, so its silence is real."""
+    m = _machine(conn, "MacBook", NOW - timedelta(minutes=20))
+    _power(conn, m, {"lid": "closed", "sleep_disabled": True, "dark_wake": False})
+    _tick(conn, NOW, _watched())
+    assert [a["title"] for a in _alerts(conn)] == ["🔴 Offline · MacBook"]
+
+
+def test_an_open_lid_or_no_power_report_is_an_outage(conn):
+    open_lid = _machine(conn, "MacBook", NOW - timedelta(minutes=20))
+    _power(conn, open_lid, {"lid": "open", "sleep_disabled": False, "dark_wake": False})
+    _machine(conn, "Studio", NOW - timedelta(minutes=20))   # an older agent: power NULL
+    _tick(conn, NOW, _watched())
+    assert [a["title"] for a in _alerts(conn)] == ["🔴 Offline · MacBook", "🔴 Offline · Studio"]
+
+
+def test_a_dark_wake_beat_leaves_an_announced_outage_open_until_a_full_wake(conn):
+    m = _machine(conn, "Studio", NOW - timedelta(minutes=20))
+    state = _watched()
+    _tick(conn, NOW, state)
+    _power(conn, m, DARK_WAKE)
+    _seen(conn, m, NOW)
+    _tick(conn, NOW, state)
+    assert len(_alerts(conn)) == 1                           # no back for a dark wake
+    _power(conn, m, {"lid": "open", "sleep_disabled": False, "dark_wake": False})
+    _tick(conn, NOW, state)
+    assert [a["title"] for a in _alerts(conn)][-1] == "🟢 Back online · Studio"

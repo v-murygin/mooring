@@ -15,8 +15,10 @@ DRAFT = "fix the <login> bug & more"
 FOLDERS = ["/Users/o/Development/x", "/Users/o/Development/a b", "/Users/o/y"]
 
 
-def machine(mid, name, online=True, active=3, accounts=(3, 4), folders=FOLDERS, others=0):
-    return {"id": mid, "name": name, "online": online, "recent_folders": list(folders),
+def machine(mid, name, online=True, active=3, accounts=(3, 4), folders=FOLDERS, others=0,
+            asleep=False):
+    return {"id": mid, "name": name, "online": online, "asleep": asleep,
+            "recent_folders": list(folders),
             "non_ended_sessions": others,
             "accounts": {"active": active, "auto_running": False,
                          "accounts": [{"number": n} for n in accounts]}}
@@ -127,6 +129,21 @@ def test_no_machine_online(ctx, tg, world):
     newsession.handle_draft(ctx, draft_message())
     assert card(tg)["text"] == "No machine is online - nothing started"
     assert card(tg)["reply_markup"] is None
+
+
+def test_a_mac_asleep_is_named_with_what_wakes_it(ctx, tg, world):
+    world.machines = [machine(1, "Studio", online=False),
+                      machine(2, "MacBook", online=False, asleep=True)]
+    newsession.handle_draft(ctx, draft_message())
+    assert card(tg)["text"] == (
+        "MacBook is asleep - open its lid, or turn on Keep awake with the lid closed in the "
+        "Tether app - nothing started")
+
+
+def test_a_power_nap_beat_is_not_a_machine_to_start_on(ctx, tg, world):
+    world.machines = [machine(2, "MacBook", asleep=True)]      # online, but a dark wake
+    newsession.handle_draft(ctx, draft_message())
+    assert card(tg)["text"].startswith("MacBook is asleep - ")
 
 
 def test_another_account_sends_switch_to_and_shows_the_warning(ctx, tg, world):

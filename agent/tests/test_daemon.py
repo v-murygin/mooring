@@ -114,7 +114,7 @@ def make_daemon(*, client=None, forwarder=None, external=None, panes=list,
                 accounts=lambda: {"active": 1, "accounts": [], "auto_running": False},
                 folders=list, cswap_version=lambda: "claude-swap 0.29.0",
                 extra_threads=(), monotonic=None, now=lambda: NOW, timings=None, status=None,
-                keep_awake=None, launcher_pid=None):
+                keep_awake=None, launcher_pid=None, sleep_state=None):
     components = Components(
         client=client or FakeClient(), handlers=handlers or {}, panes=panes,
         session_map=session_map if session_map is not None else SessionMap(),
@@ -123,7 +123,7 @@ def make_daemon(*, client=None, forwarder=None, external=None, panes=list,
         cswap_version=cswap_version,
         config=AgentConfig(roots=(Path("~/work"),), models=("opus",), forbidden_modes=()),
         extra_threads=extra_threads, status=status, keep_awake=keep_awake,
-        launcher_pid=launcher_pid)
+        launcher_pid=launcher_pid, sleep_state=sleep_state)
     return Daemon(components, now=now, timings=timings or Timings(), monotonic=monotonic or time.monotonic)
 
 
@@ -920,3 +920,20 @@ def test_an_edit_between_the_config_load_and_the_daemon_is_read_on_the_first_tic
     d.alive_once()
     assert awake.ticks == [(0, KeepAwakeConfig(when="always"))]
     status.remove()
+
+
+def test_every_heartbeat_carries_the_sleep_state(agent_env):
+    client = FakeClient()
+    states = iter([{"lid": "closed", "sleep_disabled": False, "dark_wake": True}, None])
+    d = make_daemon(client=client, sleep_state=lambda: next(states))
+    d.heartbeat_once()
+    d.heartbeat_once()
+    first, second = client.posted(HEARTBEAT)[-2:]
+    assert first["power"] == {"lid": "closed", "sleep_disabled": False, "dark_wake": True}
+    assert second["power"] is None                           # ioreg failed: sent as unknown
+
+
+def test_a_heartbeat_without_a_sleep_reader_has_no_power(agent_env):
+    client = FakeClient()
+    make_daemon(client=client).heartbeat_once()
+    assert "power" not in client.posted(HEARTBEAT)[-1]

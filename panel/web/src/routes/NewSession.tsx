@@ -8,7 +8,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
-import { listMachines, type Machine } from '@/api/machines'
+import { listMachines, reachable, reachWord, type Machine } from '@/api/machines'
 import { createSession, getSession, type NewSessionBody } from '@/api/sessions'
 import { AccountSelect } from '@/components/AccountSwitch'
 import { Banner } from '@/components/Banner'
@@ -236,10 +236,10 @@ export function NewSession() {
   const wide = useMediaQuery('(min-width: 768px)')
 
   const ordered: Machine[] = machines
-    ? [...machines].sort((a, b) => Number(b.online) - Number(a.online))
+    ? [...machines].sort((a, b) => Number(reachable(b)) - Number(reachable(a)))
     : []
   const machine = ordered.find((m) => m.id === pickedMachine)
-    ?? (fixed ? undefined : ordered.find((m) => m.online))
+    ?? (fixed ? undefined : ordered.find(reachable))
 
   const key = machine && cwd ? storageKey(machine.id, cwd) : null
   useEffect(() => {
@@ -309,10 +309,10 @@ export function NewSession() {
                     </SelectTrigger>
                     <SelectContent>
                       {ordered.map((m) => (
-                        <SelectItem key={m.id} value={String(m.id)} disabled={!m.online}>
+                        <SelectItem key={m.id} value={String(m.id)} disabled={!reachable(m)}>
                           <span className="inline-flex items-center gap-2">
-                            <Lamp tone={m.online ? 'good' : 'warn'} hollow={!m.online} />
-                            {m.online ? m.name : `${m.name} - offline`}
+                            <Lamp tone={reachable(m) ? 'good' : m.asleep ? 'idle' : 'warn'} hollow={!reachable(m)} />
+                            {reachable(m) ? m.name : `${m.name} - ${reachWord(m)}`}
                           </span>
                         </SelectItem>
                       ))}
@@ -381,7 +381,7 @@ export function NewSession() {
                 </Sheet>
               )}
 
-              {machine && !machine.online && <OfflineHelp machine={machine} variant="inline" />}
+              {machine && !reachable(machine) && <OfflineHelp machine={machine} variant="inline" />}
               {refusal && <Notice>{refusal}</Notice>}
 
               <div data-sticky-dock className="sticky bottom-0 z-10 -mx-4 mt-auto bg-background/90 px-4 pb-safe pt-3 backdrop-blur-xl md:static md:mx-0 md:bg-transparent md:p-0 md:backdrop-blur-none">

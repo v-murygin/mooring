@@ -10,10 +10,11 @@ import time
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from . import commands, db, http, notify, schedules, sessions, watchdog
+from . import commands, db, http, machines, notify, schedules, sessions, watchdog
 
 # A machine's heartbeat older than this is an outage the owner is told about. The agent beats
-# every 15 s, so this is a machine that is asleep, off or offline, not a restart.
+# every 15 s, so this is a machine that is off or offline, not a restart. A Mac asleep
+# (`machines.is_asleep`) is not an outage and is never announced.
 MACHINE_ALERT_SECONDS = 900
 # A gap this long between two committed ticks is a core that was down or could not reach its
 # database - and then no beat could land either, so a heartbeat's age says nothing about the
@@ -87,6 +88,9 @@ def _watched_for(now, state):
 def machine_alerts(conn, now: datetime, state: dict) -> None:
     """Tell the owner once when a machine stops beating, and once (silently) when it is back.
 
+    A Mac asleep is neither: its silence opens no outage, and a beat from a dark wake (Power Nap
+    or a maintenance wake, which falls asleep again) does not close one.
+
     A core or database outage leaves the same stale beats as a machine that is off, so a down
     alert also waits until this process has ticked without a gap for MACHINE_ALERT_SECONDS.
     Dedupe keys are built from the last beat's time and a fresh process reads open outages back
@@ -96,24 +100,27 @@ def machine_alerts(conn, now: datetime, state: dict) -> None:
     if "down" not in state:
         state["down"] = open_outages(conn)
     down = state["down"]
-    machines = conn.execute(
-        "SELECT id, name, last_seen_at FROM machines "
+    rows = conn.execute(
+        "SELECT id, name, last_seen_at, power FROM machines "
         "WHERE state = 'active' AND last_seen_at IS NOT NULL ORDER BY id"
     ).fetchall()
-    for machine in machines:
+    for machine in rows:
         machine_id, name = machine["id"], machine["name"]
         last = machine["last_seen_at"].astimezone(UTC)
         age = (now - last).total_seconds()
         announced = down.get(machine_id)
+        power = machine["power"]
         if age > MACHINE_ALERT_SECONDS:
             start = last.isoformat()
             if announced == start or watched < MACHINE_ALERT_SECONDS:
+                continue
+            if machines.is_asleep(power, online=False):
                 continue
             notify.write(conn, notify.machine_down(
                 name, notify.clock(last, OWNER_TZ, now), _duration(age),
                 f"{DOWN_KEY}{machine_id}:{start}"), session_id=None)
             down[machine_id] = start
-        elif announced is not None:
+        elif announced is not None and not (power or {}).get("dark_wake"):
             down_for = (last - datetime.fromisoformat(announced)).total_seconds()
             notify.write(conn, notify.machine_back(
                 name, _duration(down_for), f"{BACK_KEY}{machine_id}:{announced}"),

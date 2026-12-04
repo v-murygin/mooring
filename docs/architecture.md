@@ -289,7 +289,7 @@ These rules are easy to break and hard to see in any one file.
 - **`cs-<id>`.** The tmux session name of a platform or local session on the private `wm` socket. `<id>` is core's session id.
 - **Generation.** A counter on a session that each resume increments. Events and snapshot entries of an older generation change nothing.
 - **Marker.** An open dialog or wait that core tracks on a session row (permission, question, elicitation, notify, ask, startup, quota).
-- **Display state.** The state the fronts show. It is the stored state, except that a live session on an offline machine reads "unknown - machine offline".
+- **Display state.** The state the fronts show. It is the stored state, except that a live session on an offline machine reads "unknown - machine offline", and on a Mac asleep "unknown - machine asleep".
 - **Writer claim.** The one keyboard per session. A browser socket or the bot's input call holds it, and it lapses after 60 s without keystrokes.
 - **Front.** The panel or the telegram service: a server app with its own token to core.
 - **Spool.** The agent's append-only files of hook records, waiting for the forwarder.

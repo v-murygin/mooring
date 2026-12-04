@@ -124,3 +124,38 @@ def test_each_pmset_call_has_a_5s_timeout():
     power.facts(run=pmset, battery=battery())
     assert pmset.calls == [([power.PMSET, "-g", "custom"], 5),
                            ([power.PMSET, "-g", "assertions"], 5), ([power.PMSET, "-g"], 5)]
+
+
+IOREG = Path(__file__).parent / "fixtures" / "ioreg"
+
+
+def ioreg(name: str, rc: int = 0):
+    calls = []
+
+    def run(argv, timeout=None, env=None):
+        calls.append(list(argv))
+        return rc, (IOREG / name).read_text() if rc == 0 else "ioreg: failed"
+    run.calls = calls
+    return run
+
+
+@pytest.mark.parametrize(("fixture", "expected"), [
+    ("rootdomain-awake-lid-open.txt", {"lid": "open", "sleep_disabled": False, "dark_wake": False}),
+    ("rootdomain-darkwake-lid-closed.txt",
+     {"lid": "closed", "sleep_disabled": False, "dark_wake": True}),
+    ("rootdomain-lid-closed-sleep-disabled.txt",
+     {"lid": "closed", "sleep_disabled": True, "dark_wake": False}),
+    ("rootdomain-desktop.txt", {"lid": None, "sleep_disabled": False, "dark_wake": False}),
+])
+def test_sleep_state_reads_the_root_domain(fixture, expected):
+    run = ioreg(fixture)
+    assert power.sleep_state(run=run) == expected
+    assert run.calls == [[power.IOREG, "-n", "IOPMrootDomain", "-r", "-d", "1"]]
+
+
+def test_sleep_state_is_none_when_ioreg_fails():
+    assert power.sleep_state(run=ioreg("rootdomain-desktop.txt", rc=1)) is None
+
+
+def test_sleep_state_keys_missing_are_unknown():
+    assert power.parse_sleep_state("") == {"lid": None, "sleep_disabled": None, "dark_wake": None}

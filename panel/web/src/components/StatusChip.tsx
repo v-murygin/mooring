@@ -14,6 +14,7 @@ const LAMP: Record<string, { motion?: LampMotion; hollow?: boolean; faded?: bool
   running: { motion: 'breathe' },
   ended: { hollow: true },
   'unknown - machine offline': { hollow: true, faded: true },
+  'unknown - machine asleep': { hollow: true, faded: true },
   done: { icon: CircleCheck },
   failed: { icon: CircleX },
 }

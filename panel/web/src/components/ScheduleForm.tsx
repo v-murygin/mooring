@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type React
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
-import { listMachines, type Machine } from '@/api/machines'
+import { listMachines, reachable, reachWord, type Machine } from '@/api/machines'
 import {
   createSchedule, previewSchedule, updateSchedule,
   type Overlap, type Recurrence, type Schedule, type ScheduleBody,
@@ -396,8 +396,8 @@ export function ScheduleForm({ schedule, upcoming, onSaved }: {
     }
   }, [ruleKey])
 
-  const ordered: Machine[] = machines ? [...machines].sort((a, b) => Number(b.online) - Number(a.online)) : []
-  const machineId = draft.machineId ?? ordered.find((m) => m.online)?.id ?? null
+  const ordered: Machine[] = machines ? [...machines].sort((a, b) => Number(reachable(b)) - Number(reachable(a))) : []
+  const machineId = draft.machineId ?? ordered.find(reachable)?.id ?? null
   const machine = ordered.find((m) => m.id === machineId)
   const body = bodyOf(draft, machineId)
   const changes = schedule && body ? changesOf(schedule, body) : null
@@ -473,8 +473,8 @@ export function ScheduleForm({ schedule, upcoming, onSaved }: {
               {ordered.map((m) => (
                 <SelectItem key={m.id} value={String(m.id)}>
                   <span className="inline-flex items-center gap-2">
-                    <Lamp tone={m.online ? 'good' : 'warn'} hollow={!m.online} />
-                    {m.online ? m.name : `${m.name} - offline`}
+                    <Lamp tone={reachable(m) ? 'good' : m.asleep ? 'idle' : 'warn'} hollow={!reachable(m)} />
+                    {reachable(m) ? m.name : `${m.name} - ${reachWord(m)}`}
                   </span>
                 </SelectItem>
               ))}

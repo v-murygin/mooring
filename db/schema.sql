@@ -396,3 +396,7 @@ CREATE TABLE IF NOT EXISTS telegram_topics (
   UNIQUE (chat_id, message_thread_id)
 );
 CREATE INDEX IF NOT EXISTS idx_telegram_topics_session ON telegram_topics (session_id);
+-- The heartbeat's power object as the agent sent it, `{lid, sleep_disabled, dark_wake}`, and
+-- NULL until its first report or when the agent could not read it. Core reads a silent Mac
+-- whose last beat had the lid closed with sleep allowed, or came from a dark wake, as asleep.
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS power jsonb;

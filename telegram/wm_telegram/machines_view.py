@@ -24,6 +24,10 @@ OFFLINE_HELP = (
     "1. Asleep or lid closed? Wake it. Sessions keep their state and show again.",
     "2. Restarted? After a reboot the agent starts only after you log in at the Mac (FileVault).",
 )
+ASLEEP_HELP = (
+    "Asleep: nothing starts or answers until it wakes. Sessions keep their state.",
+    f"To reach it, {ui.ASLEEP_HINT}.",
+)
 WATCHDOG_ALIVE = "Watchdog alive - Restart below"
 DETAILS_GONE = "These details are no longer kept"
 DETAILS_CHARS = 3000
@@ -60,12 +64,7 @@ def _list_line(machine: dict) -> str:
 
 
 def _list_parts(machine: dict) -> list[str]:
-    if machine.get("online"):
-        state = "online"
-    else:
-        since = ui.ago(machine.get("last_seen_at"))
-        state = "offline" if since == "-" else f"offline {since}"
-    parts = [f"<b>{_name(machine)}</b>", state]
+    parts = [f"<b>{_name(machine)}</b>", ui.machine_state(machine)]
     active = (machine.get("accounts") or {}).get("active")
     if active is not None:
         parts.append(f"#{active}")
@@ -124,8 +123,9 @@ def _accounts_block(machine: dict) -> str:
 def _sessions_block(machine: dict, sessions: list[dict]) -> str:
     if not sessions:
         return "<b>Sessions</b> none active"
-    if not machine.get("online"):
-        return f"<b>Sessions</b> {len(sessions)} active, state unknown (offline)"
+    if not ui.reachable(machine):
+        why = "asleep" if machine.get("asleep") else "offline"
+        return f"<b>Sessions</b> {len(sessions)} active, state unknown ({why})"
     counts = {"needs input": 0, "running": 0, "idle": 0}
     for row in sessions:
         state = row.get("display_state")
@@ -192,10 +192,15 @@ def account_name(account: dict) -> str:
     return alias or local or f"account {account.get('number')}"
 
 
+def _help(machine: dict) -> tuple[str, ...]:
+    return ASLEEP_HELP if machine.get("asleep") else OFFLINE_HELP
+
+
 def _head(machine: dict) -> str:
     since = ui.ago(machine.get("last_seen_at"))
     seen = "never seen" if since == "-" else f"seen {since}"
-    state = "online" if machine.get("online") else "offline"
+    state = "asleep" if machine.get("asleep") else (
+        "online" if machine.get("online") else "offline")
     return f"<b>{_name(machine)}</b> · {state} · {seen}"
 
 
@@ -240,8 +245,8 @@ def render_card(ctx, mid: int, note: str | None = None) -> tuple[str, dict]:
         _sessions_block(machine, sessions),
         watchdog,
     ])
-    if not machine.get("online"):
-        text += "\n" + "\n".join(OFFLINE_HELP + ((WATCHDOG_ALIVE,) if alive else ()))
+    if not ui.reachable(machine):
+        text += "\n" + "\n".join(_help(machine) + ((WATCHDOG_ALIVE,) if alive else ()))
     text = rich.screen((f"{note}\n" if note else "") + text,
                        _card_rich(machine, sessions, watchdog, alive, note))
     return text, _buttons(machine)
@@ -268,8 +273,8 @@ def _card_rich(machine: dict, sessions: list[dict], watchdog: str, alive: bool,
         blocks += [rich.line("<b>Accounts</b>"),
                    rich.table(rows, head=("#", "Account", "5h", "7d")) if rows
                    else rich.line("none")]
-    if not machine.get("online"):
-        blocks += [rich.line(esc(step)) for step in OFFLINE_HELP]
+    if not ui.reachable(machine):
+        blocks += [rich.line(esc(step)) for step in _help(machine)]
         if alive:
             blocks.append(rich.line(WATCHDOG_ALIVE))
     blocks.append(rich.details("Versions", rich.table([

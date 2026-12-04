@@ -33,13 +33,13 @@ def _count_line(rows) -> str:
 
 def _machine_lines(machine: dict, rows) -> list[str]:
     head = f"<b>{esc(ui.short(machine.get('name'), 60))}</b> · "
-    head += "online" if machine.get("online") else f"offline {ui.ago(machine.get('last_seen_at'))}"
+    head += ui.machine_state(machine)
     active = (machine.get("accounts") or {}).get("active")
     if active is not None:
         head += f" · #{active}"
     if not rows:
         return [head, "No sessions"]
-    if not machine.get("online"):
+    if not ui.reachable(machine):
         return [head, f"{len(rows)} session{'' if len(rows) == 1 else 's'}, state unknown"]
     return [head, _count_line(rows)]
 

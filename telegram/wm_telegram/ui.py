@@ -293,6 +293,31 @@ def ago(iso: str | None, now: float | None = None) -> str:
     return tg_time(then.timestamp(), "r", text if text == "now" else f"{text} ago")
 
 
+ASLEEP_HINT = "open its lid, or turn on Keep awake with the lid closed in the Tether app"
+
+
+def reachable(machine: dict) -> bool:
+    """A machine that runs commands now: online and not asleep (a Power Nap beat is online)."""
+    return bool(machine.get("online")) and not machine.get("asleep")
+
+
+def machine_state(machine: dict) -> str:
+    """`online`, `asleep 2h ago` or `offline 5m ago` (without the age when never seen)."""
+    if reachable(machine):
+        return "online"
+    since = ago(machine.get("last_seen_at"))
+    word = "asleep" if machine.get("asleep") else "offline"
+    return word if since == "-" else f"{word} {since}"
+
+
+def unreachable_text(machines: list[dict], machine: dict | None = None) -> str:
+    """Why nothing starts: the asleep machine named with what wakes it, else `not online`."""
+    asleep = [m for m in ([machine] if machine else machines) if m and m.get("asleep")]
+    if asleep:
+        return f"{esc(short(asleep[0].get('name'), 60))} is asleep - {ASLEEP_HINT}"
+    return "That machine is not online" if machine else "No machine is online"
+
+
 def session_url(ctx, s: int) -> str:
     return f"{ctx.panel_url.rstrip('/')}/sessions/{s}"
 

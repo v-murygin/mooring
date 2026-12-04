@@ -672,6 +672,18 @@ def test_run_now_offline_409(conn):
     assert runs(conn, sid) == [] and sessions_of(conn, sid) == []
 
 
+def test_run_now_on_a_mac_asleep_says_so(conn):
+    mid, _ = machine(conn)
+    sid = create(conn, mid)["id"]
+    beat(conn, mid, http.utcnow() - timedelta(minutes=5))
+    conn.execute("UPDATE machines SET power = %s WHERE id = %s",
+                 ('{"lid": "closed", "sleep_disabled": false, "dark_wake": false}', mid))
+    conn.commit()
+    assert call(conn, "POST", f"{PATH}/{sid}/run", PANEL_TOKEN) == (
+        409, {"detail": "studio is asleep - wake it first"})
+    assert runs(conn, sid) == []
+
+
 def test_run_now_ignores_overlap(conn):
     mid, _ = machine(conn)
     sid = create(conn, mid)["id"]

@@ -115,6 +115,9 @@ class Components:
     keep_awake: KeepAwake | None = None
     # The launcher this agent was started through (`launcher.take_pid`), or None.
     launcher_pid: int | None = None
+    # The heartbeat's `power` object (`power.sleep_state`), so core can tell a Mac asleep from
+    # one that is gone; None leaves it out of the beat.
+    sleep_state: Callable[[], dict | None] | None = None
 
 
 @dataclass
@@ -344,6 +347,8 @@ class Daemon:
             body["accounts"] = self._accounts_unsent
         if self._folders_unsent is not None:
             body["recent_folders"] = self._folders_unsent
+        if self._c.sleep_state is not None:
+            body["power"] = self._c.sleep_state()
         try:
             status, answer = self._c.client.request("POST", "/api/machine/heartbeat", body,
                                                     retry=False)

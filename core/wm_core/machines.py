@@ -28,8 +28,11 @@ ACCOUNT_KEYS = ("number", "email", "alias", "active", "usage", "login_expires_at
 _SERIALIZED = (
     "id", "name", "state", "hostname", "has_watchdog", "agent_version", "cswap_version",
     "boot_time", "roots", "recent_folders", "accounts", "created_at", "pair_expires_at",
-    "last_seen_at",
+    "last_seen_at", "power",
 )
+# The only power keys a heartbeat may store, and the values each takes.
+POWER_KEYS = {"lid": ("open", "closed", None), "sleep_disabled": (True, False, None),
+              "dark_wake": (True, False, None)}
 _PAIR_REFUSED = "Pair code not valid"
 
 
@@ -185,6 +188,22 @@ def _accounts(value) -> dict:
     }
 
 
+def _power(value) -> dict | None:
+    """The heartbeat's `power` object, keys and values checked; None when the agent could not
+    read it."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise http.HttpError(400, "power must be an object or null")
+    out = {}
+    for key, allowed in POWER_KEYS.items():
+        item = value.get(key)
+        if not any(item is a if isinstance(a, bool) or a is None else item == a for a in allowed):
+            raise http.HttpError(400, f"power.{key} is not valid")
+        out[key] = item
+    return out
+
+
 def record_heartbeat(conn, machine_id: int, body: dict, now: datetime) -> str:
     """Store one heartbeat; the machine's current name."""
     http.refuse_nul(body)
@@ -211,6 +230,10 @@ def record_heartbeat(conn, machine_id: int, body: dict, now: datetime) -> str:
     if "accounts" in body:
         sets.append("accounts = %(accounts)s")
         params["accounts"] = Jsonb(_accounts(body["accounts"]))
+    if "power" in body:
+        sets.append("power = %(power)s")
+        power = _power(body["power"])
+        params["power"] = None if power is None else Jsonb(power)
     if "recent_folders" in body:
         folders = _string_list(body["recent_folders"], "recent_folders")
         sets.append("recent_folders = %(folders)s")
@@ -224,6 +247,17 @@ def record_heartbeat(conn, machine_id: int, body: dict, now: datetime) -> str:
 
 def is_online(last_seen_at: datetime | None, now: datetime) -> bool:
     return last_seen_at is not None and (now - last_seen_at).total_seconds() <= ONLINE_SECONDS
+
+
+def is_asleep(power: dict | None, online: bool) -> bool:
+    """A Mac that sleeps, not one that is gone: its last beat came from a dark wake (Power Nap or
+    a maintenance wake, which ends in sleep again), or it went silent after a beat with the lid
+    closed and sleep allowed. Nothing runs on it until someone wakes it."""
+    if not power:
+        return False
+    if power.get("dark_wake") is True:
+        return True
+    return not online and power.get("lid") == "closed" and power.get("sleep_disabled") is False
 
 
 def _version(value) -> tuple[int, int, int] | None:
@@ -245,6 +279,7 @@ def serialize_machine(row: dict, now: datetime) -> dict:
     out["cswap_auto"] = row["accounts"]["auto_running"] if row["accounts"] else None
     seen = row["last_seen_at"]
     out["online"] = is_online(seen, now)
+    out["asleep"] = is_asleep(row["power"], out["online"])
     out["last_seen_age_seconds"] = (
         None if seen is None else round((now - seen).total_seconds(), 1)
     )

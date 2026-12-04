@@ -1,7 +1,7 @@
 import { Monitor } from 'lucide-react'
 
 import { ApiError } from '@/api/client'
-import { getHealth } from '@/api/machines'
+import { getHealth, reachable, reachWord } from '@/api/machines'
 import { Age } from '@/components/Age'
 import { Banner } from '@/components/Banner'
 import { Item, ItemGroup } from '@/components/ItemGroup'
@@ -66,8 +66,8 @@ export function Health() {
                     title={<span translate="no">{m.name}</span>}
                     subtitle={
                       <span className="inline-flex items-center gap-1.5">
-                        <Lamp tone={m.online ? 'good' : 'warn'} hollow={!m.online} />
-                        {m.online ? 'online' : 'offline'}
+                        <Lamp tone={reachable(m) ? 'good' : m.asleep ? 'idle' : 'warn'} hollow={!reachable(m)} />
+                        {reachWord(m)}
                       </span>}
                     detail={<>last heartbeat <Age iso={m.last_seen_at} seconds /></>} />
                 ))}
