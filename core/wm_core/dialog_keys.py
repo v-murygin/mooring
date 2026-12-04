@@ -17,6 +17,8 @@ EXPECT_CHARS = 24
 FREE_TEXT_LABEL = "Type something."
 ELICITATION_EXPECT = "Decline"
 BOOLEAN_LABELS = ("Yes", "No")
+# `1. Submit answers` on the review screen a tabbed AskUserQuestion ends on
+REVIEW_SUBMIT = "1"
 
 _ESC = "\x1b"
 _DOWN = "\x1b[B"
@@ -100,6 +102,51 @@ def _question_keys(choice: str, options: Sequence[str]) -> str | None:
         return free_text_keys(options)
     index = _index(choice, options)
     return None if index is None else str(index + 1)
+
+
+def form_keys(questions: Sequence[tuple[Sequence[str], bool]],
+              answers: Sequence[tuple[Sequence[int], str | None]]) -> str | None:
+    """The keys that answer a whole AskUserQuestion dialog, or None when they cannot be typed.
+
+    `questions` are `(options, multi)` in the dialog's order, `answers` one `(picks, other)` per
+    question: the picked option indexes and the free text, or None. A single-select question
+    takes one pick or the text; a multi-select one any picks and the text. The free text is
+    typed inside the keys, one character per send like every key. A dialog of more than one
+    question or with a multi-select one shows tabs and a review screen at the end, where `1`
+    submits. In a tab, a single-select digit selects and moves on; free text is its row's digit,
+    the text and Enter. In a multi-select tab each digit toggles a row and the cursor stays on
+    row 1; Down past the n options and the text row reaches Next (Submit on the last tab), and
+    free text is typed on the text row, n Downs from row 1."""
+    if len(questions) != len(answers) or not questions:
+        return None
+    tabbed = len(questions) > 1 or any(multi for _, multi in questions)
+    keys = []
+    for (options, multi), (picks, other) in zip(questions, answers, strict=True):
+        text_row = free_text_keys(options)
+        if text_row is None or any(not 0 <= p < len(options) for p in picks):
+            return None
+        if multi:
+            if len(set(picks)) != len(picks) or not (picks or other):
+                return None
+            keys += [str(p + 1) for p in sorted(picks)]
+            if other:
+                keys += [_DOWN * len(options), other, _DOWN, _ENTER]
+            else:
+                keys += [_DOWN * (len(options) + 1), _ENTER]
+        elif other and not picks:
+            keys += [text_row, other, _ENTER]
+        elif len(picks) == 1 and not other:
+            keys.append(str(picks[0] + 1))
+        else:
+            return None
+    if tabbed:
+        keys.append(REVIEW_SUBMIT)
+    return "".join(keys)
+
+
+def form_expect(questions: Sequence[str]) -> str:
+    """The screen text of a dialog `form_keys` answers: its first question, drawn when it opens."""
+    return questions[0][:EXPECT_CHARS]
 
 
 def _elicitation_keys(field_kind: str | None, choice: str, options: Sequence[str]) -> str | None:

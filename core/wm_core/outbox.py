@@ -5,7 +5,7 @@ panel may: its claim carries every subscription's keys."""
 import re
 from datetime import timedelta
 
-from . import auth, http, telegram_bot, telegram_topics, tgsettings
+from . import auth, http, notify, redact, telegram_bot, telegram_topics, tgsettings
 
 # A lease older than this is taken back by the next claim: the consumer that held it
 # died between claim and ack, release or refusal.
@@ -39,7 +39,8 @@ def claim(conn, now) -> dict | None:
     The Telegram settings apply here: a delivery of a kind set `off` is marked delivered and
     suppressed and the next one is taken; a notice the settings make silent comes back with
     `silent` true, its stored flag unchanged. A row that is sent or silent carries `topic`:
-    None, or for a notice of an open session the chat's bound topic id (or None) and its name."""
+    None, or for a notice of an open session the chat's bound topic id (or None) and its name;
+    and `document`: a report's full summary when its quote was cut (`_document`), else None."""
     settings = tgsettings.load(conn)
     for _ in range(SUPPRESS_LIMIT):
         due = conn.execute(
@@ -72,12 +73,30 @@ def claim(conn, now) -> dict | None:
         if restart and row["thread_step"] in ("progress", "final_ok"):
             row["thread_step"] = "first"
         decision = tgsettings.effective(row, settings, now)
-        if decision == "send":
-            return {**row, "topic": telegram_topics.for_claim(conn, row)}
-        if decision == "silent":
-            return {**row, "silent": True, "topic": telegram_topics.for_claim(conn, row)}
+        if decision in ("send", "silent"):
+            extra = {"silent": True} if decision == "silent" else {}
+            return {**row, **extra, "topic": telegram_topics.for_claim(conn, row),
+                    "document": _document(conn, row)}
         _suppress(conn, [nid], chat_id, now)
     return None
+
+
+def _document(conn, row: dict) -> str | None:
+    """The full summary behind a `report` notice whose quote was cut: the session's stored
+    report (redacted when stored), when it is longer than notify.REPORT_EXCERPT_CHARS and the
+    notice's quote was cut from it, so a later generation's report never follows an older
+    notice. None for any other row."""
+    if row.get("kind") != "report" or row.get("session_id") is None:
+        return None
+    found = conn.execute(
+        "SELECT report FROM sessions WHERE id = %s", (row["session_id"],)
+    ).fetchone()
+    report = found["report"] if found else None
+    if not report or len(report.strip()) <= notify.REPORT_EXCERPT_CHARS:
+        return None
+    if row.get("quote") != redact.text(notify.quote_of(report)):
+        return None
+    return report
 
 
 def _suppress(conn, ids: list[int], chat_id: int, now) -> None:

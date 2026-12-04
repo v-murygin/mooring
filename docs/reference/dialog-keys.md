@@ -54,6 +54,16 @@ PreToolUse **and PermissionRequest** fire for AskUserQuestion (`tool_input.quest
 | | | | to the review screen directly | `\x1b[C` (right arrow, while the cursor is not in a text row) | | review screen |
 | | | | free text in multi | arrow down to row 4 (`\x1b[B` x3), type `Hammer` (the row becomes `[✔] Hammer`), `\x1b[B` to `Submit`, `\r`, then `1` | | PostToolUse `answers: {"Which tools?":"Saw, Hammer"}`. Typing while the cursor is on another row (after `4`) was dropped; `\x1b[C` inside the text row moves the text cursor and does not switch tabs |
 
+### Several questions
+
+Measured against claude 2.1.337 (`--model haiku`), 200x50 pane, each key one `tmux send-keys -l` with no gap between keys. One tab per question, then `✔ Submit`: tab bar `←  ☐ Fruit  ☐ Pets  ✔ Submit  →`, an answered tab shows `☒`. A single-select tab's digit selects and moves to the next tab. A multi-select tab that is not the last one draws `Next` where the last one draws `Submit`. After the last tab the review screen `Review your answers` lists each question with `→ <answer>` above `1. Submit answers` / `2. Cancel`.
+
+| dialog | tool | option labels (verbatim) | choice | bytes | Enter confirms default? | verified (hook seen) |
+|---|---|---|---|---|---|---|
+| single `Which fruit?` (Apple, Banana, Cherry), then multi `Which pets?` (Cat, Dog, Fish) | AskUserQuestion | tab 1 as a single-select menu, tab 2 as a multi-select one with `Submit` | Banana; Cat + Fish, by right arrow | `2` (moves to the Pets tab), `1`, `3`, `\x1b[C` (to the review screen), `1` | no | answers `{"Which fruit?":"Banana","Which pets?":"Cat, Fish"}` |
+| multi `Which tools?` (Saw, Drill, File), then single `Which color?` (Red, Green, Blue) | AskUserQuestion | tab 1 multi-select with `Next` under `4. [ ] Type something`, tab 2 a single-select menu | Saw + free text; free text | `1`, `\x1b[B`, `\x1b[B`, `\x1b[B`, `Hammer`, `\x1b[B` (to `Next`), `\r` (moves to the Color tab), `4`, `purple dots`, `\r` (to the review screen), `1` | no | answers `{"Which tools?":"Saw, Hammer","Which color?":"purple dots"}` |
+| single `Which fruit?` (Apple, Banana), then single `Which drink?` (Tea, Coffee) | AskUserQuestion | two single-select tabs | Banana; Tea | `2`, `1` (to the review screen), `1` | no | answers `{"Which fruit?":"Banana","Which drink?":"Tea"}` |
+
 ## Elicitation (MCP form mode)
 
 An MCP tool whose form field is a `Literal` is rejected under `mcp<2` ("Elicitation schema field 'color' must be a primitive type"); the field is declared as `color: str` with `json_schema_extra={"enum": [...]}` instead. The tool permission dialog comes first (`1. Yes` / `2. Yes, and don't ask again for probe \u2014 Ask Choice commands in …` / `3. No`); it is answered `1` before the form opens.

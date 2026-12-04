@@ -125,14 +125,14 @@ def test_a_429_in_the_poll_path_holds_the_next_delivery(telegram, holder, now, f
     assert sleeps == [7, delivery.SEND_GAP_SECONDS]
     assert ("POST", "/api/outbox/7/release", {"chat_id": CHAT_ID}) in fake_core.calls
     assert not any(p.endswith("/refused") for _, p, _ in fake_core.calls)
-    # once the hold ran out the row went
-    assert telegram.methods[2:] == ["sendMessage"]
+    # once the hold ran out the row went, rich
+    assert telegram.methods[2:] == ["sendRichMessage"]
 
 
 def test_a_429_in_the_delivery_holds_the_next_press(telegram, holder, now, fake_core):
-    telegram.fail("sendMessage", too_many(9))
+    telegram.fail("sendRichMessage", too_many(9))
     assert deliver(fake_core, holder, now, [row(7)], passes=1, advance=False) == [9]
-    assert telegram.methods == ["sendMessage"]
+    assert telegram.methods == ["sendRichMessage"]  # a 429 is no refusal: no plain retry
 
     now[0] += 3
     # the edit never reaches Telegram; the press is still answered, with the time left
@@ -164,7 +164,10 @@ def test_a_rate_limited_topic_holds_the_main_chat_send_too(telegram, holder, now
     lambda tg: tg.create_forum_topic(CHAT_ID, "n"),
     lambda tg: tg.delete_forum_topic(CHAT_ID, 4),
     lambda tg: tg.set_my_commands([("home", "Home")], CHAT_ID),
-], ids=["send", "edit", "markup", "delete", "topic", "delete-topic", "commands"])
+    lambda tg: tg.send_rich_message(CHAT_ID, "<p>x</p>"),
+    lambda tg: tg.send_document(CHAT_ID, "r.md", b"x", "text/markdown"),
+], ids=["send", "edit", "markup", "delete", "topic", "delete-topic", "commands", "rich",
+        "document"])
 def test_every_call_but_the_press_answer_is_held(telegram, holder, call):
     tg = holder.client()
     telegram.fail("answerCallbackQuery", too_many(4))
@@ -200,3 +203,49 @@ def test_another_bot_starts_without_a_hold(telegram, holder):
     assert holder.client().send_message(CHAT_ID, "x") == {"message_id": 1}
     assert telegram.methods == ["sendMessage", "sendMessage"]
     assert held.pacer.remaining() == 30
+
+
+def test_a_429_on_a_document_holds_the_bot(telegram, holder):
+    telegram.fail("sendDocument", too_many(5))
+    tg = holder.client()
+    with pytest.raises(urllib.error.HTTPError):
+        tg.send_document(CHAT_ID, "r.md", b"x", "text/markdown")
+    assert tg.pacer.remaining() == 5
+    with pytest.raises(urllib.error.HTTPError) as raised:
+        tg.send_message(CHAT_ID, "x")
+    assert tgapi.retry_after(raised.value) == 5
+    assert telegram.methods == ["sendDocument"]
+
+
+def test_a_document_goes_as_one_multipart_upload(monkeypatch, holder):
+    sent = []
+
+    def urlopen(req, timeout=None):
+        sent.append(req)
+        return io.BytesIO(json.dumps({"ok": True, "result": {"message_id": 3}}).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    answer = holder.client().send_document(CHAT_ID, "report-5.md", "# Done\nсделано".encode(),
+                                           "text/markdown", caption="Fix login",
+                                           message_thread_id=77, silent=True)
+    assert answer == {"message_id": 3}
+    req = sent[0]
+    assert req.full_url.endswith("/sendDocument")
+    content_type = req.get_header("Content-type")
+    assert content_type.startswith("multipart/form-data; boundary=")
+    boundary = content_type.split("boundary=", 1)[1]
+    body = req.data.decode("utf-8")
+    assert body.endswith(f"\r\n--{boundary}--\r\n")
+    parts = body.split(f"--{boundary}")[1:-1]
+    fields = {}
+    for part in parts:
+        head, _, value = part.strip("\r\n").partition("\r\n\r\n")
+        name = head.split('name="', 1)[1].split('"', 1)[0]
+        fields[name] = (head, value)
+    assert fields["chat_id"][1] == str(CHAT_ID)
+    assert fields["message_thread_id"][1] == "77"
+    assert fields["caption"][1] == "Fix login"
+    assert fields["disable_notification"][1] == "true"
+    head, content = fields["document"]
+    assert 'filename="report-5.md"' in head and "Content-Type: text/markdown" in head
+    assert content == "# Done\nсделано"

@@ -67,7 +67,8 @@ docker build -f telegram/Dockerfile -t tether-telegram .
 | `wm_telegram/home.py`, `lists.py`, `sessions_view.py`, `machines_view.py`, `schedules_view.py`, `settings_view.py` | screens |
 | `wm_telegram/rich.py` | the rich form of a screen: rich HTML blocks for `sendRichMessage` |
 | `wm_telegram/answer_buttons.py`, `actions.py`, `newsession.py` | buttons and actions |
-| `wm_telegram/delivery.py`, `replies.py`, `prompts.py` | notifications and message text |
+| `wm_telegram/question_form.py` | a whole answer to a question dialog, one step at a time |
+| `wm_telegram/delivery.py`, `replies.py`, `prompts.py` | notifications (rich, then plain HTML, then plain text; a report's full summary as a file) and message text |
 | `wm_telegram/topics.py` | a session's topic: made, bound in core, made again when deleted |
 | `tests/` | pytest suite |
 

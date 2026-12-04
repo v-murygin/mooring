@@ -18,6 +18,13 @@ one linked chat, sent through the bot the holder runs at that turn.
   time; a 429 on that cleanup holds the bot like any other (tgapi's pacer).
 - A 429 seen by any call of the bot, in this loop or the poll loop, holds the bot: until it
   passes every send fails at once as a 429 and the row is released, uncounted.
+- A notice goes rich (sendRichMessage) while the bot has rich messages; when Telegram refuses
+  the rich form it goes as plain HTML, and when Telegram refuses the HTML too, as plain text.
+  An edit of a thread's message tries the rich form first and then the HTML; no form is
+  stored anywhere. A needs-input notice with answer buttons always goes plain HTML.
+- A row with a `document` (a report's full summary) is followed by that document, silently,
+  in the chat and topic the notice landed in. A failed document send is logged and changes
+  nothing about the notice's delivery.
 
 Log lines carry ids and exception type names, never titles or text.
 """
@@ -29,10 +36,20 @@ from collections.abc import Sequence
 
 from . import nav, topics, ui
 from .core import CoreDown, CoreRefused
-from .tgapi import error_description, esc, retry_after, topic_gone
+from .tgapi import (
+    error_description,
+    esc,
+    method_unknown,
+    retry_after,
+    rich_refused,
+    topic_gone,
+    unwrap,
+)
 
 # Telegram's own cap on sendMessage `text`. Past it the API answers 400.
 MESSAGE_LIMIT = 4096
+# Telegram's cap on a rich message's content.
+RICH_LIMIT = 32768
 # Wait after an empty claim, a failed claim and a failed send.
 POLL_SECONDS = 5
 # Wait after a delivered row. One row per claim, and Telegram rate limits a chat
@@ -42,6 +59,8 @@ SEND_GAP_SECONDS = 1.0
 SEND_ATTEMPTS = 5
 # Topics of archived sessions deleted per idle turn, SEND_GAP_SECONDS apart.
 SWEEP_BATCH = 5
+# Telegram's cap on a document's caption.
+DOCUMENT_CAPTION = 1024
 
 _MARKER = " ... (cut)"
 
@@ -76,17 +95,39 @@ def _render(title: str, text: str, quote: str, facts: list[str]) -> str:
     return "\n".join(lines)
 
 
+def _render_rich(title: str, text: str, quote: str, facts: list[str]) -> str:
+    """The rich form: the headline as a bold paragraph, the meaning as one paragraph a line, the
+    quote folded under Details and the facts as one italic paragraph."""
+    blocks = [f"<p><b>{esc(title)}</b></p>"]
+    blocks += [f"<p>{esc(line)}</p>" for line in text.split("\n") if line.strip()]
+    if quote.strip():
+        blocks.append(f"<details><summary>Details</summary><blockquote>{esc(quote)}"
+                      "</blockquote></details>")
+    context = " · ".join(fact for fact in facts if fact.strip())
+    if context:
+        blocks.append(f"<p><i>{esc(context)}</i></p>")
+    return "".join(blocks)
+
+
+def _render_text(title: str, text: str, quote: str, facts: list[str]) -> str:
+    """The plain-text form, for a message sent without parse_mode: the same blocks, unescaped."""
+    context = " · ".join(fact for fact in facts if fact.strip())
+    return "\n".join(block for block in (title, text, quote, context) if block.strip())
+
+
 def build_message_text(title: str, text: str, facts: Sequence[str] = (),
-                       quote: str | None = None, limit: int = MESSAGE_LIMIT) -> str:
-    """The message a notification becomes, guaranteed to fit `limit`. The cut is taken on the
-    values before they are escaped and wrapped, never on the rendered HTML, where it could land
-    inside a tag (a 400): the longest of the quote and the facts first, then the meaning, then
-    the headline."""
+                       quote: str | None = None, limit: int = MESSAGE_LIMIT,
+                       shape=_render) -> str:
+    """The message a notification becomes, guaranteed to fit `limit`: plain HTML, or with
+    `shape` the rich form (`_render_rich`) or plain text (`_render_text`). The cut is taken on
+    the values before they are escaped and wrapped, never on the rendered HTML, where it could
+    land inside a tag (a 400): the longest of the quote and the facts first, then the meaning,
+    then the headline."""
     # title, text, quote, facts...
     pieces = [str(title or ""), str(text or ""), str(quote or ""), *map(_phrase, facts)]
 
     def render(values):
-        return _render(values[0], values[1], values[2], values[3:])
+        return shape(values[0], values[1], values[2], values[3:])
 
     while len(render(pieces)) > limit:
         longer = [i for i in range(len(pieces)) if len(pieces[i]) > len(_MARKER)]
@@ -121,14 +162,33 @@ def _fit(pieces: list[str], i: int, render, limit: int) -> str:
 SHOW_SESSION = "Show session"
 
 
+# How many buttons share a row, by the longest label in it: three short ones fit a phone's
+# width, two medium ones, a long one stands alone.
+ROW_FITS = ((3, 10), (2, 16))
+
+
+def _pack(buttons: list[dict]) -> list[list[dict]]:
+    """Buttons in order, as many to a row as ROW_FITS allows."""
+    rows: list[list[dict]] = []
+    for button in buttons:
+        if rows:
+            row = rows[-1]
+            longest = max(len(b["text"]) for b in [*row, button])
+            if any(len(row) < n and longest <= width for n, width in ROW_FITS):
+                row.append(button)
+                continue
+        rows.append([button])
+    return rows
+
+
 def build_keyboard(buttons: list[dict], callbacks: list[dict],
                    session_id: int | None = None) -> dict | None:
-    """One inline keyboard: each callback `{text, data, style?}` as its own row of one
-    callback_data button, first, then ONE last row of the URL buttons `{text, url}`
-    behind `[Show session]` (`sc:<session id>`) when the row has a `session_id`. A row
-    without one lists each URL button on its own row. None when nothing."""
-    rows = [[{"text": c["text"], "callback_data": c["data"],
-              **({"style": c["style"]} if c.get("style") else {})}] for c in callbacks]
+    """One inline keyboard: the callbacks `{text, data, style?}` first, as callback_data buttons
+    packed into rows by ROW_FITS, then ONE last row of the URL buttons `{text, url}` behind
+    `[Show session]` (`sc:<session id>`) when the row has a `session_id`. A row without one
+    lists each URL button on its own row. None when nothing."""
+    rows = _pack([{"text": c["text"], "callback_data": c["data"],
+                   **({"style": c["style"]} if c.get("style") else {})} for c in callbacks])
     urls = [{"text": b["text"], "url": b["url"]} for b in buttons]
     if (isinstance(session_id, int) and not isinstance(session_id, bool)
             and 1 <= session_id <= nav.ID_MAX):
@@ -148,8 +208,93 @@ def _message_id(result) -> int:
     return message_id
 
 
-def _post(tg, chat_id: int, row: dict, text: str, markup: dict | None,
-          link_preview: bool, topic_id: int | None = None) -> int:
+class Forms:
+    """One notice's text in its three forms, each fitted to its own limit when asked. `rich_ok`
+    False keeps the notice plain whatever the bot can do."""
+
+    def __init__(self, title, text, facts, quote, rich_ok=True):
+        self._values = (title, text, facts, quote)
+        self.rich_ok = rich_ok
+
+    def _build(self, shape, limit) -> str:
+        title, text, facts, quote = self._values
+        return build_message_text(title, text, facts, quote=quote, limit=limit, shape=shape)
+
+    def rich(self) -> str:
+        return self._build(_render_rich, RICH_LIMIT)
+
+    def html(self) -> str:
+        return self._build(_render, MESSAGE_LIMIT)
+
+    def text(self) -> str:
+        return self._build(_render_text, MESSAGE_LIMIT)
+
+
+def html_refused(err) -> bool:
+    """True for the 400 Telegram answers to HTML it cannot parse ("can't parse entities"): the
+    only refusal that plain text, the same message without parse_mode, does not meet again."""
+    return (isinstance(err, urllib.error.HTTPError) and err.code == 400
+            and "can't parse" in error_description(err).lower())
+
+
+def _rich_on(tg) -> bool:
+    return getattr(unwrap(tg), "rich_messages", False)
+
+
+def _falls_back(tg, err, topic_id: int | None, log, what: str, send: bool = True) -> bool:
+    """Whether a refused rich call goes again in plain HTML: a 4xx other than 429 that is not
+    about the chat or a gone topic, which the plain call would only meet again. Logged; a 404
+    to sendRichMessage (Telegram does not know rich messages) turns rich off for the bot."""
+    if not rich_refused(err) or _chat_gone(err) or (topic_id is not None and topic_gone(err)):
+        return False
+    log(f"{what}: rich form refused ({type(err).__name__} {err.code}), trying HTML")
+    if send and method_unknown(err):
+        unwrap(tg).rich_messages = False
+    return True
+
+
+def _send(tg, chat_id: int, forms: Forms, markup: dict | None, silent: bool,
+          link_preview: bool, topic_id: int | None, log, what: str) -> dict:
+    """Send a notice, rich while the bot has rich messages, then plain HTML when Telegram
+    refuses the rich form, then plain text when it cannot parse the HTML either. Raises the
+    last refusal."""
+    if forms.rich_ok and _rich_on(tg):
+        try:
+            return tg.send_rich_message(chat_id, forms.rich(), reply_markup=markup,
+                                        message_thread_id=topic_id, silent=silent)
+        except urllib.error.HTTPError as err:
+            if not _falls_back(tg, err, topic_id, log, what):
+                raise
+    try:
+        return tg.send_message(chat_id, forms.html(), reply_markup=markup, silent=silent,
+                               link_preview=link_preview, message_thread_id=topic_id)
+    except urllib.error.HTTPError as err:
+        if not html_refused(err):
+            raise
+        log(f"{what}: HTML refused ({type(err).__name__} {err.code}), trying plain text")
+    return tg.send_message(chat_id, forms.text(), reply_markup=markup, parse_mode=None,
+                           silent=silent, link_preview=link_preview,
+                           message_thread_id=topic_id)
+
+
+def _edit(tg, chat_id: int, message_id: int, forms: Forms, markup: dict | None, log,
+          what: str) -> None:
+    """Edit a thread's message: rich while the bot has rich messages, plain HTML when Telegram
+    refuses the rich edit. Nothing records which form the message is, so a rich edit of a plain
+    message, refused, lands plain. Raises what else Telegram raises, a gone message included."""
+    if forms.rich_ok and _rich_on(tg):
+        try:
+            # None is "message is not modified": the message already shows this step
+            tg.edit_rich_message(chat_id, message_id, forms.rich(), reply_markup=markup)
+            return
+        except urllib.error.HTTPError as err:
+            if ui.message_gone(err) or not _falls_back(tg, err, None, log, what, send=False):
+                raise
+    tg.edit_message(chat_id, message_id, forms.html(), reply_markup=markup)
+
+
+def _post(tg, chat_id: int, row: dict, forms: Forms, markup: dict | None,
+          link_preview: bool, topic_id: int | None = None, log=print) -> int:
     """Put one step of a thread in the chat; the id of the message it ended on. A first step,
     a row of no thread and a step with no earlier message are sent, into `topic_id` when one is
     given. Progress and success edit the thread's message (an edit makes no sound), sent
@@ -158,10 +303,10 @@ def _post(tg, chat_id: int, row: dict, text: str, markup: dict | None,
     sent with the row's own sound."""
     step, prior = row.get("thread_step"), row.get("thread_message_id")
     silent = bool(row.get("silent"))
+    what = f"outbox row #{row.get('id')}"
     if prior is not None and step in ("progress", "final_ok"):
         try:
-            # None is "message is not modified": the message already shows this step
-            tg.edit_message(chat_id, prior, text, reply_markup=markup)
+            _edit(tg, chat_id, prior, forms, markup, log, what)
             return prior
         except urllib.error.HTTPError as err:
             if not ui.message_gone(err):
@@ -171,8 +316,7 @@ def _post(tg, chat_id: int, row: dict, text: str, markup: dict | None,
         # a failure, or a thread starting over (a live status's next turn): the new message goes
         # to the bottom; past 48 hours delete answers False, the old one stays, the new is sent
         tg.delete_message(chat_id, prior)
-    sent = tg.send_message(chat_id, text, reply_markup=markup, silent=silent,
-                           link_preview=link_preview, message_thread_id=topic_id)
+    sent = _send(tg, chat_id, forms, markup, silent, link_preview, topic_id, log, what)
     return _message_id(sent)
 
 
@@ -198,7 +342,7 @@ def _topic_or_none(make):
         raise
 
 
-def deliver(core, tg, row: dict, topics_on: bool = False) -> int | None:
+def deliver(core, tg, row: dict, topics_on: bool = False, log=print) -> int | None:
     """Deliver one claimed delivery to its chat (`row["chat_id"]`); returns the Telegram message
     id it ended on. Raises what Telegram raises, and CoreDown or a 5xx CoreRefused while a topic
     is bound. A 400 for a row with buttons (e.g. BUTTON_URL_INVALID) is permanent, so the
@@ -207,7 +351,36 @@ def deliver(core, tg, row: dict, topics_on: bool = False) -> int | None:
     With `topics_on` and a `topic` on the row the notice goes to the session's topic. A topic
     Telegram says is gone is made again and the notice sent there once, buttons and all; any
     other 400 or a 403 in a topic sends it to the main chat and keeps the binding, so only the
-    main-chat send decides that a chat is gone."""
+    main-chat send decides that a chat is gone.
+
+    A row with a `document` is followed by it (`send_report`) where the notice landed."""
+    message_id, landed = _deliver(core, tg, row, topics_on, log)
+    if row.get("document"):
+        send_report(tg, row, landed, log)
+    return message_id
+
+
+def send_report(tg, row: dict, topic_id: int | None, log) -> None:
+    """Send a report's full summary as `report-<session id>.md`, silently, into `topic_id` of
+    the row's chat, uploaded from memory, captioned with the session's name. A failure is
+    logged with ids and the exception type only, and never raised."""
+    topic = row.get("topic") or {}
+    session_id = row.get("session_id")
+    caption = topic.get("name") or f"Session {session_id}"
+    try:
+        tg.send_document(row["chat_id"], f"report-{session_id}.md",
+                         str(row["document"]).encode("utf-8"), "text/markdown",
+                         caption=caption[:DOCUMENT_CAPTION], message_thread_id=topic_id,
+                         silent=True)
+    except Exception as err:  # noqa: BLE001 - the notice is delivered whatever this does
+        code = getattr(err, "code", None)
+        log(f"outbox row #{row.get('id')}: report document failed for session {session_id}: "
+            f"{type(err).__name__}{f' {code}' if isinstance(code, int) else ''}")
+
+
+def _deliver(core, tg, row: dict, topics_on: bool, log) -> tuple[int, int | None]:
+    """`deliver` without the document: the message id and the topic it landed in (None for the
+    main chat)."""
     chat_id, session_id = row["chat_id"], row.get("session_id")
     buttons = row.get("buttons") or []
     callbacks = row.get("callbacks") or []
@@ -217,13 +390,16 @@ def deliver(core, tg, row: dict, topics_on: bool = False) -> int | None:
     if topic:
         topic_id = _topic_or_none(lambda: topics.ensure(core, tg, chat_id, session_id, topic))
 
+    # A press on an answer button edits the notice from its own text, which Telegram hands
+    # back only for a plain message, so a notice that carries them stays plain.
+    rich_ok = not (row.get("kind") == "needs_input" and callbacks)
+
     def post(text, markup, tid):
-        message = build_message_text(row.get("title"), text, row.get("facts") or [],
-                                     quote=row.get("quote"))
+        forms = Forms(row.get("title"), text, row.get("facts") or [], row.get("quote"), rich_ok)
         # A row that brings its own links as buttons is an alert, and a preview card under
         # it would only repeat one of them, larger.
-        return _post(tg, chat_id, row, message, markup, link_preview=not buttons,
-                     topic_id=tid)
+        return _post(tg, chat_id, row, forms, markup, link_preview=not buttons,
+                     topic_id=tid, log=log), tid
 
     def attempt(tid):
         try:
@@ -340,7 +516,7 @@ def delivery_loop(core, holder, should_stop, sleep_fn=time.sleep, log=print,
         nid, row_chat = row.get("id"), row.get("chat_id")
         key = (nid, row_chat)
         try:
-            message_id = deliver(core, tg, row, topics_on=profile.topics)
+            message_id = deliver(core, tg, row, topics_on=profile.topics, log=log)
         except Exception as err:  # noqa: BLE001 - never crash the delivery thread
             verdict = _verdict(err)
             if verdict == "refuse":

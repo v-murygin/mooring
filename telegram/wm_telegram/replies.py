@@ -8,7 +8,7 @@ usage-limit menu, a lone `/word` that is no built-in command. "Sent" only after 
 
 import re
 
-from . import actions, answer_buttons, nav, newsession, prompts, ui
+from . import actions, answer_buttons, nav, newsession, prompts, question_form, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
@@ -112,7 +112,8 @@ def handle_reply(ctx, message: dict) -> None:
         return
 
     if target.get("other_prompt"):
-        answer_buttons.handle_other_reply(ctx, message, target)
+        if not question_form.handles_reply(ctx, message, target):
+            answer_buttons.handle_other_reply(ctx, message, target)
         return
     type_into(ctx, message, target)
 

@@ -190,8 +190,9 @@ def needs_input(
            else key_event(view.id, event_id))
     session = {"origin": view.origin, "state": view.state,
                "markers": states.markers_to_rows(view.markers)}
+    offered = answers.offer(session)
     callbacks = (tuple(answers.callbacks_for(view.id, view.markers[0]))
-                 if answers.offer(session)["buttons"] else ())
+                 if offered["buttons"] or offered.get("questions") else ())
     name, text, quote = name_of(view), "", ""
     if kind == "permission":
         title = headline(WAITING, "Needs your OK", name)

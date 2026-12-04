@@ -18,6 +18,7 @@ import { ComposerTools } from '@/components/composer/ComposerTools'
 import { Lamp } from '@/components/Lamp'
 import { Notice } from '@/components/Notice'
 import { OfflineHelp } from '@/components/OfflineHelp'
+import { QuestionForm } from '@/components/QuestionForm'
 import { TerminalKeys } from '@/components/TerminalKeys'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -416,6 +417,7 @@ export function ControlStrip({ socket, detail, onAnswered, features = false, mac
             )}
           </div>
           <AnswerButtons socket={socket} detail={detail} onAnswered={onAnswered} />
+          <QuestionForm socket={socket} detail={detail} onAnswered={onAnswered} />
           {dialog && answer.buttons.length === 0 && reason && (
             <p className="text-body text-muted-foreground">{reason}</p>
           )}

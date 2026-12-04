@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from wm_core import dialog_keys
-from wm_core.dialog_keys import free_text_keys, keys_for, permission_labels
+from wm_core.dialog_keys import form_expect, form_keys, free_text_keys, keys_for, permission_labels
 
 KEYS_DOC = Path(__file__).resolve().parents[2] / "docs" / "reference" / "dialog-keys.md"
 DOWN = "\x1b[B"
@@ -29,8 +29,8 @@ def _rows():
     a blank dialog or tool cell continues the row above."""
     section = dialog = tool = None
     for line in KEYS_DOC.read_text().splitlines():
-        if line.startswith("## "):
-            section, dialog, tool = line[3:].strip(), None, None
+        if line.startswith(("## ", "### ")):
+            section, dialog, tool = line.lstrip("#").strip(), None, None
             continue
         if not line.startswith("|"):
             continue
@@ -157,3 +157,72 @@ def test_exit_plan_mode_and_bash_have_their_own_labels(tool, deny):
     if tool == "Bash":
         assert labels["always"] == "Yes, always (option 2)"
         assert dialog_keys.expect_for("permission", tool, "always", ()) == "Yes, and "
+
+
+def _form_rows():
+    """(questions, answers, sends) per row of the doc's "Several questions" table: the questions
+    from the dialog cell, the answers from the choice cell, every backticked send of the bytes
+    cell outside parentheses (they quote the screen), the typed text included."""
+    section = None
+    for line in KEYS_DOC.read_text().splitlines():
+        if line.startswith("#"):
+            section = line.lstrip("#").strip()
+            continue
+        if section != "Several questions" or not line.startswith("|"):
+            continue
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]]
+        if len(cells) != 7 or cells[0] == "dialog" or set(cells[0]) <= {"-"}:
+            continue
+        questions = [(o.split(", "), kind == "multi") for kind, _, o in
+                     re.findall(r"(single|multi) `([^`]+)` \(([^)]+)\)", cells[0])]
+        bytes_cell = re.sub(r"\([^)]*\)", "", cells[4])
+        sends = [x.encode().decode("unicode_escape") for x in re.findall(r"`([^`]*)`", bytes_cell)]
+        texts = iter(x for x in sends if len(x) > 1 and not x.startswith("\x1b"))
+        answers = []
+        for (options, _), choice in zip(questions, cells[3].split(", by ")[0].split("; "),
+                                        strict=True):
+            picks = [options.index(c) for c in choice.split(" + ") if c != "free text"]
+            answers.append((picks, next(texts) if "free text" in choice else None))
+        yield questions, answers, sends, "right arrow" in cells[3]
+
+
+def test_several_questions_rows_of_the_doc_map():
+    rows = list(_form_rows())
+    assert len(rows) == 3
+    for questions, answers, sends, right_arrow in rows:
+        keys = form_keys(questions, answers)
+        if right_arrow:
+            # the doc's other way off a multi-select tab: Down past the rows and Enter on Submit
+            options = questions[-1][0]
+            arrow = sends.index("\x1b[C")
+            sends = sends[:arrow] + [DOWN * (len(options) + 1), "\r"] + sends[arrow + 1:]
+        assert keys == "".join(sends), (questions, answers)
+
+
+def test_a_single_multi_select_question_matches_the_doc_rows():
+    # `1`, `3`, Down x4 to Submit, Enter, then `1` on the review screen
+    assert form_keys([(["Cat", "Dog", "Fish"], True)], [([0, 2], None)]) == (
+        "13" + DOWN * 4 + "\r1")
+    assert form_keys([(["Saw", "Drill", "File"], True)], [([0], "Hammer")]) == (
+        "1" + DOWN * 3 + "Hammer" + DOWN + "\r1")
+
+
+def test_a_whole_answer_that_does_not_fit_maps_to_none():
+    single, multi = (["a", "b"], False), (["a", "b"], True)
+    assert form_keys([single], [([0, 1], None)]) is None  # two picks on single-select
+    assert form_keys([single], [([0], "x")]) is None  # a pick and text on single-select
+    assert form_keys([single], [([], None)]) is None
+    assert form_keys([multi], [([], None)]) is None
+    assert form_keys([multi], [([1, 1], None)]) is None
+    assert form_keys([single], [([2], None)]) is None
+    assert form_keys([single, single], [([0], None)]) is None
+    assert form_keys([], []) is None
+    assert form_keys([([str(i) for i in range(9)], False)], [([0], None)]) is None
+    # one single-select question needs no review screen: the digit submits
+    assert form_keys([single], [([1], None)]) == "2"
+    assert form_keys([single], [([], "x")]) == "3x\r"
+
+
+def test_a_whole_answer_expects_its_first_question():
+    assert form_expect(["Which fruit is the best of them all?", "Two?"]) == (
+        "Which fruit is the best "[:dialog_keys.EXPECT_CHARS])

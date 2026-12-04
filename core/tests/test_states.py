@@ -301,7 +301,8 @@ def test_permission_request_for_ask_user_question_adds_no_permission_marker():
     assert [(n.quote, n.marker_id) for n in notices] == [("Deploy now?", m.id)]
     v, notices = run(view(), [question("q2", "One?", "Two?"), note("permission_prompt")])
     assert (v.markers[0].options, v.markers[0].multi) == ((), True)
-    assert [n.quote for n in notices] == ["2 questions"]
+    assert [q.text for q in v.markers[0].questions] == ["One?", "Two?"]
+    assert [n.quote for n in notices] == ["One?\nTwo?"]
 
 
 def test_stop_with_background_subagents_changes_nothing():

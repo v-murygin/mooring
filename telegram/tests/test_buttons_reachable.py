@@ -25,6 +25,7 @@ from wm_telegram import (
     nav,
     newsession,
     prompts,
+    question_form,
     replies,
     schedules_view,
     sessions_view,
@@ -70,9 +71,16 @@ def make_sessions(count, machines):
     return rows
 
 
+FORM = [{"text": "Which fruit?", "options": ["Apple", "Banana"], "multi": False},
+        {"text": "Which pets?", "options": ["Cat", "Dog"], "multi": True}]
+
+
 def make_details(sessions):
-    return {r["id"]: worlds.detail(r, buttons=[("1", "Yes"), ("2", "No")])
-            for r in sessions if r["state"] == "needs_input"}
+    """Waiting sessions offer Yes / No, the first of them a whole-answer form instead."""
+    waiting = [r for r in sessions if r["state"] == "needs_input"]
+    return {r["id"]: worlds.detail(r, questions=FORM) if n == 0
+            else worlds.detail(r, buttons=[("1", "Yes"), ("2", "No")])
+            for n, r in enumerate(waiting)}
 
 
 def make_items(sessions):
@@ -242,7 +250,7 @@ def recorders(monkeypatch):
     for module in (home, sessions_view, machines_view, history, prompts, settings_view,
                    schedules_view, live):
         screen(module)
-    for module, name in ((answer_buttons, "handle_answer_callback"),
+    for module, name in ((answer_buttons, "handle_answer_callback"), (question_form, "handle"),
                          (newsession, "handle_ns_callback"), (lists, "handle_switch_callback")):
         monkeypatch.setattr(module, name,
                             lambda ctx, callback, _m=module.__name__:

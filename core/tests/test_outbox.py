@@ -4,9 +4,11 @@ import psycopg
 import pytest
 from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, call, make_machine
 from test_archive import archive
+from test_sessions import add_session, item, machine, post_events
 from test_telegram_topics import session
 
-from wm_core import db, outbox, scheduler
+from wm_core import db, notify, outbox, scheduler
+from wm_core.redact import MARK
 
 CHAT = 1001
 
@@ -655,3 +657,73 @@ def test_an_archived_sessions_notice_goes_to_the_main_chat(conn):
     _notice(conn, sid, "command_not_done")
     assert archive(conn, sid)[0] == 200
     assert _claim(conn)["topic"] is None
+
+
+# --- a report's full summary ---
+
+GH_TOKEN = "ghp" + "_" + "A0" * 18
+LONG_REPORT = "# Done\n" + "One line of the summary.\n" * 40  # over the 600-character quote
+
+
+def _report_notice(conn, sid, report, quote=None):
+    """A session that stored `report`, and its report notice with the quote cut from it."""
+    conn.execute("UPDATE sessions SET report = %s WHERE id = %s", (report, sid))
+    nid, _ = db.insert_notification(
+        conn, "Done", "", session_id=sid, kind="report",
+        quote=notify.quote_of(report) if quote is None else quote)
+    conn.commit()
+    return nid
+
+
+def test_a_report_whose_quote_was_cut_carries_its_full_summary(conn):
+    sid = session(conn)
+    nid = _report_notice(conn, sid, LONG_REPORT)
+    row = _claim(conn)
+    assert (row["id"], row["document"]) == (nid, LONG_REPORT)
+    assert row["quote"].endswith("...") and len(row["quote"]) < len(LONG_REPORT)
+
+
+def test_a_report_that_fits_its_quote_carries_no_document(conn):
+    sid = session(conn)
+    _report_notice(conn, sid, "x" * notify.REPORT_EXCERPT_CHARS)
+    assert _claim(conn)["document"] is None
+
+
+def test_other_notices_carry_no_document(conn):
+    sid = session(conn)
+    conn.execute("UPDATE sessions SET report = %s WHERE id = %s", (LONG_REPORT, sid))
+    conn.commit()
+    _notice(conn, sid, "needs_input")
+    assert _claim(conn)["document"] is None
+    _queue(conn)
+    assert _claim(conn)["document"] is None
+
+
+def test_a_later_report_never_follows_an_older_notice(conn):
+    sid = session(conn)
+    _report_notice(conn, sid, LONG_REPORT)
+    conn.execute("UPDATE sessions SET report = %s WHERE id = %s", ("Newer " + LONG_REPORT, sid))
+    conn.commit()
+    assert _claim(conn)["document"] is None
+
+
+def test_a_silent_report_carries_its_document_too(conn):
+    _set(conn, {"kinds": {"report": "silent"}})
+    sid = session(conn)
+    _report_notice(conn, sid, LONG_REPORT)
+    row = _claim(conn)
+    assert row["silent"] is True and row["document"] == LONG_REPORT
+
+
+def test_a_reported_summary_reaches_the_claim_whole_with_its_secrets_hidden(conn):
+    mid, token = machine(conn)
+    sid = add_session(conn, mid)
+    summary = f"Pushed with {GH_TOKEN}.\n" + LONG_REPORT
+    assert post_events(conn, token, item(sid, "wm.report", status="done",
+                                         summary=summary))[0] == 200
+    row = _claim(conn)
+    while row["kind"] != "report":  # a start leaves notices of its own
+        call(conn, "POST", f"/api/outbox/{row['id']}/delivered", TELEGRAM_TOKEN, _at())
+        row = _claim(conn)
+    assert row["document"] == f"Pushed with {MARK}.\n" + LONG_REPORT
+    assert GH_TOKEN not in str(row)

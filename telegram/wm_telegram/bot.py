@@ -25,6 +25,7 @@ from . import (
     nav,
     newsession,
     prompts,
+    question_form,
     replies,
     schedules_view,
     sessions_view,
@@ -180,6 +181,7 @@ def _new_prompt(ctx, callback) -> None:
 # The first field of callback_data (the text before the first `:`) -> its handler.
 CALLBACKS = {
     "ans": _own(answer_buttons, "handle_answer_callback"),
+    "aq": _own(question_form, "handle"),
     "ns": _own(newsession, "handle_ns_callback"),
     "sw": _own(lists, "handle_switch_callback"),
     "swc": _own(lists, "handle_switch_callback"),

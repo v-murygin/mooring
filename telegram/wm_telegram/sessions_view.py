@@ -244,7 +244,8 @@ def _notes(row: dict, answer: dict) -> list[str]:
         kind = _kind(row)
         if kind in TERMINAL_KINDS:
             notes.append(TERMINAL_NOTE)
-        elif kind in DIALOG_KINDS and not (answer.get("buttons") and _open_marker(row)):
+        elif kind in DIALOG_KINDS and not ((answer.get("buttons") or answer.get("questions"))
+                                           and _open_marker(row)):
             notes.append(esc(answer.get("reason") or "Answer in the panel"))
     return notes
 
@@ -306,6 +307,8 @@ def _row_one(row: dict, answer: dict, b: str) -> list[list]:
         marker = _open_marker(row)
         if marker is None:
             return []
+        if answer.get("questions"):
+            return [[ui.button("Answer", f"aq:{s}:{marker}:go", style="primary")]]
         return [[ui.button(button["label"], f"ans:{s}:{marker}:{button['choice']}")]
                 for button in answer.get("buttons") or []]
     return [[ui.button("Type", nav.type_prompt(s)), stop]]

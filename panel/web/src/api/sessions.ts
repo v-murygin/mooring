@@ -80,9 +80,24 @@ export interface SessionEvent {
   payload: Record<string, unknown> | null
 }
 
+/** One question of a dialog the panel answers as a form (core's `answer.questions`). */
+export interface AnswerQuestion {
+  text: string
+  options: string[]
+  multi: boolean
+}
+
+/** The answer to one question: option indexes, and one line of free text. */
+export interface QuestionAnswer {
+  picks: number[]
+  other?: string | null
+}
+
 export interface AnswerOffer {
   buttons: { choice: string; label: string }[]
   reason: string | null
+  /** A dialog with several questions or a multi-select one: `buttons` is empty then. */
+  questions?: AnswerQuestion[]
 }
 
 export interface SessionDetail {
@@ -178,6 +193,13 @@ export const resumeSession = (id: number, body: ResumeBody) =>
 export const answer = (
   id: number,
   body: { marker_id: number; choice: string; generation: number; text?: string },
+) => post<{ keys: string; expect: string }>(`/sessions/${id}/answers`, body)
+
+/** The same endpoint for a dialog with `questions`: one answer per question, in order.
+ *  The free text rides inside the keys core returns. */
+export const answerQuestions = (
+  id: number,
+  body: { marker_id: number; generation: number; answers: QuestionAnswer[] },
 ) => post<{ keys: string; expect: string }>(`/sessions/${id}/answers`, body)
 
 /** Only an ended session can be archived (409 otherwise); idempotent. */

@@ -97,11 +97,15 @@ def worktree(**extra) -> dict:
             "repo": "/Users/me/dev/proj42", "base": "1c2d0cc", **extra}
 
 
-def detail(row, buttons=(), reason=None) -> dict:
-    """The `GET /api/sessions/<id>` body: `buttons` are `(choice, label)` pairs."""
+def detail(row, buttons=(), reason=None, questions=None) -> dict:
+    """The `GET /api/sessions/<id>` body: `buttons` are `(choice, label)` pairs; `questions`
+    the `[{text, options, multi}]` of a dialog answered as a whole."""
+    answer = {"buttons": [{"choice": c, "label": label} for c, label in buttons],
+              "reason": reason}
+    if questions is not None:
+        answer["questions"] = questions
     return {"session": {"report": None, "report_attachments": None, **row}, "events": [],
-            "answer": {"buttons": [{"choice": c, "label": label} for c, label in buttons],
-                       "reason": reason}}
+            "answer": answer}
 
 
 def _joined(row: dict, machines: list[dict]) -> dict:

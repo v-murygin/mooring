@@ -4,23 +4,17 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Check } from 'lucide-react'
 
-import { ApiError } from '@/api/client'
-import { answer, reopenAnswer, type SessionDetail } from '@/api/sessions'
+import { answer, type SessionDetail } from '@/api/sessions'
 import { Field } from '@/components/Field'
 import { Notice } from '@/components/Notice'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { deliverAnswer, type Note } from '@/lib/deliverAnswer'
 import type { ClaimState, SessionSocket } from '@/lib/sessionSocket'
 import { cn } from '@/lib/utils'
 
-const NOT_OPEN = 'This question is no longer open'
-const CHANGED = 'The dialog on screen changed - answer in the terminal'
-const NOT_SENT = 'Not sent - press again'
 const TEXT_NOT_SENT = 'The text was not sent - type it in the terminal'
-const NOT_REOPENED = 'Not sent, and the question is gone - answer in the terminal'
 const OTHER_TAB = 'Another tab is typing'
-
-type Note = { tone: 'bad' | 'warn' | 'idle'; text: string }
 
 /** The same buttons as Telegram for the session's one open dialog.
  *
@@ -76,44 +70,21 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
     const { id, generation } = session
     const markerId = marker.id
     try {
-      // Refused: another tab holds the keyboard, and the claim state now says
-      // so beside the buttons. Nothing was consumed.
-      if (!(await socket.claim())) return
-      let reply: { keys: string; expect: string }
-      try {
-        reply = await answer(id, {
-          marker_id: markerId, choice, generation, ...(text === undefined ? {} : { text }),
-        })
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 409) {
-          setNote({ tone: 'bad', text: err.detail || NOT_OPEN })
-        } else {
-          setNote({ tone: 'bad', text: err instanceof Error ? err.message : 'core did not answer' })
-        }
+      const out = await deliverAnswer(socket, session, markerId, () => answer(id, {
+        marker_id: markerId, choice, generation, ...(text === undefined ? {} : { text }),
+      }))
+      if (!out.sent) {
+        if (out.note) setNote(out.note)
         return
       }
-      const result = await socket.sendAnswerKeys(reply.keys, reply.expect)
-      if (result === 'sent') {
-        if (text !== undefined && !(socket.sendKeys(text) && socket.sendKeys('\r'))) {
-          setNote({ tone: 'warn', text: TEXT_NOT_SENT })
-        } else {
-          sent = true
-          setNote({ tone: 'idle', text: `${text ?? label} - sent` })
-          setOtherOpen(false)
-          setOtherText('')
-        }
-        return
+      if (text !== undefined && !(socket.sendKeys(text) && socket.sendKeys('\r'))) {
+        setNote({ tone: 'warn', text: TEXT_NOT_SENT })
+      } else {
+        sent = true
+        setNote({ tone: 'idle', text: `${text ?? label} - sent` })
+        setOtherOpen(false)
+        setOtherText('')
       }
-      // `reopened: false`: the session moved on, so there is nothing to press
-      // again - the dialog may still be open on the Mac.
-      let reopened = false
-      try {
-        reopened = (await reopenAnswer(id, markerId, generation)).reopened === true
-      } catch {
-        reopened = false
-      }
-      if (reopened) setNote({ tone: 'warn', text: result === 'dialog_changed' ? CHANGED : NOT_SENT })
-      else setNote({ tone: 'bad', text: NOT_REOPENED })
     } finally {
       inFlight.current = false
       setBusy(false)

@@ -163,6 +163,8 @@ Inside a session: queues a final report.
 
 The whole report may be at most 800 KiB once encoded. A file that is too large, unreadable, not UTF-8, holds NUL or (for `--attach`) is not valid JSON exits 2.
 
+The notice quotes the first 600 characters of the summary. In Telegram, a longer summary also arrives whole as a file, `report-<session id>.md` ([how](../sessions.md#how-a-message-reads)).
+
 ## `tether meta`
 
 ```

@@ -29,6 +29,15 @@ _UNCHANGED = None
 
 
 @dataclass(frozen=True)
+class Question:
+    """One question of an AskUserQuestion dialog: its text, option labels and whether it
+    takes several options."""
+    text: str
+    options: tuple[str, ...]
+    multi: bool
+
+
+@dataclass(frozen=True)
 class Marker:
     id: int
     kind: str
@@ -39,6 +48,7 @@ class Marker:
     multi: bool
     notified: bool
     text: str | None = None  # a question's message, sent later at its `permission_prompt`
+    questions: tuple[Question, ...] = ()  # every question of an AskUserQuestion dialog
 
 
 @dataclass(frozen=True)
@@ -110,6 +120,8 @@ def markers_to_rows(markers) -> list[dict]:
             "id": m.id, "kind": m.kind, "call_key": m.call_key, "agent_id": m.agent_id,
             "tool_name": m.tool_name, "options": list(m.options), "multi": m.multi,
             "notified": m.notified, "text": m.text,
+            "questions": [{"text": q.text, "options": list(q.options), "multi": q.multi}
+                          for q in m.questions],
         }
         for m in markers
     ]
@@ -122,6 +134,9 @@ def markers_from_rows(rows: list[dict]) -> tuple[Marker, ...]:
             agent_id=r.get("agent_id"), tool_name=r.get("tool_name"),
             options=tuple(r.get("options") or ()), multi=bool(r.get("multi")),
             notified=bool(r.get("notified")), text=r.get("text"),
+            questions=tuple(Question(str(q.get("text") or ""), tuple(q.get("options") or ()),
+                                     bool(q.get("multi")))
+                            for q in r.get("questions") or ()),
         )
         for r in rows
     )
@@ -156,10 +171,10 @@ class _Step:
                        markers=tuple(self.markers), marker_seq=self.seq)
 
     def add(self, kind: str, *, call_key=None, agent_id=None, tool_name=None, options=(),
-            multi=False, notified=False, text=None) -> Marker:
+            multi=False, notified=False, text=None, questions=()) -> Marker:
         marker = Marker(id=next_marker_id(self.current()), kind=kind, call_key=call_key,
                         agent_id=agent_id, tool_name=tool_name, options=tuple(options),
-                        multi=multi, notified=notified, text=text)
+                        multi=multi, notified=notified, text=text, questions=tuple(questions))
         self.seq = marker.id
         self.markers.append(marker)
         return marker
@@ -241,11 +256,13 @@ def _pre_tool_use(s: _Step) -> None:
         return
     questions = s.fields.get("questions") or []
     single = len(questions) == 1 and not questions[0].get("multi_select")
-    text = questions[0].get("question") if len(questions) == 1 else f"{len(questions)} questions"
+    text = "\n".join(str(q.get("question") or "") for q in questions)
     s.add("question", call_key=s.fields.get("call_key"), agent_id=s.fields.get("agent_id"),
           tool_name="AskUserQuestion",
           options=(questions[0].get("options") or ()) if single else (), multi=not single,
-          text=text)
+          text=text, questions=[Question(str(q.get("question") or ""),
+                                         tuple(q.get("options") or ()),
+                                         bool(q.get("multi_select"))) for q in questions])
 
 
 def _tool_done(s: _Step) -> None:

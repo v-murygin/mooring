@@ -448,12 +448,44 @@ def test_url_buttons_and_answer_buttons_render_as_one_inline_keyboard():
                          {"text": "Deny", "data": "ans:3:1:2", "style": "danger"}],
                         session_id=3)
     assert kb == {"inline_keyboard": [
-        [{"text": "Allow", "callback_data": "ans:3:1:0", "style": "success"}],
-        [{"text": "Always", "callback_data": "ans:3:1:1"}],
-        [{"text": "Deny", "callback_data": "ans:3:1:2", "style": "danger"}],
+        [{"text": "Allow", "callback_data": "ans:3:1:0", "style": "success"},
+         {"text": "Always", "callback_data": "ans:3:1:1"},
+         {"text": "Deny", "callback_data": "ans:3:1:2", "style": "danger"}],
         [{"text": "Show session", "callback_data": "sc:3"},
          {"text": "Open in panel", "url": "https://h/sessions/3"}]]}
     assert build_keyboard([], []) is None
+
+
+def labels(kb):
+    return [[b["text"] for b in r] for r in kb["inline_keyboard"]]
+
+
+def callbacks_of(*texts):
+    return [{"text": t, "data": f"ab:1:{i}"} for i, t in enumerate(texts)]
+
+
+@pytest.mark.parametrize(("texts", "rows"), [
+    (["A", "B", "C", "D"], [["A", "B", "C"], ["D"]]),
+    (["1234567890"] * 3, [["1234567890"] * 3]),
+    (["12345678901", "B", "C"], [["12345678901", "B"], ["C"]]),
+    (["1234567890123456", "B"], [["1234567890123456", "B"]]),
+    (["12345678901234567", "B", "C"], [["12345678901234567"], ["B", "C"]]),
+    (["Yes", "No"], [["Yes", "No"]]),
+    (["Yes", "Yes, don't ask again here", "No"], [["Yes"], ["Yes, don't ask again here"], ["No"]]),
+    (["Yes", "Yes, always", "No"], [["Yes", "Yes, always"], ["No"]]),
+], ids=["three-short", "three-at-ten", "two-medium", "two-at-sixteen", "long-alone", "yes-no",
+        "permission", "permission-medium"])
+def test_callback_buttons_are_packed_by_label_length(texts, rows):
+    assert labels(build_keyboard([], callbacks_of(*texts))) == rows
+
+
+def test_url_buttons_never_share_a_row_with_callbacks():
+    kb = build_keyboard([{"text": "Open", "url": "https://h/m/1"},
+                         {"text": "Logs", "url": "https://h/m/1/logs"}], callbacks_of("Y", "N"))
+    assert labels(kb) == [["Y", "N"], ["Open"], ["Logs"]]
+    kb = build_keyboard([{"text": "Open", "url": "https://h/s/3"}], callbacks_of("Y", "N"),
+                        session_id=3)
+    assert labels(kb) == [["Y", "N"], ["Show session", "Open"]]
 
 
 def test_a_session_row_gets_show_session_beside_open(fake_core, tg):
@@ -1166,3 +1198,259 @@ def test_no_sweep_while_topics_are_off(fake_core, tg):
     run(fake_core, tg)
     assert topic_paths(fake_core) == []
     assert calls(tg, "delete_forum_topic") == []
+
+
+# --- rich notices ---
+
+CANT_PARSE = b'{"ok":false,"description":"Bad Request: can\'t parse entities: bad tag"}'
+NO_RICH = b'{"ok":false,"description":"Not Found: method not found"}'
+
+
+def rich_bot(tg):
+    tg.rich_messages = True
+    return tg
+
+
+def names(tg):
+    return [name for name, _ in tg.calls]
+
+
+def test_the_rich_form_is_a_bold_title_paragraphs_details_and_an_italic_line():
+    out = build_message_text("Fix <login> is done", "line one\n\nline & two", ["MacBook"],
+                             quote="did a < b", shape=delivery._render_rich)
+    assert out == ("<p><b>Fix &lt;login&gt; is done</b></p><p>line one</p><p>line &amp; two</p>"
+                   "<details><summary>Details</summary><blockquote>did a &lt; b</blockquote>"
+                   "</details><p><i>MacBook</i></p>")
+    assert build_message_text("T", "", [], shape=delivery._render_rich) == "<p><b>T</b></p>"
+
+
+def test_the_rich_form_fits_its_own_limit():
+    whole = build_message_text("t", "x" * 10000, ["MacBook"], quote="q" * 600,
+                               limit=delivery.RICH_LIMIT, shape=delivery._render_rich)
+    assert "x" * 10000 in whole and "q" * 600 in whole and "(cut)" not in whole
+    out = build_message_text("t", "x" * 40000, ["MacBook"], quote="q" * 600,
+                             limit=delivery.RICH_LIMIT, shape=delivery._render_rich)
+    assert len(out) <= delivery.RICH_LIMIT
+    assert out.endswith("<p><i>MacBook</i></p>")
+
+
+def test_the_text_form_is_the_same_blocks_unescaped():
+    out = build_message_text("a < b", "x & y", ["MacBook"], quote="<q>",
+                             shape=delivery._render_text)
+    assert out == "a < b\nx & y\n<q>\nMacBook"
+
+
+def test_a_notice_goes_rich_while_the_bot_has_rich_messages(fake_core, tg):
+    serve(fake_core, row(7, title="Done", text="ok", quote="summary", silent=True,
+                         callbacks=YES))
+    run(fake_core, rich_bot(tg))
+    assert names(tg) == ["send_rich_message"]
+    sent = tg.calls[0][1]
+    assert sent["html"] == ("<p><b>Done</b></p><p>ok</p><details><summary>Details</summary>"
+                            "<blockquote>summary</blockquote></details>")
+    assert sent["silent"] is True
+    assert sent["reply_markup"] == {"inline_keyboard": [
+        [{"text": "Yes", "callback_data": "ab:1:y"}]]}
+    assert acked(7, 100) in fake_core.calls
+
+
+def test_a_refused_rich_form_goes_as_plain_html(fake_core, tg):
+    serve(fake_core, row(7, title="Done", text="secret words"))
+    rich_bot(tg).rich_fail_next(http_error(400, b'{"description":"Bad Request: bad rich"}'), 1)
+    log = []
+    run(fake_core, tg, log=log)
+    assert names(tg) == ["send_rich_message", "send_message"]
+    assert tg.sent()[0]["text"] == "<b>Done</b>\nsecret words"
+    assert tg.sent()[0]["parse_mode"] == "HTML"
+    assert acked(7, 100) in fake_core.calls
+    assert tg.rich_messages is True  # one refusal is about this message, not the bot
+    assert any("#7: rich form refused (HTTPError 400)" in line for line in log)
+    assert not any("secret" in line for line in log)
+
+
+def test_a_bot_without_rich_messages_turns_rich_off(fake_core, tg):
+    serve(fake_core, row(7), row(8))
+    rich_bot(tg).rich_fail_next(http_error(404, NO_RICH), 1)
+    run(fake_core, tg, passes=2)
+    assert names(tg) == ["send_rich_message", "send_message", "send_message"]
+    assert tg.rich_messages is False
+    assert [c for c in fake_core.calls if c[1].endswith("/delivered")] == [
+        acked(7, 100), acked(8, 101)]
+
+
+@pytest.mark.parametrize("err", [http_error(429, b'{"parameters":{"retry_after":3}}'),
+                                 urllib.error.URLError("down"), http_error(502)],
+                         ids=["429", "transport", "5xx"])
+def test_a_rich_failure_that_is_no_refusal_is_not_retried_plain(fake_core, tg, err):
+    serve(fake_core, row(7))
+    rich_bot(tg).rich_fail_next(err, 1)
+    run(fake_core, tg)
+    assert names(tg) == ["send_rich_message"]
+    assert ("POST", "/api/outbox/7/release", {"chat_id": CHAT_ID}) in fake_core.calls
+
+
+def test_a_chat_refused_on_the_rich_send_refuses_at_once(fake_core, tg):
+    serve(fake_core, row(7))
+    rich_bot(tg).rich_fail_next(http_error(403, BLOCKED), 1)
+    run(fake_core, tg)
+    assert names(tg) == ["send_rich_message"]
+    assert outcome(fake_core) == ["refused"]
+
+
+def test_html_telegram_cannot_parse_goes_as_plain_text(fake_core, tg):
+    serve(fake_core, row(7, title="a < b", text="x", quote="q", facts=["MacBook"]))
+    rich_bot(tg).rich_fail_next(http_error(400), 1)
+    tg.fail_next(http_error(400, CANT_PARSE), 1)
+    run(fake_core, tg)
+    assert names(tg) == ["send_rich_message", "send_message", "send_message"]
+    plain = tg.sent()[1]
+    assert plain["parse_mode"] is None
+    assert plain["text"] == "a < b\nx\nq\nMacBook"
+    assert acked(7, 100) in fake_core.calls
+
+
+def test_another_400_on_the_html_is_not_sent_as_plain_text(fake_core, tg):
+    serve(fake_core, row(7))
+    tg.fail_next(http_error(400), 1)
+    run(fake_core, tg)
+    assert names(tg) == ["send_message"]
+    assert ("POST", "/api/outbox/7/release", {"chat_id": CHAT_ID}) in fake_core.calls
+
+
+def test_a_refused_button_row_goes_rich_again_without_its_buttons(fake_core, tg):
+    serve(fake_core, row(7, buttons=[{"text": "Open", "url": "https://localhost/x"}]))
+    refused = http_error(400, b'{"description":"BUTTON_URL_INVALID"}')
+    rich_bot(tg).rich_fail_next(refused, 1)
+    tg.fail_next(http_error(400, b'{"description":"BUTTON_URL_INVALID"}'), 1)
+    run(fake_core, tg)
+    assert names(tg) == ["send_rich_message", "send_message", "send_rich_message"]
+    last = tg.calls[-1][1]
+    assert last["reply_markup"] is None
+    assert "<p>Open - https://localhost/x</p>" in last["html"]
+    assert acked(7, 100) in fake_core.calls
+
+
+def test_a_gone_topic_on_the_rich_send_is_made_again_without_a_plain_try(fake_core, tg):
+    served = topic_routes(fake_core, topic_row(7, topic_id=77))
+    served.bound[(CHAT_ID, SID)] = 77
+    rich_bot(tg).rich_fail_next(http_error(400, THREAD_GONE), 1)
+    run(fake_core, tg, topics=True)
+    sends = calls(tg, "send_rich_message", "send_message")
+    assert [(n, kw.get("message_thread_id")) for n, kw in sends] == [
+        ("send_rich_message", 77), ("send_rich_message", 9000)]
+    assert outcome(fake_core) == ["delivered"]
+
+
+@pytest.mark.parametrize("name", ["progress", "final_ok"])
+def test_a_thread_edit_goes_rich_first(fake_core, tg, name):
+    serve(fake_core, step(7, name, title="Updated"))
+    run(fake_core, rich_bot(tg))
+    assert tg.calls == [("edit_rich_message", {
+        "chat_id": CHAT_ID, "message_id": 55, "html": "<p><b>Updated</b></p><p>x</p>",
+        "reply_markup": None})]
+    assert acked(7, 55) in fake_core.calls
+
+
+def test_a_refused_rich_edit_edits_plain(fake_core, tg):
+    serve(fake_core, step(7, "progress", title="Updated"))
+    rich_bot(tg).rich_edit_fail_next(http_error(400, b'{"description":"Bad Request: plain"}'), 1)
+    run(fake_core, tg)
+    assert names(tg) == ["edit_rich_message", "edit_message"]
+    assert tg.calls[1][1]["text"] == "<b>Updated</b>\nx"
+    assert acked(7, 55) in fake_core.calls
+
+
+def test_a_gone_message_on_the_rich_edit_is_sent_silently_in_its_place(fake_core, tg):
+    serve(fake_core, step(7, "final_ok"))
+    rich_bot(tg).rich_edit_fail_next(http_error(400, GONE), 1)
+    run(fake_core, tg)
+    assert names(tg) == ["edit_rich_message", "send_rich_message"]
+    assert tg.calls[1][1]["silent"] is True
+    assert acked(7, 100) in fake_core.calls
+
+
+# --- a report's document ---
+
+FULL = "# Summary\n" + "line of the report\n" * 60
+
+
+def report_row(nid=7, **fields):
+    return row(nid, kind="report", session_id=SID, title="✅ Done · Fix login",
+               quote=FULL[:600] + "...", document=FULL, **fields)
+
+
+def test_a_report_with_a_document_sends_it_after_the_notice(fake_core, tg):
+    serve(fake_core, report_row(7, topic={"message_thread_id": None, "name": "Fix login"}))
+    run(fake_core, tg)
+    assert names(tg) == ["send_message", "send_document"]
+    assert tg.calls[1][1] == {"chat_id": CHAT_ID, "name": f"report-{SID}.md", "content": FULL,
+                              "mime": "text/markdown", "caption": "Fix login",
+                              "message_thread_id": None, "silent": True}
+    assert acked(7, 100) in fake_core.calls  # the notice's id, never the document's
+
+
+def test_a_report_document_lands_in_the_notices_topic(fake_core, tg):
+    served = topic_routes(fake_core, report_row(7, topic={"message_thread_id": 77,
+                                                          "name": "Fix login"}))
+    served.bound[(CHAT_ID, SID)] = 77
+    run(fake_core, rich_bot(tg), topics=True)
+    assert names(tg) == ["send_rich_message", "send_document"]
+    assert tg.calls[1][1]["message_thread_id"] == 77
+    assert acked(7, 100) in fake_core.calls
+
+
+def test_a_report_document_follows_a_notice_sent_to_the_main_chat(fake_core, tg):
+    served = topic_routes(fake_core, report_row(7, topic={"message_thread_id": 77,
+                                                          "name": "Fix login"}))
+    served.bound[(CHAT_ID, SID)] = 77
+    tg.fail_next(http_error(403, BLOCKED), 1)  # refused in the topic: the main chat decides
+    run(fake_core, tg, topics=True)
+    assert [kw.get("message_thread_id") for kw in tg.sent()] == [77, None]
+    assert calls(tg, "send_document")[0][1]["message_thread_id"] is None
+
+
+def test_a_report_document_without_a_topic_name_is_captioned_by_the_session(fake_core, tg):
+    serve(fake_core, report_row(7, topic=None))
+    run(fake_core, tg)
+    assert calls(tg, "send_document")[0][1]["caption"] == f"Session {SID}"
+
+
+@pytest.mark.parametrize("err", [http_error(400, b'{"description":"Bad Request: no"}'),
+                                 http_error(429, b'{"parameters":{"retry_after":3}}'),
+                                 urllib.error.URLError("down"), ValueError("garbled")],
+                         ids=["400", "429", "transport", "garbled"])
+def test_a_failed_document_is_logged_and_the_notice_still_acked(fake_core, tg, err):
+    serve(fake_core, report_row(7))
+    tg.document_fail_next(err, 1)
+    log = []
+    sleeps = run(fake_core, tg, log=log)
+    assert names(tg) == ["send_message", "send_document"]
+    assert outcome(fake_core) == ["delivered"]
+    assert acked(7, 100) in fake_core.calls
+    assert sleeps == [delivery.SEND_GAP_SECONDS]
+    failed = [line for line in log if "report document failed" in line]
+    code = f" {err.code}" if hasattr(err, "code") else ""
+    assert failed == [
+        f"outbox row #7: report document failed for session {SID}: {type(err).__name__}{code}"]
+    assert not any("line of the report" in line or "Fix login" in line for line in log)
+
+
+def test_a_row_without_a_document_sends_none(fake_core, tg):
+    serve(fake_core, row(7, kind="report", session_id=SID, document=None), row(8))
+    run(fake_core, tg, passes=2)
+    assert calls(tg, "send_document") == []
+
+
+def test_a_notice_that_fails_sends_no_document(fake_core, tg):
+    serve(fake_core, report_row(7))
+    tg.fail_with = urllib.error.URLError("down")
+    run(fake_core, tg)
+    assert calls(tg, "send_document") == []
+    assert outcome(fake_core) == ["release"]
+
+
+def test_a_notice_with_answer_buttons_stays_plain(fake_core, tg):
+    serve(fake_core, row(7, kind="needs_input", session_id=SID, callbacks=YES),
+          row(8, kind="needs_input", session_id=SID))
+    run(fake_core, rich_bot(tg), passes=2)
+    assert names(tg) == ["send_message", "send_rich_message"]

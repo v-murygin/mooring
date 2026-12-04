@@ -25,6 +25,7 @@ from wm_core.states import Marker
 NOW = http.utcnow()
 FRUIT = {"question": "Which fruit?", "options": ["Apple", "Banana", "Cherry"],
          "multi_select": False}
+PETS = {"question": "Which pets?", "options": ["Cat", "Dog", "Fish"], "multi_select": True}
 NOT_OPEN = {"detail": "This question is no longer open"}
 
 
@@ -67,6 +68,20 @@ def needs_answer(conn, question: dict = FRUIT, *, session=None) -> tuple[int, in
            questions=[question])
     row = session_row(conn, sid)
     return sid, row["markers"][0]["id"], row["generation"]
+
+
+def several(conn) -> tuple[int, int, int]:
+    """A session asked a single-select question, then a multi-select one."""
+    sid, token = new_session(conn, "several")
+    ingest(conn, token, sid, "PreToolUse", call_key="q2", tool_name="AskUserQuestion",
+           questions=[FRUIT, PETS])
+    row = session_row(conn, sid)
+    return sid, row["markers"][0]["id"], row["generation"]
+
+
+def answer_all(conn, sid: int, marker_id: int, generation: int, answers_) -> tuple[int, dict]:
+    return call(conn, "POST", f"/api/sessions/{sid}/answers", TELEGRAM_TOKEN,
+                {"marker_id": marker_id, "generation": generation, "answers": answers_})
 
 
 def press(conn, sid: int, marker_id: int, choice: str, generation: int, *,
@@ -271,7 +286,7 @@ def test_two_open_markers_offer_no_buttons(conn):
     assert len(session_row(conn, sid)["markers"]) == 2
 
 
-def test_ask_user_question_offers_options_plus_other_and_multi_select_points_to_panel(conn):
+def test_ask_user_question_offers_options_plus_other_and_a_form_for_the_rest(conn):
     sid, marker_id, gen = needs_answer(conn, session=new_session(conn, "single"))
     assert offer_of(conn, sid) == {"buttons": [
         {"choice": "0", "label": "Apple"}, {"choice": "1", "label": "Banana"},
@@ -279,15 +294,91 @@ def test_ask_user_question_offers_options_plus_other_and_multi_select_points_to_
     ], "reason": None}
     assert press(conn, sid, marker_id, "1", gen) == (200, {"keys": "2", "expect": "Banana"})
 
-    multi = {**FRUIT, "multi_select": True}
-    sid, marker_id, gen = needs_answer(conn, multi, session=new_session(conn, "multi"))
-    assert offer_of(conn, sid) == {"buttons": [], "reason": "Answer in the panel"}
+    sid, marker_id, gen = needs_answer(conn, PETS, session=new_session(conn, "multi"))
+    assert offer_of(conn, sid) == {"buttons": [], "reason": None, "questions": [
+        {"text": "Which pets?", "options": ["Cat", "Dog", "Fish"], "multi": True}]}
     assert press(conn, sid, marker_id, "0", gen) == (409, NOT_OPEN)
 
-    sid, token = new_session(conn, "several")
-    ingest(conn, token, sid, "PreToolUse", call_key="q2", tool_name="AskUserQuestion",
-           questions=[FRUIT, {**FRUIT, "question": "Which colour?"}])
+    sid, marker_id, gen = several(conn)
+    assert offer_of(conn, sid)["questions"] == [
+        {"text": "Which fruit?", "options": ["Apple", "Banana", "Cherry"], "multi": False},
+        {"text": "Which pets?", "options": ["Cat", "Dog", "Fish"], "multi": True}]
+
+
+def test_a_whole_answer_types_every_question_and_the_review_submit(conn):
+    sid, marker_id, gen = several(conn)
+    status, out = answer_all(conn, sid, marker_id, gen,
+                             [{"picks": [1]}, {"picks": [0, 2], "other": "Hammer"}])
+    down = "\x1b[B"
+    assert (status, out) == (200, {"keys": "2" + "13" + down * 3 + "Hammer" + down + "\r1",
+                                   "expect": "Which fruit?"})
+    row = session_row(conn, sid)
+    assert (row["state"], row["markers"]) == ("running", [])
+    (event,) = [e for e in events_of(conn, sid) if e["type"] == "core.answered"]
+    assert {k: event["payload"][k] for k in ("choice", "picks", "other")} == {
+        "choice": "form", "picks": [[1], [0, 2]], "other": [False, True]}
+    assert "Hammer" not in json.dumps([e["payload"] for e in events_of(conn, sid)])
+    # consumed once: a second answer finds nothing open
+    assert answer_all(conn, sid, marker_id, gen, [{"picks": [1]}, {"picks": [0]}]) == (
+        409, NOT_OPEN)
+
+
+def test_a_whole_answer_reopens_like_a_press(conn):
+    sid, marker_id, gen = several(conn)
+    assert answer_all(conn, sid, marker_id, gen, [{"picks": [0]}, {"picks": [1]}])[0] == 200
+    assert reopen(conn, sid, marker_id, gen)
+    row = session_row(conn, sid)
+    assert row["state"] == "needs_input"
+    assert [m["id"] for m in row["markers"]] == [marker_id]
+
+
+@pytest.mark.parametrize("answers_", [
+    "x", [], [{"picks": [0]}] * 5, [{"picks": "0"}, {"picks": [0]}],
+    [{"picks": [True]}, {"picks": [0]}], [{"picks": [0], "x": 1}, {"picks": [0]}],
+    [{"picks": [0]}, {"other": " "}], [{"picks": [0]}, {"other": "a\nb"}],
+    [{"picks": [0]}, {"other": "\x1b[B"}], [{"picks": [0]}, {"other": "x" * 1001}],
+])
+def test_a_whole_answer_of_the_wrong_shape_is_refused(conn, answers_):
+    sid, marker_id, gen = several(conn)
+    assert answer_all(conn, sid, marker_id, gen, answers_)[0] == 400
+    assert session_row(conn, sid)["state"] == "needs_input"
+
+
+@pytest.mark.parametrize("answers_", [
+    [{"picks": [0]}],  # one answer for two questions
+    [{"picks": [0, 1]}, {"picks": [0]}],  # two picks on a single-select question
+    [{"picks": [0], "other": "x"}, {"picks": [0]}],
+    [{"picks": [3]}, {"picks": [0]}],  # past the options
+    [{"picks": [0]}, {"picks": []}],  # a multi-select question left empty
+])
+def test_a_whole_answer_that_does_not_fit_the_questions_is_refused(conn, answers_):
+    sid, marker_id, gen = several(conn)
+    status, out = answer_all(conn, sid, marker_id, gen, answers_)
+    assert (status, out) == (400, {"detail": "the answer does not fit the questions"})
+    assert session_row(conn, sid)["state"] == "needs_input"
+
+
+def test_a_whole_answer_needs_a_form_marker_and_the_right_one(conn):
+    sid, marker_id, gen = needs_answer(conn)  # one single-select question: buttons, no form
+    assert answer_all(conn, sid, marker_id, gen, [{"picks": [0]}]) == (409, NOT_OPEN)
+    sid, marker_id, gen = several(conn)
+    assert answer_all(conn, sid, marker_id + 1, gen, [{"picks": [0]}, {"picks": [0]}]) == (
+        409, NOT_OPEN)
+    assert answer_all(conn, sid, marker_id, gen + 1, [{"picks": [0]}, {"picks": [0]}]) == (
+        409, NOT_OPEN)
+
+
+def test_a_form_with_a_menu_past_row_9_points_to_the_panel(conn):
+    wide = {"question": "Which?", "options": [str(i) for i in range(9)], "multi_select": True}
+    sid, _, _ = needs_answer(conn, wide)
     assert offer_of(conn, sid) == {"buttons": [], "reason": "Answer in the panel"}
+
+
+def test_a_form_notice_carries_one_answer_button(conn):
+    sid, marker_id, _ = several(conn)
+    (marker,) = answers.states.markers_from_rows(session_row(conn, sid)["markers"])
+    assert answers.callbacks_for(sid, marker) == [
+        {"text": "Answer", "data": f"aq:{sid}:{marker_id}:go", "style": "primary"}]
 
 
 def test_permission_request_for_ask_user_question_offers_no_allow_deny(conn):
@@ -408,6 +499,19 @@ def test_the_needs_input_message_carries_answer_buttons_for_one_mapped_marker(co
     ingest(conn, token, sid, "Notification", notification_type="permission_prompt",
            message="Claude needs your permission to use Bash")
     assert [n["callbacks"] for n in notifications(conn)][1] == []
+
+
+def test_the_needs_input_message_of_a_form_carries_its_answer_button(conn):
+    sid, token = new_session(conn)
+    ingest(conn, token, sid, "PreToolUse", call_key="q2", tool_name="AskUserQuestion",
+           questions=[FRUIT, PETS])
+    marker_id = session_row(conn, sid)["markers"][0]["id"]
+    ingest(conn, token, sid, "Notification", notification_type="permission_prompt",
+           message="Claude needs your input")
+    [message] = notifications(conn)
+    assert message["callbacks"] == [
+        {"text": "Answer", "data": f"aq:{sid}:{marker_id}:go", "style": "primary"}]
+    assert message["quote"] == "Which fruit?\nWhich pets?"
 
 
 def test_get_session_includes_the_offer(conn):

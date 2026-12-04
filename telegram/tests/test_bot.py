@@ -259,7 +259,7 @@ def test_every_new_prefix_reaches_its_module(ctx, tg, handlers, data, module):
 
 def test_every_prefix_in_the_table_is_reachable(ctx, tg, handlers):
     prefixes = {data.split(":", 1)[0] for data, _ in SCREEN_PRESSES}
-    assert set(bot.CALLBACKS) == prefixes | {"ans", "ns", "sw", "swc", "swx", "nop", "nw"}
+    assert set(bot.CALLBACKS) == prefixes | {"ans", "aq", "ns", "sw", "swc", "swx", "nop", "nw"}
 
 
 @pytest.mark.parametrize("data", ["sw:1:3", "swc:1:3", "swx", "swx:1"])

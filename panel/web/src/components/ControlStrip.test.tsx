@@ -188,6 +188,20 @@ describe('ControlStrip', () => {
     expect(screen.queryByText('Answer in the panel')).toBeNull()
   })
 
+  it('shows the question form in the answer card for a dialog with questions', () => {
+    setup(detail(
+      { state: 'needs_input', display_state: 'needs_input', needs_input_kind: 'question',
+        markers: [{ id: 7, kind: 'question', text: 'Which colour?' }] },
+      {
+        buttons: [], reason: null,
+        questions: [{ text: 'Which colour?', options: ['Red', 'Blue'], multi: true }],
+      },
+    ))
+    expect(screen.getByRole('checkbox', { name: 'Red' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()
+    expect(screen.queryByText('Answer in the terminal')).toBeNull()
+  })
+
   it.each(['permission', 'question', 'elicitation', 'notify', 'startup', 'quota'])(
     'turns the message box off while a %s dialog is open', (kind) => {
       const { ws } = setup(detail(

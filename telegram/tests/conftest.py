@@ -41,6 +41,8 @@ class FakeTelegram:
     `rich_messages` is False, so screens go as plain text; a test of rich screens sets it True.
     `send_rich_message` and `edit_rich_message` record like their plain twins;
     `rich_fail_next(exc, n)` and `rich_edit_fail_next(exc, n)` make the next `n` raise `exc`.
+    `send_document` records its arguments, the content decoded; `document_fail_next(exc, n)`
+    makes the next `n` raise `exc`.
     """
 
     def __init__(self):
@@ -56,6 +58,22 @@ class FakeTelegram:
         self.rich_messages = False
         self._rich_failures = []
         self._rich_edit_failures = []
+        self._document_failures = []
+
+    def document_fail_next(self, exc, times):
+        self._document_failures = [exc] * times
+
+    def send_document(self, chat_id, name, content, mime, caption=None,
+                      message_thread_id=None, silent=False):
+        self.calls.append(("send_document", {
+            "chat_id": chat_id, "name": name, "content": content.decode("utf-8"),
+            "mime": mime, "caption": caption, "message_thread_id": message_thread_id,
+            "silent": silent}))
+        if self._document_failures:
+            raise self._document_failures.pop(0)
+        message_id = self._next_id
+        self._next_id += 1
+        return {"message_id": message_id}
 
     def rich_fail_next(self, exc, times):
         self._rich_failures = [exc] * times
@@ -64,9 +82,11 @@ class FakeTelegram:
         self._rich_edit_failures = [exc] * times
 
     def send_rich_message(self, chat_id, html, reply_markup=None, reply_to=None,
-                          message_thread_id=None):
+                          message_thread_id=None, silent=False):
         call = {"chat_id": chat_id, "html": html, "reply_markup": reply_markup,
                 "reply_to": reply_to}
+        if silent:
+            call["silent"] = True
         if message_thread_id is not None:
             call["message_thread_id"] = message_thread_id
         self.calls.append(("send_rich_message", call))

@@ -103,7 +103,7 @@ Names, not links: search for them. Each component's README has its run and test 
 - `machines` handles pairing, machine tokens, heartbeats and renames. `joins` handles connect requests without a code.
 - `commands` is the machine command queue: insert, the long-poll claim, results, expiry.
 - `sessions` holds the session rows and routes, the one guarded `end_session`, and the reconcile against heartbeat snapshots.
-- `events` ingests spooled hook events. `states` is the pure state machine: one event in, one effect out. `answers` handles answer buttons and dialog replies. `dialog_keys` maps an answer to the keys a dialog needs.
+- `events` ingests spooled hook events. `states` is the pure state machine: one event in, one effect out. `answers` handles answer buttons, whole answers to a question dialog and dialog replies. `dialog_keys` maps an answer to the keys a dialog needs.
 - `notify` builds every message's words and dedupe key. `outbox` and `deliveries` lease them to Telegram (per chat) and to web push. `tgsettings` holds quiet hours and the level per kind. `presence` holds the sessions the owner is watching in the panel, in memory, which make their own notices silent.
 - `schedules` and `recurrence` hold scheduled starts. `scheduler` runs the 15-second tick.
 - `watchdog` holds the watchdog's commands, events and heartbeat.
@@ -195,7 +195,7 @@ sequenceDiagram
 5. **Heartbeat.** Every 15 s the agent sends its tmux snapshot, boot time and `power` state. Core reconciles: it promotes a listed pane, ends a dead one, and ends a session missing from two snapshots in a row.
 6. **Watching.** The browser opens one socket per session. The agent streams pane bytes and transcript entries up its websocket. The panel forwards them by the machine id that socket proved.
 7. **Typing.** A browser that holds the writer claim sends keys. The panel rebuilds them as one frame to the agent, the agent types them with `send-keys`, and the agent acks.
-8. **Notices.** The telegram service leases one delivery at a time, sends it and reports the message id back. The panel's push sender leases the same notice on its own lane and pushes it to every subscribed device.
+8. **Notices.** The telegram service leases one delivery at a time, sends it and reports the message id back. A report whose quote was cut comes with its full summary, which the bot sends after it as a file. The panel's push sender leases the same notice on its own lane and pushes it to every subscribed device.
 9. **End.** A dead pane in a snapshot, or the agent's own `wm.ended` event, ends the session once, through `end_session`.
 
 The details of each step are in [sessions.md](sessions.md).

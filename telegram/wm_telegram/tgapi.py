@@ -18,6 +18,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 API_BASE = "https://api.telegram.org"
 
@@ -136,26 +137,28 @@ class TelegramApi:
         # sends every screen as plain HTML.
         self.rich_messages = True
 
-    def _post(self, method: str, payload: dict):
+    def _post(self, method: str, payload: dict | None = None, *, body: bytes | None = None,
+              content_type: str = "application/json"):
         """One call through the pacer: while held it fails fast; a 429 with `retry_after` holds
-        the calls after it."""
+        the calls after it. The call carries `payload` as JSON, or `body` as it is (an upload)."""
         if method not in UNHELD:
             seconds = self.pacer.remaining()
             if seconds:
                 raise held(method, seconds)
+        if body is None:
+            body = json.dumps(payload).encode("utf-8")
         try:
-            return self._call(method, payload)
+            return self._call(method, body, content_type)
         except urllib.error.HTTPError as err:
             seconds = retry_after(err)
             if seconds:
                 self.pacer.hold(seconds)
             raise
 
-    def _call(self, method: str, payload: dict):
+    def _call(self, method: str, body: bytes, content_type: str):
         url = f"{API_BASE}/bot{self.token}/{method}"
-        body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
-            url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+            url, data=body, headers={"Content-Type": content_type}, method="POST"
         )
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read().decode("utf-8")).get("result")
@@ -207,10 +210,12 @@ class TelegramApi:
         return self._edit("editMessageText", payload)
 
     def send_rich_message(self, chat_id, html, reply_markup=None, reply_to=None,
-                          message_thread_id=None) -> dict:
+                          message_thread_id=None, silent=False) -> dict:
         """sendRichMessage with `rich_message.html` (Bot API 10.1). `reply_to` is kept as in
         send_message: a deleted original still sends, as no reply."""
         payload = {"chat_id": chat_id, "rich_message": {"html": str(html)}}
+        if silent:
+            payload["disable_notification"] = True
         if reply_markup is not None:
             payload["reply_markup"] = reply_markup
         if reply_to is not None:
@@ -232,6 +237,21 @@ class TelegramApi:
         if reply_markup is not None:
             payload["reply_markup"] = reply_markup
         return self._edit("editMessageText", payload)
+
+    def send_document(self, chat_id, name: str, content: bytes, mime: str, caption=None,
+                      message_thread_id=None, silent=False) -> dict:
+        """sendDocument: `content` uploaded from memory as a new file named `name`, in one
+        multipart/form-data body; the caption is plain text."""
+        fields = {"chat_id": chat_id, "message_thread_id": message_thread_id,
+                  "caption": caption, "disable_notification": "true" if silent else None}
+        boundary = uuid.uuid4().hex
+        parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n'
+                 f"{value}\r\n".encode() for key, value in fields.items() if value is not None]
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="document"; '
+                     f'filename="{name}"\r\nContent-Type: {mime}\r\n\r\n'.encode())
+        body = b"".join(parts) + content + f"\r\n--{boundary}--\r\n".encode()
+        return self._post("sendDocument", body=body,
+                          content_type=f"multipart/form-data; boundary={boundary}")
 
     def edit_reply_markup(self, chat_id, message_id, reply_markup=None) -> dict | None:
         """Replace (or, with None, remove) a message's inline keyboard."""
