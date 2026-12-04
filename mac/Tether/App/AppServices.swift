@@ -229,13 +229,14 @@ final class AppServices {
         switch environment {
         case .live(let stateDir):
             let sshAuthSock = ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"]
-            let locate = {
-                WmLocator.locate(home: home).map {
-                    WmClient(wm: $0, home: home, user: NSUserName(), sshAuthSock: sshAuthSock)
-                }
-            }
+            let builtInURL = BuiltInAgent.tether(appBundle: environment.bundleURL)
+            let builtInFound = ToolLocator.isExecutableFile(builtInURL)
+            let client = { (wm: URL) in WmClient(wm: wm, home: home, user: NSUserName(), sshAuthSock: sshAuthSock) }
+            // With no tether installed the one this app carries runs the setup.
+            let locate = { (WmLocator.locate(home: home) ?? (builtInFound ? builtInURL : nil)).map(client) }
             return StatusStore(
-                stateDir: stateDir, client: locate(), isAlive: StatusStore.processIsAlive, relocate: locate
+                stateDir: stateDir, client: locate(), isAlive: StatusStore.processIsAlive, relocate: locate,
+                builtIn: builtInFound ? { client(builtInURL) } : nil
             )
         case .fixture(let fixture):
             let locate = {

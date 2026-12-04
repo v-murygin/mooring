@@ -66,6 +66,7 @@ struct AgentTab: View {
                     RunProgressRow(key: .agent(.installWatchdog))
                 }
                 LoginItemsSection(lockReason: lockReason, switching: $loginItems)
+                builtInSection
                 versionSection
                 repairSection
                 RootsEditor(lockReason: lockReason, restartTitle: restartTitle, onRestart: restart)
@@ -435,6 +436,35 @@ struct AgentTab: View {
         updateProblem = nil
         let title = "Update the agent to \(update.target.tag)"
         Task { await runner.run(.ctl(.update(tag: update.target.tag)), key: .agent(.updateAgent), title: title) }
+    }
+
+    // MARK: The built-in agent
+
+    /// Shown only while another install runs: a switch to the agent this app carries.
+    @ViewBuilder private var builtInSection: some View {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        if case .other(let located) = status.builtInUse(appBundle: Bundle.main.bundleURL), status.builtIn != nil {
+            Section {
+                LabeledContent {
+                    Button(BuiltInAgent.switchTitle, action: useBuiltIn)
+                        .disabled(bootstrapReason != nil)
+                        .lockedHelp(bootstrapReason)
+                } label: {
+                    Text("Built-in agent")
+                    Text(BuiltInAgent.otherLine(located, home: home))
+                }
+                RunProgressRow(key: .agent(.useBuiltIn))
+            }
+        }
+    }
+
+    private func useBuiltIn() {
+        Task {
+            await runner.run(
+                AgentActions.repair(status.wm), key: .agent(.useBuiltIn), title: "Switch to the built-in agent",
+                builtIn: true
+            )
+        }
     }
 
     // MARK: Repair and install

@@ -105,6 +105,8 @@ Run after `pair` or `join`. It:
 | `--launcher <path>` | Start both jobs through this Tether app's launcher (`agent-launcher`); the path is checked and a path that is not a Tether launcher is refused with `bad_launcher` |
 | `--no-launcher` | Start both jobs as `tether` directly |
 
+Run from the agent built into Tether.app, `install` first links `~/.local/bin/tether` and `wm` to it (replacing a link, refusing a regular file).
+
 `--launcher` and `--no-launcher` exclude each other, and the choice is remembered. Without either flag an existing job keeps its shape. `install` takes the control lock, so it exits 4 with the `busy` message while another action runs. It prints text only; it has no `--json`.
 
 ## `tether agent` and `tether watchdog`
@@ -204,7 +206,7 @@ Controls the agent's launchd job.
 | `restart` | Clears the crash-loop fuse and restarts a loaded job; a job that is not loaded fails with `not_loaded` |
 | `update <tag>` | Installs the release `<tag>` (`vX.Y.Z`) with `uv tool install`, then restarts the agent and the watchdog |
 
-`update` takes a tag and no other action does. The watchdog is restarted along with the agent. The answer is `{"v": 1, "ok", "action", "detail"}`, with `error` on a failure.
+`update` takes a tag and no other action does. The agent built into Tether.app refuses it with the `bundled` error: it is updated with the app. The watchdog is restarted along with the agent. The answer is `{"v": 1, "ok", "action", "detail"}`, with `error` on a failure.
 
 Errors: `busy` (exit 4), `not_loaded`, `launchd_unanswered`, `launchctl_failed`, `background_disabled`, `bad_tag`, `no_install_source`, `install_failed`.
 

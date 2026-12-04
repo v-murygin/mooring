@@ -97,7 +97,9 @@ public final class ActionRunner {
     /// `wm ctl` is on its way the run is refused, and the refusal shows in `key`'s row, unless
     /// that row's own run is the one on its way, which it leaves alone.
     @discardableResult
-    public func run(_ command: WmCommand, key: RunKey, title: String) async -> RunResult {
+    /// `builtIn` runs the command with the agent this app carries, not the one on PATH: the
+    /// switch to it from another install.
+    public func run(_ command: WmCommand, key: RunKey, title: String, builtIn: Bool = false) async -> RunResult {
         if let reason = lockReason {
             return running == key
                 ? RunResult(ok: false, exit: nil, message: reason, refused: true)
@@ -107,7 +109,7 @@ public final class ActionRunner {
             ?? status.refusal(for: command) {
             return refuse(command, key: key, title: title, refusal)
         }
-        guard let client = status.wmClient() else {
+        guard let client = builtIn ? status.builtIn?() : status.wmClient() else {
             return refuse(command, key: key, title: title, WmOutcome.notFound.problem)
         }
         begin(RunProgress(title: title, command: command, startedAt: now()), key: key)

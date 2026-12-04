@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from wm_agent import cliout, control_lock, paths
+from wm_agent import bundle, cliout, control_lock, paths
 from wm_agent.config import load_credentials
 from wm_agent.http import CoreClient, CoreUnreachable
 
@@ -374,6 +374,14 @@ def _install(args: argparse.Namespace) -> int:
     if creds is None:
         print("Run tether pair first", file=sys.stderr)
         return 1
+    agent = bundle.agent_dir()
+    if agent is not None:
+        try:
+            links = bundle.link(agent, Path.home() / ".local" / "bin")
+        except bundle.NotALink as refused:
+            print(f"{refused} is not a link; move it away and run again", file=sys.stderr)
+            return 1
+        print(f"{', '.join(str(p) for p in links)} -> {agent / 'bin' / 'tether'}")
     wm = current_wm()
     if wm is None:
         print("tether is not on PATH; install it with uv tool install first", file=sys.stderr)

@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import NoReturn
 
-from wm_agent import control_lock, fuse, install, launcher, paths, statefile
+from wm_agent import bundle, cliout, control_lock, fuse, install, launcher, paths, statefile
 from wm_agent.cli import agent_version
 from wm_agent.config import load_credentials
 from wm_agent.http import CoreClient, CoreUnreachable
@@ -483,8 +483,11 @@ class Watchdog:
     def install_release(self, tag: str) -> tuple[bool, str, str | None]:
         """Install the named release tag and put the agent onto it.
 
-        (ok, step log, error code): `bad_tag`, `no_install_source`, `install_failed` or None.
-        Only a release tag is installed: the tag becomes part of a git URL."""
+        (ok, step log, error code): `bundled`, `bad_tag`, `no_install_source`, `install_failed`
+        or None. Only a release tag is installed: the tag becomes part of a git URL. The agent
+        inside Tether.app is updated with the app, never by uv."""
+        if bundle.agent_dir() is not None:
+            return False, cliout.message("bundled"), "bundled"
         if not isinstance(tag, str) or not _TAG.fullmatch(tag):
             return False, f"not a release tag: {_tail(str(tag), 80)}", "bad_tag"
         try:

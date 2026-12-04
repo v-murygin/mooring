@@ -40,7 +40,7 @@ def test_errors_match_the_contract_codes():
     assert contract.load("wm-errors-v1.json") == {"v": 1, "codes": cliout.ERRORS}
     assert set(cliout.ERRORS) == {
         "root", "busy", "not_loaded", "launchctl_failed", "background_disabled", "bad_tag",
-        "no_install_source", "install_failed", "not_paired", "bad_key", "bad_value",
+        "no_install_source", "install_failed", "bundled", "not_paired", "bad_key", "bad_value",
         "config_unreadable", "config_unknown_key", "unknown_tool", "no_action",
         "sessions_live", "timeout", "cancelled", "not_console", "cswap_failed", "bad_server",
         "unreachable", "refused", "bad_answer", "launchd_unanswered", "bad_launcher",

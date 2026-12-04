@@ -90,6 +90,8 @@ public final class StatusStore {
         didSet { update(\.cliName, WmLocator.cliName(for: client?.wm)) }
     }
     @ObservationIgnored private let relocate: (() -> WmClient?)?
+    /// A client for the agent this app carries, while it has one.
+    @ObservationIgnored public let builtIn: (() -> WmClient?)?
     @ObservationIgnored private let stateDir: URL
     /// The clock the readings are aged by; frozen in fixture mode.
     @ObservationIgnored public let now: () -> Date
@@ -115,7 +117,8 @@ public final class StatusStore {
         client: WmClient?,
         now: @escaping () -> Date = Date.init,
         isAlive: @escaping (Int) -> Bool,
-        relocate: (() -> WmClient?)? = nil
+        relocate: (() -> WmClient?)? = nil,
+        builtIn: (() -> WmClient?)? = nil
     ) {
         self.stateDir = stateDir
         self.client = client
@@ -123,6 +126,7 @@ public final class StatusStore {
         self.now = now
         self.isAlive = isAlive
         self.relocate = relocate
+        self.builtIn = builtIn
     }
 
     /// True while a process with this pid exists, also one owned by another user.
@@ -214,6 +218,11 @@ public final class StatusStore {
     /// The owner started something on the agent from the app: Start, an install, an update.
     public func noteOwnerAction() {
         lastOwnerAction = now()
+    }
+
+    /// Which agent this Mac runs: the built-in one, another install, or none.
+    public func builtInUse(appBundle: URL) -> BuiltInAgent.Use {
+        BuiltInAgent.use(located: wmClient()?.wm, appBundle: appBundle, isExecutable: ToolLocator.isExecutableFile)
     }
 
     /// The client, looked for again while there is none.

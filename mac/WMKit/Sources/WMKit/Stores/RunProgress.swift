@@ -3,6 +3,7 @@ import Foundation
 /// The agent rows whose runs show their progress in place.
 public enum AgentRun: Hashable, Sendable {
     case repair
+    case useBuiltIn
     case installWatchdog
     case updateAgent
     case loginItems

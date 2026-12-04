@@ -62,6 +62,8 @@ def _act(action: str, tag: str | None) -> tuple[str | None, dict, str]:
     dog = watchdog.Watchdog(None, install.AGENT_LABEL, paths.state_dir(), run=steps)
     if action == "update":
         ok, log, code = dog.install_release(tag)
+        if code == "bundled":
+            return code, {}, log
         if code == "bad_tag":
             return code, {"tag": tag}, log
         if code == "no_install_source":
