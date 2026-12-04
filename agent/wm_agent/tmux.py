@@ -296,7 +296,8 @@ def list_panes() -> list[PaneInfo] | None:
     panes: dict[int, PaneInfo] = {}
     try:
         for line in result.stdout.splitlines():
-            name, *fields = line.split("\t")
+            # the folder is the last field and the only free text: a tab in it stays in it
+            name, *fields = line.split("\t", 8)
             match = _SESSION_NAME.fullmatch(name)
             if match is None:
                 continue

@@ -155,7 +155,7 @@ In a bot with topic mode on, `needs_input`, `failed`, `report`, `paused`, `comma
 
 ### Pull requests
 
-For each live session it started, the agent reads the pull request of the branch checked out in the session's folder, every 2 minutes, with the Mac's own signed-in `gh`: the newest pull request of that branch, open or not. Without `gh`, or signed out of it, nothing is read and the last state stays. A session started outside the platform is not followed, and an ended session keeps its last state. Only the number, the link and the states reach core, never a title, a comment or a check's log ([the heartbeat](reference/protocol.md#heartbeat)).
+For each live session it started, the agent reads the pull request of the branch checked out in the session's folder, every 2 minutes, with the Mac's own signed-in `gh`: the newest pull request of that branch from the repository itself, open or not; a pull request from a fork is not the session's. Without `gh`, or signed out of it, nothing is read and the last state stays. A session started outside the platform is not followed, and an ended session keeps its last state. Only the number, the link and the states reach core, never a title, a comment or a check's log ([the heartbeat](reference/protocol.md#heartbeat)).
 
 The session shows one status, the first that holds: Merged, Closed, Conflict, CI failing, Changes requested, CI running, Approved, else Open (Draft for a draft). A change into CI failing, Conflict, Changes requested or Merged, and CI passing again after CI failing, sends one `pr` notice with a Pull request button; sessions that share a pull request get one notice between them. The first state a session gets sends nothing.
 

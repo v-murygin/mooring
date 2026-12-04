@@ -22,7 +22,10 @@ AUTH_RECHECK_SECONDS = 600.0
 GH_TIMEOUT_SECONDS = 15.0
 GIT_TIMEOUT_SECONDS = 10.0
 URL_MAX_CHARS = 300
-_FIELDS = "number,url,state,isDraft,mergeable,reviewDecision,statusCheckRollup"
+_FIELDS = ("number,url,state,isDraft,mergeable,reviewDecision,statusCheckRollup,"
+           "isCrossRepository")
+# Enough of a branch's newest pull requests to find one from this repository among forks'.
+_LIST_LIMIT = "5"
 _STATES = {"OPEN": "open", "MERGED": "merged", "CLOSED": "closed"}
 _REVIEWS = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes_requested",
             "REVIEW_REQUIRED": "required"}
@@ -98,6 +101,9 @@ class PrReader:
         self._mono = monotonic
         self._auth_at: float | None = None
         self._auth_ok = False
+        # GitHub answers `mergeable: UNKNOWN` while it computes, often right after the base
+        # moved: the last known answer per pull request stands until a real one comes.
+        self._conflict: dict[str, bool] = {}
 
     def _env(self) -> dict[str, str]:
         return {**os.environ, "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"}
@@ -123,7 +129,7 @@ class PrReader:
         return ok
 
     def _lookup(self, gh: str, top: Path, branch: str) -> tuple[bool, dict | None]:
-        args = ["pr", "list", "--head", branch, "--state", "all", "--limit", "1",
+        args = ["pr", "list", "--head", branch, "--state", "all", "--limit", _LIST_LIMIT,
                 "--json", _FIELDS]
         try:
             done = self._run(gh, args, cwd=top)
@@ -132,8 +138,15 @@ class PrReader:
             return False, None
         if not isinstance(items, list):
             return False, None
-        first = items[0] if items and isinstance(items[0], dict) else None
-        return True, None if first is None else summarize(first)
+        own = next((i for i in items if isinstance(i, dict)
+                    and i.get("isCrossRepository") is not True), None)
+        value = None if own is None else summarize(own)
+        if value is not None:
+            if own.get("mergeable") == "UNKNOWN":
+                value["conflict"] = self._conflict.get(value["url"], False)
+            else:
+                self._conflict[value["url"]] = value["conflict"]
+        return True, value
 
     def read(self, panes: list[PaneInfo]) -> dict[int, dict | None]:
         gh = self._gh or find_gh()

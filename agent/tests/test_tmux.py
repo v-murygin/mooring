@@ -286,6 +286,13 @@ def test_a_dead_pane_with_no_pid_hides_no_other_pane(run):
     ]
 
 
+def test_a_tab_in_a_pane_folder_keeps_every_pane(run):
+    run(stdout=f"cs-2\t0\t\t\t254\t2\t\t1795383644\t/Users/x/a\tb\n{_DEAD_37}\n")
+    panes = tmux.list_panes()
+    assert panes is not None and [p.session_id for p in panes] == [2, 4]
+    assert panes[0].cwd == "/Users/x/a\tb"
+
+
 # Names no server runs on: with the guard reverted, teardown kills the named server.
 @pytest.mark.parametrize("name", ["wm-guard-probe", "wm-testx"])
 def test_real_tmux_refuses_a_socket_outside_the_test_names(name, request, monkeypatch):

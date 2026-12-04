@@ -138,9 +138,9 @@ def test_read_uses_the_branch_of_the_pane_folder(gh, tmp_path):
     got = prs.PrReader(gh=str(gh.path)).read([pane(5, top / "sub")])
     assert got == {5: prs.summarize(raw())}
     [call] = gh.lists()
-    assert call["argv"] == ["pr", "list", "--head", "feat/x", "--state", "all", "--limit", "1",
+    assert call["argv"] == ["pr", "list", "--head", "feat/x", "--state", "all", "--limit", "5",
                             "--json", ("number,url,state,isDraft,mergeable,reviewDecision,"
-                                       "statusCheckRollup")]
+                                       "statusCheckRollup,isCrossRepository")]
     assert Path(call["cwd"]).resolve() == top.resolve()
 
 
@@ -196,3 +196,26 @@ def test_read_signed_out_rechecks_after_a_while(gh, tmp_path):
     assert len([c for c in gh.calls() if c["argv"][:1] == ["auth"]]) == 1
     clock.t += 1
     assert reader.read([pane(5, top)]) == {5: prs.summarize(raw())}
+
+
+def test_read_unknown_mergeable_keeps_the_last_known_conflict(gh, tmp_path):
+    top = repo(tmp_path / "r")
+    reader = prs.PrReader(gh=str(gh.path))
+    gh.set(out=json.dumps([raw(mergeable="UNKNOWN")]))
+    assert reader.read([pane(5, top)])[5]["conflict"] is False      # nothing known yet
+    gh.set(out=json.dumps([raw(mergeable="CONFLICTING")]))
+    assert reader.read([pane(5, top)])[5]["conflict"] is True
+    gh.set(out=json.dumps([raw(mergeable="UNKNOWN")]))
+    assert reader.read([pane(5, top)])[5]["conflict"] is True       # GitHub still computing
+    gh.set(out=json.dumps([raw(mergeable="MERGEABLE")]))
+    assert reader.read([pane(5, top)])[5]["conflict"] is False
+
+
+def test_read_skips_pull_requests_from_forks(gh, tmp_path):
+    top = repo(tmp_path / "r")
+    fork = raw(number=9, url="https://github.com/o/r/pull/9", isCrossRepository=True)
+    own = raw(isCrossRepository=False)
+    gh.set(out=json.dumps([fork, own]))
+    assert prs.PrReader(gh=str(gh.path)).read([pane(5, top)]) == {5: prs.summarize(own)}
+    gh.set(out=json.dumps([fork]))
+    assert prs.PrReader(gh=str(gh.path)).read([pane(5, top)]) == {5: None}
