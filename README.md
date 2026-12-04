@@ -79,7 +79,7 @@ All docs are listed in [docs/README.md](docs/README.md): guides for using Tether
 
 ## Status
 
-Version 0.6.0. The five component versions (agent, core, panel, telegram and the Mac app) move in lockstep, and `tests/test_versions.py` checks that they match. Releases are published on [GitHub Releases](https://github.com/v-murygin/tether/releases). Tether is a private project with a single owner; issues are tracked on GitHub ([labels](docs/development.md#issues-and-labels)).
+Version 0.12.0. The five component versions (agent, core, panel, telegram and the Mac app) move in lockstep, and `tests/test_versions.py` checks that they match. Releases are published on [GitHub Releases](https://github.com/v-murygin/tether/releases). Tether is a private project with a single owner; issues are tracked on GitHub ([labels](docs/development.md#issues-and-labels)).
 
 ## Third-party code
 
