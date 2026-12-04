@@ -18,6 +18,7 @@ public final class Preferences {
         public static let logFollow = "logFollow"
         public static let appUpdateCheckedAt = "appUpdateCheckedAt"
         public static let appUpdatePending = "appUpdatePending"
+        public static let appUpdatesAutomatic = "appUpdatesAutomatic"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -100,6 +101,17 @@ public final class Preferences {
     public var logFollow: Bool {
         get { read(\.logFollow) { bool(Key.logFollow, default: true) } }
         set { write(\.logFollow, Key.logFollow, newValue, inEffect: bool(Key.logFollow, default: true)) }
+    }
+
+    /// Updates install themselves: downloaded when found, put in place when no session runs.
+    public var appUpdatesAutomatic: Bool {
+        get { read(\.appUpdatesAutomatic) { bool(Key.appUpdatesAutomatic, default: false) } }
+        set {
+            write(
+                \.appUpdatesAutomatic, Key.appUpdatesAutomatic, newValue,
+                inEffect: bool(Key.appUpdatesAutomatic, default: false)
+            )
+        }
     }
 
     /// When a check last found the app up to date; cleared once a newer release is seen.

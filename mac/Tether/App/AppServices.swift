@@ -28,6 +28,7 @@ final class AppServices {
     let menu: MenuCommands
     let logs: LogStore
     let notifier: HealthNotifier
+    let poster: any NotificationPosting
     /// A fixture's checks answer from its scenario, never from a real signature.
     let codeChecker: any CodeChecking
     let updater: AppUpdater
@@ -69,12 +70,14 @@ final class AppServices {
         )
         logs = Self.logStore(environment, preferences)
         updater = Self.appUpdater(
-            environment, preferences: preferences, tools: tools, runner: runner, lid: lid, checker: codeChecker
+            environment, preferences: preferences, tools: tools, runner: runner, lid: lid, checker: codeChecker,
+            status: status
         )
         let opener = opener
         let preferences = preferences
         let live = if case .live = environment { true } else { false }
         let poster: any NotificationPosting = live ? NotificationCenterPoster(center: UNUserNotificationCenter.current()) : RecordingPoster()
+        self.poster = poster
         notifier = HealthNotifier(
             status: status,
             poster: poster,
@@ -129,7 +132,7 @@ final class AppServices {
     /// and the relaunch notice.
     private static func appUpdater(
         _ environment: AppEnvironment, preferences: Preferences, tools: ToolsStore, runner: ActionRunner,
-        lid: RemoteAccess, checker: any CodeChecking
+        lid: RemoteAccess, checker: any CodeChecking, status: StatusStore
     ) -> AppUpdater {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let live = if case .live = environment { true } else { false }
@@ -169,7 +172,9 @@ final class AppServices {
             // later runs a modal loop, and the job that would reply waits behind the asking one.
             terminate: {
                 if live { NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0) }
-            }
+            },
+            // An automatic update relaunches the app and restarts the agent only with no session live.
+            idle: { [status] in (status.agent?.sessionsLive ?? 0) == 0 }
         )
     }
 
@@ -185,12 +190,31 @@ final class AppServices {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         updates = Task {
             await updater.launch()
+            if let version = updater.updatedTo {
+                await afterAppUpdate(version)
+            }
             if live {
                 await updater.runSchedule()
                 return
             }
             if action == "check" || action == "download" { await updater.check(manual: true) }
             if action == "download" { await updater.download() }
+        }
+    }
+
+    /// The first launch after an update: the agent built into the old copy still runs, so it is
+    /// restarted onto the new one; an automatic update says it happened.
+    private func afterAppUpdate(_ version: SemVer) async {
+        await status.refresh()
+        if status.builtInUse(appBundle: environment.bundleURL) == .inUse,
+           status.agent?.agentVersion != version.description {
+            _ = await runner.run(.ctl(.restart), key: .agent(.updateAgent), title: "Restart the agent on Tether \(version)")
+        }
+        if preferences.appUpdatesAutomatic {
+            await poster.post(HealthNotice(
+                id: "updated", title: "Tether updated to \(version)",
+                body: "The app and its agent run \(version).", opens: .general
+            ))
         }
     }
 

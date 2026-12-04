@@ -8,6 +8,7 @@ struct AboutSection: View {
     @Environment(SettingsRouter.self) private var router
     @Environment(AppUpdater.self) private var updater
     @Environment(LauncherStore.self) private var launcher
+    @Environment(Preferences.self) private var preferences
 
     var body: some View {
         let app = AppIdentity.version
@@ -18,6 +19,18 @@ struct AboutSection: View {
         )
         Section {
             update(app: app)
+            Picker(selection: Binding(
+                get: { preferences.appUpdatesAutomatic },
+                set: { preferences.appUpdatesAutomatic = $0 }
+            )) {
+                Text("Manual").tag(false)
+                Text("Automatic").tag(true)
+            } label: {
+                Text("Updates")
+                Text(preferences.appUpdatesAutomatic
+                    ? "A new release installs itself once no session runs, the agent with it."
+                    : "Tether says when a release is out; you install it.")
+            }
             if let updated = updater.updatedTo {
                 Label(AppUpdateState.updatedLine(updated), systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
