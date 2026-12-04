@@ -82,18 +82,4 @@ struct PowerTextTests {
         #expect(PowerText.holders(try facts(holders: "[]")) == nil)
         #expect(PowerText.holders(try facts(holders: "null")) == nil)
     }
-
-    @Test func noCommandCopyLineRemains() {
-        #expect(!PowerText.lidExplanation.contains("pmset"))
-        #expect(!PowerText.lidExplanation.contains("never changes it"))
-    }
-
-    @Test func theLidExplanationIsExactly() {
-        #expect(PowerText.lidExplanation == """
-            With the lid closed a MacBook sleeps, and everything stops: the agent, your sessions and \
-            their connection. Keep awake cannot prevent it - macOS forces this sleep. A MacBook keeps \
-            running with the lid closed in closed-display mode: on power, with an external display \
-            connected.
-            """)
-    }
 }

@@ -127,6 +127,7 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
     from wm_agent.forwarder import Forwarder
     from wm_agent.http import CoreClient
     from wm_agent.keepawake import KeepAwake
+    from wm_agent.lidguard import LidGuard
     from wm_agent.localstatus import LocalStatus
     from wm_agent.modeswitch import ModeSwitch
     from wm_agent.queries import Queries
@@ -173,6 +174,7 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
         attachments.sweep,
         status,
         KeepAwake(agent_pid=os.getpid()),
+        LidGuard(),
         launcher_pid,
         sleep_state=power.sleep_state,
     )

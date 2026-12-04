@@ -19,11 +19,19 @@ public struct KeepAwakeSettings: Decodable, Sendable, Equatable {
     public let when: ContractEnum<KeepAwakeWhen>
     public let power: ContractEnum<KeepAwakePower>
     public let display: ContractEnum<KeepAwakeDisplay>
+    /// Remote access; nil from an agent before it.
+    public let lid: ContractEnum<KeepAwakeWhen>?
+    public let batteryFloor: ContractEnum<RemoteBatteryFloor>?
 
-    public init(when: KeepAwakeWhen, power: KeepAwakePower, display: KeepAwakeDisplay) {
+    public init(
+        when: KeepAwakeWhen, power: KeepAwakePower, display: KeepAwakeDisplay,
+        lid: KeepAwakeWhen? = nil, batteryFloor: RemoteBatteryFloor? = nil
+    ) {
         self.when = .known(when)
         self.power = .known(power)
         self.display = .known(display)
+        self.lid = lid.map { .known($0) }
+        self.batteryFloor = batteryFloor.map { .known($0) }
     }
 }
 

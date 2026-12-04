@@ -120,7 +120,8 @@
       "active": true,
       "since": "2026-11-22T03:10:05Z",
       "pid": 5120,
-      "reason": "1 live session, on power"
+      "reason": "1 live session, on power",
+      "remote": {"mode": "off", "battery_floor": 20, "state": "off"}
     }
   },
   "agent_age_seconds": 2,

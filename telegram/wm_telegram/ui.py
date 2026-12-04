@@ -293,7 +293,7 @@ def ago(iso: str | None, now: float | None = None) -> str:
     return tg_time(then.timestamp(), "r", text if text == "now" else f"{text} ago")
 
 
-ASLEEP_HINT = "open its lid, or turn on Keep awake with the lid closed in the Tether app"
+ASLEEP_HINT = "open its lid, or turn on Remote access in the Tether app"
 
 
 def reachable(machine: dict) -> bool:

@@ -227,6 +227,8 @@ Reads or changes `config.toml` one key at a time. A write keeps every key the fi
 | `keep_awake.when` | `"off"`, `"sessions"` or `"always"` | Within 5 seconds |
 | `keep_awake.power` | `"ac"` or `"any"` | Within 5 seconds |
 | `keep_awake.display` | `"allow"` or `"on"` | Within 5 seconds |
+| `keep_awake.lid` | `"off"`, `"sessions"` or `"always"` | Within 5 seconds |
+| `keep_awake.battery_floor` | `"10"`, `"20"`, `"30"`, `"40"` or `"50"` | Within 5 seconds |
 
 ```
 tether config set roots '["/Users/me/Development"]'

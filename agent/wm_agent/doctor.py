@@ -485,8 +485,14 @@ def _keep_awake(ctx):
     pid = state.get("pid")
     if reason.startswith("failed"):
         return _failed(reason, info(reason))
-    setting = dataclasses.asdict(_value(ctx.keep_awake))
+    full = dataclasses.asdict(_value(ctx.keep_awake))
+    setting = {key: full[key] for key in ("when", "power", "display")}
     running = {key: state.get(key) for key in setting}
+    remote = state.get("remote")
+    if isinstance(remote, dict):
+        # Remote access reports its own keys: the mode and the floor as a number.
+        setting |= {"lid": full["lid"], "battery_floor": full["battery_floor"]}
+        running |= {"lid": remote.get("mode"), "battery_floor": str(remote.get("battery_floor"))}
     if running != setting:
         changed = ", ".join(f"{key} {running[key]} (set to {setting[key]})"
                             for key in setting if running[key] != setting[key])

@@ -379,7 +379,9 @@ def test_one_log_line_per_state_change(caplog):
 def test_state_matches_the_status_contract():
     awake, _, _ = make()
     state = awake.tick(1, DEFAULT)
-    contract.assert_shape(state, contract.load("status-v1.json")["keep_awake"])
+    fixture = dict(contract.load("status-v1.json")["keep_awake"])
+    del fixture["remote"]                         # remote access adds it (test_lidguard)
+    contract.assert_shape(state, fixture)
     assert list(state) == ["when", "power", "display", "active", "since", "pid", "reason"]
     assert state["since"] == "2026-11-18T11:23:20Z"
 

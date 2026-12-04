@@ -1,21 +1,15 @@
 import SwiftUI
 import WMKit
 
-/// While the Mac is set to stay awake with the lid closed: a disabled line that says so and the
-/// Undo item. A failure of the last change stays under them.
+/// While remote access is set: one disabled line with what it does now.
 struct MenuLid: View {
     @Environment(StatusStore.self) private var status
-    @Environment(LidSleep.self) private var lid
 
     var body: some View {
-        if LidText.menuShows(status.wm?.power) {
+        let remote = status.agent?.keepAwake?.remote
+        if RemoteAccessText.menuShows(remote) {
             Section {
-                Text(LidText.menuLine)
-                Button(LidText.undoButton) { Task { await lid.undo() } }
-                    .disabled(lid.working)
-                if let message = lid.message {
-                    Text(message)
-                }
+                Text(RemoteAccessText.line(remote))
             }
         }
     }

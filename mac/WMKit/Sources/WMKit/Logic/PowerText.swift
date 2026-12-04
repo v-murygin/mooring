@@ -62,12 +62,4 @@ public enum PowerText {
     public static func settingsPane(_ facts: PowerFacts) -> String {
         facts.isLaptop == true ? "Battery" : "Energy"
     }
-
-    /// What the lid box says first: why a closed MacBook stops, and the one way it keeps running.
-    public static let lidExplanation = """
-        With the lid closed a MacBook sleeps, and everything stops: the agent, your sessions and \
-        their connection. Keep awake cannot prevent it - macOS forces this sleep. A MacBook keeps \
-        running with the lid closed in closed-display mode: on power, with an external display \
-        connected.
-        """
 }

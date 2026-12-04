@@ -18,7 +18,9 @@
     "keep_awake": {
       "when": "sessions",
       "power": "ac",
-      "display": "allow"
+      "display": "allow",
+      "lid": "off",
+      "battery_floor": "20"
     }
   }
 }

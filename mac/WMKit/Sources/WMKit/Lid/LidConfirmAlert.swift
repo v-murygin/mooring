@@ -7,7 +7,7 @@ public struct LidConfirmAlert {
     public let alert: NSAlert
     public let cancel: NSButton
 
-    public static func make(_ confirm: LidText.Confirm) -> LidConfirmAlert {
+    public static func make(_ confirm: RemoteAccessText.Confirm) -> LidConfirmAlert {
         let alert = NSAlert()
         alert.messageText = confirm.title
         alert.informativeText = confirm.text

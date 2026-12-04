@@ -102,6 +102,8 @@ Two more are set by Tether, not by you. The agent puts `WM_SESSION_ID` (the sess
 | `keep_awake.when` | `off`, `sessions`, `always` | `sessions` | When the Mac stays awake: never, while a session's tmux pane is open (plus 2 minutes after the last one ends), or always. Scheduled runs and remote starts need `always`: a schedule never starts on a sleeping Mac. |
 | `keep_awake.power` | `ac`, `any` | `ac` | Keep awake only on the power adapter, or also on battery. |
 | `keep_awake.display` | `allow`, `on` | `allow` | Whether the display may sleep. A dark display stops nothing. |
+| `keep_awake.lid` | `off`, `sessions`, `always` | `off` | Remote access: when the Mac stays awake with its lid closed (the system `SleepDisabled` flag, through the sudoers rule the Mac app installs). Needs that rule; without it the state reads `needs_permission`. |
+| `keep_awake.battery_floor` | `10`, `20`, `30`, `40`, `50` | `20` | On battery, the percent under which remote access lets the Mac sleep again. |
 
 A wrong type for `roots`, `models` or `forbidden_modes` is refused with its key named; a bad `keep_awake` value is logged and that key keeps its default, so a hand edit never stops the agent.
 
@@ -113,6 +115,8 @@ forbidden_modes = ["bypassPermissions"]
 when = "sessions"
 power = "ac"
 display = "allow"
+lid = "off"
+battery_floor = "20"
 ```
 
 ### Files on a Mac
