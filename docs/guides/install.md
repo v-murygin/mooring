@@ -40,7 +40,7 @@ Prerequisites: macOS, [uv](https://docs.astral.sh/uv/), tmux, git and Claude Cod
    tether install [--watchdog] [--alias]
    ```
 
-   `tether install` needs `tether` on PATH and a paired machine. It writes:
+   `tether install` needs `tether` on PATH and a paired machine. Run from the agent built into Tether.app, it first links `~/.local/bin/tether` and `wm` to it. It writes:
    - the fast-path hook script `~/.local/state/workflow-murygin/bin/wm-hook-fast`;
    - the hook entries in `~/.claude/settings.json` (thirteen: `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `PermissionDenied`, `PostToolUse`, `PostToolUseFailure`, `Elicitation`, `ElicitationResult`, `Notification`, `Stop`, `StopFailure`, `SessionEnd`, and `PreToolUse` for `AskUserQuestion`), merged without touching any hook of yours;
    - three guard rules added to `permissions.deny` in the same file, so sessions cannot read or overwrite the agent's key file or write its spool ([why](../security.md#sessions-and-the-key-file)); every rule of yours and every other key stays as it was; before each write it saves the existing file as `settings.json.wm-backup-<UTC time>` next to it, never over an earlier backup;
@@ -91,7 +91,7 @@ rm ~/Library/LaunchAgents/com.murygin.workflow-murygin.agent.plist
 rm ~/Library/LaunchAgents/com.murygin.workflow-murygin.watchdog.plist
 ```
 
-The hook entries in `~/.claude/settings.json` do nothing without a paired agent, and the backups `settings.json.wm-backup-*` stay. `uv tool uninstall tether` removes the program.
+The hook entries in `~/.claude/settings.json` do nothing without a paired agent, and the backups `settings.json.wm-backup-*` stay. `uv tool uninstall tether` removes the program; a built-in agent goes with Tether.app, and the links `~/.local/bin/tether` and `wm` can then be removed.
 
 ## Where things live
 
@@ -108,6 +108,9 @@ The hook entries in `~/.claude/settings.json` do nothing without a paired agent,
 | `~/.local/state/workflow-murygin/status.json` | the agent's own state, rewritten every few seconds; read by `tether status` and the Mac app |
 | `~/.local/state/workflow-murygin/watchdog.json` | the watchdog's last pass and action; read the same way |
 | `~/.local/state/workflow-murygin/bin/wm-hook-fast` | the fast-path hook script |
+| `~/.local/state/workflow-murygin/lid.held` | present while the agent holds `SleepDisabled` for remote access |
+| `~/.local/bin/tether`, `wm` | links into `Tether.app/Contents/Resources/agent/bin/tether` for the built-in agent |
+| `/etc/sudoers.d/tether` | the remote access rule the app writes once |
 | `~/Library/Logs/workflow-murygin-agent.out.log` and `workflow-murygin-agent.err.log` | standard output and error of the agent LaunchAgent |
 | `~/Library/Logs/workflow-murygin-watchdog.out.log` and `workflow-murygin-watchdog.err.log` | the same for the watchdog LaunchAgent |
 | `~/Library/LaunchAgents/com.murygin.workflow-murygin.agent.plist` and `...watchdog.plist` | the two LaunchAgents, labels `com.murygin.workflow-murygin.agent` and `com.murygin.workflow-murygin.watchdog` |

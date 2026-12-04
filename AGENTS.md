@@ -21,7 +21,7 @@ How the parts talk: [docs/architecture.md](docs/architecture.md). Local runs, th
 ## Always
 
 - Only core talks to Postgres; telegram, panel and agent reach it over HTTP.
-- Tests never touch the real machine: not `~/.claude`, `~/Library/LaunchAgents`, `~/.config/workflow-murygin`, `~/.local/state/workflow-murygin`, cswap state or the default tmux socket. Real tmux runs only on a private `wm-test-*` socket; `tmux`, `cswap`, `claude` and `launchctl` are fakes.
+- Tests never touch the real machine: not `~/.claude`, `~/.local/bin`, `~/Library/LaunchAgents`, `~/.config/workflow-murygin`, `~/.local/state/workflow-murygin`, cswap state or the default tmux socket. Real tmux runs only on a private `wm-test-*` socket; `tmux`, `cswap`, `claude` and `launchctl` are fakes.
 - Swift tests run fakes only: wm, gh, hdiutil, spctl, ditto, the code checker and the AppleScript runner; never the real ones, launchctl or codesign.
 - A test that needs Postgres errors when `WM_TEST_DSN` is unreachable; it never skips.
 - A change to behaviour, a command, config or an API updates its doc in the same commit.
@@ -29,7 +29,7 @@ How the parts talk: [docs/architecture.md](docs/architecture.md). Local runs, th
 ## Ask first
 
 - Schema changes in `db/schema.sql`.
-- Release steps ([docs/release.md](docs/release.md)), deploys, and anything that touches production or a real Mac's agent, LaunchAgents or tmux.
+- Release steps ([docs/release.md](docs/release.md)), deploys, and anything that touches production or a real Mac's agent, LaunchAgents, tmux, `pmset` sleep settings or its sudoers rule.
 
 ## Never
 

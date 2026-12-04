@@ -116,7 +116,7 @@ tether agent
 tether watchdog
 ```
 
-The two long-running processes. launchd starts them; a person does not. `agent` is the daemon described in [protocol](protocol.md): heartbeat, command claims, event forwarding and the panel websocket. `agent` refuses to start while the crash-loop fuse is tripped, and exits 0 when the Mac is not paired. `watchdog` restarts a hung agent, and carries the owner's start, stop, restart and update commands to it. Both are covered in [the agent README](../../agent/README.md).
+The two long-running processes. launchd starts them; a person does not. `agent` is the daemon described in [protocol](protocol.md): heartbeat, command claims, event forwarding and the panel websocket. `agent` refuses to start while the crash-loop fuse is tripped, and exits 0 when the Mac is not paired. `watchdog` restarts a hung agent, carries the owner's start, stop, restart and update commands to it, and lets the Mac sleep again when it finds the agent gone while it held `SleepDisabled` for remote access. Both are covered in [the agent README](../../agent/README.md).
 
 ## `tether hook`
 
@@ -177,7 +177,7 @@ Inside a session: labels it. A key matches `[a-z][a-z0-9_]{0,31}`; a value is at
 tether status [--json]
 ```
 
-What this Mac knows without asking the platform: the version, whether it is paired, the agent's and the watchdog's launchd jobs, the crash-loop fuse, how long ago the agent and the watchdog were alive, the agent's own status file (core and panel link, sessions, accounts, roots, keep awake), whether a restart is needed, power, and whether another action is running.
+What this Mac knows without asking the platform: the version, whether it is paired, the agent's and the watchdog's launchd jobs, the crash-loop fuse, how long ago the agent and the watchdog were alive, the agent's own status file (core and panel link, sessions, accounts, roots, keep awake and remote access), whether a restart is needed, power, and whether another action is running.
 
 With `--json` the answer is the object in [`mac/Contract/wm-status-v1.json`](../../mac/Contract/wm-status-v1.json). Its `commands` list names the optional commands this version has (`accounts switch`, `install --launcher`, `join`, `machine rename`, `tools latest`); the app turns a feature on only when its entry is there.
 
@@ -208,7 +208,7 @@ Controls the agent's launchd job.
 
 `update` takes a tag and no other action does. The agent built into Tether.app refuses it with the `bundled` error: it is updated with the app. The watchdog is restarted along with the agent. The answer is `{"v": 1, "ok", "action", "detail"}`, with `error` on a failure.
 
-Errors: `busy` (exit 4), `not_loaded`, `launchd_unanswered`, `launchctl_failed`, `background_disabled`, `bad_tag`, `no_install_source`, `install_failed`.
+Errors: `busy` (exit 4), `not_loaded`, `launchd_unanswered`, `launchctl_failed`, `background_disabled`, `bad_tag`, `no_install_source`, `install_failed`, `bundled` (the agent ships inside Tether.app).
 
 ## `tether config`
 
@@ -296,7 +296,7 @@ Every `--json` failure carries `error.code` and `error.message`. The full table,
 | `not_paired` | This Mac has no credentials |
 | `bad_server`, `unreachable`, `refused`, `bad_answer` | The platform URL is not accepted, did not answer, refused the request, or answered unexpectedly |
 | `not_loaded`, `launchd_unanswered`, `launchctl_failed`, `background_disabled` | A launchd job is missing, did not answer, failed, or is blocked in System Settings |
-| `bad_tag`, `no_install_source`, `install_failed` | An update could not be installed |
+| `bad_tag`, `no_install_source`, `install_failed`, `bundled` | An update could not be installed (`bundled`: the agent ships inside Tether.app) |
 | `bad_key`, `bad_value`, `config_unreadable`, `config_unknown_key` | `config` refused the key, the value or the file |
 | `unknown_tool`, `no_action`, `sessions_live`, `timeout`, `cancelled`, `not_console`, `cswap_failed`, `latest_failed` | `tools` could not do what was asked |
 | `bad_launcher` | `install --launcher` got a path that is not a Tether launcher |

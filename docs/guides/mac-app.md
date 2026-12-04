@@ -7,7 +7,7 @@ It shows whether this Mac's agent runs and reaches the server, starts, stops and
 ## What the app never does
 
 - It never talks to the server itself: server calls go through `tether` (and release checks through `gh`). It never opens `credentials.json` and holds no token.
-- It never runs sudo and has no privileged helper. The one administrator action is the lid setting, two literal `pmset` commands behind the system prompt.
+- It has no privileged helper. The only administrator actions are granting and removing the remote access permission: granting writes `/etc/sudoers.d/tether`, which lets the agent run exactly `pmset -a disablesleep 0` and `1` with `sudo -n`; removing deletes it and lets the Mac sleep again.
 - It never writes into the agent's state or config directories except through `tether`.
 - It never becomes a dependency of the agent: the agent and the watchdog are LaunchAgents, so Quit or a crash of the app stops nothing.
 - It needs no Full Disk Access, Accessibility or Apple Events permission.
@@ -26,12 +26,12 @@ d=$(mktemp -d) && gh release download v0.6.0 -R v-murygin/tether -p 'Tether-*.dm
 
 First open on a Mac that already runs the agent:
 
-1. Update the agent to the app's version first: the watchdog's Update with the tag, or Update Agent in the app. An agent older than the app with no JSON commands has no Update Agent button: update it from the panel's Watchdog section.
+1. Update the agent to the app's version first: the watchdog's Update with the tag, Update Agent in the app, or Settings > Agent > Use Built-in Agent. An agent older than the app with no JSON commands has no Update Agent button: update it from the panel's Watchdog section.
 2. Allow notifications when macOS asks (General > Notify me about agent problems).
 3. The app registers itself to open at login; General > Open at login says "Needs your approval" with Open Login Items when macOS wants a click there.
 4. Settings > Agent > Repair install > Repair, once: `tether install --watchdog`, which rewrites the hooks in `~/.claude/settings.json` (backup first), the fast hook and the LaunchAgents. Safe to run again.
 
-On a Mac with no agent yet, Settings > General > Set up this Mac walks the steps of Install on a Mac above in order: the tools, the install line from the panel's Add machine dialog, the pairing, the LaunchAgents.
+On a Mac with no agent yet, Settings > General > Set up this Mac walks the steps of Install on a Mac above in order: the tools, the install line from the panel's Add machine dialog (already done when the app carries the agent), the pairing, the LaunchAgents.
 
 **Login Items and the launcher.** The agent and the watchdog start through a small program inside the app, `Tether.app/Contents/MacOS/agent-launcher`, so System Settings > General > Login Items & Extensions lists them as one item named Tether under Allow in the Background, with the app's icon (the app itself is a second Tether row under Open at Login). On the first start macOS posts "App Background Activity" for Tether. Keep it on. Without the launcher (the app is not in Applications, or the launcher was turned off) macOS names a LaunchAgent after its program and lists two "tether" items.
 
@@ -67,7 +67,7 @@ On a Mac with no agent yet, Settings > General > Set up this Mac walks the steps
 
 **Keep awake.** Settings > Power. The setting lives in `config.toml` `[keep_awake]`, and the agent applies it within 5 s, so it works with the app closed:
 
-- When: Off, While sessions run (the default: a session counts while its tmux pane is open, also while it waits for your reply, and the Mac stays awake 2 minutes after the last one ends), or Always while the agent runs (needed for scheduled runs and remote starts: a schedule never starts on a sleeping Mac).
+- When: Off, While sessions run (the default: a session counts while its tmux pane is open, also while it waits for your reply, and the Mac stays awake 2 minutes after the last one ends), or Always while the agent runs (needed for scheduled runs and remote starts: a schedule never starts on a sleeping Mac; with the lid closed, also Remote access).
 - Power, on a laptop: Only on power adapter (the default) or On battery too.
 - Display: Let the display sleep (the default) or Keep the display on. A dark display stops nothing.
 
@@ -97,4 +97,4 @@ The agent holds the Mac awake with a child `caffeinate -i -w <agent pid>` (`-d` 
 
 ## Remove the app
 
-Switch the agent back first (see Before you delete Tether above), quit the app and move it to the Trash. The agent, the watchdog and your sessions keep running.
+Switch the agent back first (see Before you delete Tether above), quit the app and move it to the Trash. The agent, the watchdog and your sessions keep running. With the built-in agent, install it with uv first (`uv tool install ...`, then `tether install`): deleting the app deletes that agent.

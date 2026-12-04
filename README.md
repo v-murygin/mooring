@@ -59,7 +59,7 @@ Only core talks to Postgres. The panel, the bot and every agent reach it over HT
 | `telegram/` | The Telegram bot and notification delivery | [telegram/README.md](telegram/README.md) |
 | `mac/` | Tether.app, the WMKit Swift package and the agent launcher | [mac/README.md](mac/README.md) |
 | `db/schema.sql` | The Postgres schema; core applies it at start | - |
-| `scripts/` | `test_db.sh` (throwaway Postgres for tests) and `build_mac_app.sh` (the Mac app release build) | - |
+| `scripts/` | `test_db.sh` (throwaway Postgres for tests), `build_mac_app.sh` (the Mac app release build), `build_agent_bundle.sh` and `embed_agent_bundle.sh` (the agent Tether.app carries) | - |
 | `tests/` | Repo-wide checks: boundary, names, versions and docs | - |
 
 ## Quick start
@@ -67,7 +67,7 @@ Only core talks to Postgres. The panel, the bot and every agent reach it over HT
 To use Tether, the server side has to be deployed once ([docs/deploy.md](docs/deploy.md)). Then, on each Mac:
 
 1. In the panel, open Machines > Add machine and copy the three commands it shows.
-2. Install the agent with uv, pair it with the code and run `tether install`.
+2. On Apple silicon, install Tether.app, which carries the agent; on an Intel Mac or without the app, install the agent with uv. Then pair it with the code and run `tether install`.
 
 Every step, with the exact commands, is in [docs/guides/install.md](docs/guides/install.md).
 

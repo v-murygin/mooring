@@ -41,7 +41,7 @@ Every 15 seconds the agent posts `{agent_version, cswap_version, pid, boot_time,
 - Before every snapshot the agent flushes the spool, so after an outage core sees the agent's own end events before a snapshot that omits the session.
 - A snapshot of `null` means tmux could not be read. Core never reconciles anything from it.
 - `power` is `{lid, sleep_disabled, dark_wake}` from `ioreg -n IOPMrootDomain`: `lid` is `open`, `closed` or null on a Mac without one, `sleep_disabled` is the system `SleepDisabled` flag, and `dark_wake` is true when the beat runs in a dark wake (no graphics capability). `null` means ioreg failed; an agent before this field leaves it out, and core keeps the last value.
-- A heartbeat that core does not receive in time marks the Mac offline in the panel, or asleep when its last `power` had the lid closed with sleep allowed or came from a dark wake.
+- A heartbeat that core does not receive in time marks the Mac offline in the panel, or asleep when it went silent after a beat with the lid closed and sleep allowed; a beat from a dark wake reads asleep even while it is fresh.
 
 ### Commands
 

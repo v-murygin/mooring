@@ -82,7 +82,7 @@ flowchart TB
 | telegram | Python stdlib only, three threads | core, the panel's internal listener, Telegram | Nothing durable; it follows core's bot config |
 | agent | `tether agent`, a LaunchAgent in the owner's GUI session | core, the panel, tmux, cswap, git | The spool, offsets, pane captures, attachments and status files under the agent's state folder |
 | watchdog | `tether watchdog`, a second LaunchAgent | core, launchctl | `watchdog.json` and its own markers |
-| Tether.app | SwiftUI menu bar app | the `tether` CLI and two status files, never the server | Its own preferences |
+| Tether.app | SwiftUI menu bar app | the `tether` CLI and two status files, never the server | Its own preferences, and on Apple silicon the built-in agent in `Contents/Resources/agent` |
 
 The server apps, their ports and domains are set up as in [deploy.md](deploy.md). Every environment variable is in [reference/configuration.md](reference/configuration.md).
 
@@ -140,12 +140,12 @@ Names, not links: search for them. Each component's README has its run and test 
 - `queries`, `gitinfo`, `folders` and `commandscan` answer the panel's read-only questions (Changes, files, folders, commands). `attachments` receives uploads. `worktrees` and `git` handle session worktrees. `modeswitch` switches the permission mode live.
 - `watchdog`, `fuse`, `ctl`, `control_lock` and `launcher` keep the daemon alive and controllable. `install` writes the hooks and the LaunchAgents from `templates/`.
 - `status_cli`, `localstatus`, `statefile`, `doctor`, `tools`, `config_cli`, `accounts_cli`, `machine_cli`, `pairing` and `join` are the local contract the Mac app uses.
-- `keepawake` and `power` hold the Mac awake while sessions run.
+- `keepawake` and `power` hold the Mac awake while sessions run; `lidguard` holds `SleepDisabled` for remote access; `power.sleep_state` reads the heartbeat's `power`; `bundle` links `tether` and `wm` to the built-in agent.
 
 ### Mac app (`mac/`)
 
 - `Tether/` is the app target: scenes and views only.
-- `WMKit/Sources/WMKit` is a Swift package with the contract models (`Contract`), the `tether` client (`Client`), the logic (`Logic`), self-update (`Update`), signature checks (`Signing`), the lid setting (`Lid`) and the Login Items status (`Launcher`).
+- `WMKit/Sources/WMKit` is a Swift package with the contract models (`Contract`), the `tether` client (`Client`), the logic (`Logic`), self-update (`Update`), signature checks (`Signing`), the remote access permission (`Lid`) and the Login Items status (`Launcher`).
 - `WMKit/Sources/AgentLauncher` is the signed `agent-launcher` that launchd starts.
 - `Contract/` holds JSON samples of the CLI's answers, the two status files and `gh release view`. The agent's tests and the Swift tests both read them, so the two sides cannot drift.
 
@@ -153,7 +153,7 @@ Names, not links: search for them. Each component's README has its run and test 
 
 - `db/schema.sql` is the whole schema. Core applies it on every start.
 - `tests/` holds repo-wide guards: the name boundary, the old-name allowlist and the version lockstep.
-- `scripts/test_db.sh` starts a throwaway Postgres for tests. `scripts/build_mac_app.sh` builds the signed and notarized app.
+- `scripts/test_db.sh` starts a throwaway Postgres for tests. `scripts/build_mac_app.sh` builds the signed and notarized app; `scripts/build_agent_bundle.sh` and `embed_agent_bundle.sh` build and embed the agent it carries.
 
 ## How a session's data flows
 
@@ -192,7 +192,7 @@ sequenceDiagram
 2. **Claim.** The agent's claim loop long-polls core (`wait` up to 25 s). It claims the oldest pending command that is still inside its 60-second TTL.
 3. **Launch.** The agent builds the `claude` argv from a template, writes it with the folder and environment into a 0600 launch spec, and opens `cs-<id>` on its private tmux socket in one tmux call. The pane runs `python -I -m wm_agent.launch <spec>`, which reads and deletes the spec and then execs `claude`, so the pane pid is the `claude` pid. tmux never sees owner text.
 4. **Events.** Every `claude` on the Mac runs the global hook. It writes one allowlisted line per event to the spool. The forwarder posts batches to core, and core deduplicates them by `event_id`. Core applies each event to the session's state and writes any notice in the same transaction.
-5. **Heartbeat.** Every 15 s the agent sends its tmux snapshot and boot time. Core reconciles: it promotes a listed pane, ends a dead one, and ends a session missing from two snapshots in a row.
+5. **Heartbeat.** Every 15 s the agent sends its tmux snapshot, boot time and `power` state. Core reconciles: it promotes a listed pane, ends a dead one, and ends a session missing from two snapshots in a row.
 6. **Watching.** The browser opens one socket per session. The agent streams pane bytes and transcript entries up its websocket. The panel forwards them by the machine id that socket proved.
 7. **Typing.** A browser that holds the writer claim sends keys. The panel rebuilds them as one frame to the agent, the agent types them with `send-keys`, and the agent acks.
 8. **Notices.** The telegram service leases one delivery at a time, sends it and reports the message id back. The panel's push sender leases the same notice on its own lane and pushes it to every subscribed device.
@@ -209,7 +209,7 @@ These rules are easy to break and hard to see in any one file.
 - Only core talks to Postgres. telegram, the panel and the agent reach it over HTTP, so every state change has one writer.
 - The schema is additive and idempotent. Core applies `db/schema.sql` on every start, against production data. A new column is an `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` at the end of the file, and a deployed `CREATE` body is never edited.
 - `session_events` and `watchdog_events` are append-only.
-- Silence moves nothing. Offline is computed at read time from `last_seen_at` and never stored. A null snapshot (tmux could not be listed) moves no row.
+- Silence moves nothing. Offline and asleep are computed at read time from `last_seen_at` and the last `power`, and never stored. A null snapshot (tmux could not be listed) moves no row.
 
 **Commands and typing**
 
@@ -260,12 +260,13 @@ These rules are easy to break and hard to see in any one file.
 | telegram to the panel's internal listener | the bot | the telegram token, on the Docker network only | [security.md](security.md) |
 | A Mac to Claude Code | every `claude` on the Mac | the hook's field allowlist; tmux sees no owner text | [security.md](security.md) |
 | Tether.app to the agent | the menu bar app | argv and `--json` only; the app holds no token and makes no network request | [security.md](security.md) |
+| The agent to root | remote access | `sudo -n /usr/bin/pmset -a disablesleep 0` or `1` only, allowed by `/etc/sudoers.d/tether`, which the app writes once | [security.md](security.md) |
 
 ## Data model
 
 | Table | What it holds |
 |---|---|
-| `machines` | Paired Macs: name, state (`pairing`, `active`, `removed`), token hash, agent and cswap versions, boot time, roots, recent folders, accounts, last heartbeat |
+| `machines` | Paired Macs: name, state (`pairing`, `active`, `removed`), token hash, agent and cswap versions, boot time, roots, recent folders, accounts, the last `power` state, last heartbeat |
 | `sessions` | One row per session: origin, folder, model, effort, mode, tmux name, pids, generation, state, open markers, end reason, report, worktree, fork source, schedule |
 | `session_events` | Every accepted event, append-only, unique by `event_id` |
 | `machine_commands` | `start`, `stop`, `resume`, `switch_account`, `list_dir`, `worktree_remove`, with status and result |

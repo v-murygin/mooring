@@ -218,6 +218,7 @@ A role is chosen by **what the reader must do**, never by the word's mood.
 | session `unknown - machine asleep` | `idle` |
 | machine `online` | `good` |
 | machine `offline` | `warn` |
+| machine `asleep` | `idle`, hollow lamp |
 | report or command `done` | `good` |
 | report or command `failed` | `bad` |
 | `Age` past `warnAfterMin` | `warn` |
@@ -440,6 +441,7 @@ lucide-react only, stroke 1.75, `size-4` inline, `size-5` in bars, always
 | folder, permission mode, model, account | `Folder`, `Shield`, `Cpu`, `UserRound` |
 | origin platform / local / external | `Cloud` / `SquareTerminal` / `ExternalLink` |
 | offline / stale | `WifiOff` / `History` |
+| asleep | `Moon` |
 | question / permission | `CircleHelp` / `ShieldQuestion` |
 | report done / failed | `CircleCheck` / `CircleX` |
 | warn | `TriangleAlert` |
@@ -561,7 +563,7 @@ in the app follows this table.
 | `ShellContext` | `components/ShellContext.tsx` | `SidebarNavigator` | `{ sidebarOpen, setSidebarOpen }`, default open, memory only |
 | `Sidebar` | `components/Sidebar.tsx` | `SidebarView.tsx`, `SidebarNavigator.tsx` | brand row (link "Sessions home", Hide sidebar), machine switcher (native select), search, Segmented + filter popover, the grouped list, the Primary nav footer |
 | `AppNav` | `components/AppNav.tsx` | `TabBar.tsx`, `SidebarView.tsx` | the one Primary nav (6) |
-| `SessionRow` | `components/SessionRow.tsx` | `FlatSessionRow.tsx`, `flatSessionRowPresentation.ts` | avatar, title (`ShimmerText` while working), one `meta` line, `listTime` top-right swapped for the orange dot on `needs_input`; faded when ended or its Mac is offline; current row `bg-well rounded-md`, `aria-current="page"` |
+| `SessionRow` | `components/SessionRow.tsx` | `FlatSessionRow.tsx`, `flatSessionRowPresentation.ts` | avatar, title (`ShimmerText` while working), one `meta` line, `listTime` top-right swapped for the orange dot on `needs_input`; faded when ended or its Mac is offline or asleep; current row `bg-well rounded-md`, `aria-current="page"` |
 | `SessionHeader` | `components/SessionHeader.tsx` | `ChatHeaderView.tsx` | sticky `bg-ground/80 backdrop-blur-xl` + hairline; back chevron `< 768`; the title button opens Session info; Chat / Terminal pill; `Info` button |
 | `SessionInfo` | `components/SessionInfo.tsx` | `session/[id]/info.tsx` | `ItemGroup`s: Actions (Stop session), Account, Report, Session, Dates, Timeline; `aside aria-label="Session details"` at 1280+, a Sheet titled "Session info" below |
 | `ControlStrip`, `AnswerButtons` | as now | `AgentInput.tsx`, `AgentQuestionBanner.tsx`, `PermissionFooter.tsx` | the dock: answer card (`rounded-lg border-st-blocked/40`), status row, key chips, the composer card with the morphing round primary button (`lib/composerAction.ts`) |
@@ -600,7 +602,8 @@ overflow is right on a phone), `item`, `field`, `button-group`, `progress`,
 
 Global states every screen handles: loading, core unreachable / misconfigured /
 stale (`Banner`), empty (`EmptyState`), a refusal (`Notice`), an offline Mac
-(warn dot + "machine offline" / "offline" wherever that Mac's data shows).
+(warn dot + "machine offline" / "offline" wherever that Mac's data shows), an asleep Mac
+(idle hollow dot + `Moon` "asleep", muted).
 
 ### 7.1 Session state language
 

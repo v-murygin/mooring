@@ -86,7 +86,8 @@ Checks:
 
 Until a Mac's agent is updated, the version gate applies to it.
 
-- **With the watchdog** (normal): Machines > the machine's Watchdog section > Tag `vX.Y.Z` > Update, or Update on the machine's Telegram card. Only release tags are accepted. The watchdog installs from the source the agent was installed from, restarts the agent, reports the result and re-executes itself on the new code.
+- **Built-in agent** (Apple silicon with the app): installing the new Tether.app (step 7) updates it, and the first launch restarts it; the watchdog's Update refuses it.
+- **With the watchdog** (a uv install): Machines > the machine's Watchdog section > Tag `vX.Y.Z` > Update, or Update on the machine's Telegram card. Only release tags are accepted. The watchdog installs from the source the agent was installed from, restarts the agent, reports the result and re-executes itself on the new code.
 - **Without it:** `uv tool install --force '<WM_AGENT_INSTALL>'`, then `tether install`. Keep the quotes in zsh. `--force` is always needed because the old and the new distribution share an entry point.
 
 The watchdog's Update does not re-render the LaunchAgents. After the app is installed (below), run Settings > Agent > Repair install > Repair once on each Mac.
@@ -134,7 +135,7 @@ The server checks of step 4 are the first half. The rest needs a person at a dev
 
 - **Each Mac:** the agent is updated, the app is installed from the release, and Repair install ran once. `tether --version` prints the new version, the panel shows the Mac online with that version, `tmux -L wm ls` lists the same sessions as before, and `tether doctor` is clean.
 - **The app on a Mac:** notifications are allowed and Open at login is approved. After Update Login Items, System Settings shows one Tether item with both jobs. A protected folder's prompt names Tether, and Quit leaves the agent running.
-- **Update from the app:** the app's About page finds the new release, and the download passes `spctl -a -vv -t exec /Applications/Tether.app` with `source=Notarized Developer ID`.
+- **Update from the app:** Settings > General finds the new release, and the download passes `spctl -a -vv -t exec /Applications/Tether.app` with `source=Notarized Developer ID`.
 - **Panel push:** on the iPhone, open the panel from its Home Screen icon, Settings > "Push notifications on this device" > Allow, then "Send a test".
 - **Telegram:** a watchdog Update from the panel shows one message edited from "Updating" to "updated".
 - **Access:** sign in once from a private window; a login method you rely on still works.

@@ -11,7 +11,7 @@ Start with the symptom. For the install steps, see [install.md](install.md); for
 | `tether ctl start` | enable and start the agent; also clears the crash-loop fuse | Start Agent, Clear and Start |
 | `tether ctl stop` | disable and stop the agent until the next Start | Stop Agent |
 | `tether ctl restart` | restart the agent (clears the fuse; refused when the job is not loaded) | Restart Agent |
-| `tether ctl update <tag>` | install the release tag and restart the agent | Update Agent |
+| `tether ctl update <tag>` | install the release tag and restart the agent (a uv install only) | Update Agent |
 | `tether install --watchdog` | rewrite the hooks, the fast hook and the LaunchAgents | Settings > Agent > Repair install > Repair; Repair Install in Diagnostics |
 
 `tether ctl start|stop|restart` run launchctl on this Mac only, so they work with the network down and without the watchdog (`tether ctl update` needs the network to fetch the release). `tether status`, `tether doctor` and `tether ctl` also answer in JSON with `--json`. "Another tether action is running: <action> since <time>" (exit 4) means another `tether ctl` or `tether install` holds the agent, from the app, the watchdog or a Terminal: wait until it finishes, then run yours again.

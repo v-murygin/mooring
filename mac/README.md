@@ -37,7 +37,7 @@ swift build --package-path mac/WMKit --scratch-path mac/build/spm -Xswiftc -warn
 
 ## Build
 
-A Debug build of the app:
+A Debug build of the app. On Apple silicon its Embed Agent phase builds the agent the app carries (`scripts/build_agent_bundle.sh`): the first build, and every build after a change to the agent, its lock or the script, needs `uv` and the network: the pinned Python is downloaded once into `mac/build/cache`, and the locked wheels come from PyPI.
 
 ```sh
 xcodebuild -project mac/Tether.xcodeproj -scheme Tether -configuration Debug \
@@ -66,7 +66,7 @@ It needs the team's Developer ID Application certificate in the login keychain. 
 | `WMKit/Sources/WMKit/Client/` | how the app finds and runs `tether` |
 | `WMKit/Sources/WMKit/Contract/` | decoders for the `--json` answers |
 | `WMKit/Sources/WMKit/Logic/` | view logic, tested without a UI |
-| `WMKit/Sources/WMKit/Lid/` | lid and keep-awake scripts |
+| `WMKit/Sources/WMKit/Lid/` | the remote access scripts (`/etc/sudoers.d/tether`) and the administrator prompt |
 | `WMKit/Sources/WMKit/Update/` | the app's self-update |
 | `WMKit/Sources/AgentLauncher/` | the signed launcher that starts the agent |
 | `WMKit/Tests/WMKitTests/` | the Swift Testing suites |
