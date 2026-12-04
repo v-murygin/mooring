@@ -18,7 +18,7 @@ SLEEP_DISABLED = re.compile(r"^\s*SleepDisabled\s+([01])\s*$", re.MULTILINE)
 _SECTION = re.compile(r"^(Battery Power|AC Power):\s*$")
 _MINUTES = re.compile(r"^\s+(sleep|displaysleep)\s+(\d+)\b")
 _HOLDER = re.compile(r"^\s*pid (\d+)\((.*?)\): (?:\[0x[0-9a-fA-F]+\] )?(?:\d+:\d\d:\d\d )?"
-                     r"(\w+) named:")
+                     r"(\w+) named: \"?(.*?)\"?\s*$")
 # Our caffeinate runs with `-w <agent pid>` and says so in its Details line.
 _ON_BEHALF = re.compile(r"^\s*Details: caffeinate asserting on behalf of Process ID (\d+)\b")
 _SOURCES = {"Battery Power": "battery", "AC Power": "ac"}
@@ -55,7 +55,7 @@ def parse_assertions(text: str, exclude: frozenset[int]) -> list[dict]:
         holder = _HOLDER.match(line)
         if holder:
             current = {"pid": int(holder.group(1)), "name": holder.group(2),
-                       "assertion": holder.group(3)}
+                       "assertion": holder.group(3), "named": holder.group(4)}
             if current["assertion"] in SYSTEM_ASSERTIONS and current["pid"] not in exclude:
                 found.append(current)
             continue
@@ -64,7 +64,8 @@ def parse_assertions(text: str, exclude: frozenset[int]) -> list[dict]:
             found = [row for row in found if row is not current]
     unique: list[dict] = []
     for row in found:
-        if not any(row["pid"] == u["pid"] and row["assertion"] == u["assertion"] for u in unique):
+        if not any(row["pid"] == u["pid"] and row["assertion"] == u["assertion"]
+                   and row["named"] == u["named"] for u in unique):
             unique.append(row)
     return unique
 

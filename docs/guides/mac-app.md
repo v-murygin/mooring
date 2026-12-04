@@ -71,7 +71,7 @@ On a Mac with no agent yet, Settings > General > Set up this Mac walks the steps
 - Power, on a laptop: Only on power adapter (the default) or On battery too.
 - Display: Let the display sleep (the default) or Keep the display on. A dark display stops nothing.
 
-The agent holds the Mac awake with a child `caffeinate -i -w <agent pid>` (`-d` added for Keep the display on), which exits with the agent, also on a crash. `pmset -g assertions` lists it. Without the app: `tether config set keep_awake.when off|sessions|always`, `keep_awake.power ac|any`, `keep_awake.display allow|on`. The Power tab also shows this Mac's own sleep settings from `pmset` and what else holds it awake; change those in System Settings > Battery (or Energy).
+The agent holds the Mac awake with a child `caffeinate -i -w <agent pid>` (`-d` added for Keep the display on), which exits with the agent, also on a crash. `pmset -g assertions` lists it. Without the app: `tether config set keep_awake.when off|sessions|always`, `keep_awake.power ac|any`, `keep_awake.display allow|on`. The Power tab also shows this Mac's own sleep settings from `pmset` and what else holds it awake (each holder with its assertion name; powerd's "Prevent sleep while display is on", which no one can act on, is left out); change those in System Settings > Battery (or Energy).
 
 **Remote access with the lid closed.** Keep awake cannot stop a closed MacBook from sleeping: macOS forces that sleep, and everything stops (the agent, your sessions and their connection). Settings > Power > Remote access (laptops only) keeps the Mac awake with the lid closed, so you can walk away and start sessions from the panel or Telegram.
 

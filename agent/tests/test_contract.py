@@ -49,7 +49,9 @@ def test_the_06_status_only_adds_keys_to_the_05_one():
     agent = without(now["agent"], "launcher_pid")
     agent["keep_awake"] = without(agent["keep_awake"], "remote")
     assert agent == then["agent"]
-    assert without(now, "commands", "launcher_off", "jobs", "agent") == without(
+    power = dict(now["power"])
+    power["holders"] = [without(h, "named") for h in power["holders"]]
+    assert without({**now, "power": power}, "commands", "launcher_off", "jobs", "agent") == without(
         then, "jobs", "agent")
     assert now["launcher_off"] is False
     assert "commands" not in then and "launcher_pid" not in then["agent"]

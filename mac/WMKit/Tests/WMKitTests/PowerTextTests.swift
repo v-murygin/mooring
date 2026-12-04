@@ -82,4 +82,13 @@ struct PowerTextTests {
         #expect(PowerText.holders(try facts(holders: "[]")) == nil)
         #expect(PowerText.holders(try facts(holders: "null")) == nil)
     }
+
+    @Test func powerdIsLeftOutOnlyForItsDisplayOnAssertion() throws {
+        let display = #"{"pid": 359, "name": "powerd", "assertion": "PreventUserIdleSystemSleep", "named": "Powerd - Prevent sleep while display is on"}"#
+        let other = #"{"pid": 359, "name": "powerd", "assertion": "PreventSystemSleep", "named": "Powerd - Sharing in progress"}"#
+        #expect(PowerText.holders(try facts(holders: "[\(display)]")) == nil)
+        #expect(PowerText.holders(try facts(holders: "[\(display), \(other)]")) == "Also keeping this Mac awake: powerd")
+        // An agent before 0.12 sends no assertion name: powerd stays left out by its name.
+        #expect(PowerText.holders(try facts(holders: "[\(holder(359, "powerd"))]")) == nil)
+    }
 }

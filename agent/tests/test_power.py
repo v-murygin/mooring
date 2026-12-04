@@ -71,10 +71,14 @@ def test_sleep_and_display_minutes_per_source():
         "display_sleep_minutes": {"ac": None, "battery": None}}
 
 
-OTHERS = [{"pid": 67204, "name": "caffeinate", "assertion": "PreventUserIdleSystemSleep"},
-          {"pid": 88150, "name": "PixelDancer", "assertion": "PreventUserIdleSystemSleep"},
-          {"pid": 359, "name": "powerd", "assertion": "PreventUserIdleSystemSleep"}]
-OURS = {"pid": OUR_CAFFEINATE, "name": "caffeinate", "assertion": "PreventUserIdleSystemSleep"}
+OTHERS = [{"pid": 67204, "name": "caffeinate", "assertion": "PreventUserIdleSystemSleep",
+           "named": "caffeinate command-line tool"},
+          {"pid": 88150, "name": "PixelDancer", "assertion": "PreventUserIdleSystemSleep",
+           "named": "PixelDancer Dancer Mode \ufffd preventing sleep during mouse jiggle"},
+          {"pid": 359, "name": "powerd", "assertion": "PreventUserIdleSystemSleep",
+           "named": "Powerd - Prevent sleep while display is on"}]
+OURS = {"pid": OUR_CAFFEINATE, "name": "caffeinate", "assertion": "PreventUserIdleSystemSleep",
+        "named": "caffeinate command-line tool"}
 
 
 def test_holders_exclude_our_caffeinate():

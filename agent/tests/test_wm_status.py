@@ -192,7 +192,8 @@ def test_status_json_matches_the_contract(mac, capsys, monkeypatch):
     assert (got["alive_age_seconds"], got["agent_age_seconds"], got["watchdog_age_seconds"]) == (
         3, 2, 6)
     assert got["power"]["holders"][0] == {"pid": 67204, "name": "caffeinate",
-                                          "assertion": "PreventUserIdleSystemSleep"}
+                                          "assertion": "PreventUserIdleSystemSleep",
+                                          "named": "caffeinate command-line tool"}
     assert got["restart_needed"] is False and got["busy"] is None
 
 

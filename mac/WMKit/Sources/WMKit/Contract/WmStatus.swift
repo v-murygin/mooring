@@ -120,6 +120,8 @@ public struct PowerFacts: Decodable, Sendable, Equatable {
         public let pid: Int?
         public let name: String?
         public let assertion: String?
+        /// The assertion's own name; nil from an agent before 0.12.
+        public let named: String?
     }
 }
 

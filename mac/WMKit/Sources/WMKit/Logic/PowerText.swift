@@ -29,11 +29,12 @@ public enum PowerText {
     }
 
     /// Other programs that keep this Mac awake, or nil when there are none. The system's own
-    /// power daemon holds one whenever the display is on, which no one can act on.
+    /// power daemon holds one whenever the display is on, which no one can act on: that one is
+    /// left out by its assertion name, or by powerd's name from an agent that sends none.
     public static func holders(_ facts: PowerFacts) -> String? {
         var names: [String] = []
         for holder in facts.holders ?? [] {
-            guard let name = holder.name, !name.isEmpty, name != systemDaemon, !names.contains(name) else {
+            guard let name = holder.name, !name.isEmpty, !isDisplayOn(holder), !names.contains(name) else {
                 continue
             }
             names.append(name)
@@ -41,7 +42,14 @@ public enum PowerText {
         return names.isEmpty ? nil : "Also keeping this Mac awake: " + names.joined(separator: ", ")
     }
 
+    private static func isDisplayOn(_ holder: PowerFacts.Holder) -> Bool {
+        guard holder.name == systemDaemon else { return false }
+        return holder.named.map { $0 == displayOnAssertion } ?? true
+    }
+
     private static let systemDaemon = "powerd"
+    /// Measured on macOS 27.2 (`pmset -g assertions`).
+    private static let displayOnAssertion = "Powerd - Prevent sleep while display is on"
 
     /// Only a laptop has a lid; a Mac whose kind is not known shows no lid box.
     public static func showsLidBox(_ facts: PowerFacts?) -> Bool {

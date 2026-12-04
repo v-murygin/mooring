@@ -167,7 +167,8 @@
       {
         "pid": 88150,
         "name": "PixelDancer",
-        "assertion": "PreventUserIdleSystemSleep"
+        "assertion": "PreventUserIdleSystemSleep",
+        "named": "PixelDancer Dancer Mode - preventing sleep during mouse jiggle"
       }
     ],
     "sleep_disabled": false
