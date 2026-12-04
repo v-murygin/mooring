@@ -1,5 +1,6 @@
 """The tmux surface: the argv each call produces, and one pass against a real tmux on the
 run's own socket (`real_tmux`)."""
+import os
 import subprocess
 import time
 
@@ -259,17 +260,28 @@ def test_list_panes_reads_session_created(real_tmux, tmp_path):
     assert before - 1 <= panes[0].created_at <= after + 1
 
 
+def test_list_panes_reads_the_pane_folder(real_tmux, tmp_path):
+    subprocess.run(tmux.tmux_argv("new-session", "-d", "-s", "cs-78", "-c", str(tmp_path),
+                                  "--", "sleep", "30"), check=True)
+    try:
+        panes = tmux.list_panes()
+    finally:
+        tmux.kill_session("cs-78")
+    assert os.path.realpath(panes[0].cwd) == os.path.realpath(tmp_path)
+
+
 # tmux 3.8 prints an empty `#{pane_pid}` for a dead pane; 3.7 printed the pid that died.
-_DEAD_38 = "cs-3\t1\t\tkill\t\t1\t\t1795383644"
-_LIVE_38 = "cs-2\t0\t\t\t254\t2\t\t1795383644"
-_DEAD_37 = "cs-4\t1\t3\t\t4321\t5\t5\t1795383644"
+_DEAD_38 = "cs-3\t1\t\tkill\t\t1\t\t1795383644\t"
+_LIVE_38 = "cs-2\t0\t\t\t254\t2\t\t1795383644\t/Users/x/work/repo"
+_DEAD_37 = "cs-4\t1\t3\t\t4321\t5\t5\t1795383644\t"
 
 
 def test_a_dead_pane_with_no_pid_hides_no_other_pane(run):
     run(stdout=f"{_DEAD_38}\n{_LIVE_38}\n{_DEAD_37}\n")
     assert tmux.list_panes() == [
         tmux.PaneInfo(3, True, 137, "kill", None, 1, created_at=1795383644),
-        tmux.PaneInfo(2, False, None, None, 254, 2, created_at=1795383644),
+        tmux.PaneInfo(2, False, None, None, 254, 2, created_at=1795383644,
+                      cwd="/Users/x/work/repo"),
         tmux.PaneInfo(4, True, 3, None, 4321, 5, stopped=True, created_at=1795383644),
     ]
 

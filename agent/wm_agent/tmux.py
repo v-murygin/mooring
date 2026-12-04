@@ -252,10 +252,13 @@ class PaneInfo:
     stopped: bool = False
     # When tmux opened the session, in epoch seconds.
     created_at: int | None = None
+    # The folder of the pane's foreground process (`claude`); None when tmux prints none.
+    cwd: str | None = None
 
 
 _PANE_FORMAT = ("#{session_name}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
-                "\t#{pane_pid}\t#{@wm_generation}\t#{@wm_stopped}\t#{session_created}")
+                "\t#{pane_pid}\t#{@wm_generation}\t#{@wm_stopped}\t#{session_created}"
+                "\t#{pane_current_path}")
 
 
 def _signal_number(name: str) -> int | None:
@@ -269,7 +272,7 @@ def _signal_number(name: str) -> int | None:
 
 
 def _pane_info(session_id: int, fields: list[str]) -> PaneInfo:
-    dead_flag, status, sig, pid, generation, stopped, created = fields
+    dead_flag, status, sig, pid, generation, stopped, created, cwd = fields
     dead = dead_flag == "1"
     dead_status = int(status) if status else None
     if dead and dead_status is None and sig:
@@ -280,7 +283,7 @@ def _pane_info(session_id: int, fields: list[str]) -> PaneInfo:
     return PaneInfo(session_id, dead, dead_status, sig or None, int(pid) if pid else None,
                     int(generation) if generation else None,
                     stopped=bool(stopped) and stopped == generation,
-                    created_at=int(created) if created else None)
+                    created_at=int(created) if created else None, cwd=cwd or None)
 
 
 def list_panes() -> list[PaneInfo] | None:
