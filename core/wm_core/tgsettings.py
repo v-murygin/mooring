@@ -12,8 +12,8 @@ from psycopg.types.json import Jsonb
 from . import http, presence, scheduler
 
 # Every `notifications.kind` a writer sets: notify's builders, the scheduler's machine alerts,
-# the watchdog's ledger notices, the scheduled runs' notices (schedules.py) and the notice of an
-# action taken from the panel or Telegram (remote.py), and the live status message (live.py).
+# the watchdog's ledger notices, the scheduled runs' notices (schedules.py), the notice of an
+# action taken from the panel or Telegram (remote.py) and the live status message (live.py).
 KINDS = (
     "needs_input", "failed", "report", "paused", "machine_down", "machine_back", "restarted",
     "command_not_done", "watchdog", "schedule", "schedule_missed", "remote_action", "live",

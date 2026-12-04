@@ -168,9 +168,8 @@ def _post(tg, chat_id: int, row: dict, text: str, markup: dict | None,
                 raise
         silent = True
     elif prior is not None and step in ("first", "final_fail"):
-        # a failure, or a thread starting its message over (a live status message's new turn):
-        # the old message goes and the new one is sent at the bottom. False past 48 hours: it
-        # stays, and the new one is sent anyway.
+        # a failure, or a thread starting over (a live status's next turn): the new message goes
+        # to the bottom; past 48 hours delete answers False, the old one stays, the new is sent
         tg.delete_message(chat_id, prior)
     sent = tg.send_message(chat_id, text, reply_markup=markup, silent=silent,
                            link_preview=link_preview, message_thread_id=topic_id)

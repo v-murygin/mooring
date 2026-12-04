@@ -98,8 +98,8 @@ def test_reply_goes_to_the_input_route_and_says_sent_only_after_ack(ctx, core, p
     assert tg.sent()[-1]["text"] == "Sent to cs-42"
     assert tg.sent()[-1]["reply_to"] == 7
 
-    # The keys landed: core hears of it (remote.py); the panel answers 503: the machine name
-    # comes from the session, fetched only now.
+    # The keys landed, so core hears of it (remote.py). Next the panel answers 503, and the
+    # machine name comes from the session, fetched only now.
     assert [(m, p) for m, p, _ in core.calls if p.startswith("/api/sessions/")] == [
         ("POST", "/api/sessions/42/typed")]
     core.session(42, "Mac Studio")
