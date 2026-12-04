@@ -270,4 +270,19 @@ struct HealthRulesTests {
         #expect(facts.coreFailingSince == utc("2026-11-22T04:50:00Z"))
         #expect(facts.fuseNote == "line one\nline two")
     }
+
+    @Test func aRunningJobWithoutAStatusFileIsAgentDownAfter90s() throws {
+        var object = try ContractFiles.object("wm-status-v1.json")
+        object["agent"] = NSNull()
+        let wm = try ContractDecoder.make().decode(WmStatus.self, from: ContractFiles.json(object))
+        func raw(_ missing: TimeInterval?) -> Set<HealthCondition> {
+            HealthRules.raw(
+                wm: wm, agent: nil, watchdog: nil, now: Self.now,
+                fileMissingSince: missing.map { Self.now.addingTimeInterval(-$0) }
+            )
+        }
+        #expect(!raw(nil).contains(.agentDown))
+        #expect(!raw(90).contains(.agentDown))
+        #expect(raw(91).contains(.agentDown))
+    }
 }

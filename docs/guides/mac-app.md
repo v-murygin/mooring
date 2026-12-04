@@ -11,7 +11,7 @@ It shows whether this Mac's agent runs and reaches the server, starts, stops and
 - It never writes into the agent's state or config directories except through `tether`.
 - It never becomes a dependency of the agent: the agent and the watchdog are LaunchAgents, so Quit or a crash of the app stops nothing.
 - It needs no Full Disk Access, Accessibility or Apple Events permission.
-- Pairing codes travel as one argument and are never stored or logged. Diagnostics carry no emails or tokens and are shown before they are copied.
+- Pairing codes travel as one argument and are never stored or logged. Diagnostics carry no emails or tokens and are shown before they are copied; the log viewer and Diagnostics show a `Bearer` or `token=` value as `(redacted)`.
 
 **What quitting does.** Nothing to the agent. The agent and the watchdog are the LaunchAgents `tether install` loaded, and the app is never their parent (the launcher is): Quit ("The agent keeps running"), a crash or deleting the app leaves them running, and the panel and Telegram keep working. Only a confirmed Stop Agent stops the agent.
 
@@ -53,7 +53,7 @@ On a Mac with no agent yet, Settings > General > Set up this Mac walks the steps
 
 **Settings.** General (setup, the icons, open at login, notifications, versions), Agent (Run the agent, Restart, the crash-loop fuse with Clear and Start, the watchdog, versions, Repair install, Folders the panel can use), Connection (server, heartbeat, panel link, pairing), Accounts (cswap; see the section above), Power, Tools, Diagnostics (the `tether doctor` checks with a fix button per failure, the logs, Copy Diagnostics). The app's own settings are in `defaults read com.murygin.workflow-murygin.app`.
 
-**Notifications.** While it runs, the app notifies once per episode when the agent has not run for 2 minutes, the crash-loop fuse trips, the server has been unreachable for 5 minutes, the server refuses this Mac, the watchdog gave up or has not run for 3 minutes, and once when the agent is back. The same notice at most every 30 minutes, at most 6 an hour, none in the first 3 minutes after the app starts or the Mac wakes, and none for a state you caused from the app.
+**Notifications.** While it runs, the app notifies once per episode when the agent has not run for 2 minutes (including a job that runs without writing its `status.json`), the crash-loop fuse trips, the server has been unreachable for 5 minutes, the server refuses this Mac, the watchdog gave up or has not run for 3 minutes, and once when the agent is back, which also takes the problem notices out of Notification Center. The same notice at most every 30 minutes, at most 6 an hour, none in the first 3 minutes after the app starts or the Mac wakes (a gap of over a minute between two checks counts as a wake), and none for a state you caused from the app.
 
 **The way back.** Settings > General has Show in menu bar and Show in Dock; both can be off (it asks first, Hide Both). Then:
 

@@ -93,9 +93,21 @@ public enum LogReader {
         var level: LogLevel?
         let lines = texts.enumerated().map { index, text in
             level = Self.level(of: text) ?? level
-            return LogLine(id: index, text: String(text), level: level)
+            return LogLine(id: index, text: redact(String(text)), level: level)
         }
         return Array(lines.suffix(maxLines))
+    }
+
+    /// A `Bearer` token or a `token=` value becomes `(redacted)`, so neither shows or reaches the
+    /// clipboard. The agent logs none today; this is the second line of defence.
+    public static func redact(_ line: String) -> String {
+        line
+            .replacingOccurrences(
+                of: #"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+"#, with: "$1(redacted)", options: .regularExpression
+            )
+            .replacingOccurrences(
+                of: #"(?i)(token=)[^\s&"']+"#, with: "$1(redacted)", options: .regularExpression
+            )
     }
 
     /// A regular file at this path itself, not a link to one.
