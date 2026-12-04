@@ -173,7 +173,7 @@ A multi-step action, such as a watchdog Update (requested, claimed, done or fail
 | `final_ok` | Edits the thread's message (no sound) |
 | `final_fail` | Deletes the message and sends a new one, so a failure makes a sound |
 
-A claim takes the newest undelivered step of a thread in that chat and marks the older ones suppressed, so a backlog after a bot outage becomes one message showing the latest state; when the backlog held a `first`, a `progress` or `final_ok` is leased as a `first`. An edit that Telegram refuses falls back to a silent send. The `first`, `progress` and `final_ok` steps are written silent, so only a failure makes a sound or reaches web push. Watchdog commands and the live status use threads. The watchdog's result carries a one-line summary of at most 160 characters from the step that failed; for a watchdog that sends none, core writes a plain line.
+A claim takes the newest undelivered step of a thread in that chat and marks the older ones suppressed, so a backlog after a bot outage becomes one message showing the latest state; when the backlog held a `first`, a `progress` or `final_ok` is leased as a `first`. An edit Telegram refuses because the message is gone or can no longer be edited falls back to a silent send. The `first`, `progress` and `final_ok` steps are written silent, so only a failure makes a sound or reaches web push. Watchdog commands and the live status use threads. The watchdog's result carries a one-line summary of at most 160 characters from the step that failed; for a watchdog that sends none, core writes a plain line.
 
 ### Web push
 

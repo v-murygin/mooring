@@ -43,7 +43,7 @@ Prerequisites: macOS, [uv](https://docs.astral.sh/uv/), tmux, git and Claude Cod
    `tether install` needs `tether` on PATH and a paired machine. It writes:
    - the fast-path hook script `~/.local/state/workflow-murygin/bin/wm-hook-fast`;
    - the hook entries in `~/.claude/settings.json` (thirteen: `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `PermissionDenied`, `PostToolUse`, `PostToolUseFailure`, `Elicitation`, `ElicitationResult`, `Notification`, `Stop`, `StopFailure`, `SessionEnd`, and `PreToolUse` for `AskUserQuestion`), merged without touching any hook of yours;
-   - three guard rules added to `permissions.deny` in the same file, so sessions cannot read or overwrite the agent's key file or write its spool ([why](../security.md#sessions-and-the-key-file)); every rule of yours and every other key stays as it was; before the first write it saves the old file as `settings.json.wm-backup-<UTC time>` next to it;
+   - three guard rules added to `permissions.deny` in the same file, so sessions cannot read or overwrite the agent's key file or write its spool ([why](../security.md#sessions-and-the-key-file)); every rule of yours and every other key stays as it was; before each write it saves the existing file as `settings.json.wm-backup-<UTC time>` next to it, never over an earlier backup;
    - the agent LaunchAgent `com.murygin.workflow-murygin.agent` in `~/Library/LaunchAgents/`, loaded in the `gui/<uid>` domain;
    - with `--watchdog`, a second LaunchAgent `com.murygin.workflow-murygin.watchdog`, and a note to core that this machine has a watchdog (the panel then shows the Watchdog section for it);
    - with `--alias`, the line `alias claude='tether run'` in `~/.zshrc`.

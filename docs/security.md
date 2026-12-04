@@ -67,11 +67,11 @@ Every `claude` on a Mac runs as the owner, so without a guard a session could re
 
 What they stop and what they do not:
 
-- They stop Claude Code's file tools and the shell commands it recognises as file reads or writes (`cat`, `head`, `sed`, `tee`, redirection), so an accident or a prompt injection that names the file is refused.
+- They stop Claude Code's file tools and the simple shell commands it recognises as file reads or writes, such as `cat`, so an accident or a prompt injection that names the file is refused.
 - They do not stop a script that opens the file itself (a Python one-liner, for example). They are a guard, not a wall; only Claude Code's sandbox enforces paths at the OS level.
 - Tether's own hooks run outside the permission system, so they keep writing the spool, and every `tether` command keeps working.
 
-`tether doctor` reports the hooks check as failed while a rule is missing, and Repair install puts it back.
+`tether doctor` reports the hooks check as failed while a rule is missing, and Repair Install puts it back.
 
 ## Actions from the panel or Telegram
 
@@ -79,7 +79,7 @@ The panel sits behind Cloudflare Access and Telegram has two-step login, but som
 
 - a session is started or resumed from the panel or Telegram (a scheduled run is not);
 - a Mac's account is switched from either;
-- keys reach a session from either, the first time after 30 minutes with no typing from the panel or Telegram. The panel and the bot report each time keys land with `POST /api/sessions/<id>/typed`, since the keys themselves never pass through core; core keeps only the time in `session_events`.
+- keys reach a session from either, the first time after 30 minutes with no typing from the panel or Telegram. The bot reports each send, and the panel at most once a minute per session, with `POST /api/sessions/<id>/typed`, since the keys themselves never pass through core; core keeps only the time and which side reported it in `session_events`.
 
 The notice says what happened, where and from which side ("Started from the panel · build", "cs-42 on Mac Studio."), never what was typed. It arrives silent out of the box. Set to normal in Settings it makes a sound and also goes out by web push, so an action taken in Telegram shows on the panel's devices too; off turns it off.
 
