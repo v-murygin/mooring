@@ -7,7 +7,7 @@ Prerequisites: macOS, [uv](https://docs.astral.sh/uv/), tmux, git and Claude Cod
 ## Install
 
 1. In the panel, Machines > Add machine: name the Mac and create a pairing code (valid 10 minutes, shown once). The dialog shows three lines to copy: the install command, the pair command and the watchdog command.
-2. Install the agent with uv. The dialog's install command is this line with the panel's `WM_AGENT_INSTALL` (a pinned release tag of this repo) filled in:
+2. Install the agent. On Apple silicon, Tether.app carries it: install the app ([mac-app.md](mac-app.md)) and its setup installs the built-in agent, which links `~/.local/bin/tether` and `wm` into the app, so the app and the agent are one install and update together. Without the app, or on an Intel Mac, install it with uv. The dialog's install command is this line with the panel's `WM_AGENT_INSTALL` (a pinned release tag of this repo) filled in:
 
    ```bash
    uv tool install '<WM_AGENT_INSTALL>'
@@ -67,7 +67,7 @@ Run `cswap list --json` from a Terminal started from the login session, answer t
 
 ## Update
 
-Machines > the machine's Watchdog section > Tag, then Update. The tag is a release tag in the form `vX.Y.Z` (anything else is refused). The watchdog runs `uv tool install` from the same source the agent was installed from, restarts the agent, reports the result and re-executes itself as the new code. Update needs the watchdog: a machine installed without `--watchdog` is updated by running `uv tool install` again by hand and then `tether install`. At the Mac, `tether ctl update <tag>` also updates the agent (no watchdog or server needed: it installs the tag from the same source and restarts the agent, and the watchdog when it runs); the Mac app offers this as Update Agent when the agent is older than the app.
+Machines > the machine's Watchdog section > Tag, then Update. The tag is a release tag in the form `vX.Y.Z` (anything else is refused). The watchdog runs `uv tool install` from the same source the agent was installed from, restarts the agent, reports the result and re-executes itself as the new code. Update needs the watchdog: a machine installed without `--watchdog` is updated by running `uv tool install` again by hand and then `tether install`. The agent built into Tether.app is updated with the app instead: the watchdog's Update and `tether ctl update` refuse it with "This agent ships inside Tether.app: update the app instead". At the Mac, `tether ctl update <tag>` also updates a uv-installed agent (no watchdog or server needed: it installs the tag from the same source and restarts the agent, and the watchdog when it runs); the Mac app offers this as Update Agent when the agent is older than the app.
 
 ## The watchdog
 

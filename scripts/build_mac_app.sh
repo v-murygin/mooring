@@ -193,6 +193,22 @@ codesign --verify --strict -R="$LAUNCHER_REQUIREMENT" "$LAUNCHER" \
     || die "the launcher does not satisfy: $LAUNCHER_REQUIREMENT"
 echo "launcher $LAUNCHER_ID: team $TEAM_ID, Developer ID requirement satisfied"
 
+step "Agent signature"
+AGENT="$APP/Contents/Resources/agent"
+[ -x "$AGENT/bin/tether" ] || die "the app carries no agent at $AGENT (build on Apple silicon)"
+BINARIES=0
+while IFS= read -r -d '' file; do
+    file -b "$file" | grep -q '^Mach-O' || continue
+    SIGNATURE=$(codesign -dv --verbose=2 "$file" 2>&1)
+    grep -qx "TeamIdentifier=$TEAM_ID" <<<"$SIGNATURE" || die "not signed by team $TEAM_ID: $file"
+    grep -q '^CodeDirectory .*flags=.*runtime' <<<"$SIGNATURE" || die "no hardened runtime: $file"
+    grep -q '^Timestamp=' <<<"$SIGNATURE" || die "no secure timestamp: $file"
+    BINARIES=$((BINARIES + 1))
+done < <(find "$AGENT" -type f -print0)
+AGENT_VERSION=$("$AGENT/bin/tether" --version) || die "the built-in agent does not start"
+[ "$AGENT_VERSION" = "tether $VERSION" ] || die "the built-in agent says '$AGENT_VERSION', expected tether $VERSION"
+echo "agent: $AGENT_VERSION, $BINARIES binaries signed by team $TEAM_ID with the hardened runtime"
+
 if [ "$MODE" = preflight ]; then
     echo "Preflight passed. Nothing was notarized or uploaded."
     echo "App: $APP"

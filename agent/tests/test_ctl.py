@@ -355,3 +355,11 @@ def test_usage_errors_exit_2(argv, capsys, launchd):
     out, err = capsys.readouterr()
     assert out == "" and err.startswith("usage: tether ctl")
     assert launchd.calls == []
+
+
+def test_update_of_the_agent_inside_tether_app_is_refused(launchd, receipt, capsys, monkeypatch, tmp_path):
+    from wm_agent import bundle
+    monkeypatch.setattr(bundle, "agent_dir", lambda executable=None: tmp_path / "Tether.app")
+    got = failed(capsys, ["update", "v0.5.0", "--json"], "bundled")
+    assert got["error"]["message"] == "This agent ships inside Tether.app: update the app instead"
+    assert launchd.calls == []

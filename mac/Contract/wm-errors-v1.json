@@ -10,6 +10,7 @@
     "bad_tag": "Not a release tag: {tag} (expected vX.Y.Z)",
     "no_install_source": "Cannot find the install source: {detail}",
     "install_failed": "uv tool install failed (exit {exit})",
+    "bundled": "This agent ships inside Tether.app: update the app instead",
     "not_paired": "This Mac is not paired - pair it first",
     "bad_key": "Unknown setting {key}; known: roots, keep_awake.when, keep_awake.power, keep_awake.display, keep_awake.lid, keep_awake.battery_floor",
     "bad_value": "{key}: {reason}",

@@ -727,3 +727,29 @@ def test_a_broken_settings_file_leaves_the_launcher_choice_alone(ready, agent_en
     assert install.main(argv) == 1
     assert "nothing was changed" in capsys.readouterr().err
     assert launcher.turned_off() is saved
+
+
+def test_the_agent_inside_tether_app_links_tether_and_wm_to_itself(ready, agent_env, tmp_path,
+                                                                  monkeypatch, capsys):
+    from wm_agent import bundle
+    agent = tmp_path / "Tether.app" / "Contents" / "Resources" / "agent"
+    (agent / "bin").mkdir(parents=True)
+    (agent / "bin" / "tether").write_text("#!/bin/sh\n")
+    monkeypatch.setattr(bundle, "agent_dir", lambda executable=None: agent)
+    assert install.main([]) == 0
+    bin_dir = agent_env.home / ".local" / "bin"
+    for name in ("tether", "wm"):
+        assert os.readlink(bin_dir / name) == str(agent / "bin" / "tether")
+    assert f"-> {agent / 'bin' / 'tether'}" in capsys.readouterr().out
+
+
+def test_a_regular_file_where_a_link_goes_stops_the_install(ready, agent_env, tmp_path,
+                                                            monkeypatch, capsys, launchctl):
+    from wm_agent import bundle
+    monkeypatch.setattr(bundle, "agent_dir", lambda executable=None: tmp_path / "agent")
+    bin_dir = agent_env.home / ".local" / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "tether").write_text("mine")
+    assert install.main([]) == 1
+    assert "is not a link; move it away" in capsys.readouterr().err
+    assert launchctl.calls() == []
