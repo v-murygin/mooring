@@ -102,7 +102,7 @@ struct LauncherEligibilityTests {
 
         #expect(offered == .useThisCopy(other: applicationsLauncher))
         #expect(LoginItemsRow.make(offered) == LoginItemsRow(
-            text: "The agent starts through another copy of Tether: " + applicationsLauncher, button: .useThisCopy
+            text: "The agent starts through another copy of Tether in /Applications", button: .useThisCopy
         ))
         #expect(LoginItemsButton.useThisCopy.title == "Use This Copy…")
         #expect(LoginItemsButton.useThisCopy.direction == .toLauncher)
@@ -245,7 +245,9 @@ struct LoginItemsStatusTests {
             version: SemVer(0, 5, 0), setup: [], doctorErrors: 0, loginItemsBlocked: true,
             now: utc("2026-11-22T05:01:14Z")
         )
-        #expect(banners.first == MenuBanner(message: line, button: "Open Login Items", action: .openLoginItems))
+        #expect(banners.first == MenuBanner(
+            message: "macOS blocks Tether's background items", button: "Open Login Items", action: .openLoginItems
+        ))
     }
 
     @Test func thePrivacyRecommendationOpensFullDiskAccess() {

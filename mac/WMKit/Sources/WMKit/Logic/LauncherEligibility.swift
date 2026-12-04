@@ -202,8 +202,11 @@ public enum LoginItemsText {
     public static let privacySettings =
         URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
 
+    /// The folder of the other copy, with `~` for the home folder, so the line stays short.
     public static func otherCopy(_ path: String) -> String {
-        "The agent starts through another copy of Tether: " + path
+        let app = path.components(separatedBy: ".app/").first.map { $0 + ".app" } ?? path
+        let folder = ((app as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
+        return "The agent starts through another copy of Tether in " + folder
     }
 
     /// The install ended well, but the plists do not start the way the switch asked.

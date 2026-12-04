@@ -29,7 +29,7 @@ struct TetherApp: App {
             MenuBarLabel()
                 .services(services)
         }
-        .menuBarExtraStyle(.menu)
+        .menuBarExtraStyle(.window)
 
         Settings {
             SettingsRoot()

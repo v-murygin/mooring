@@ -2,57 +2,71 @@ import AppKit
 import SwiftUI
 import WMKit
 
-/// Open Panel, the agent's Start, Stop and Restart, Settings and Quit. The agent's items wait
-/// while another action runs; while launchd did not answer there are none, only Try Again, once
-/// in the whole menu.
-struct MenuActions: View {
-    /// The banners above: one of them may already say why and offer Try Again.
+/// The icons beside the machine: the agent's Restart and Stop (or Start), Settings and Quit.
+/// The agent's buttons wait while another action runs; while launchd did not answer there are
+/// none, only Try Again, once in the whole window.
+struct MenuControls: View {
+    /// The banners above: one of them may already offer Try Again.
     let banners: [MenuBanner]
     @Environment(MenuCommands.self) private var commands
 
     var body: some View {
-        Divider()
-        Button("Open Panel") { commands.openPanel() }
-            .keyboardShortcut("o")
+        HStack(spacing: 0) {
+            agentButtons
+            MenuIconButton(title: "Settings", symbol: "gearshape") {
+                MenuWindow.close()
+                commands.showSettings()
+            }
+            .keyboardShortcut(",")
+            MenuIconButton(title: MenuCommands.quitTitle + " (agent keeps running)", symbol: "power") {
+                NSApp.terminate(nil)
+            }
+            .keyboardShortcut("q")
+        }
+    }
+
+    @ViewBuilder private var agentButtons: some View {
         switch commands.agentItems {
         case .running:
-            Button("Stop Agent…") { commands.stopAgent() }
-                .disabled(commands.locked)
             restart(enabled: true)
+            stop
         case .stopped:
-            Button("Start Agent") { commands.startAgent() }
-                .disabled(commands.locked || commands.startBlocked)
             restart(enabled: false)
+            start
         case .startStop, .unavailable:
-            Button("Start Agent") { commands.startAgent() }
-                .disabled(commands.locked || commands.startBlocked)
-            Button("Stop Agent…") { commands.stopAgent() }
-                .disabled(commands.locked)
             restart(enabled: true)
+            start
+            stop
         case .unknown:
-            // A banner above may already say it and offer Try Again; the menu has one of each.
-            if !banners.contains(where: { $0.message == MenuAgentItems.unknownLine }) {
-                Text(MenuAgentItems.unknownLine)
-            }
             if !banners.contains(where: { $0.action == .refresh }) {
-                Button(MenuAgentItems.tryAgain) { commands.tryAgain() }
+                MenuIconButton(title: MenuAgentItems.tryAgain, symbol: "arrow.triangle.2.circlepath") {
+                    commands.tryAgain()
+                }
             }
         }
-        Divider()
-        Button("Settings…") { commands.showSettings() }
-            .keyboardShortcut(",")
-        Divider()
-        Button {
-            NSApp.terminate(nil)
-        } label: {
-            Text(MenuCommands.quitTitle)
-            Text("The agent keeps running")
+    }
+
+    private var start: some View {
+        MenuIconButton(title: "Start Agent", symbol: "play.fill") {
+            MenuWindow.close()
+            commands.startAgent()
         }
-        .keyboardShortcut("q")
+        .disabled(commands.locked || commands.startBlocked)
+    }
+
+    private var stop: some View {
+        MenuIconButton(title: "Stop Agent", symbol: "stop.fill") {
+            MenuWindow.close()
+            commands.stopAgent()
+        }
+        .disabled(commands.locked)
     }
 
     private func restart(enabled: Bool) -> some View {
-        Button(commands.restartAsks ? "Restart Agent…" : "Restart Agent") { commands.restartAgent() }
-            .disabled(commands.locked || !enabled)
+        MenuIconButton(title: "Restart Agent", symbol: "arrow.clockwise") {
+            MenuWindow.close()
+            commands.restartAgent()
+        }
+        .disabled(commands.locked || !enabled)
     }
 }

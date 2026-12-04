@@ -17,18 +17,22 @@ public struct MenuBanner: Equatable, Sendable {
     /// The menu item's title: what choosing it does; nil when the app has nothing to offer.
     public let button: String?
     public let action: MenuBannerAction?
+    /// An update on offer or a version mismatch: news, which the menu shows last.
+    public let isUpdate: Bool
 
-    public init(message: String, button: String, action: MenuBannerAction) {
+    public init(message: String, button: String, action: MenuBannerAction, isUpdate: Bool = false) {
         self.message = message
         self.button = button
         self.action = action
+        self.isUpdate = isUpdate
     }
 
     /// A line the owner acts on elsewhere.
-    public init(message: String) {
+    public init(message: String, isUpdate: Bool = false) {
         self.message = message
         self.button = nil
         self.action = nil
+        self.isUpdate = isUpdate
     }
 }
 
@@ -60,18 +64,19 @@ public enum MenuBanners {
         // First among the agent's problems: it is why the agent does not run.
         if loginItemsBlocked {
             banners.append(MenuBanner(
-                message: LoginItemsText.blocked, button: LoginItemsText.openLoginItems, action: .openLoginItems
+                message: "macOS blocks Tether's background items", button: LoginItemsText.openLoginItems, action: .openLoginItems
             ))
         }
         if let fuse = wm?.fuse, fuse.tripped {
             let note = fuse.note?.split(separator: "\n").first.map { " - \($0)" } ?? ""
-            let message = "The agent stopped itself after repeated crashes" + note
+            let message = "Agent stopped after crashes" + note
             banners.append(run != .unknown
                 ? MenuBanner(message: message, button: "Clear and Start", action: .ctl(.start))
                 : MenuBanner(message: message, button: MenuAgentItems.tryAgain, action: .refresh))
         }
-        if state == .problem(.agentNotRunning) {
-            let message = "The agent is not running"
+        // While Login Items blocks Tether its banner says why, and Start could not run anyway.
+        if state == .problem(.agentNotRunning), !loginItemsBlocked {
+            let message = "Agent not running"
             // A restart asks first while sessions run, so its item ends in an ellipsis then.
             let asks = AgentActions.restart(agent: agent) != .run(.restart)
             let (button, action): (String, MenuBannerAction) = switch run {
@@ -87,19 +92,19 @@ public enum MenuBanners {
         }
         if agent?.core.isRefused == true, wm?.paired != false {
             banners.append(MenuBanner(
-                message: "The server refused this Mac's token", button: "Pair Again…",
+                message: "Server refused this Mac's token", button: "Pair Again…",
                 action: .settings(.connection, .pairAgain)
             ))
         }
         if let banner = versionBanner(wm: wm, agent: agent, availability: availability, app: version) {
             // An update reloads the jobs behind the owner's Login Items switch: the line stays, the item goes.
             banners.append(loginItemsBlocked && banner.action == .settings(.agent, .updateAgent)
-                ? MenuBanner(message: banner.message) : banner)
+                ? MenuBanner(message: banner.message, isUpdate: true) : banner)
         }
         if let appUpdate {
             banners.append(MenuBanner(
                 message: "Tether \(appUpdate) is available", button: "Update Tether",
-                action: .settings(.general, .updateApp)
+                action: .settings(.general, .updateApp), isUpdate: true
             ))
         }
         if doctorErrors > 0 {
@@ -141,10 +146,12 @@ public enum MenuBanners {
             return nil
         case .agentOlder:
             return verdict.updateAgentTitle.map {
-                MenuBanner(message: message, button: $0, action: .settings(.agent, .updateAgent))
-            } ?? MenuBanner(message: message)
+                MenuBanner(message: message, button: $0, action: .settings(.agent, .updateAgent), isUpdate: true)
+            } ?? MenuBanner(message: message, isUpdate: true)
         case .appOlder, .newerContract:
-            return MenuBanner(message: message, button: "How to Update", action: .settings(.general, nil))
+            return MenuBanner(
+                message: message, button: "How to Update", action: .settings(.general, nil), isUpdate: true
+            )
         }
     }
 }

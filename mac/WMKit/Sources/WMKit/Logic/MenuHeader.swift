@@ -32,13 +32,27 @@ public enum MenuHeader {
         }
     }
 
-    /// "Server: last heartbeat 7 s ago", or the failure and since when.
-    public static func server(_ core: CoreLink, now: Date, timeZone: TimeZone = .current) -> String {
-        if let since = core.failingSince {
-            return "Server: \(reason(core.reason)) " + Ages.since(since, now: now, timeZone: timeZone)
+    /// The header's second line: the state, and while online how long ago the last heartbeat
+    /// landed, so the menu needs no separate server line.
+    public static func subtitle(
+        state: MenuState, agent: AgentStatus?, ctl: CtlAction?, now: Date, timeZone: TimeZone = .current,
+        runState: AgentRunState
+    ) -> String {
+        let base = line(state: state, agent: agent, ctl: ctl, now: now, timeZone: timeZone, runState: runState)
+        switch state {
+        case .waiting, .active, .idle:
+            guard ctl == nil, let core = agent?.core, core.failingSince == nil, let ok = core.lastOkAt
+            else { return base }
+            return base + " · " + Ages.ago(ok, now: now)
+        default:
+            return base
         }
-        guard let ok = core.lastOkAt else { return "Server: no heartbeat yet" }
-        return "Server: last heartbeat " + Ages.ago(ok, now: now)
+    }
+
+    /// "Panel reconnecting since 10:40", only while the link is not open: an open link is the normal case.
+    public static func panelProblem(_ panel: PanelLink, now: Date, timeZone: TimeZone = .current) -> String? {
+        guard !panel.open else { return nil }
+        return "Panel reconnecting" + (panel.since.map { " " + Ages.since($0, now: now, timeZone: timeZone) } ?? "")
     }
 
     /// "Panel link: open", or "Panel link: reconnecting since 10:40".
@@ -48,25 +62,27 @@ public enum MenuHeader {
         return "Panel link: reconnecting " + Ages.since(since, now: now, timeZone: timeZone)
     }
 
+    /// The Keep Awake item's subtitle: "On · 1 live session, on power", "Idle · no live session",
+    /// "Failed: caffeinate not found" or "Off".
     public static func keepAwake(_ state: KeepAwakeState) -> String {
-        if state.when.value == .off { return "Keep awake is off" }
+        if state.when.value == .off { return "Off" }
         let reason = state.reason ?? ""
         if state.active {
-            return reason.isEmpty ? "Keeping the Mac awake" : "Keeping the Mac awake - \(reason)"
+            return reason.isEmpty ? "On" : "On · \(reason)"
         }
         if let failure = reason.dropPrefix("failed: ") {
-            return "Keep awake failed: \(failure)"
+            return "Failed: \(failure)"
         }
         let why = reason.dropPrefix("off: ") ?? reason
-        return why.isEmpty ? "Not keeping awake" : "Not keeping awake - \(why)"
+        return why.isEmpty ? "Idle" : "Idle · \(why)"
     }
 
     private static func progress(_ ctl: CtlAction) -> String {
         switch ctl {
-        case .start: "Starting the agent…"
-        case .stop: "Stopping the agent…"
-        case .restart: "Restarting the agent…"
-        case .update: "Updating the agent…"
+        case .start: "Starting agent…"
+        case .stop: "Stopping agent…"
+        case .restart: "Restarting agent…"
+        case .update: "Updating agent…"
         }
     }
 
@@ -74,42 +90,30 @@ public enum MenuHeader {
         switch problem {
         case .wmMissing: "Agent not installed"
         case .agentTooOld: "Agent needs an update"
-        case .appTooOld: "This app needs an update"
+        case .appTooOld: "Tether needs an update"
         case .notPaired: "Not paired"
-        case .crashLoop: "Agent stopped after repeated crashes"
+        case .crashLoop: "Agent stopped after crashes"
         case .agentNotRunning: "Agent not running"
         case .statusStale: "Agent not responding"
-        case .statusMissing: "Agent not reporting its state"
+        case .statusMissing: "Agent not reporting"
         case .statusUnreadable: "Agent state unreadable"
-        case .stuck: "Agent stuck - the watchdog restarts it"
+        case .stuck: "Agent stuck, restarting"
         }
     }
 
     private static func offline(_ agent: AgentStatus, now: Date, timeZone: TimeZone) -> String {
-        if agent.core.isRefused { return "Offline: the server refused this Mac's token" }
+        if agent.core.isRefused { return "Offline · token refused" }
         let host = URL(string: agent.server)?.host() ?? agent.server
         let since = agent.core.failingSince.map { " " + Ages.since($0, now: now, timeZone: timeZone) } ?? ""
-        return "Offline: cannot reach \(host)" + since
+        return "Offline · \(host) unreachable" + since
     }
 
     private static func online(live: Int, waiting: Int) -> String {
-        guard live > 0 else { return "Online - no sessions" }
+        guard live > 0 else { return "Online · no sessions" }
         let sessions = live == 1 ? "1 session" : "\(live) sessions"
         switch waiting {
-        case 0: return "Online - \(sessions)"
-        case 1: return "Online - \(sessions), 1 waits for you"
-        default: return "Online - \(sessions), \(waiting) wait for you"
-        }
-    }
-
-    /// `unreachable`, `refused` or `http_<status>`, as words.
-    private static func reason(_ reason: String?) -> String {
-        switch reason {
-        case "unreachable": return "unreachable"
-        case "refused": return "refused the token"
-        case let code? where code.hasPrefix("http_"): return "HTTP " + code.dropFirst(5)
-        case let other?: return other
-        case nil: return "failing"
+        case 0: return "Online · \(sessions)"
+        default: return "Online · \(sessions), \(waiting) waiting"
         }
     }
 }

@@ -2,52 +2,62 @@ import AppKit
 import SwiftUI
 import WMKit
 
-/// One item per cswap account: two rings of what is used, the percentages and when the
-/// most used window resets. The active account is checked; choosing another asks to switch.
+/// One row per cswap account: its ring of what is used, the percentages and when the most used
+/// window resets. The active account is checked; choosing another asks to switch.
 struct MenuAccounts: View {
     let plan: MenuAccountsPlan
     @Environment(MenuCommands.self) private var commands
 
     var body: some View {
-        Section("Accounts") {
-            ForEach(Array(plan.items.enumerated()), id: \.offset) { _, item in
-                Toggle(isOn: Binding(get: { item.checked }, set: { _ in commands.choose(item.action) })) {
-                    Label {
-                        Text(item.name)
-                    } icon: {
-                        Image(nsImage: RingsImage.make(item.account))
+        MenuSectionLabel("Accounts")
+        ForEach(Array(plan.items.enumerated()), id: \.offset) { _, item in
+            Button {
+                if case .openSettings = item.action { MenuWindow.close() }
+                commands.choose(item.action)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(nsImage: RingsImage.make(item.account))
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(item.name).lineLimit(1)
+                        Text(item.detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
-                    .labelStyle(.titleAndIcon)
-                    Text(item.detail)
+                    Spacer(minLength: 4)
+                    if item.checked {
+                        Image(systemName: "checkmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                .disabled(item.action.switches && commands.accountSwitchLocked)
             }
-            if plan.showsAutoSwitch {
-                Text("Auto-switch on")
-            }
-            if let settings = plan.settingsItem {
-                Button(settings) { commands.showSettings(.accounts) }
-            }
+            .buttonStyle(MenuRowStyle())
+            .disabled(item.action.switches && commands.accountSwitchLocked)
+        }
+        if plan.showsAutoSwitch {
+            Text("Auto-switch on")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
 
-/// The account's two rings as a menu item image: what is used of the 5 hour and the 7 day
-/// window, drawn as `UsageRings` draws them. The image draws when the menu draws, so the colors
-/// follow the menu's appearance and its highlight.
+/// The account's ring as a menu item image: the more used of the 5 hour and the 7 day window,
+/// drawn as `UsageRings` draws it, in the 16 pt image size every other row's icon has, so the
+/// titles line up. The image draws when the menu draws, so the colors follow the menu's
+/// appearance and its highlight.
 enum RingsImage {
-    private static let diameter: CGFloat = 14
-    private static let lineWidth: CGFloat = 3
-    private static let gap: CGFloat = 6
+    private static let side: CGFloat = 16
+    private static let lineWidth: CGFloat = 2.5
 
     static func make(_ account: Account) -> NSImage {
         let windows = [account.usage?.fiveHour?.pct, account.usage?.sevenDay?.pct]
-        let size = NSSize(width: diameter * 2 + gap, height: diameter)
-        let image = NSImage(size: size, flipped: false) { _ in
-            for (index, pct) in windows.enumerated() {
-                let origin = NSPoint(x: CGFloat(index) * (diameter + gap), y: 0)
-                ring(in: NSRect(origin: origin, size: NSSize(width: diameter, height: diameter)), pct: pct)
-            }
+        let tighter = windows.compactMap { $0 }.max()
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            ring(in: rect.insetBy(dx: 1.5, dy: 1.5), pct: tighter)
             return true
         }
         image.accessibilityDescription = AccountsDisplay.ringDescription(fiveHour: windows[0], sevenDay: windows[1])

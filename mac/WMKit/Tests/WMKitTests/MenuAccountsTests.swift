@@ -54,8 +54,8 @@ struct MenuAccountsTests {
 
         #expect(items.map(\.checked) == [false, true])
         #expect(items.map(\.name) == ["work", "home"])
-        #expect(items[0].detail == "5 h: 40 % used, 7 d: 72 % used - resets Nov 25, 00:00")
-        #expect(items[1].detail == "Active - 5 h: 10 % used, 7 d: 20 % used - resets Nov 25, 00:00")
+        #expect(items[0].detail == "5h 40% · 7d 72% · resets Nov 25, 00:00")
+        #expect(items[1].detail == "5h 10% · 7d 20% · resets Nov 25, 00:00")
     }
 
     @Test func choosingAnInactiveAccountSwitchesAndTheActiveOneDoesNothing() throws {
@@ -63,14 +63,12 @@ struct MenuAccountsTests {
 
         #expect(plan.items[0].action == .switchTo(number: 1, name: "work"))
         #expect(plan.items[1].action == .nothing)
-        #expect(plan.settingsItem == "Accounts Settings…")
     }
 
     @Test func anAgentWithoutSwitchingOpensSettingsAccountsAndKeepsTheSwitchInThePanel() throws {
         let plan = try #require(plan(try snapshot(), canSwitch: false))
 
         #expect(plan.items.map(\.action) == [.openSettings, .openSettings])
-        #expect(plan.settingsItem == nil)
         #expect(AccountSwitchText.keepsPanelButton(canSwitch: false))
         #expect(!AccountSwitchText.keepsPanelButton(canSwitch: true))
     }

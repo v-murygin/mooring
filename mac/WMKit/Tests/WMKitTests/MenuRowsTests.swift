@@ -54,7 +54,7 @@ struct MenuRowsTests {
 
         #expect(rows.shown.map(\.id) == [8, 7, 6, 5, 4])
         #expect(rows.more == 3)
-        #expect(MenuRows.more(rows.more) == "Show 3 More in Panel")
+        #expect(MenuRows.more(rows.more) == "3 More in Panel")
     }
 
     @Test func aSessionRowSaysWhetherItWaitsAndItsAge() throws {
@@ -66,13 +66,7 @@ struct MenuRowsTests {
 
         #expect(agent.sessions.map(MenuRows.title) == ["cs-42", "cs-43", "cs-44"])
         #expect(agent.sessions.map { MenuRows.detail($0, now: Self.now) }
-            == ["Waits for you - 2 h", "Running - 12 min", "Running"])
-    }
-
-    @Test func theSessionsHeadingCountsLiveOnes() {
-        #expect(MenuRows.heading(live: 0) == "No live sessions")
-        #expect(MenuRows.heading(live: 1) == "1 live session")
-        #expect(MenuRows.heading(live: 4) == "4 live sessions")
+            == ["Waiting · 2 h", "Running · 12 min", "Running"])
     }
 
     @Test func anAccountIsNamedByItsAliasElseTheEmailsLocalPart() throws {
@@ -92,7 +86,7 @@ struct MenuRowsTests {
         )
 
         #expect(MenuRows.detail(account, now: Self.now, timeZone: Self.newYork)
-            == "Active - 5 h: 40 % used, 7 d: 72 % used - resets Nov 25, 00:00")
+            == "5h 40% · 7d 72% · resets Nov 25, 00:00")
     }
 
     @Test func theResetIsThatOfTheMostUsedWindow() throws {
@@ -102,12 +96,12 @@ struct MenuRowsTests {
         )
 
         #expect(MenuRows.detail(account, now: Self.now, timeZone: Self.newYork)
-            == "5 h: 95 % used, 7 d: 30 % used - resets 14:00")
+            == "5h 95% · 7d 30% · resets 14:00")
     }
 
     @Test func anAccountWithoutUsageSaysSo() throws {
         let account = try Self.account(alias: "work", email: nil, fiveHour: nil, sevenDay: nil)
 
-        #expect(MenuRows.detail(account, now: Self.now, timeZone: Self.newYork) == "Usage not known")
+        #expect(MenuRows.detail(account, now: Self.now, timeZone: Self.newYork) == "Usage unknown")
     }
 }

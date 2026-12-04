@@ -1,15 +1,13 @@
 import SwiftUI
 import WMKit
 
-/// Settings > General > About: the versions, how the agent compares, and the app's own update,
-/// whose progress shows here in its row.
+/// The last group of Settings > General: one line with the versions and the update button, the
+/// progress while an update downloads, and a note only when the versions do not match.
 struct AboutSection: View {
     @Environment(StatusStore.self) private var status
     @Environment(SettingsRouter.self) private var router
     @Environment(AppUpdater.self) private var updater
     @Environment(LauncherStore.self) private var launcher
-
-    @State private var showsAppUpdate = false
 
     var body: some View {
         let app = AppIdentity.version
@@ -18,17 +16,12 @@ struct AboutSection: View {
         let verdict = VersionCheck.verdict(
             app: app, agent: status.agent, wm: status.wm, availability: status.availability
         )
-        Section("About") {
-            Text(VersionCheck.aboutLine(
-                app: app, running: status.agent?.agentVersion, onDisk: status.wm?.wmVersion,
-                availability: status.availability, cli: status.cliName
-            ))
-            .textSelection(.enabled)
+        Section {
+            update(app: app)
             if let updated = updater.updatedTo {
                 Label(AppUpdateState.updatedLine(updated), systemImage: "checkmark.circle.fill")
-                    .symbolRenderingMode(.multicolor)
+                    .foregroundStyle(.green)
             }
-            update(app: app)
             if let message = verdict.message(app: app, running: running, onDisk: onDisk) {
                 HStack {
                     Label(message, systemImage: "exclamationmark.circle")
@@ -43,8 +36,8 @@ struct AboutSection: View {
                     }
                 }
             }
-            DisclosureGroup("How to update the app", isExpanded: $showsAppUpdate) {
-                AppUpdateLines(version: { if case .appOlder(let agent) = verdict { agent } else { nil } }())
+            if case .appOlder(let agent) = verdict {
+                AppUpdateLines(version: agent)
             }
         }
         .onChange(of: router.pendingAction, initial: true) { takeRoutedUpdate() }
@@ -70,7 +63,16 @@ struct AboutSection: View {
         let state = updater.state
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                line(state, app: app)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(VersionCheck.aboutLine(
+                        app: app, running: status.agent?.agentVersion, onDisk: status.wm?.wmVersion,
+                        availability: status.availability, cli: status.cliName
+                    ))
+                    .textSelection(.enabled)
+                    line(state, app: app)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer(minLength: 12)
                 if let button = state.button {
                     updateButton(button, state: state)

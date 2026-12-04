@@ -35,11 +35,11 @@ struct MenuHeaderTests {
 
     @Test func onlineCountsSessionsAndTheOnesThatWait() throws {
         #expect(Self.line(.waiting(1), try Self.agent(Self.sessions(2, waiting: 1)))
-            == "Online - 2 sessions, 1 waits for you")
+            == "Online · 2 sessions, 1 waiting")
         #expect(Self.line(.waiting(2), try Self.agent(Self.sessions(3, waiting: 2)))
-            == "Online - 3 sessions, 2 wait for you")
-        #expect(Self.line(.active(1), try Self.agent(Self.sessions(1, waiting: 0))) == "Online - 1 session")
-        #expect(Self.line(.idle, try Self.agent(Self.sessions(0, waiting: 0))) == "Online - no sessions")
+            == "Online · 3 sessions, 2 waiting")
+        #expect(Self.line(.active(1), try Self.agent(Self.sessions(1, waiting: 0))) == "Online · 1 session")
+        #expect(Self.line(.idle, try Self.agent(Self.sessions(0, waiting: 0))) == "Online · no sessions")
     }
 
     @Test func aNotRunningAgentWhileLaunchdDidNotAnswerIsUnknown() {
@@ -60,7 +60,7 @@ struct MenuHeaderTests {
             $0["reason"] = "unreachable"
         })
 
-        #expect(Self.line(.disconnected, agent) == "Offline: cannot reach agents.murygin.app since 10:42")
+        #expect(Self.line(.disconnected, agent) == "Offline · agents.murygin.app unreachable since 10:42")
     }
 
     @Test func offlineAfterARefusedTokenSaysSo() throws {
@@ -69,7 +69,7 @@ struct MenuHeaderTests {
             $0["reason"] = "refused"
         })
 
-        #expect(Self.line(.disconnected, agent) == "Offline: the server refused this Mac's token")
+        #expect(Self.line(.disconnected, agent) == "Offline · token refused")
     }
 
     @Test func agentStopped() throws {
@@ -88,9 +88,9 @@ struct MenuHeaderTests {
     }
 
     @Test func aCtlOnItsWaySaysWhatRuns() throws {
-        #expect(Self.line(.idle, try Self.agent(), ctl: .restart) == "Restarting the agent…")
-        #expect(Self.line(.stopped, nil, ctl: .start) == "Starting the agent…")
-        #expect(Self.line(.idle, nil, ctl: .stop) == "Stopping the agent…")
+        #expect(Self.line(.idle, try Self.agent(), ctl: .restart) == "Restarting agent…")
+        #expect(Self.line(.stopped, nil, ctl: .start) == "Starting agent…")
+        #expect(Self.line(.idle, nil, ctl: .stop) == "Stopping agent…")
     }
 
     @Test func withoutAFreshFileItWaitsForTheAgent() {
@@ -103,19 +103,6 @@ struct MenuHeaderTests {
         #expect(MenuHeader.title(agent: nil) == "This Mac")
     }
 
-    @Test func theServerLineSaysTheLastHeartbeatOrTheFailure() throws {
-        let ok = try Self.agent(Self.core { $0["last_ok_at"] = "2026-11-22T15:42:53Z" })
-        let failing = try Self.agent(Self.core {
-            $0["failing_since"] = "2026-11-22T15:42:10Z"
-            $0["reason"] = "http_502"
-        })
-
-        #expect(MenuHeader.server(ok.core, now: Self.now, timeZone: Self.newYork)
-            == "Server: last heartbeat 7 s ago")
-        #expect(MenuHeader.server(failing.core, now: Self.now, timeZone: Self.newYork)
-            == "Server: HTTP 502 since 10:42")
-    }
-
     @Test func thePanelLineSaysOpenOrReconnecting() throws {
         let open = try Self.agent()
         let closed = try Self.agent {
@@ -125,6 +112,9 @@ struct MenuHeaderTests {
         #expect(MenuHeader.panel(open.panel, now: Self.now, timeZone: Self.newYork) == "Panel link: open")
         #expect(MenuHeader.panel(closed.panel, now: Self.now, timeZone: Self.newYork)
             == "Panel link: reconnecting since 10:40")
+        #expect(MenuHeader.panelProblem(open.panel, now: Self.now, timeZone: Self.newYork) == nil)
+        #expect(MenuHeader.panelProblem(closed.panel, now: Self.now, timeZone: Self.newYork)
+            == "Panel reconnecting since 10:40")
     }
 
     @Test func keepAwakeSaysWhatTheAgentDoes() throws {
@@ -139,14 +129,14 @@ struct MenuHeaderTests {
 
         #expect(MenuHeader.keepAwake(try keepAwake(
             "sessions", active: true, reason: "1 live session, on power"
-        )) == "Keeping the Mac awake - 1 live session, on power")
+        )) == "On · 1 live session, on power")
         #expect(MenuHeader.keepAwake(try keepAwake(
             "sessions", active: false, reason: "off: on battery (set to power adapter only)"
-        )) == "Not keeping awake - on battery (set to power adapter only)")
+        )) == "Idle · on battery (set to power adapter only)")
         #expect(MenuHeader.keepAwake(try keepAwake("off", active: false, reason: "off: setting is Off"))
-            == "Keep awake is off")
+            == "Off")
         #expect(MenuHeader.keepAwake(try keepAwake(
             "always", active: false, reason: "failed: caffeinate not found"
-        )) == "Keep awake failed: caffeinate not found")
+        )) == "Failed: caffeinate not found")
     }
 }
