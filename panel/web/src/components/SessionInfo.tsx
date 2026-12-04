@@ -19,6 +19,7 @@ import { Timeline } from '@/components/Timeline'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import type { CommandFollow } from '@/components/useCommandFollow'
 import { supportsFeatures } from '@/lib/agentVersion'
+import { PR_LABEL, prTone } from '@/lib/pr'
 import { toneText } from '@/lib/tone'
 import { cn } from '@/lib/utils'
 
@@ -124,6 +125,21 @@ export function SessionInfo({ detail, machine, onChanged, stop, placement, open,
           detail={<span className="machine" translate="no">cs-{s.id}</span>}
           copy={`cs-${s.id}`}
         />
+        {s.pr && s.pr_status && (
+          <Item
+            title="Pull request"
+            detail={(
+              <a
+                href={s.pr.url}
+                target="_blank"
+                rel="noreferrer"
+                className={cn('hover:underline', toneText[prTone(s.pr_status)])}
+              >
+                #{s.pr.number} · {PR_LABEL[s.pr_status]}
+              </a>
+            )}
+          />
+        )}
         <Item title="Model" detail={modelEffort(s)} />
         <Item title="Permission mode" detail={s.permission_mode ?? '-'} />
         <Item title="Generation" detail={String(s.generation)} />

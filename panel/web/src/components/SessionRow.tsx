@@ -26,7 +26,8 @@ import { durationLabel } from '@/lib/age'
 import { copyText } from '@/lib/clipboard'
 import { hasDraft } from '@/lib/drafts'
 import { listTime } from '@/lib/listTime'
-import { statusLabel } from '@/lib/tone'
+import { PR_LABEL, prTone } from '@/lib/pr'
+import { statusLabel, toneText } from '@/lib/tone'
 import { cn } from '@/lib/utils'
 
 const ORIGIN_ICON: Record<SessionOrigin, LucideIcon> = {
@@ -208,6 +209,19 @@ export function SessionRow({ row, current = false, compact = false, unread = fal
               {row.account !== null && <><Dot /><span className="num">#{row.account}</span></>}
               <span className="sr-only">, started <Age iso={row.created_at} /></span>
             </p>
+            {row.pr && row.pr_status && (
+              // Above the row's covering link, so a tap opens the pull request, not the session.
+              <a
+                href={row.pr.url}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Pull request #${row.pr.number}: ${PR_LABEL[row.pr_status]}`}
+                title={PR_LABEL[row.pr_status]}
+                className={cn('num relative z-[2] shrink-0 hover:underline', toneText[prTone(row.pr_status)])}
+              >
+                #{row.pr.number}
+              </a>
+            )}
             {copyNote && (
               <span
                 aria-hidden="true"

@@ -221,4 +221,22 @@ describe('SessionRow', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Archive' }))
     expect(await screen.findByText('Not archived')).toBeInTheDocument()
   })
+
+  it('shows a pull request chip that links out without opening the session', () => {
+    const pr = { number: 123, url: 'https://github.com/o/r/pull/123', state: 'open' as const,
+      checks: 'failing' as const, conflict: false, review: 'none' as const }
+    show(row({ pr, pr_status: 'checks_failing' }))
+    const chip = screen.getByRole('link', { name: 'Pull request #123: CI failing' })
+    expect(chip).toHaveTextContent('#123')
+    expect(chip).toHaveAttribute('href', 'https://github.com/o/r/pull/123')
+    expect(chip).toHaveAttribute('target', '_blank')
+    expect(chip).toHaveAttribute('rel', 'noreferrer')
+    expect(chip.className).toContain('text-st-bad')
+    expect(chip.className).toContain('z-[2]')
+  })
+
+  it('has no pull request chip without a pull request', () => {
+    show(row({ pr: null, pr_status: null }))
+    expect(screen.queryByRole('link', { name: /Pull request/ })).toBeNull()
+  })
 })

@@ -70,7 +70,25 @@ export interface SessionRow {
   /** When the current start or resume was confirmed; null until it is (each
    *  resume clears it). Optional for a fixture written before it. */
   start_result_at?: string | null
+  /** Optional for a row from an older core or a fixture written before it. */
+  pr?: Pr | null
+  pr_status?: PrStatus | null
 }
+
+/** A session's pull request as the agent read it with gh: metadata only. */
+export interface Pr {
+  number: number
+  url: string
+  state: 'open' | 'draft' | 'merged' | 'closed'
+  checks: 'failing' | 'pending' | 'passing' | 'none'
+  conflict: boolean
+  review: 'approved' | 'changes_requested' | 'required' | 'none'
+}
+
+/** The one status core derives from a `Pr` (`prs.status`). */
+export type PrStatus =
+  | 'merged' | 'closed' | 'conflict' | 'checks_failing' | 'changes_requested'
+  | 'checks_pending' | 'approved' | 'open' | 'draft'
 
 export interface SessionEvent {
   id: number

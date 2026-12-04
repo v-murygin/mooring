@@ -54,6 +54,10 @@ A third tab, Chat | Terminal | Changes (Chat | Changes for an ended or external 
 - The diff text is file content: it travels panel to browser only, never to core, and is never logged.
 - States: "Not a git repository", "No changes", "Mac offline", "No answer from the Mac - Refresh".
 
+## Pull requests
+
+A session whose branch has a pull request shows its number on the session row, coloured by its status: red for CI failing or a conflict, amber for changes requested, green for approved or merged, no colour for the rest. Session info has a Pull request row with the number and the status in words. Both open the pull request on GitHub in a new tab. The Mac reads it with its own `gh` every 2 minutes; how, and the notices it sends, are in [sessions.md](../sessions.md#pull-requests).
+
 ## Worktrees and their removal
 
 "New worktree" (New session, Fork, Duplicate and schedules) starts the session in its own git worktree so parallel agents in one repository do not collide: a new branch `wm/cs-<id>` made from the repository's last commit (uncommitted changes are not in it), checked out at `<repo>/.claude/worktrees/cs-<id>`. The same subfolder as the chosen folder is used inside it. The agent adds `/.claude/worktrees/` to the repository's `info/exclude`, so the main tree's status stays clean. A folder that is not in a git repository, or a repository with no commit, is refused. Session info shows "Worktree - wm/cs-<id>", its path and a Copy key.
