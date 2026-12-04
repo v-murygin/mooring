@@ -402,6 +402,20 @@ def test_offline_waits_then_starts_after_heartbeat(conn):
     assert len(sessions_of(conn, sid)) == 1 and len(runs(conn, sid)) == 1
 
 
+def test_a_power_nap_beat_starts_no_run(conn):
+    """A dark wake's beat reads online, but the Mac falls asleep again within a minute."""
+    mid, _ = machine(conn)
+    sid = scheduled(conn, mid)
+    beat(conn, mid, NOW)
+    conn.execute("UPDATE machines SET power = %s WHERE id = %s",
+                 ('{"lid": "closed", "sleep_disabled": false, "dark_wake": true}', mid))
+    conn.commit()
+    tick(conn, NOW + timedelta(seconds=5))
+    [run] = runs(conn, sid)
+    assert (run["status"], run["reason"], run["session_id"]) == ("waiting", "offline", None)
+    assert sessions_of(conn, sid) == []
+
+
 def test_offline_past_window_is_missed_once(conn):
     mid, _ = machine(conn)
     sid = scheduled(conn, mid)

@@ -356,11 +356,13 @@ def _live_session(conn, schedule_id: int) -> int | None:
 
 
 def _obstacle(conn, schedule: dict, machine: dict, now: datetime) -> tuple[str | None, int | None]:
-    """What keeps a run from starting now: `removed`, `offline`, or `overlap` (with the live
-    session) under a `skip` or `wait` policy; `(None, None)` when nothing does."""
+    """What keeps a run from starting now: `removed`, `offline` (also a Mac asleep, whose Power
+    Nap beat reads online), or `overlap` (with the live session) under a `skip` or `wait` policy;
+    `(None, None)` when nothing does."""
     if machine["state"] == "removed":
         return "removed", None
-    if not machines.is_online(machine["last_seen_at"], now):
+    online = machines.is_online(machine["last_seen_at"], now)
+    if not online or machines.is_asleep(machine["power"], online):
         return "offline", None
     if schedule["overlap"] != "parallel":
         live = _live_session(conn, schedule["id"])
