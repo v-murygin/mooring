@@ -102,10 +102,14 @@ struct RemoteAccessTests {
         #expect(RemoteAccessText.menuShows(on))
         let low = try state(#"{"mode": "always", "battery_floor": 30, "state": "paused_battery"}"#)
         #expect(RemoteAccessText.line(low) == "Paused - battery under 30%")
+        #expect(RemoteAccessText.menuLine(on) == "On · lid can be closed")
+        #expect(RemoteAccessText.menuLine(low) == "Paused · battery under 30%")
         let off = try state(#"{"mode": "off", "battery_floor": 20, "state": "off"}"#)
         #expect(!RemoteAccessText.menuShows(off))
         let newer = try state(#"{"mode": "always", "battery_floor": 20, "state": "napping"}"#)
         #expect(RemoteAccessText.line(newer) == "napping")
         #expect(RemoteAccessText.line(nil) == "Not reported yet")
+        #expect(RemoteAccessText.menuLine(newer) == "napping")
+        #expect(RemoteAccessText.menuLine(nil) == "Not reported yet")
     }
 }

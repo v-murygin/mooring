@@ -373,7 +373,6 @@ struct AgentTab: View {
         return Section("Version") {
             LabeledContent("Running agent", value: runningVersion)
             LabeledContent("\(status.cliName) on disk", value: onDiskVersion)
-            LabeledContent("This app", value: AppIdentity.version.description)
             if case .appOlder = verdict, let message = versionMessage(verdict) {
                 Label(message, systemImage: "exclamationmark.circle")
                     .foregroundStyle(.secondary)

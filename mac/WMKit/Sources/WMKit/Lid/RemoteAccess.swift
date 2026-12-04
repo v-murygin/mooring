@@ -62,6 +62,20 @@ public enum RemoteAccessText {
         }
     }
 
+    /// The menu's short form of `line`: the item's title already says Remote Access.
+    public static func menuLine(_ remote: RemoteAccessState?) -> String {
+        guard let remote else { return "Not reported yet" }
+        switch remote.state.value {
+        case .on?: return "On · lid can be closed"
+        case .waiting?: return "Waiting for a session"
+        case .pausedBattery?: return "Paused · battery under \(remote.batteryFloor)%"
+        case .pausedHot?: return "Paused · running hot"
+        case .needsPermission?: return "Needs permission"
+        case .off?: return "Off"
+        case nil: return remote.state.text
+        }
+    }
+
     /// The menu shows the line whenever remote access is set.
     public static func menuShows(_ remote: RemoteAccessState?) -> Bool {
         guard let mode = remote?.mode.value else { return false }

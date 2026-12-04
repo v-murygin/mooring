@@ -694,7 +694,8 @@ struct AppUpdaterTests {
             now: Date(), appUpdate: SemVer(0, 6, 1)
         )
         #expect(banners.contains(MenuBanner(
-            message: "Tether 0.6.1 is available", button: "Update Tether", action: .settings(.general, .updateApp)
+            message: "Tether 0.6.1 is available", button: "Update Tether", action: .settings(.general, .updateApp),
+            isUpdate: true
         )))
     }
 

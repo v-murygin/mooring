@@ -1,8 +1,10 @@
+import AppKit
 import SwiftUI
 import WMKit
 
-/// The menu bar item's native menu: what needs the owner, the agent's state, sessions,
-/// accounts and keep-awake as information, then the actions. Everything larger is in Settings.
+/// The menu bar window: what needs the owner, the machine with the agent's controls beside it,
+/// sessions, accounts, keep awake and remote access, and Open Panel last. Everything larger is
+/// in Settings.
 struct MenuContent: View {
     @Environment(StatusStore.self) private var status
     @Environment(ToolsStore.self) private var tools
@@ -30,40 +32,128 @@ struct MenuContent: View {
             now: now,
             appUpdate: updater.availableVersion
         )
-        MenuBannerItems(banners: banners)
+        let runState = AgentActions.runState(wm: status.wm, watchdog: status.watchdog, now: now)
 
-        Section(MenuHeader.title(agent: status.agent)) {
-            Text(switcher.headerLine ?? MenuHeader.line(
-                state: state, agent: agent, ctl: status.ctlRunning, now: now,
-                runState: AgentActions.runState(wm: status.wm, watchdog: status.watchdog, now: now)
-            ))
-            if let failure = commands.recentFailure {
-                Text(failure)
-            }
+        VStack(spacing: 0) {
+            MenuBannerItems(banners: banners.filter { !$0.isUpdate })
+            header(state: state, agent: agent, now: now, runState: runState, banners: banners)
+
             if let agent {
-                Text(MenuHeader.server(agent.core, now: now))
-                Text(MenuHeader.panel(agent.panel, now: now))
+                if agent.sessionsLive > 0 {
+                    MenuSeparator()
+                    MenuSessions(agent: agent, now: now)
+                }
+                if let accounts = agent.accounts,
+                   let plan = MenuAccountsPlan.make(
+                       accounts: accounts, shown: preferences.menuShowsAccounts,
+                       canSwitch: commands.canSwitchAccounts, now: now
+                   )
+                {
+                    MenuSeparator()
+                    MenuAccounts(plan: plan)
+                }
+                if let keepAwake = agent.keepAwake {
+                    MenuSeparator()
+                    MenuStateRow(title: "Keep Awake", value: MenuHeader.keepAwake(keepAwake)) {
+                        commands.showSettings(.power)
+                    }
+                    MenuLid()
+                }
+            }
+
+            let updates = banners.filter(\.isUpdate)
+            if !updates.isEmpty {
+                MenuSeparator()
+                MenuBannerItems(banners: updates, separated: false)
+            }
+            MenuSeparator()
+            Button {
+                MenuWindow.close()
+                commands.openPanel()
+            } label: {
+                HStack {
+                    Text("Open Panel")
+                    Spacer()
+                    Text("⌘O").foregroundStyle(.tertiary)
+                }
+            }
+            .buttonStyle(MenuRowStyle())
+            .keyboardShortcut("o")
+        }
+        .padding(MenuLayout.outerPadding)
+        .frame(width: MenuLayout.width)
+        .background(MenuWindow.Reader())
+        .onAppear { status.menuOpen = true; commands.menuOpened() }
+        .onDisappear { status.menuOpen = false }
+    }
+
+    private func header(
+        state: MenuState, agent: AgentStatus?, now: Date, runState: AgentRunState, banners: [MenuBanner]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(Self.dotColor(state))
+                    .frame(width: 8, height: 8)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(MenuHeader.title(agent: status.agent))
+                        .font(.headline)
+                    Text(switcher.headerLine ?? MenuHeader.subtitle(
+                        state: state, agent: agent, ctl: status.ctlRunning, now: now, runState: runState
+                    ))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                MenuControls(banners: banners)
+            }
+            if let failure = commands.recentFailure {
+                Text(failure).font(.caption).foregroundStyle(.orange)
+            }
+            if let agent, let panel = MenuHeader.panelProblem(agent.panel, now: now) {
+                Text(panel).font(.caption).foregroundStyle(.secondary)
             }
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+    }
 
-        if let agent {
-            MenuSessions(agent: agent, now: now)
-            if let accounts = agent.accounts,
-               let plan = MenuAccountsPlan.make(
-                   accounts: accounts, shown: preferences.menuShowsAccounts,
-                   canSwitch: commands.canSwitchAccounts, now: now
-               )
-            {
-                MenuAccounts(plan: plan)
-            }
-            if let keepAwake = agent.keepAwake {
-                Divider()
-                Text(MenuHeader.keepAwake(keepAwake))
+    /// The header's dot: green online, orange when a session waits, red for a problem, grey
+    /// stopped or offline. The subtitle says the same in words.
+    private static func dotColor(_ state: MenuState) -> Color {
+        switch state {
+        case .active, .idle: .green
+        case .waiting: .orange
+        case .problem: .red
+        case .stopped, .disconnected: .gray
+        }
+    }
+}
+
+/// A row with a title, its state on the right and a chevron: it opens the Settings pane behind it.
+struct MenuStateRow: View {
+    let title: String
+    let value: String
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            MenuWindow.close()
+            action()
+        } label: {
+            HStack(spacing: 6) {
+                Text(title)
+                Spacer(minLength: 8)
+                Text(value)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
         }
-
-        MenuLid()
-
-        MenuActions(banners: banners)
+        .buttonStyle(MenuRowStyle())
     }
 }

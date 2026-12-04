@@ -92,7 +92,7 @@ struct MenuBannersTests {
         let banners = try scene.banners()
 
         #expect(banners == [MenuBanner(
-            message: "The agent stopped itself after repeated crashes - 3 crashes in 10 minutes",
+            message: "Agent stopped after crashes - 3 crashes in 10 minutes",
             button: "Clear and Start", action: .ctl(.start)
         )])
     }
@@ -111,7 +111,7 @@ struct MenuBannersTests {
         let banners = try scene.banners()
 
         #expect(banners == [MenuBanner(
-            message: "The agent is not running", button: "Start Agent", action: .ctl(.start)
+            message: "Agent not running", button: "Start Agent", action: .ctl(.start)
         )])
     }
 
@@ -129,7 +129,7 @@ struct MenuBannersTests {
         let banners = try scene.banners()
 
         #expect(banners == [MenuBanner(
-            message: "The agent is not running", button: "Restart Agent", action: .ctl(.restart)
+            message: "Agent not running", button: "Restart Agent", action: .ctl(.restart)
         )])
     }
 
@@ -147,7 +147,7 @@ struct MenuBannersTests {
         let banners = try scene.banners()
 
         #expect(banners == [MenuBanner(
-            message: "Agent state unknown - launchctl did not answer in time", button: "Try Again",
+            message: "Agent state unknown - launchctl timed out", button: "Try Again",
             action: .refresh
         )])
     }
@@ -174,7 +174,7 @@ struct MenuBannersTests {
         let banners = try scene.banners()
 
         #expect(banners.map(\.action) == [.refresh])
-        #expect(banners.map(\.message) == ["Agent state unknown - tether has not answered yet"])
+        #expect(banners.map(\.message) == ["Agent state unknown - waiting for tether"])
     }
 
     private static func probe(loaded: Bool?, enabled: Bool?) -> (inout [String: Any]) -> Void {
@@ -197,7 +197,7 @@ struct MenuBannersTests {
         scene.watchdog = Self.probe(loaded: true, enabled: true)
 
         #expect(try scene.banners() == [MenuBanner(
-            message: "The agent is not running", button: "Restart Agent", action: .ctl(.restart)
+            message: "Agent not running", button: "Restart Agent", action: .ctl(.restart)
         )])
     }
 
@@ -255,7 +255,7 @@ struct MenuBannersTests {
         let banners = try scene.banners()
 
         #expect(banners == [MenuBanner(
-            message: "The server refused this Mac's token", button: "Pair Again…",
+            message: "Server refused this Mac's token", button: "Pair Again…",
             action: .settings(.connection, .pairAgain)
         )])
     }
@@ -268,7 +268,7 @@ struct MenuBannersTests {
 
         #expect(banners == [MenuBanner(
             message: "Agent 0.5.0 is older than this app (0.6.0)", button: "Update Agent",
-            action: .settings(.agent, .updateAgent)
+            action: .settings(.agent, .updateAgent), isUpdate: true
         )])
     }
 
@@ -280,7 +280,10 @@ struct MenuBannersTests {
 
         let banners = try scene.banners()
 
-        #expect(banners == [MenuBanner(message: "This agent is older than the app and has no JSON commands - update it from the panel's Watchdog section")])
+        #expect(banners == [MenuBanner(
+            message: "This agent is older than the app and has no JSON commands - update it from the panel's Watchdog section",
+            isUpdate: true
+        )])
         #expect(banners.first?.button == nil)
         #expect(banners.first?.action == nil)
     }
@@ -293,7 +296,7 @@ struct MenuBannersTests {
 
         #expect(banners == [MenuBanner(
             message: "This app (0.4.1) is older than the agent (0.5.0)", button: "How to Update",
-            action: .settings(.general, nil)
+            action: .settings(.general, nil), isUpdate: true
         )])
     }
 
@@ -307,7 +310,7 @@ struct MenuBannersTests {
 
         #expect(banners == [MenuBanner(
             message: "This agent is newer than the app - update the app", button: "How to Update",
-            action: .settings(.general, nil)
+            action: .settings(.general, nil), isUpdate: true
         )])
     }
 
@@ -338,8 +341,8 @@ struct MenuBannersTests {
 
         #expect(messages == [
             "Install the tools",
-            "The agent stopped itself after repeated crashes - 3 crashes in 10 minutes",
-            "The server refused this Mac's token",
+            "Agent stopped after crashes - 3 crashes in 10 minutes",
+            "Server refused this Mac's token",
             "This app (0.4.1) is older than the agent (0.5.0)",
             "3 problems found",
         ])
@@ -355,7 +358,7 @@ struct MenuBannersTests {
         let other = "/Applications/Tether.app/Contents/MacOS/agent-launcher"
         scene.launcher = .useThisCopy(other: other)
         #expect(try scene.banners() == [MenuBanner(
-            message: "The agent starts through another copy of Tether: " + other, button: "Use This Copy…",
+            message: "The agent starts through another copy of Tether in /Applications", button: "Use This Copy…",
             action: .settings(.agent, .loginItems)
         )])
     }
@@ -379,7 +382,7 @@ struct MenuBannersTests {
 
         #expect(banners.count == 2)
         #expect(banners[0].action == .openLoginItems)
-        #expect(banners[1] == MenuBanner(message: update[0].message))
+        #expect(banners[1] == MenuBanner(message: update[0].message, isUpdate: true))
     }
 
     @Test func theLauncherBannerRanksAfterTheAgentProblems() throws {
@@ -392,8 +395,8 @@ struct MenuBannersTests {
         scene.launcher = .switchToLauncher
 
         #expect(try scene.banners().map(\.message) == [
-            "The agent stopped itself after repeated crashes - 3 crashes in 10 minutes",
-            "The server refused this Mac's token",
+            "Agent stopped after crashes - 3 crashes in 10 minutes",
+            "Server refused this Mac's token",
             "This app (0.4.1) is older than the agent (0.5.0)",
             "3 problems found",
             "Show the agent as Tether in Login Items",
@@ -418,10 +421,8 @@ struct MenuBannersTests {
 
         #expect(banners.map(\.message) == [
             "Install the tools",
-            "macOS blocks Tether's background items: turn Tether on in System Settings > General > "
-                + "Login Items & Extensions",
-            "The agent stopped itself after repeated crashes - 3 crashes in 10 minutes",
-            "The agent is not running",
+            "macOS blocks Tether's background items",
+            "Agent stopped after crashes - 3 crashes in 10 minutes",
         ])
         #expect(banners[1].button == "Open Login Items")
         #expect(banners[1].action == .openLoginItems)

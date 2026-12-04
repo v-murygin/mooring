@@ -12,27 +12,19 @@ public enum MenuRows {
         return (Array(live.prefix(sessionLimit)), max(0, live.count - sessionLimit))
     }
 
-    public static func heading(live: Int) -> String {
-        switch live {
-        case 0: "No live sessions"
-        case 1: "1 live session"
-        default: "\(live) live sessions"
-        }
-    }
-
     public static func title(_ session: SessionRow) -> String {
         "cs-\(session.id)"
     }
 
-    /// "Waits for you - 2 h" or "Running - 12 min".
+    /// "Waiting · 2 h" or "Running · 12 min".
     public static func detail(_ session: SessionRow, now: Date) -> String {
-        let state = session.waiting ? "Waits for you" : "Running"
+        let state = session.waiting ? "Waiting" : "Running"
         guard let created = session.createdAt else { return state }
-        return state + " - " + Ages.duration(from: created, to: now)
+        return state + " · " + Ages.duration(from: created, to: now)
     }
 
     public static func more(_ count: Int) -> String {
-        "Show \(count) More in Panel"
+        "\(count) More in Panel"
     }
 
     /// The alias, else the email's local part.
@@ -42,21 +34,21 @@ public enum MenuRows {
         return account.number.map { "Account \($0)" } ?? "Account"
     }
 
-    /// "Active - 5 h: 40 % used, 7 d: 72 % used - resets Nov 25, 00:00": how much of each
-    /// window is used, and when the most used one resets.
+    /// "5h 40% · 7d 72% · resets Nov 25, 00:00": how much of each window is used, and when the
+    /// most used one resets. The checkmark marks the active account.
     public static func detail(_ account: Account, now: Date, timeZone: TimeZone = .current) -> String {
         let windows: [(name: String, used: Int, resetsAt: Date?)] =
-            [("5 h", account.usage?.fiveHour), ("7 d", account.usage?.sevenDay)].compactMap { name, window in
+            [("5h", account.usage?.fiveHour), ("7d", account.usage?.sevenDay)].compactMap { name, window in
                 guard let window, let pct = window.pct else { return nil }
                 return (name, UsageRing.used(pct: pct), window.resetsAt)
             }
         var usage = windows.isEmpty
-            ? "Usage not known"
-            : windows.map { "\($0.name): \($0.used) % used" }.joined(separator: ", ")
+            ? "Usage unknown"
+            : windows.map { "\($0.name) \($0.used)%" }.joined(separator: " · ")
         if let reset = windows.max(by: { $0.used < $1.used })?.resetsAt {
-            usage += " - resets " + Ages.moment(reset, now: now, timeZone: timeZone)
+            usage += " · resets " + Ages.moment(reset, now: now, timeZone: timeZone)
         }
-        return account.active ? "Active - " + usage : usage
+        return usage
     }
 }
 
@@ -84,8 +76,6 @@ public struct MenuAccountsPlan: Equatable, Sendable {
     public let items: [Item]
     /// The "Auto-switch on" line.
     public let showsAutoSwitch: Bool
-    /// The item that opens Settings > Accounts, when choosing an account switches instead.
-    public let settingsItem: String?
 
     /// Nil when the owner hides accounts or there are none.
     public static func make(
@@ -104,9 +94,6 @@ public struct MenuAccountsPlan: Equatable, Sendable {
                 checked: account.active, account: account, action: action
             )
         }
-        return MenuAccountsPlan(
-            items: items, showsAutoSwitch: accounts.autoRunning,
-            settingsItem: canSwitch ? "Accounts Settings…" : nil
-        )
+        return MenuAccountsPlan(items: items, showsAutoSwitch: accounts.autoRunning)
     }
 }

@@ -1,9 +1,8 @@
-import AppKit
 import SwiftUI
 import WMKit
 
-/// Live sessions, newest first: each one opens a submenu to open it in the panel or attach to
-/// it in Terminal.
+/// Live sessions, newest first: a click opens one in the panel, its right-click menu also
+/// attaches to it in Terminal.
 struct MenuSessions: View {
     let agent: AgentStatus
     let now: Date
@@ -11,36 +10,37 @@ struct MenuSessions: View {
 
     var body: some View {
         let rows = MenuRows.sessions(agent)
-        Section(MenuRows.heading(live: agent.sessionsLive)) {
-            ForEach(rows.shown, id: \.id) { session in
-                Menu {
-                    Button("Open in Panel") { commands.openSession(session.id) }
-                    Button("Attach in Terminal") { commands.attach(session.id) }
-                        .disabled(commands.tmuxPath == nil)
-                } label: {
-                    Label {
-                        Text(MenuRows.title(session))
-                    } icon: {
-                        Image(nsImage: StatusDot.image(session.waiting ? .systemOrange : .systemGreen))
-                    }
-                    .labelStyle(.titleAndIcon)
+        MenuSectionLabel("Sessions")
+        ForEach(rows.shown, id: \.id) { session in
+            Button {
+                MenuWindow.close()
+                commands.openSession(session.id)
+            } label: {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(session.waiting ? Color.orange : Color.green)
+                        .frame(width: 7, height: 7)
+                    Text(MenuRows.title(session)).lineLimit(1)
+                    Spacer(minLength: 8)
                     Text(MenuRows.detail(session, now: now))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
-            if rows.more > 0 {
-                Button(MenuRows.more(rows.more)) { commands.openPanel() }
+            .buttonStyle(MenuRowStyle())
+            .contextMenu {
+                Button("Open in Panel") { commands.openSession(session.id) }
+                Button("Attach in Terminal") { commands.attach(session.id) }
+                    .disabled(commands.tmuxPath == nil)
             }
         }
-    }
-}
-
-/// A small filled dot in a menu item's image size; the row's text says the same.
-enum StatusDot {
-    static func image(_ color: NSColor) -> NSImage {
-        NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
-            color.setFill()
-            NSBezierPath(ovalIn: rect.insetBy(dx: 4, dy: 4)).fill()
-            return true
+        if rows.more > 0 {
+            Button(MenuRows.more(rows.more)) {
+                MenuWindow.close()
+                commands.openPanel()
+            }
+            .buttonStyle(MenuRowStyle())
+            .foregroundStyle(.secondary)
         }
     }
 }

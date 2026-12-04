@@ -102,15 +102,17 @@ public enum VersionCheck {
         app: SemVer, running: String?, onDisk: String?, availability: WmAvailability, cli: String
     ) -> String {
         // An agent before the JSON commands writes no status file: whether it runs is unknown.
-        let agent = running.map { "agent \($0) (running)" }
-            ?? (availability == .preContract ? "agent version unknown" : "agent not running")
-        let wm: String = switch (onDisk, availability) {
-        case (let version?, _): "\(cli) \(version) (on disk)"
+        let agent = running.map { "Agent \($0)" }
+            ?? (availability == .preContract ? "Agent version unknown" : "Agent not running")
+        // The installed agent only when it is not the one running: then a restart picks it up.
+        let wm: String? = switch (onDisk, availability) {
+        case (let version?, _) where version == running: nil
+        case (let version?, _): "\(cli) \(version) installed"
         case (nil, .missing): "\(cli) not found"
         case (nil, .preContract): "\(cli) older than \(ContractVersion.minAgent)"
-        case (nil, _): "\(cli) not read yet"
+        case (nil, _): nil
         }
-        return "App \(app), \(agent), \(wm)"
+        return (["Tether \(app)", agent] + (wm.map { [$0] } ?? [])).joined(separator: " · ")
     }
 
     /// The Terminal lines that download, check and open the app's release (the latest one without

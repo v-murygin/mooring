@@ -27,9 +27,6 @@ final class MenuCommands {
     @ObservationIgnored private let router: SettingsRouter
     @ObservationIgnored private let switcher: AccountSwitcher
     @ObservationIgnored private let launcher: LauncherStore
-    @ObservationIgnored private var tracker: MenuTracker?
-    /// The menu that tracks now, until it is known not to be the menu bar menu.
-    @ObservationIgnored private weak var tracked: NSMenu?
 
     init(
         environment: AppEnvironment, status: StatusStore, runner: ActionRunner, tools: ToolsStore,
@@ -45,9 +42,8 @@ final class MenuCommands {
         self.launcher = launcher
     }
 
-    /// Follows the menu bar menu opening and closing, and removes old attach files.
+    /// Removes old attach files.
     func begin() {
-        tracker = MenuTracker { [weak self] menu, open in self?.tracking(menu, open: open) }
         AttachScript.sweep(in: FileManager.default.temporaryDirectory, now: Date())
         ToolTerminalFile.sweep(in: FileManager.default.temporaryDirectory, now: Date())
     }
@@ -300,64 +296,11 @@ final class MenuCommands {
         }
     }
 
-    /// SwiftUI fills the menu bar menu after it starts tracking, so whether a menu is that one
-    /// is only known on the next turn of the main loop.
-    private func tracking(_ menu: NSMenu, open: Bool) {
-        guard open else {
-            if tracked === menu {
-                tracked = nil
-                status.menuOpen = false
-            }
-            return
+    /// The menu bar window opened: the tools are read once, for the setup banner.
+    func menuOpened() {
+        if tools.report == nil, !tools.loading {
+            Task { await tools.load() }
         }
-        tracked = menu
-        if case .fixture = environment {
-            // A capture shows the appearance the fixture asked for, not the menu bar's.
-            menu.appearance = NSApp.appearance
-        }
-        DispatchQueue.main.async { [weak self, weak menu] in
-            guard let self, let menu, self.tracked === menu else { return }
-            guard Self.isStatusMenu(menu) else {
-                self.tracked = nil
-                return
-            }
-            self.status.menuOpen = true
-            if self.tools.report == nil, !self.tools.loading {
-                Task { await self.tools.load() }
-            }
-        }
-    }
-
-    /// The menu bar menu is the only top-level menu with the Quit item: the app menu's Quit
-    /// sits in a submenu of the main menu.
-    private static func isStatusMenu(_ menu: NSMenu) -> Bool {
-        menu.supermenu == nil && menu !== NSApp.mainMenu && menu.items.contains { $0.title == quitTitle }
-    }
-}
-
-/// Tells when any menu of the app starts and stops tracking. AppKit posts both on the main thread.
-@MainActor
-private final class MenuTracker: NSObject {
-    private let changed: (NSMenu, Bool) -> Void
-
-    init(changed: @escaping (NSMenu, Bool) -> Void) {
-        self.changed = changed
-        super.init()
-        let center = NotificationCenter.default
-        center.addObserver(
-            self, selector: #selector(began), name: NSMenu.didBeginTrackingNotification, object: nil
-        )
-        center.addObserver(
-            self, selector: #selector(ended), name: NSMenu.didEndTrackingNotification, object: nil
-        )
-    }
-
-    @objc private func began(_ note: Notification) {
-        (note.object as? NSMenu).map { changed($0, true) }
-    }
-
-    @objc private func ended(_ note: Notification) {
-        (note.object as? NSMenu).map { changed($0, false) }
     }
 }
 

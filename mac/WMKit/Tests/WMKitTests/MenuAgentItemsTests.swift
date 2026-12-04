@@ -55,7 +55,7 @@ struct MenuAgentItemsTests {
 
         #expect(Self.items(.ready, wm) == .unknown)
         #expect(Self.items(.ready, wm, try Self.watchdog(loaded: nil, enabled: nil)) == .unknown)
-        #expect(MenuAgentItems.unknownLine == "Agent state unknown - launchctl did not answer in time")
+        #expect(MenuAgentItems.unknownLine == "Agent state unknown - launchctl timed out")
     }
 
     /// The banner, the header and the items read the same job: wm's, else the watchdog's last pass.

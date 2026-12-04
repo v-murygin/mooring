@@ -98,34 +98,26 @@ struct VersionCheckTests {
         }
     }
 
-    @Test func theAboutLineNamesAllThree() {
+    @Test func theAboutLineIsOneShortLine() {
         #expect(
             VersionCheck.aboutLine(app: app, running: "0.5.0", onDisk: "0.5.0", availability: .ready, cli: "tether")
-                == "App 0.5.0, agent 0.5.0 (running), tether 0.5.0 (on disk)"
+                == "Tether 0.5.0 · Agent 0.5.0"
+        )
+        #expect(
+            VersionCheck.aboutLine(app: app, running: "0.5.0", onDisk: "0.6.0", availability: .ready, cli: "tether")
+                == "Tether 0.5.0 · Agent 0.5.0 · tether 0.6.0 installed"
         )
         #expect(
             VersionCheck.aboutLine(app: app, running: nil, onDisk: nil, availability: .missing, cli: "tether")
-                == "App 0.5.0, agent not running, tether not found"
+                == "Tether 0.5.0 · Agent not running · tether not found"
         )
         #expect(
             VersionCheck.aboutLine(app: app, running: nil, onDisk: nil, availability: .preContract, cli: "wm")
-                == "App 0.5.0, agent version unknown, wm older than 0.5.0"
-        )
-    }
-
-    @Test func theAboutLineNamesTheCliFound() {
-        let app = SemVer(0, 6, 0)
-        #expect(
-            VersionCheck.aboutLine(app: app, running: "0.6.0", onDisk: "0.6.0", availability: .ready, cli: "tether")
-                == "App 0.6.0, agent 0.6.0 (running), tether 0.6.0 (on disk)"
+                == "Tether 0.5.0 · Agent version unknown · wm older than 0.5.0"
         )
         #expect(
-            VersionCheck.aboutLine(app: app, running: "0.6.0", onDisk: "0.6.0", availability: .ready, cli: "wm")
-                == "App 0.6.0, agent 0.6.0 (running), wm 0.6.0 (on disk)"
-        )
-        #expect(
-            VersionCheck.aboutLine(app: app, running: nil, onDisk: nil, availability: .missing, cli: "tether")
-                == "App 0.6.0, agent not running, tether not found"
+            VersionCheck.aboutLine(app: app, running: nil, onDisk: nil, availability: .ready, cli: "tether")
+                == "Tether 0.5.0 · Agent not running"
         )
     }
 
