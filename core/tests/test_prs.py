@@ -116,15 +116,27 @@ def test_notice_on_each_trigger(conn, new, title):
     assert len(_notices(conn)) == 1                          # same status again: nothing
 
 
-def test_ci_passing_again(conn):
+def test_ci_passing_again_after_a_run_in_between(conn):
     mine, _ = make_machine(conn, "Mine")
-    sid = _session(conn, mine, value=pr(checks="failing"))
-    prs.apply(conn, mine, {str(sid): pr(checks="pending")}, NOW)
-    assert _notices(conn) == []
-    _session_pr(conn, sid, pr(checks="failing"))
-    prs.apply(conn, mine, {str(sid): pr(checks="passing")}, NOW)
-    [notice] = _notices(conn)
-    assert notice["title"] == f"✅ CI passing again · Session {sid}"
+    sid = _session(conn, mine, value=OPEN)
+    prs.apply(conn, mine, {str(sid): pr(checks="failing")}, NOW)
+    prs.apply(conn, mine, {str(sid): pr(checks="pending")}, NOW + timedelta(minutes=2))
+    assert len(_notices(conn)) == 1                          # CI failing
+    prs.apply(conn, mine, {str(sid): pr(checks="passing")}, NOW + timedelta(minutes=4))
+    assert [n["title"] for n in _notices(conn)][1] == f"\u2705 CI passing again · Session {sid}"
+    prs.apply(conn, mine, {str(sid): pr(checks="pending")}, NOW + timedelta(minutes=6))
+    prs.apply(conn, mine, {str(sid): pr(checks="passing")}, NOW + timedelta(minutes=8))
+    assert len(_notices(conn)) == 2                          # passing again only once
+
+
+def test_ci_passing_again_is_about_the_same_pull_request(conn):
+    mine, _ = make_machine(conn, "Mine")
+    sid = _session(conn, mine, value=OPEN)
+    prs.apply(conn, mine, {str(sid): pr(checks="failing")}, NOW)
+    other = pr(number=8, url="https://github.com/o/r/pull/8", checks="passing")
+    prs.apply(conn, mine, {str(sid): other}, NOW + timedelta(minutes=2))
+    assert len(_notices(conn)) == 1
+    assert _stored(conn, sid)["url"] == other["url"]
 
 
 def _session_pr(conn, sid: int, value: dict) -> None:

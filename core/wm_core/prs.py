@@ -68,14 +68,27 @@ def status(pr: dict | None) -> str | None:
     return "draft" if pr["state"] == "draft" else "open"
 
 
-def _change(old: dict | None, new: dict | None) -> str | None:
+def _last_notice_was_failing(conn, url: str) -> bool:
+    """Whether the newest `pr` notice about this pull request said CI failing: a run that
+    passes after it is "CI passing again", however many polls saw it running between."""
+    prefix = f"pr:{url}:"
+    row = conn.execute(
+        "SELECT dedupe_key FROM notifications WHERE kind = 'pr' "
+        "AND left(dedupe_key, length(%s)) = %s ORDER BY id DESC LIMIT 1",
+        (prefix, prefix),
+    ).fetchone()
+    return row is not None and row["dedupe_key"].startswith(f"{prefix}checks_failing:")
+
+
+def _change(conn, old: dict | None, new: dict | None) -> str | None:
     """The notice a change calls for, or None: never for a first value or a quiet change."""
     if old is None or new is None:
         return None
-    before, after = status(old), status(new)
-    if after in _NOTIFY and after != before:
+    after = status(new)
+    if after in _NOTIFY and after != status(old):
         return after
-    if before == "checks_failing" and new["checks"] == "passing":
+    if (new["checks"] == "passing" and old["checks"] != "passing" and old["url"] == new["url"]
+            and _last_notice_was_failing(conn, new["url"])):
         return PASSING_AGAIN
     return None
 
@@ -104,7 +117,7 @@ def apply(conn, machine_id: int, value, now: datetime) -> None:
             continue
         conn.execute("UPDATE sessions SET pr = %s WHERE id = %s",
                      (None if new is None else Jsonb(new), row["id"]))
-        change = _change(row["pr"], new)
+        change = _change(conn, row["pr"], new)
         if change is None or (new["url"], change) in noticed:
             continue
         noticed.add((new["url"], change))
