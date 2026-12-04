@@ -75,7 +75,7 @@ def test_every_verified_row_of_the_dialog_keys_doc_maps():
             if choice in QUESTION_NOT_OFFERED:
                 continue
             if dialog.startswith("multi-select"):
-                # its marker carries no options: "Answer in the panel"
+                # no one key answers it: `form_keys` types the whole dialog
                 assert keys_for("question", "AskUserQuestion", "0", ()) is None
                 assert free_text_keys(()) is None
                 checked["multi"] += 1
@@ -120,7 +120,7 @@ def test_an_unverified_dialog_maps_to_none():
     assert permission_labels(None) is None
     assert permission_labels("AskUserQuestion") is None
     assert keys_for("permission", "AskUserQuestion", "allow", ()) is None
-    # multi-select and several questions carry no options in their marker
+    # multi-select and several questions keep their options in `questions`, not `options`
     assert keys_for("question", "AskUserQuestion", "0", ()) is None
     assert keys_for("question", "AskUserQuestion", "other", ()) is None
     # a form that is not one enum or boolean field

@@ -167,8 +167,8 @@ def keys_for(kind: str, tool_name: str | None, choice: str, options: Sequence[st
     """The keys that answer one dialog with `choice`, or None when the platform does not map it.
 
     `tool_name` is the marker's: the tool for a permission, `AskUserQuestion` for a question,
-    the field kind (`enum` / `boolean`) for an elicitation. A multi-select question has no
-    options in its marker, so it maps to None.
+    the field kind (`enum` / `boolean`) for an elicitation. A dialog of several questions or a
+    multi-select one has no `options` on its marker and maps to None: `form_keys` answers it.
     """
     if kind == "permission":
         entry = _permission_entry(tool_name)
