@@ -202,6 +202,14 @@ final class AppServices {
         }
     }
 
+    private static let appleSilicon: Bool = {
+        #if arch(arm64)
+        true
+        #else
+        false
+        #endif
+    }()
+
     /// The first launch after an update: the agent built into the old copy still runs, so it is
     /// restarted onto the new one; an automatic update says it happened.
     private func afterAppUpdate(_ version: SemVer) async {
@@ -254,7 +262,8 @@ final class AppServices {
         case .live(let stateDir):
             let sshAuthSock = ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"]
             let builtInURL = BuiltInAgent.tether(appBundle: environment.bundleURL)
-            let builtInFound = ToolLocator.isExecutableFile(builtInURL)
+            // The built-in agent is arm64 only: an Intel Mac runs this app's x86_64 slice and uv's agent.
+            let builtInFound = Self.appleSilicon && ToolLocator.isExecutableFile(builtInURL)
             let client = { (wm: URL) in WmClient(wm: wm, home: home, user: NSUserName(), sshAuthSock: sshAuthSock) }
             // With no tether installed the one this app carries runs the setup.
             let locate = { (WmLocator.locate(home: home) ?? (builtInFound ? builtInURL : nil)).map(client) }
