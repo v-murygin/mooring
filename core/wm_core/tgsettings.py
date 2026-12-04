@@ -17,6 +17,7 @@ from . import http, presence, scheduler
 KINDS = (
     "needs_input", "failed", "report", "paused", "machine_down", "machine_back", "restarted",
     "command_not_done", "watchdog", "schedule", "schedule_missed", "remote_action", "live",
+    "pr",
 )
 LEVELS = ("normal", "silent", "off")
 # The level of a kind the owner never set: a sound only where the owner must act. A report, a
@@ -27,13 +28,13 @@ DEFAULTS = {
     "needs_input": "normal", "failed": "normal", "report": "silent", "paused": "silent",
     "machine_down": "normal", "machine_back": "silent", "restarted": "silent",
     "command_not_done": "normal", "watchdog": "normal", "schedule": "silent",
-    "schedule_missed": "silent", "remote_action": "silent", "live": "off",
+    "schedule_missed": "silent", "remote_action": "silent", "live": "off", "pr": "silent",
 }
 # The messages the bot exists for: they may go silent, never unsent.
 NEVER_OFF = frozenset({"needs_input", "failed", "machine_down"})
 # A session's own notices: silent while the owner watches that session in the panel. A machine's,
 # the watchdog's, a command's and a schedule's notices are never.
-WATCHABLE = frozenset({"needs_input", "failed", "report", "paused"})
+WATCHABLE = frozenset({"needs_input", "failed", "report", "paused", "pr"})
 
 _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 

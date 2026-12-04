@@ -81,7 +81,7 @@ def test_every_session_kind_goes_silent_and_never_off(conn):
     settings["kinds"]["report"] = "off"
     row = {"kind": "report", "silent": False, "session_id": sid}
     assert tgsettings.effective(row, settings, T0) == "off"
-    assert tgsettings.WATCHABLE == {"needs_input", "failed", "report", "paused"}
+    assert tgsettings.WATCHABLE == {"needs_input", "failed", "report", "paused", "pr"}
 
 
 def test_machine_and_other_kinds_are_never_quieted(conn):

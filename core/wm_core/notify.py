@@ -67,6 +67,8 @@ class Notice:
     callbacks: tuple[dict, ...] = ()
     quote: str = ""
     source: str = "platform"
+    # Link buttons shown before the Open in panel button.
+    buttons: tuple[dict, ...] = ()
 
 
 def key_event(session_id: int, event_id: str) -> str:
@@ -356,7 +358,7 @@ def write(
     conn, notice: Notice, *, session_id: int | None, callbacks: Sequence[dict] = ()
 ) -> int:
     """Queue `notice` in the caller's transaction; returns the outbox row id."""
-    buttons = [open_button(session_id)] if session_id is not None else []
+    buttons = [*notice.buttons, *([open_button(session_id)] if session_id is not None else [])]
     row_id, _ = db.insert_notification(
         conn, notice.title, notice.text, facts=list(notice.facts), buttons=buttons,
         callbacks=list(callbacks or notice.callbacks), silent=notice.silent,

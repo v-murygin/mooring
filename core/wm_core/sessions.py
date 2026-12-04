@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 
 from psycopg.types.json import Jsonb
 
-from . import answers, commands, http, machines, notify, remote, states
+from . import answers, commands, http, machines, notify, prs, remote, states
 
 log = logging.getLogger("wm-core")
 
@@ -977,6 +977,7 @@ def serialize_session(row: dict, machine_row: dict, now: datetime) -> dict:
     out["machine_name"] = machine_row["name"]
     out["account"] = (machine_row["accounts"] or {}).get("active")
     out["display_state"] = display_state(row["state"], online, asleep)
+    out["pr_status"] = prs.status(row.get("pr"))
     return out
 
 
