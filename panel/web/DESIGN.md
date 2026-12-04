@@ -215,6 +215,7 @@ A role is chosen by **what the reader must do**, never by the word's mood.
 | session `needs_input` | `blocked` |
 | session `idle`, `ended` | `idle` |
 | session `unknown - machine offline` | `warn` |
+| session `unknown - machine asleep` | `idle` |
 | machine `online` | `good` |
 | machine `offline` | `warn` |
 | report or command `done` | `good` |
@@ -245,7 +246,7 @@ A role is chosen by **what the reader must do**, never by the word's mood.
 | `toneFill` | `bg-st-<t>` - the lamp's dot |
 | `toneHalo` | `bg-st-<t>/35` - the lamp's halo |
 | `statusTone(word)` | the mapping in 2.4 for session, report and command words |
-| `statusLabel(word)` | the chip word: `needs_input` -> `needs input`, `unknown - machine offline` -> `machine offline`, everything else verbatim |
+| `statusLabel(word)` | the chip word: `needs_input` -> `needs input`, `unknown - machine offline` -> `machine offline`, `unknown - machine asleep` -> `machine asleep`, everything else verbatim |
 
 `toneChip` and `toneTint` put
 status text on a `/15` tint, which 2.2 measures under 4.5:1 over a card; the
@@ -611,6 +612,7 @@ stale (`Banner`), empty (`EmptyState`), a refusal (`Notice`), an offline Mac
 | `idle` | idle, solid | none | idle | plain |
 | `ended` | idle, hollow | none | ended | faded |
 | `unknown - machine offline` | warn, hollow, faded (Happy's disconnected dot) | none | machine offline; the dock's status row says "Mac offline" with `WifiOff` | faded, `WifiOff` + "offline" in `st-warn` |
+| `unknown - machine asleep` | idle, hollow, faded | none | machine asleep | faded, `Moon` + "asleep" muted |
 | report `done` / `failed` | good / bad | none | done / failed (+ icon) | Session only |
 
 Grouping is presentation only: the list is exactly what core returned, split in

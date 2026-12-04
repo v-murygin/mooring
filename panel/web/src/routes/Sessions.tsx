@@ -7,7 +7,7 @@ import { Archive, CheckCheck, ChevronDown, ChevronRight, MessagesSquare, Monitor
 import { Link, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
-import { listMachines } from '@/api/machines'
+import { listMachines, reachable, reachWord } from '@/api/machines'
 import { archiveEnded, listSessionsPage, type SessionFilter, type SessionOrigin, type SessionRow as Row } from '@/api/sessions'
 import { Banner } from '@/components/Banner'
 import { BrandMark } from '@/components/Brand'
@@ -51,7 +51,8 @@ type Group = { key: string; title: string; offline: boolean; needs: boolean; row
  *  it ("stays in its group"), so a question on a Mac that just went
  *  quiet is still counted. */
 function waiting(row: Row): boolean {
-  const state = row.display_state === 'unknown - machine offline' ? row.state : row.display_state
+  const silent = row.display_state === 'unknown - machine offline' || row.display_state === 'unknown - machine asleep'
+  const state = silent ? row.state : row.display_state
   return state === 'needs_input'
 }
 
@@ -254,11 +255,11 @@ export function SessionsPane({ variant = 'page', heading = 'h1', currentId, clas
 function MachineSwitcher({ value, onChange, machines, sidebar }: {
   value: string
   onChange: (value: string) => void
-  machines: { id: number; name: string; online: boolean }[]
+  machines: { id: number; name: string; online: boolean; asleep?: boolean }[]
   sidebar: boolean
 }) {
   const id = useId()
-  const label = (m: { name: string; online: boolean }) => (m.online ? m.name : `${m.name} (offline)`)
+  const label = (m: { name: string; online: boolean; asleep?: boolean }) => (reachable(m) ? m.name : `${m.name} (${reachWord(m)})`)
   const picked = machines.find((m) => String(m.id) === value)
   return (
     <div

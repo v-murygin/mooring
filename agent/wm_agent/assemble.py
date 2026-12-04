@@ -115,7 +115,7 @@ def on_open(*fns: Callable[[], None]) -> Callable[[], None]:
 
 def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = None,
           launcher_pid: int | None = None) -> Daemon:
-    from wm_agent import folders, startup, tmux
+    from wm_agent import folders, power, startup, tmux
     from wm_agent.attachments import Attachments
     from wm_agent.attribution import Attributor
     from wm_agent.channel import Channel
@@ -174,6 +174,7 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
         status,
         KeepAwake(agent_pid=os.getpid()),
         launcher_pid,
+        sleep_state=power.sleep_state,
     )
     return Daemon(components, timings=timings or Timings())
 

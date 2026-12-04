@@ -25,6 +25,7 @@ STATES = ("starting", "running", "needs_input", "idle", "ended")
 LIST_LIMIT = 200
 EVENTS_SHOWN = 100
 OFFLINE_STATE = "unknown - machine offline"
+ASLEEP_STATE = "unknown - machine asleep"
 EXPIRED_START = "The machine did not pick up the start (machine unreachable)."
 LOST_START = "The machine did not answer the start and does not list the session."
 FAILED_START = "The start failed."
@@ -957,25 +958,31 @@ def _apply_listed(conn, row: dict, entry: dict, now: datetime) -> None:
 # --- reads ------------------------------------------------------------------------------------
 
 
-def display_state(state: str, online: bool) -> str:
-    """The state the fronts show: a live row on an offline machine is unknown."""
-    return state if state == "ended" or online else OFFLINE_STATE
+def display_state(state: str, online: bool, asleep: bool = False) -> str:
+    """The state the fronts show: a live row on an asleep or offline machine is unknown."""
+    if state == "ended":
+        return state
+    if asleep:
+        return ASLEEP_STATE
+    return state if online else OFFLINE_STATE
 
 
 def serialize_session(row: dict, machine_row: dict, now: datetime) -> dict:
     """The public view of a row. Offline is read here, never stored: silence moves nothing."""
     out = {k: v for k, v in row.items() if k != "machine_name"}
     online = machines.is_online(machine_row["last_seen_at"], now)
+    asleep = machines.is_asleep(machine_row["power"], online)
     out["online"] = online
+    out["asleep"] = asleep
     out["machine_name"] = machine_row["name"]
     out["account"] = (machine_row["accounts"] or {}).get("active")
-    out["display_state"] = display_state(row["state"], online)
+    out["display_state"] = display_state(row["state"], online, asleep)
     return out
 
 
 def _machine_rows(conn, machine_ids) -> dict[int, dict]:
     rows = conn.execute(
-        "SELECT id, name, last_seen_at, accounts FROM machines WHERE id = ANY(%s)",
+        "SELECT id, name, last_seen_at, accounts, power FROM machines WHERE id = ANY(%s)",
         (sorted(set(machine_ids)),),
     ).fetchall()
     return {r["id"]: r for r in rows}

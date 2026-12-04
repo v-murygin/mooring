@@ -135,7 +135,8 @@ def _picker(machines: list[dict]) -> tuple[str, dict]:
     if not machines:
         return ("No machines paired - add one in the panel",
                 ui.keyboard([[ui.button("Home", nav.home())]]))
-    rows = [[ui.button(ui.short(m["name"], 32) + ("" if m.get("online") else " · offline"),
+    rows = [[ui.button(ui.short(m["name"], 32)
+                       + ("" if ui.reachable(m) else f" · {'asleep' if m.get('asleep') else 'offline'}"),
                        nav.history(m["id"], 0))] for m in machines]
     rows.append([ui.button("Home", nav.home())])
     return "<b>History</b> · pick a machine", ui.keyboard(rows)
@@ -224,7 +225,7 @@ def _vanished(mach: dict, items: list, page: int, live: list[dict]) -> tuple[str
 
 
 def _only_online(machines: list[dict]) -> dict | None:
-    online = [m for m in machines if m.get("online")]
+    online = [m for m in machines if ui.reachable(m)]
     return online[0] if len(online) == 1 else None
 
 

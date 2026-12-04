@@ -572,7 +572,8 @@ async def health():
             machines = [
                 {
                     "machine_id": m.get("id"), "name": m.get("name"),
-                    "online": m.get("online"), "last_seen_at": m.get("last_seen_at"),
+                    "online": m.get("online"), "asleep": m.get("asleep", False),
+                    "last_seen_at": m.get("last_seen_at"),
                 }
                 for m in m_payload.get("machines", [])
             ]

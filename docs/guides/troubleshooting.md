@@ -16,6 +16,8 @@ Start with the symptom. For the install steps, see [install.md](install.md); for
 
 `tether ctl start|stop|restart` run launchctl on this Mac only, so they work with the network down and without the watchdog (`tether ctl update` needs the network to fetch the release). `tether status`, `tether doctor` and `tether ctl` also answer in JSON with `--json`. "Another tether action is running: <action> since <time>" (exit 4) means another `tether ctl` or `tether install` holds the agent, from the app, the watchdog or a Terminal: wait until it finishes, then run yours again.
 
+**Machine asleep.** A MacBook with its lid closed sleeps unless Keep awake with the lid closed is on (Settings > Power in the Tether app); Power Nap wakes it for a minute now and then and it sleeps again. The panel and the bot show it asleep, nothing starts on it, and no offline notice is sent. Open the lid, or turn that setting on, to start work on it remotely.
+
 **Machine offline.** The panel calls a machine offline when its last heartbeat is older than 60 s. On the Mac, `tether doctor` (or the Mac app's menu) says which step fails; by hand:
 
 ```bash

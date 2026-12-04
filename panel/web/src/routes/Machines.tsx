@@ -1,11 +1,11 @@
 // Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/app/(app)/machine/[id].tsx (MIT)
 
-import { ChevronDown, Monitor, Server, WifiOff } from 'lucide-react'
+import { ChevronDown, Monitor, Moon, Server, WifiOff } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '@/api/client'
-import { listMachines, removeMachine, type Machine } from '@/api/machines'
+import { listMachines, reachable, reachWord, removeMachine, type Machine } from '@/api/machines'
 import { AccountSwitch } from '@/components/AccountSwitch'
 import { AddMachine } from '@/components/AddMachine'
 import { Age } from '@/components/Age'
@@ -28,10 +28,12 @@ import { usePoll } from '@/usePoll'
 
 const detailHref = (id: number) => `/machines?machine=${id}`
 
-/** The Monitor tile with the online dot on its corner: 28px in a list row,
- *  56px at the top of the detail. The dot is decoration; the word "online" /
- *  "offline" beside it carries the state. */
-function MachineTile({ online, large = false }: { online: boolean; large?: boolean }) {
+type Reach = 'online' | 'asleep' | 'offline'
+
+/** The Monitor tile with the reach dot on its corner: 28px in a list row,
+ *  56px at the top of the detail. The dot is decoration; the word "online",
+ *  "asleep" or "offline" beside it carries the state. */
+function MachineTile({ reach, large = false }: { reach: Reach; large?: boolean }) {
   return (
     <span aria-hidden="true" className={cn(
       'relative flex shrink-0 items-center justify-center text-foreground',
@@ -42,16 +44,25 @@ function MachineTile({ online, large = false }: { online: boolean; large?: boole
         'absolute flex rounded-full ring-2',
         large ? '-bottom-0.5 -right-0.5 ring-background' : '-bottom-1 -right-1.5 ring-well',
       )}>
-        <Lamp tone={online ? 'good' : 'warn'} hollow={!online} size="md" />
+        <Lamp tone={reach === 'online' ? 'good' : reach === 'asleep' ? 'idle' : 'warn'}
+          hollow={reach !== 'online'} size="md" />
       </span>
     </span>
   )
 }
 
-/** "online" in the good tone, or "offline" in warn with its glyph: warn is
- *  never colour alone. */
-function OnlineWord({ online }: { online: boolean }) {
-  return online ? (
+/** "online" in the good tone, "asleep" muted with its moon, or "offline" in
+ *  warn with its glyph: warn is never colour alone. */
+function OnlineWord({ reach }: { reach: Reach }) {
+  if (reach === 'asleep') {
+    return (
+      <span className="inline-flex items-center gap-1 text-muted-foreground">
+        <Moon aria-hidden="true" strokeWidth={1.75} className="size-3.5" />
+        asleep
+      </span>
+    )
+  }
+  return reach === 'online' ? (
     <span className={toneText.good}>online</span>
   ) : (
     <span className={cn('inline-flex items-center gap-1', toneText.warn)}>
@@ -66,16 +77,16 @@ function MachineRow({ machine }: { machine: Machine }) {
     <Item
       to={detailHref(machine.id)}
       chevron
-      icon={<MachineTile online={machine.online} />}
+      icon={<MachineTile reach={reachWord(machine)} />}
       title={<span translate="no">{machine.name}</span>}
-      subtitle={machine.online ? (
+      subtitle={reachable(machine) ? (
         <>
-          <OnlineWord online /> · {machine.non_ended_sessions} running · heartbeat{' '}
+          <OnlineWord reach="online" /> · {machine.non_ended_sessions} running · heartbeat{' '}
           <Age iso={machine.last_seen_at} seconds />
         </>
       ) : (
         <>
-          <OnlineWord online={false} /> · last seen <Age iso={machine.last_seen_at} />
+          <OnlineWord reach={reachWord(machine)} /> · last seen <Age iso={machine.last_seen_at} />
         </>
       )}
     />
@@ -172,9 +183,9 @@ function MachineDetail({ machine, refresh }: { machine: Machine; refresh: () => 
   return (
     <>
       <div className="flex items-center gap-4 px-4">
-        <MachineTile online={machine.online} large />
+        <MachineTile reach={reachWord(machine)} large />
         <div className="flex min-w-0 flex-col gap-0.5">
-          <p className="text-lead"><OnlineWord online={machine.online} /></p>
+          <p className="text-lead"><OnlineWord reach={reachWord(machine)} /></p>
           <p className="text-meta text-muted-foreground">
             {machine.online ? 'heartbeat ' : 'last seen '}
             <Age iso={machine.last_seen_at} seconds={machine.online} />
@@ -184,7 +195,7 @@ function MachineDetail({ machine, refresh }: { machine: Machine; refresh: () => 
 
       <MachineName machine={machine} onRenamed={refresh} />
 
-      {!machine.online && <OfflineHelp machine={machine} variant="inline" />}
+      {!reachable(machine) && <OfflineHelp machine={machine} variant="inline" />}
 
       {machine.accounts ? (
         <AccountSwitch machine={machine} onSwitched={refresh} rows footer={cswap || undefined} />

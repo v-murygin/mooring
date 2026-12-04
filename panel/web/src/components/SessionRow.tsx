@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from 'react'
 import {
-  Archive, ArchiveRestore, Check, Cloud, Copy, ExternalLink, FolderOpen, PenLine, SquareArrowOutUpRight, SquareTerminal, TriangleAlert, WifiOff,
+  Archive, ArchiveRestore, Check, Cloud, Copy, ExternalLink, FolderOpen, PenLine, Moon, SquareArrowOutUpRight, SquareTerminal, TriangleAlert, WifiOff,
   type LucideIcon,
 } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -36,6 +36,7 @@ const ORIGIN_ICON: Record<SessionOrigin, LucideIcon> = {
 }
 
 const OFFLINE = 'unknown - machine offline'
+const ASLEEP = 'unknown - machine asleep'
 
 /** How long the row says what a menu copy did. */
 const COPY_NOTE_MS = 2000
@@ -61,10 +62,11 @@ function lastActivity(iso: string | null): string | undefined {
  *  fades the row. Idle on a live Mac is drawn plain - a quiet session is
  *  ordinary work you can pick back up, not a dead one. */
 function presentation(state: string) {
-  const faded = state === 'ended' || state === OFFLINE
+  const faded = state === 'ended' || state === OFFLINE || state === ASLEEP
   return {
     faded,
     offline: state === OFFLINE,
+    asleep: state === ASLEEP,
     asking: !faded && state === 'needs_input',
     working: !faded && (state === 'starting' || state === 'running'),
   }
@@ -185,7 +187,7 @@ export function SessionRow({ row, current = false, compact = false, unread = fal
                       <span className="sr-only">unread</span>
                     </>
                   )}
-                  {!look.offline && <span className="sr-only">{statusLabel(row.display_state)}</span>}
+                  {!look.offline && !look.asleep && <span className="sr-only">{statusLabel(row.display_state)}</span>}
                   <span aria-hidden="true" className="num text-caption font-normal text-muted-foreground">
                     {listTime(row.last_activity_at)}
                   </span>
@@ -230,6 +232,12 @@ export function SessionRow({ row, current = false, compact = false, unread = fal
               <span className="inline-flex shrink-0 items-center gap-1 text-st-warn">
                 <WifiOff aria-hidden="true" strokeWidth={1.75} className="size-3.5" />
                 offline
+              </span>
+            )}
+            {look.asleep && (
+              <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+                <Moon aria-hidden="true" strokeWidth={1.75} className="size-3.5" />
+                asleep
               </span>
             )}
           </div>

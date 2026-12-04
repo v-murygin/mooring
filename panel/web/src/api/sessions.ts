@@ -39,6 +39,7 @@ export interface SessionRow {
   machine_id: number
   machine_name: string
   online: boolean
+  asleep?: boolean
   account: number | null
   origin: SessionOrigin
   title: string | null
@@ -47,7 +48,8 @@ export interface SessionRow {
   effort: string | null
   permission_mode: string | null
   state: 'starting' | 'running' | 'needs_input' | 'idle' | 'ended'
-  /** `state`, or "unknown - machine offline" when the machine is silent. Read it, never `state`, for display. */
+  /** `state`, or "unknown - machine offline" / "unknown - machine asleep" when the machine is
+   *  silent or asleep. Read it, never `state`, for display. */
   display_state: string
   needs_input_kind: string | null
   markers: Marker[]

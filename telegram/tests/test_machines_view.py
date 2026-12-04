@@ -390,6 +390,19 @@ def test_offline_machine_card_shows_help_lines(ctx, core, tg):
         assert text.endswith(f"{HELP_1}\n{HELP_2}") and "Watchdog alive" not in text
 
 
+def test_asleep_machine_card_says_asleep_and_what_wakes_it(ctx, core, tg):
+    watchdog_world(core, [worlds.machine(1, "MacBook", online=False, asleep=True)])
+    bot.handle_update(ctx, press("m:1"))
+    text = last_edit(tg)["text"]
+    assert "<b>MacBook</b> · asleep · seen" in text
+    assert text.endswith(
+        "Asleep: nothing starts or answers until it wakes. Sessions keep their state.\n"
+        "To reach it, open its lid, or turn on Keep awake with the lid closed in the Tether app.")
+    assert HELP_1 not in text
+    bot.handle_update(ctx, press("ml:0"))
+    assert "<b>MacBook</b> · asleep " in last_edit(tg)["text"]
+
+
 def test_online_card_has_no_help(ctx, core, tg):
     watchdog_world(core, [worlds.machine(1, "Mac Studio", has_watchdog=True)], status=_beat(20))
     bot.handle_update(ctx, press("m:1"))

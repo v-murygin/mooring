@@ -106,3 +106,41 @@ def facts(*, run=watchdog.run, battery=None, exclude_pids: frozenset[int] = froz
         "holders": None if assertions is None else parse_assertions(assertions, exclude_pids),
         "sleep_disabled": None if settings is None else parse_sleep_disabled(settings),
     }
+
+
+IOREG = "/usr/sbin/ioreg"
+IOREG_TIMEOUT_SECONDS = 5
+# IOPMrootDomain's properties, one `"Key" = Value` per line (measured on macOS 27.2).
+_ROOT_DOMAIN = ("-n", "IOPMrootDomain", "-r", "-d", "1")
+_PROPERTY = re.compile(r'^\s*"([^"]+)" = (.+?)\s*$')
+# The graphics bit of `System Capabilities`: a full wake has it (15 measured), a dark wake
+# (Power Nap, a maintenance or sleep service wake) runs without it.
+CAPABILITY_GRAPHICS = 0x2
+
+
+def parse_sleep_state(text: str) -> dict:
+    """The heartbeat's `power` object from `ioreg -n IOPMrootDomain -r -d 1`: whether the lid is
+    closed (None on a Mac without one), whether system sleep is disabled, and whether this is a
+    dark wake. A key that is not there is None."""
+    props = {}
+    for line in text.splitlines():
+        found = _PROPERTY.match(line)
+        if found:
+            props[found.group(1)] = found.group(2)
+
+    def flag(key: str) -> bool | None:
+        value = props.get(key)
+        return None if value not in ("Yes", "No") else value == "Yes"
+
+    capabilities = props.get("System Capabilities")
+    dark = None if capabilities is None or not capabilities.isdigit() else (
+        not int(capabilities) & CAPABILITY_GRAPHICS)
+    lid = flag("AppleClamshellState")
+    return {"lid": None if lid is None else ("closed" if lid else "open"),
+            "sleep_disabled": flag("SleepDisabled"), "dark_wake": dark}
+
+
+def sleep_state(*, run=watchdog.run) -> dict | None:
+    """The heartbeat's `power` object, or None when ioreg fails."""
+    rc, out = run([IOREG, *_ROOT_DOMAIN], timeout=IOREG_TIMEOUT_SECONDS)
+    return parse_sleep_state(out) if rc == 0 else None

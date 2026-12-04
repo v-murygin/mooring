@@ -20,6 +20,8 @@ export interface Machine {
   id: number
   name: string
   online: boolean
+  /** Asleep, not gone: a closed lid with sleep allowed, or a Power Nap beat. Nothing runs on it. */
+  asleep?: boolean
   last_seen_at: string | null
   agent_version: string | null
   cswap_version: string | null
@@ -32,6 +34,13 @@ export interface Machine {
   non_ended_sessions: number
 }
 
+/** Runs commands now: online and not asleep (a Power Nap beat is online but asleep). */
+export const reachable = (m: { online: boolean; asleep?: boolean }) => m.online && !m.asleep
+
+/** The word for a machine's reach: online, asleep or offline. */
+export const reachWord = (m: { online: boolean; asleep?: boolean }): 'online' | 'asleep' | 'offline' =>
+  m.asleep ? 'asleep' : m.online ? 'online' : 'offline'
+
 export interface PanelHealth {
   core: {
     ok: boolean
@@ -40,7 +49,7 @@ export interface PanelHealth {
     outbox_oldest_age_seconds: number | null
   }
   /** null when the machine list could not be read - not the same as no machines. */
-  machines: { machine_id: number; name: string; online: boolean; last_seen_at: string | null }[] | null
+  machines: { machine_id: number; name: string; online: boolean; asleep?: boolean; last_seen_at: string | null }[] | null
 }
 
 export type WatchdogCommand = 'start' | 'stop' | 'restart' | 'update'

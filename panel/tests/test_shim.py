@@ -219,10 +219,10 @@ def test_post_machines_watchdog_restart_sends_no_tag(client, core):
 def test_get_health_reaches_core_with_the_panel_token(client, core):
     core.responses[("GET", "/api/health")] = (200, {"ok": True})
     core.responses[("GET", "/api/machines")] = (200, {"machines": [
-        {"id": 1, "name": "studio", "online": True, "last_seen_at": "t", "roots": ["/x"]}]})
+        {"id": 1, "name": "studio", "online": True, "asleep": True, "last_seen_at": "t", "roots": ["/x"]}]})
     r = client.get("/_api/health")
     assert r.json() == {"core": {"ok": True}, "machines": [
-        {"machine_id": 1, "name": "studio", "online": True, "last_seen_at": "t"}]}
+        {"machine_id": 1, "name": "studio", "online": True, "asleep": True, "last_seen_at": "t"}]}
     assert [c[:2] for c in core.calls] == [("GET", "/api/health"), ("GET", "/api/machines")]
     assert all(c[3] == f"Bearer {config.PANEL_TOKEN}" for c in core.calls)
 

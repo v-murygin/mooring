@@ -34,6 +34,7 @@ export function offlineHelp(
   now: number = Date.now(),
 ): { title: string; steps: HelpStep[]; action: 'restart' | 'start' | null } {
   const seen = machine.last_seen_at ? Date.parse(machine.last_seen_at) : NaN
+  if (machine.asleep) return asleepHelp(machine, seen, now)
   const title = Number.isNaN(seen)
     ? `${machine.name} is offline - no heartbeat yet.`
     : `${machine.name} is offline - last heartbeat ${secondsLabel((now - seen) / 1000)} ago.`
@@ -55,6 +56,18 @@ export function offlineHelp(
   }
   steps.push({ text: 'At the Mac, check the agent:', commands: [CHECK_AGENT, READ_LOG] })
   return { title, steps, action }
+}
+
+/** A Mac asleep: nothing to fix, only what wakes it. Words match docs/guides/troubleshooting.md. */
+function asleepHelp(machine: Machine, seen: number, now: number) {
+  const title = Number.isNaN(seen)
+    ? `${machine.name} is asleep.`
+    : `${machine.name} is asleep - last heartbeat ${secondsLabel((now - seen) / 1000)} ago.`
+  const steps: HelpStep[] = [
+    { text: 'Nothing starts or answers until it wakes. Sessions keep their state and show again.' },
+    { text: 'To reach it with the lid closed, turn on Keep awake with the lid closed in the Tether app (Settings > Power).' },
+  ]
+  return { title, steps, action: null }
 }
 
 const NOUN = { start: 'Start', stop: 'Stop', restart: 'Restart' }

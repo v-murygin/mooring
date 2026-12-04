@@ -1,0 +1,13 @@
++-o IOPMrootDomain  <class IOPMrootDomain, id 0x1000002d5, registered, matched, active, busy 0 (4698 ms), retain 258>
+    {
+      "Wake Type" = "Maintenance"
+      "IOPMUserTriggeredFullWake" = No
+      "IOHibernateState" = <00000000>
+      "Standby Enabled" = Yes
+      "IOPMSystemSleepType" = 7
+      "System Capabilities" = 9
+      "AppleClamshellCausesSleep" = No
+      "AppleClamshellState" = Yes
+      "SleepDisabled" = No
+    }
+    

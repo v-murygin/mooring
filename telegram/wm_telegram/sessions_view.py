@@ -16,6 +16,7 @@ from .tgapi import esc, topic_gone, unwrap
 
 PAGE_ROWS = 8
 OFFLINE_STATE = "unknown - machine offline"
+ASLEEP_STATE = "unknown - machine asleep"
 DIALOG_KINDS = frozenset({"permission", "question", "elicitation", "notify"})
 TERMINAL_KINDS = frozenset({"startup", "quota"})
 # The needs-input kind as a list line reads it, and as a card's state line does.
@@ -111,7 +112,7 @@ def _row_line(row: dict) -> str:
         what, stamp = row.get("end_reason") or "ended", row.get("ended_at")
     elif state == "needs_input":
         what, stamp = KIND_WORDS.get(_kind(row), "needs input"), row.get("last_activity_at")
-    elif state == OFFLINE_STATE:
+    elif state in (OFFLINE_STATE, ASLEEP_STATE):
         what, stamp = "state unknown", row.get("last_activity_at")
     else:
         what, stamp = state, row.get("last_activity_at")
@@ -184,6 +185,8 @@ def _state_line(row: dict) -> str:
     state = row.get("display_state")
     if state == OFFLINE_STATE:
         return f"{esc(ui.short(row.get('machine_name'), 60))} is offline - state unknown"
+    if state == ASLEEP_STATE:
+        return f"{esc(ui.short(row.get('machine_name'), 60))} is asleep - state unknown"
     if state == "ended":
         line = f"Ended - {esc(row.get('end_reason') or 'ended')}"
         if row.get("exit_status") not in (None, 0):

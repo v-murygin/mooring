@@ -389,3 +389,37 @@ def test_heartbeat_answer_carries_the_name(conn):
                 {"name": "Renamed"})[0] == 200
     assert call(conn, "POST", "/api/machine/heartbeat", token, BEAT) == (
         200, {"ok": True, "name": "Renamed"})
+
+
+def test_heartbeat_stores_the_power_object_and_serves_asleep(conn):
+    machine_id, token = _paired(conn, "Lid")
+    closed = {"lid": "closed", "sleep_disabled": False, "dark_wake": True, "extra": 1}
+    assert call(conn, "POST", "/api/machine/heartbeat", token, {**BEAT, "power": closed})[0] == 200
+    stored = row(conn, machine_id)
+    assert stored["power"] == {"lid": "closed", "sleep_disabled": False, "dark_wake": True}
+    served = call(conn, "GET", "/api/machines", PANEL_TOKEN)[1]["machines"][0]
+    assert served["online"] is True and served["asleep"] is True   # a dark wake's beat
+    assert call(conn, "POST", "/api/machine/heartbeat", token, BEAT)[0] == 200
+    assert row(conn, machine_id)["power"] == stored["power"]       # absent keeps it
+    assert call(conn, "POST", "/api/machine/heartbeat", token, {**BEAT, "power": None})[0] == 200
+    assert row(conn, machine_id)["power"] is None                  # unreadable clears it
+    for bad in ([], {"lid": "half"}, {"sleep_disabled": 1}, {"dark_wake": "yes"}):
+        assert call(conn, "POST", "/api/machine/heartbeat", token, {**BEAT, "power": bad})[0] == 400
+
+
+def test_is_asleep_needs_a_sleep_the_mac_allows():
+    lid = {"lid": "closed", "sleep_disabled": False, "dark_wake": False}
+    assert machines.is_asleep(lid, online=False) is True
+    assert machines.is_asleep(lid, online=True) is False           # awake, lid closed: clamshell
+    assert machines.is_asleep({**lid, "sleep_disabled": True}, online=False) is False
+    assert machines.is_asleep({**lid, "sleep_disabled": None}, online=False) is False
+    assert machines.is_asleep({**lid, "lid": "open"}, online=False) is False
+    assert machines.is_asleep({**lid, "lid": None, "dark_wake": True}, online=True) is True
+    assert machines.is_asleep(None, online=False) is False
+
+
+def test_a_live_session_on_a_mac_asleep_reads_asleep():
+    assert sessions.display_state("running", online=False, asleep=True) == sessions.ASLEEP_STATE
+    assert sessions.display_state("running", online=True, asleep=True) == sessions.ASLEEP_STATE
+    assert sessions.display_state("ended", online=False, asleep=True) == "ended"
+    assert sessions.display_state("running", online=False) == sessions.OFFLINE_STATE

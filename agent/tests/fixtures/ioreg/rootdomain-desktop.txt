@@ -1,0 +1,11 @@
++-o IOPMrootDomain  <class IOPMrootDomain, id 0x1000002d5, registered, matched, active, busy 0 (4698 ms), retain 258>
+    {
+      "Wake Type" = "UserActivity Assertion"
+      "IOPMUserTriggeredFullWake" = Yes
+      "IOHibernateState" = <00000000>
+      "Standby Enabled" = Yes
+      "IOPMSystemSleepType" = 7
+      "System Capabilities" = 15
+      "SleepDisabled" = No
+    }
+    

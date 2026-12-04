@@ -243,7 +243,7 @@ def _locked(conn, schedule_id: int) -> dict:
 
 def _machine(conn, machine_id: int) -> dict:
     return conn.execute(
-        "SELECT id, name, state, last_seen_at FROM machines WHERE id = %s", (machine_id,)
+        "SELECT id, name, state, last_seen_at, power FROM machines WHERE id = %s", (machine_id,)
     ).fetchone()
 
 
@@ -621,7 +621,10 @@ def run_now(conn, schedule_id: int, now: datetime) -> dict:
     refused start answers its error and records nothing."""
     schedule = _locked(conn, schedule_id)
     machine = _machine(conn, schedule["machine_id"])
-    if machine["state"] != "active" or not machines.is_online(machine["last_seen_at"], now):
+    online = machines.is_online(machine["last_seen_at"], now)
+    if machine["state"] == "active" and machines.is_asleep(machine["power"], online):
+        raise http.HttpError(409, f"{machine['name']} is asleep - wake it first")
+    if machine["state"] != "active" or not online:
         raise http.HttpError(409, f"{machine['name']} is offline")
     run_id = _insert_run(conn, schedule_id, now, "started", None, now, manual=True)
     if run_id is None:
@@ -651,7 +654,8 @@ def preview(body: dict, now: datetime) -> dict:
 
 def _runs(conn, schedule_id: int, now: datetime) -> list[dict]:
     rows = conn.execute(
-        "SELECT r.*, s.state AS session_state, m.last_seen_at AS machine_seen "
+        "SELECT r.*, s.state AS session_state, m.last_seen_at AS machine_seen, "
+        "       m.power AS machine_power "
         "  FROM schedule_runs r LEFT JOIN sessions s ON s.id = r.session_id "
         "  LEFT JOIN machines m ON m.id = s.machine_id "
         " WHERE r.schedule_id = %s ORDER BY r.due_at DESC, r.id DESC LIMIT %s",
@@ -659,9 +663,10 @@ def _runs(conn, schedule_id: int, now: datetime) -> list[dict]:
     ).fetchall()
     out = []
     for row in rows:
-        state, seen = row.pop("session_state"), row.pop("machine_seen")
-        row["display_state"] = (None if state is None else
-                                sessions.display_state(state, machines.is_online(seen, now)))
+        state, seen, power = row.pop("session_state"), row.pop("machine_seen"), row.pop("machine_power")
+        online = machines.is_online(seen, now)
+        row["display_state"] = (None if state is None else sessions.display_state(
+            state, online, machines.is_asleep(power, online)))
         out.append(row)
     return out
 
