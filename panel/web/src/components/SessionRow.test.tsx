@@ -233,6 +233,7 @@ describe('SessionRow', () => {
     expect(chip).toHaveAttribute('rel', 'noreferrer')
     expect(chip.className).toContain('text-st-bad')
     expect(chip.className).toContain('z-[2]')
+    expect(chip.className).toContain('coarse:min-h-11')
   })
 
   it('has no pull request chip without a pull request', () => {

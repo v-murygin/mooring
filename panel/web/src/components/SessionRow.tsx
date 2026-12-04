@@ -217,7 +217,10 @@ export function SessionRow({ row, current = false, compact = false, unread = fal
                 rel="noreferrer"
                 aria-label={`Pull request #${row.pr.number}: ${PR_LABEL[row.pr_status]}`}
                 title={PR_LABEL[row.pr_status]}
-                className={cn('num relative z-[2] shrink-0 hover:underline', toneText[prTone(row.pr_status)])}
+                className={cn(
+                  'num relative z-[2] inline-flex shrink-0 items-center hover:underline coarse:min-h-11 coarse:px-2',
+                  toneText[prTone(row.pr_status)],
+                )}
               >
                 #{row.pr.number}
               </a>
