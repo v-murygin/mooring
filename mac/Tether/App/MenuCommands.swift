@@ -4,9 +4,9 @@ import os
 import ServiceManagement
 import WMKit
 
-/// What the menu bar menu and the Dock menu do: start, stop and restart the agent, open the
-/// panel, Settings or a session in Terminal. A native menu closes on a click, so a failed
-/// action is kept here and shown in the menu the next time it opens.
+/// What the menu bar window and the Dock menu do: start, stop and restart the agent, open the
+/// panel, Settings or a session in Terminal. Both close on a click, so a failed action is kept
+/// here and shown the next time the window opens.
 @MainActor
 @Observable
 final class MenuCommands {

@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the About section says when an app update cannot go on.
+/// What Settings > General says when an app update cannot go on.
 public enum UpdateFailureText {
     public static let ghMissing = "Install GitHub CLI in Tools to update Tether from here."
     public static let signedOut = "Sign in to GitHub CLI first: run gh auth login in Terminal."

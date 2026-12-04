@@ -15,7 +15,7 @@ public struct UpdateFailure: Equatable, Sendable {
     }
 }
 
-/// Where the app's own update stands, one row of what Settings > General > About shows.
+/// Where the app's own update stands, as the versions line in Settings > General shows it.
 public enum AppUpdateState: Equatable, Sendable {
     case idle
     case checking

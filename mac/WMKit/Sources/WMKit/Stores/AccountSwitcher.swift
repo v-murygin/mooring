@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// Switches the active Claude account through `wm accounts switch`. The menu closes on the
-/// click, so the run shows as the header line and a failure stays for a while.
+/// Switches the active Claude account through `wm accounts switch`. The run shows as the menu
+/// bar window's header line, and a failure stays there for a while.
 @MainActor
 @Observable
 public final class AccountSwitcher {

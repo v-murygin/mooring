@@ -99,7 +99,7 @@ public enum LogReader {
     }
 
     /// A `Bearer` token or a `token=` value becomes `(redacted)`, so neither shows or reaches the
-    /// clipboard. The agent logs none today; this is the second line of defence.
+    /// clipboard. The agent logs neither; this is a second line of defence.
     public static func redact(_ line: String) -> String {
         line
             .replacingOccurrences(

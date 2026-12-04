@@ -45,10 +45,8 @@ struct MenuAccounts: View {
     }
 }
 
-/// The account's ring as a menu item image: the more used of the 5 hour and the 7 day window,
-/// drawn as `UsageRings` draws it, in the 16 pt image size every other row's icon has, so the
-/// titles line up. The image draws when the menu draws, so the colors follow the menu's
-/// appearance and its highlight.
+/// The account's ring: the more used of the 5 hour and the 7 day window, drawn as `UsageRings`
+/// draws it. It draws when shown, so its colors follow the window's appearance.
 enum RingsImage {
     private static let side: CGFloat = 16
     private static let lineWidth: CGFloat = 2.5

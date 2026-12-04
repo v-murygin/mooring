@@ -50,7 +50,6 @@ struct MenuBannerItems: View {
         }
     }
 
-    /// An update on offer is news, not a problem.
     /// An update or the Login Items offer is news, not a problem.
     private static func symbol(_ action: MenuBannerAction) -> String {
         switch action {

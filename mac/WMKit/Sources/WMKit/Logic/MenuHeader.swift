@@ -32,8 +32,8 @@ public enum MenuHeader {
         }
     }
 
-    /// The header's second line: the state, and while online how long ago the last heartbeat
-    /// landed, so the menu needs no separate server line.
+    /// The header's second line: the state and, while online, how long ago the last heartbeat
+    /// landed.
     public static func subtitle(
         state: MenuState, agent: AgentStatus?, ctl: CtlAction?, now: Date, timeZone: TimeZone = .current,
         runState: AgentRunState
