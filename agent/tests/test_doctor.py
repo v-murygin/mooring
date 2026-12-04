@@ -454,6 +454,17 @@ def test_hooks_count_only_our_current_entries(doc, mac):
     assert "is not a JSON object" in result["detail"]
 
 
+def test_hooks_fail_while_a_guard_rule_is_missing(doc, mac):
+    path = mac.env.home / ".claude" / "settings.json"
+    settings = json.loads(path.read_text())
+    assert doc.results()["hooks"]["ok"] is True
+    settings["permissions"]["deny"].remove(install.guard_rules()[0])
+    path.write_text(json.dumps(settings))
+    result = doc.results()["hooks"]
+    assert (result["ok"], result["detail"], result["fix"]["action"]) == (
+        False, "13 of 13, 2 of 3 guard rules", "repair")
+
+
 def test_keep_awake_follows_the_setting_in_config(doc, mac):
     assert doc.results()["keep_awake"]["ok"] is True
     roots = paths.config_path().read_text()

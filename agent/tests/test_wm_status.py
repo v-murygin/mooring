@@ -150,8 +150,8 @@ class Mac:
         fast.write_text(install.render_fast_hook(install.fast_hook_source().read_text(), self.wm,
                                                  str(paths.spool_dir())))
         fast.chmod(0o755)
-        settings = install.merge_hooks({"model": "opus"}, shlex.quote(self.wm) + " hook",
-                                       shlex.quote(str(fast)))
+        settings = install.merge_guard(install.merge_hooks(
+            {"model": "opus"}, shlex.quote(self.wm) + " hook", shlex.quote(str(fast))))
         path = self.env.home / ".claude" / "settings.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(settings, indent=2))

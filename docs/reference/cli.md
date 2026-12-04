@@ -95,7 +95,7 @@ tether install [--watchdog] [--alias] [--launcher <path> | --no-launcher]
 Run after `pair` or `join`. It:
 
 1. writes the fast-path hook script;
-2. merges Tether's hook entries into `~/.claude/settings.json` (a backup of the file first, every other hook untouched);
+2. merges Tether's hook entries and its [guard rules](../security.md#sessions-and-the-key-file) into `~/.claude/settings.json` (a backup of the file first, every other hook and rule untouched);
 3. writes the agent's LaunchAgent and loads it into the `gui/<uid>` domain.
 
 | Flag | Meaning |

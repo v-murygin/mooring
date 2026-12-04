@@ -270,6 +270,38 @@ def test_merge_refuses_hooks_that_are_not_an_object():
         install.merge_hooks({"hooks": {"Stop": {}}}, WM, FAST)
 
 
+def test_guard_rules_name_the_key_file_and_the_spool(agent_env):
+    key = str(paths.credentials_path())
+    spool = str(paths.spool_dir())
+    assert install.guard_rules() == [f"Read(/{key})", f"Edit(/{key})", f"Edit(/{spool}/**)"]
+    assert all(rule.split("(", 1)[1].startswith("//") for rule in install.guard_rules())
+
+
+def test_merge_guard_adds_the_rules_after_the_owner_rules_once(agent_env):
+    settings = {"model": "opus", "permissions": {"allow": ["Bash(ls)"], "deny": ["Read(.env)"]}}
+    before = copy.deepcopy(settings)
+    merged = install.merge_guard(settings)
+    assert settings == before
+    assert merged["permissions"]["allow"] == ["Bash(ls)"]
+    assert merged["permissions"]["deny"] == ["Read(.env)", *install.guard_rules()]
+    assert install.merge_guard(copy.deepcopy(merged)) == merged
+    assert install.merge_guard({})["permissions"] == {"deny": install.guard_rules()}
+
+
+def test_merge_guard_keeps_a_rule_the_owner_already_has_where_it_is(agent_env):
+    first = install.guard_rules()[1]
+    merged = install.merge_guard({"permissions": {"deny": [first, "Bash(rm *)"]}})
+    assert merged["permissions"]["deny"] == [first, "Bash(rm *)", install.guard_rules()[0],
+                                             install.guard_rules()[2]]
+
+
+def test_merge_guard_refuses_permissions_of_the_wrong_shape(agent_env):
+    with pytest.raises(install.SettingsError):
+        install.merge_guard({"permissions": []})
+    with pytest.raises(install.SettingsError):
+        install.merge_guard({"permissions": {"deny": "Read(.env)"}})
+
+
 def test_hook_events_are_the_twelve_and_the_ask_matcher():
     names = [e for e, m in install.HOOK_EVENTS if m is None]
     assert len(names) == 12 and "StopFailure" in names and "PreToolUse" not in names
@@ -331,6 +363,7 @@ def test_install_writes_settings_when_there_were_none(ready, capsys):
     merged = json.loads(ready["settings"].read_text())
     assert _commands(merged, "Stop") == [f"{ready['wm']} hook Stop"]
     assert not list(ready["settings"].parent.glob("settings.json.wm-backup-*"))
+    assert merged["permissions"]["deny"] == install.guard_rules()
 
 
 def test_install_backs_up_settings_and_refuses_invalid_json(ready, capsys):

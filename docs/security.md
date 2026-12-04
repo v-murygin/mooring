@@ -61,6 +61,18 @@ Why this is safe:
 - **A wrong approval is undone** by Remove machine, which revokes the token and closes the Mac's panel socket at once.
 - The join secret and the token never appear in the app, a log or a file other than `credentials.json`.
 
+## Sessions and the key file
+
+Every `claude` on a Mac runs as the owner, so without a guard a session could read `credentials.json` and act as the Mac towards core, or write the spool and forge hook events. `tether install` adds three rules to `permissions.deny` in `~/.claude/settings.json`: no `Read` or `Edit` of `~/.config/workflow-murygin/credentials.json`, and no `Edit` under `~/.local/state/workflow-murygin/spool/`. They cover every session on the Mac, panel-started or not, in every permission mode including bypass.
+
+What they stop and what they do not:
+
+- They stop Claude Code's file tools and the shell commands it recognises as file reads or writes (`cat`, `head`, `sed`, `tee`, redirection), so an accident or a prompt injection that names the file is refused.
+- They do not stop a script that opens the file itself (a Python one-liner, for example). They are a guard, not a wall; only Claude Code's sandbox enforces paths at the OS level.
+- Tether's own hooks run outside the permission system, so they keep writing the spool, and every `tether` command keeps working.
+
+`tether doctor` reports the hooks check as failed while a rule is missing, and Repair install puts it back.
+
 ## The Telegram bot token
 
 The owner pastes the bot token in the panel (Settings > Telegram). The panel checks it with Telegram's `getMe`, and core stores it.

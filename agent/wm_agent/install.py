@@ -1,5 +1,6 @@
-"""`wm install [--watchdog] [--alias] [--launcher <path> | --no-launcher]`: the global hook in
-`~/.claude/settings.json`, the fast-path hook script, and the LaunchAgents in the GUI domain."""
+"""`wm install [--watchdog] [--alias] [--launcher <path> | --no-launcher]`: the global hook and
+the guard rules in `~/.claude/settings.json`, the fast-path hook script, and the LaunchAgents
+in the GUI domain."""
 import argparse
 import copy
 import importlib.resources
@@ -197,6 +198,30 @@ def merge_hooks(settings: dict, hook_command: str, fast_command: str) -> dict:
     return merged
 
 
+def guard_rules() -> list[str]:
+    """Claude Code deny rules that keep sessions from reading or overwriting the agent's key
+    file and from writing its spool; `//` makes each path absolute. They hold in every
+    permission mode and catch the file tools and plain `cat`-like commands, not a script
+    that opens the file itself. Our hooks run outside the permission system."""
+    key = paths.credentials_path()
+    return [f"Read(/{key})", f"Edit(/{key})", f"Edit(/{paths.spool_dir()}/**)"]
+
+
+def merge_guard(settings: dict) -> dict:
+    """A new settings dict whose `permissions.deny` holds every `guard_rules()` rule: each
+    missing one goes last, every owner rule and key stays as it was. Raises SettingsError
+    when `permissions` is not an object or its `deny` is not a list."""
+    merged = copy.deepcopy(settings)
+    permissions = merged.setdefault("permissions", {})
+    if not isinstance(permissions, dict):
+        raise SettingsError("settings.json: \"permissions\" is not an object")
+    deny = permissions.setdefault("deny", [])
+    if not isinstance(deny, list):
+        raise SettingsError("settings.json: \"permissions\".deny is not a list")
+    deny.extend(rule for rule in guard_rules() if rule not in deny)
+    return merged
+
+
 def _write_atomic(target: Path, data: bytes, mode: int) -> None:
     """Temp file in the target's directory, then `os.replace`."""
     descriptor, temporary = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
@@ -366,7 +391,8 @@ def _install(args: argparse.Namespace) -> int:
     settings_path = _settings_path()
     try:
         settings, raw = _read_settings(settings_path)
-        merged = merge_hooks(settings, shlex.quote(wm) + " hook", shlex.quote(str(fast)))
+        merged = merge_guard(merge_hooks(settings, shlex.quote(wm) + " hook",
+                                         shlex.quote(str(fast))))
     except SettingsError as error:
         print(f"{error}; nothing was changed", file=sys.stderr)
         return 1
@@ -382,7 +408,7 @@ def _install(args: argparse.Namespace) -> int:
         mode = stat.S_IMODE(target.stat().st_mode)
     _write_atomic(target, (json.dumps(merged, indent=2, ensure_ascii=False) + "\n").encode(),
                   mode)
-    print(f"Hooks merged into {settings_path}")
+    print(f"Hooks and guard rules merged into {settings_path}")
 
     if args.no_launcher or args.launcher is not None:
         launcher.save_choice(off=args.no_launcher)

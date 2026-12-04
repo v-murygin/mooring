@@ -369,7 +369,8 @@ def _fast_hook_path() -> Path:
 
 
 def _hooks(ctx):
-    """Current when `wm install` would leave every one of our events as it is."""
+    """Current when `wm install` would leave every one of our events and guard rules as
+    they are."""
     if ctx.wm is None:
         return _failed("tether is not on PATH", REPAIR)
     try:
@@ -384,6 +385,11 @@ def _hooks(ctx):
     total = len(install.HOOK_EVENTS)
     if current < total:
         return _failed(f"{current} of {total}", REPAIR)
+    deny = settings.get("permissions", {}).get("deny", [])
+    rules = install.guard_rules()
+    held = sum(1 for rule in rules if isinstance(deny, list) and rule in deny)
+    if held < len(rules):
+        return _failed(f"{total} of {total}, {held} of {len(rules)} guard rules", REPAIR)
     return _passed(f"{total} of {total}")
 
 
