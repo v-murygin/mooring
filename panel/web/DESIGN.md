@@ -701,6 +701,8 @@ The look of these follows sections 6-7; their behaviour does not move.
   is open; quick keys stay. core's "Answer in the panel" shows as "Answer in
   the terminal". An answer press claims first; a refused claim consumes
   nothing; a press whose keys did not arrive reopens the question.
+  `QuestionForm` answers a dialog of several questions or a multi-select one
+  step by step and submits through the same flow (`lib/deliverAnswer`).
 - **`ChatView`** - the transcript over the same socket, each line once by file
   and offset, re-attach on a gap at most once per 2s. Virtualized, follows the
   end while the reader is at the end; opening or closing a fold in a list longer
