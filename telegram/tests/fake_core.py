@@ -243,6 +243,9 @@ class Schedules:
                     if run["status"] == "waiting":
                         run.update(status="cancelled", reason="schedule paused")
                 self._last(view["id"])
+        if "recurrence" in body:
+            body = {**body, "recurrence": _normal(body["recurrence"])}
+            view["describe"] = describe(body["recurrence"], view["tz"])
         view.update(body)
         view["updated_at"] = in_seconds(0)
         return 200, {"schedule": view}

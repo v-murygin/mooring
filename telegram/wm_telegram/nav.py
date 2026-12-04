@@ -67,6 +67,7 @@ _GRAMMAR = {prefix: re.compile(pattern, re.ASCII) for prefix, pattern in {
     "trc": rf"trc:(?P<t>{_ID}):(?P<p>{_PAGE})",
     "td": rf"td:(?P<t>{_ID}):(?P<p>{_PAGE})",
     "tdc": rf"tdc:(?P<t>{_ID}):(?P<p>{_PAGE})",
+    "tm": rf"tm:(?P<t>{_ID}):(?P<p>{_PAGE})",
     "ts": rf"ts:(?P<s>{_ID}):(?P<b>{_BACK})",
     "tsp": rf"tsp:(?P<s>{_ID}):(?P<k>[{PRESETS}])",
     "tt": rf"tt:(?P<s>{_ID})",
@@ -244,6 +245,11 @@ def schedule_run(t: int, p: int, confirm: bool = False) -> str:
 
 def schedule_delete(t: int, p: int, confirm: bool = False) -> str:
     return _out(f"{'tdc' if confirm else 'td'}:{t}:{p}")
+
+
+def schedule_time(t: int, p: int) -> str:
+    """Edit time: a force-reply prompt for the schedule's new time of day."""
+    return _out(f"tm:{t}:{p}")
 
 
 def schedule_presets(s: int, b: str) -> str:

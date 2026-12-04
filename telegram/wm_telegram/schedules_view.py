@@ -1,7 +1,8 @@
 """schedules_view.py - the Schedules list and the Schedule card (`/schedules`).
 
 Every press re-reads core. Pause and Resume send only `{"enabled": ...}` (idempotent, no
-double-tap guard); Run now and Delete ask first and post once per card message. Telegram creates
+double-tap guard); Run now and Delete ask first and post once per card message. Edit time (a
+rule with a time of day) sends a force-reply prompt; `prompts` patches the rule's `time`. Telegram creates
 a schedule only from a session card's presets (`sessions_view`). Times are `<tg-time>` tags the
 client shows in the reader's zone; an old client shows the schedule's own wall clock.
 """
@@ -9,7 +10,7 @@ client shows in the reader's zone; an old client shows the schedule's own wall c
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from . import nav, ui
+from . import nav, prompts, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
@@ -226,10 +227,13 @@ def _card_markup(ctx, view: dict, p: int) -> dict:
                      else ui.button("Resume", nav.schedule_enable(t, p, True)))
     first += [ui.button("Run now", nav.schedule_run(t, p)),
               ui.button("Delete", nav.schedule_delete(t, p))]
+    second = [ui.url_button("Open in panel", schedule_url(ctx, t)),
+              ui.button("Refresh", nav.schedule(t, p))]
+    if "time" in (view.get("recurrence") or {}):
+        second.insert(0, ui.button("Edit time", nav.schedule_time(t, p)))
     return ui.keyboard([
         first,
-        [ui.url_button("Open in panel", schedule_url(ctx, t)),
-         ui.button("Refresh", nav.schedule(t, p))],
+        second,
         [ui.button("Back", nav.schedules(p)), ui.button("Home", nav.home())],
     ])
 
@@ -319,6 +323,25 @@ def _ask(ctx, callback: dict, t: int, p: int, action: str) -> None:
     ui.show(ctx, callback, text, ui.keyboard([[confirm, cancel]]))
 
 
+def _ask_time(ctx, callback: dict, t: int, p: int) -> None:
+    """`tm`: a force-reply prompt for the new time of day; `prompts` handles the reply."""
+    try:
+        body = _detail(ctx, t)
+    except (CoreDown, CoreRefused) as err:
+        ui.show(ctx, callback, *_failed(err, nav.schedule_time(t, p)))
+        return
+    if body is None:
+        ctx.tg.answer_callback(callback["id"], "Schedule not found")
+        return
+    view = body["schedule"]
+    zone = view["tz"].rsplit("/", 1)[-1].replace("_", " ")
+    ctx.tg.answer_callback(callback["id"])
+    prompts.send(ctx, "time", t, reply_to=callback["message"]["message_id"],
+                 detail=(f"Now: <b>{esc(ui.short(view.get('name'), NAME_TEXT))}</b> - "
+                         f"{esc(view.get('describe') or '')}\n"
+                         f"Send the new time as HH:MM, {esc(zone)} time."))
+
+
 def _run(ctx, callback: dict, t: int, p: int) -> None:
     """`trc`: POST run once per card message, then the card with the result as a toast."""
     if not _guard(ctx, callback, "run", t):
@@ -373,5 +396,7 @@ def handle(ctx, callback: dict, route) -> None:
         _run(ctx, callback, args["t"], args["p"])
     elif route.prefix == "tdc":
         _delete(ctx, callback, args["t"], args["p"])
+    elif route.prefix == "tm":
+        _ask_time(ctx, callback, args["t"], args["p"])
     else:
         ctx.tg.answer_callback(callback["id"], "Unknown button")

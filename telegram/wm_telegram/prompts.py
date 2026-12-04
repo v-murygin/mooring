@@ -1,4 +1,5 @@
-"""prompts.py - force-reply prompts: Type, Resume with a message, Update agent tag, New.
+"""prompts.py - force-reply prompts: Type, Resume with a message, Update agent tag, New, a
+schedule's Edit time.
 
 A prompt's first line is its whole state, so a reply is routed by reading that line back; only
 the bot's own message counts as a prompt. `rr:<s>` resumes an ended session with the text the
@@ -13,7 +14,7 @@ from . import actions, nav, newsession, replies, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
-PURPOSES = ("type", "resume", "tag", "new")
+PURPOSES = ("type", "resume", "tag", "new", "time")
 Prompt = namedtuple("Prompt", "purpose target")
 
 NEW_LINE = "New session · send the prompt"
@@ -24,6 +25,7 @@ _LINES = {
     # Greedy: a machine name that itself reads "(m3)" still yields the last id.
     "tag": re.compile(r".+ \(m(\d{1,10})\) · update agent to tag"),
     "new": re.compile(re.escape(NEW_LINE)),
+    "time": re.compile(r"Schedule t(\d{1,10}) · new time", re.ASCII),
 }
 
 
@@ -38,13 +40,18 @@ def _first_line(purpose: str, target, machine_name) -> tuple[str, str]:
         return f"{esc(name)} (m{target}) · update agent to tag", "v0.2.1"
     if purpose == "new":
         return NEW_LINE, "What should Claude do?"
+    if purpose == "time":
+        return f"Schedule t{target} · new time", "09:30"
     raise ValueError(f"unknown prompt purpose: {purpose}")
 
 
-def send(ctx, purpose: str, target=None, reply_to=None, machine_name=None) -> int:
-    """Send the prompt for `purpose` (`target` = session id, machine id, or None for new);
-    the prompt's message id."""
+def send(ctx, purpose: str, target=None, reply_to=None, machine_name=None,
+         detail: str | None = None) -> int:
+    """Send the prompt for `purpose` (`target` = session, machine or schedule id, or None for
+    new), with `detail` (HTML) on the lines below the first; the prompt's message id."""
     text, placeholder = _first_line(purpose, target, machine_name)
+    if detail:
+        text += "\n" + detail
     sent = ctx.tg.send_message(ctx.chat_id, text, reply_to=reply_to, force_reply=True,
                                force_reply_placeholder=placeholder)
     return sent["message_id"]
@@ -72,6 +79,8 @@ _RESUME_SETTINGS = ("model", "effort", "permission_mode")
 TOO_OLD = "This message is too old - send the text again"
 ALREADY_SENT = "Already sent"
 NOT_A_TAG = "Not a tag - send one like v0.2.1"
+NOT_A_TIME = "Not a time - send one like 09:30"
+_HHMM = re.compile(r"([01]?\d|2[0-3])[:.]([0-5]\d)", re.ASCII)
 # core's own rule for an update tag (watchdog.TAG_RE)
 _TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+", re.ASCII)
 
@@ -144,6 +153,38 @@ def _tag(ctx, message: dict, mid: int, line: str) -> None:
     ctx.tg.send_message(ctx.chat_id, reply, reply_to=message["message_id"])
 
 
+def _time(ctx, message: dict, t: int) -> None:
+    """A schedule's new time of day: its rule as core has it now, with only `time` changed."""
+    def answer(text: str, markup: dict | None = None) -> None:
+        ctx.tg.send_message(ctx.chat_id, text, reply_markup=markup,
+                            reply_to=message["message_id"])
+
+    match = _HHMM.fullmatch(message["text"].strip())
+    if match is None:
+        answer(NOT_A_TIME)
+        return
+    time = f"{int(match[1]):02d}:{match[2]}"
+    path = f"/api/schedules/{t}"
+    try:
+        view = ctx.core.call("GET", path)["schedule"]
+        name = f"<b>{esc(ui.short(view.get('name'), 60))}</b>"
+        rule = view.get("recurrence") or {}
+        if "time" not in rule:
+            answer(f"{name} runs {esc((view.get('describe') or '').lower())} and has no time "
+                   "of day - change it in the panel")
+            return
+        view = ctx.core.call("PATCH", path, {"recurrence": {**rule, "time": time}})["schedule"]
+    except CoreDown:
+        answer(f"{ui.CORE_DOWN} - not changed")
+        return
+    except CoreRefused as err:
+        answer("Schedule not found - not changed" if err.status == 404
+               else esc(ui.short(err.detail, ui.TOAST_CHARS)))
+        return
+    answer(f"Time set - {name}: {esc(view.get('describe') or '')}",
+           ui.keyboard([[ui.button("Schedule card", nav.schedule(t, 0))]]))
+
+
 def route_reply(ctx, message: dict, prompt: Prompt) -> None:
     """The owner's reply to a prompt (`message["text"]` is set; core never saw the prompt)."""
     if prompt.purpose == "type":
@@ -153,6 +194,8 @@ def route_reply(ctx, message: dict, prompt: Prompt) -> None:
     elif prompt.purpose == "tag":
         line = (message["reply_to_message"].get("text") or "").split("\n", 1)[0]
         _tag(ctx, message, prompt.target, line)
+    elif prompt.purpose == "time":
+        _time(ctx, message, prompt.target)
     else:
         newsession.handle_draft(ctx, message)
 

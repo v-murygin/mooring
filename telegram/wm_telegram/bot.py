@@ -191,7 +191,8 @@ CALLBACKS = {
     **{prefix: _screen(machines_view) for prefix in ("ml", "m", "wd", "wdc", "wu", "wo",
                                                       "we")},
     **{prefix: _screen(history) for prefix in ("hm", "hi", "hg")},
-    **{prefix: _screen(schedules_view) for prefix in ("tl", "t", "te", "tr", "trc", "td", "tdc")},
+    **{prefix: _screen(schedules_view) for prefix in ("tl", "t", "te", "tr", "trc", "td", "tdc",
+                                                         "tm")},
     "cf": _screen(settings_view),
     "rr": _screen(prompts),
 }

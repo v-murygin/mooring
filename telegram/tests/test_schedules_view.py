@@ -161,7 +161,7 @@ def test_card_text_and_last_runs(ctx, tg, fake_core, world):
     ]
     assert rows(edit["reply_markup"]) == [
         [("Pause", "te:1:0:0"), ("Run now", "tr:1:0"), ("Delete", "td:1:0")],
-        [("Open in panel", f"{PANEL}/schedules/1"), ("Refresh", "t:1:0")],
+        [("Edit time", "tm:1:0"), ("Open in panel", f"{PANEL}/schedules/1"), ("Refresh", "t:1:0")],
         [("Back", "tl:0"), ("Home", "h")]]
     assert view["id"] == 1 and answers(tg) == [None]
 
@@ -415,6 +415,106 @@ def test_preset_core_400_shown(ctx, tg, fake_core, world):
     assert answers(tg)[2] == "Tether's server is unreachable - not scheduled"
 
 
+# --- edit time ---------------------------------------------------------------------------------
+
+
+BOT = 7000001
+
+
+@pytest.fixture
+def bctx(ctx):
+    from dataclasses import replace
+    return replace(ctx, bot_id=BOT)
+
+
+def time_reply(text, line="Schedule t1 · new time"):
+    """The owner's message 7, a reply to the bot's time prompt 555."""
+    return {"message": {"message_id": 7, "chat": {"id": OWNER}, "from": {"id": OWNER},
+                        "text": text,
+                        "reply_to_message": {"message_id": 555, "chat": {"id": OWNER},
+                                             "from": {"id": BOT, "is_bot": True},
+                                             "text": line + "\nNow: Every day at 09:00",
+                                             "reply_markup": {"force_reply": True}}}}
+
+
+def test_an_interval_schedule_has_no_edit_time(ctx, tg, fake_core, world):
+    world.add("Hourly", recurrence={"kind": "interval", "every_minutes": 60})
+    bot.handle_update(ctx, press("t:1:0"))
+    assert rows(edits(tg)[0]["reply_markup"])[1] == [("Open in panel", f"{PANEL}/schedules/1"),
+                                                     ("Refresh", "t:1:0")]
+
+
+def test_edit_time_asks_for_the_time_with_a_force_reply(bctx, tg, fake_core, world):
+    world.add("Daily report", recurrence={"kind": "daily", "time": "09:00", "days": [1, 2]})
+    bot.handle_update(bctx, press("tm:1:0"))
+    sent = tg.sent()[0]
+    assert sent["text"] == ("Schedule t1 · new time\nNow: <b>Daily report</b> - Mon, Tue at "
+                            "09:00\nSend the new time as HH:MM, New York time.")
+    assert sent["force_reply"] is True and sent["force_reply_placeholder"] == "09:30"
+    assert sent["reply_to"] == 9 and answers(tg) == [None]
+    assert writes(fake_core) == []
+
+
+def test_edit_time_of_a_gone_schedule_toasts(bctx, tg, fake_core, world):
+    bot.handle_update(bctx, press("tm:5:0"))
+    assert answers(tg) == ["Schedule not found"] and tg.sent() == []
+
+
+@pytest.mark.parametrize(("text", "time"), [("9:30", "09:30"), (" 21:05\n", "21:05"),
+                                            ("07.45", "07:45"), ("00:00", "00:00")])
+def test_a_reply_patches_the_rule_with_the_new_time(bctx, tg, fake_core, world, text, time):
+    world.add("Daily report", recurrence={"kind": "daily", "time": "09:00", "days": [1, 2]})
+    bot.handle_update(bctx, time_reply(text))
+    assert writes(fake_core) == [("PATCH", "/api/schedules/1", {
+        "recurrence": {"kind": "daily", "time": time, "days": [1, 2]}})]
+    reply = tg.sent()[0]
+    assert reply["text"] == f"Time set - <b>Daily report</b>: Mon, Tue at {time}"
+    assert rows(reply["reply_markup"]) == [[("Schedule card", "t:1:0")]]
+    assert reply["reply_to"] == 7
+
+
+def test_a_once_and_a_monthly_rule_keep_their_other_fields(bctx, tg, fake_core, world):
+    world.add("Once", recurrence={"kind": "once", "date": "2027-01-04", "time": "09:00"})
+    world.add("Monthly", recurrence={"kind": "monthly", "day": -1, "time": "09:00"})
+    bot.handle_update(bctx, time_reply("10:15"))
+    bot.handle_update(bctx, time_reply("10:15", line="Schedule t2 · new time"))
+    assert [body for _, _, body in writes(fake_core)] == [
+        {"recurrence": {"kind": "once", "date": "2027-01-04", "time": "10:15"}},
+        {"recurrence": {"kind": "monthly", "day": -1, "time": "10:15"}}]
+
+
+@pytest.mark.parametrize("text", ["24:00", "9:7", "930", "nine", "09:30 please", "٠٩:٣٠"])
+def test_a_reply_that_is_not_a_time_is_refused_without_a_write(bctx, tg, fake_core, world,
+                                                                 text):
+    world.add("Daily report")
+    bot.handle_update(bctx, time_reply(text))
+    assert writes(fake_core) == []
+    assert tg.sent()[0]["text"] == "Not a time - send one like 09:30"
+
+
+def test_a_time_for_an_interval_rule_or_a_gone_schedule_is_said(bctx, tg, fake_core, world):
+    world.add("Hourly", recurrence={"kind": "interval", "every_minutes": 60})
+    bot.handle_update(bctx, time_reply("09:30"))
+    bot.handle_update(bctx, time_reply("09:30", line="Schedule t9 · new time"))
+    assert writes(fake_core) == []
+    assert [kw["text"] for kw in tg.sent()] == [
+        "<b>Hourly</b> runs every 1 h and has no time of day - change it in the panel",
+        "Schedule not found - not changed"]
+
+
+def test_a_refused_or_unreachable_time_change_is_said(bctx, tg, fake_core, world):
+    world.add("Daily report")
+    real = fake_core.router
+    fake_core.router = lambda method, path, body: (
+        (400, {"detail": "recurrence.time must be <HH:MM>"}) if method == "PATCH"
+        else real(method, path, body))
+    bot.handle_update(bctx, time_reply("09:30"))
+    assert tg.sent()[0]["text"] == "recurrence.time must be &lt;HH:MM&gt;"
+    fake_core.stop()
+    bot.handle_update(bctx, time_reply("09:30"))
+    assert tg.sent()[1]["text"] == "Tether's server is unreachable - not changed"
+
+
 def test_schedule_callbacks_under_64_bytes():
     big = nav.ID_MAX
     longest_back = nav.back_list("x", big, 99)
@@ -422,7 +522,7 @@ def test_schedule_callbacks_under_64_bytes():
              nav.schedule_enable(big, 99, False), nav.schedule_run(big, 99),
              nav.schedule_run(big, 99, confirm=True), nav.schedule_delete(big, 99),
              nav.schedule_delete(big, 99, confirm=True), nav.schedule_presets(big, longest_back),
-             *(nav.schedule_preset(big, k) for k in nav.PRESETS)]
+             nav.schedule_time(big, 99), *(nav.schedule_preset(big, k) for k in nav.PRESETS)]
     assert all(len(d.encode()) < nav.MAX_BYTES for d in datas)
     assert nav.schedule_delete(big, 99, confirm=True) == "tdc:2147483647:99"
     assert len(nav.schedule_delete(big, 99, confirm=True)) == 17

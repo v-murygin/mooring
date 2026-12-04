@@ -25,6 +25,7 @@ CASES = [
     ("resume", 42, None, "cs-42 · resume with a message", "First message after resume"),
     ("tag", 3, "Mac Studio", "Mac Studio (m3) · update agent to tag", "v0.2.1"),
     ("new", None, None, "New session · send the prompt", "What should Claude do?"),
+    ("time", 5, None, "Schedule t5 · new time", "09:30"),
 ]
 
 
@@ -59,6 +60,7 @@ def bot_message(text, sender=BOT):
     ("odd (m9) name (m3) · update agent to tag", prompts.Prompt("tag", 3)),
     ("New session · send the prompt", prompts.Prompt("new", None)),
     ("cs-5 · type a message\nsomething added below", prompts.Prompt("type", 5)),
+    ("Schedule t5 · new time\nNow: Daily - Every day at 09:00", prompts.Prompt("time", 5)),
 ])
 def test_parse_reads_a_bot_prompt(ctx, text, expected):
     assert prompts.parse(ctx, bot_message(text)) == expected

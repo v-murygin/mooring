@@ -239,6 +239,7 @@ SCREEN_PRESSES = [
     (nav.schedule_run(1, 0, confirm=True), "schedules"),
     (nav.schedule_delete(1, 0), "schedules"),
     (nav.schedule_delete(1, 0, confirm=True), "schedules"),
+    (nav.schedule_time(1, 0), "schedules"),
 ]
 
 
