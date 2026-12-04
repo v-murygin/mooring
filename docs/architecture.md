@@ -109,6 +109,7 @@ Names, not links: search for them. Each component's README has its run and test 
 - `watchdog` holds the watchdog's commands, events and heartbeat.
 - `telegram_bot` and `telegram_chats` hold the owner's bot and the linked chats. `secrets` is the only module that encrypts or decrypts.
 - `telegram_topics` holds each session's Telegram topic per chat and answers the topic routes.
+- `prs` stores each session's pull request from the heartbeat, derives its status and writes the `pr` notice on a change.
 - `push` stores push subscriptions. `health` serves `/api/health`.
 
 ### panel (`panel/wm_panel`, `panel/web`)
@@ -140,6 +141,7 @@ Names, not links: search for them. Each component's README has its run and test 
 - `queries`, `gitinfo`, `folders` and `commandscan` answer the panel's read-only questions (Changes, files, folders, commands). `attachments` receives uploads. `worktrees` and `git` handle session worktrees. `modeswitch` switches the permission mode live.
 - `watchdog`, `fuse`, `ctl`, `control_lock` and `launcher` keep the daemon alive and controllable. `install` writes the hooks and the LaunchAgents from `templates/`.
 - `status_cli`, `localstatus`, `statefile`, `doctor`, `tools`, `config_cli`, `accounts_cli`, `machine_cli`, `pairing` and `join` are the local contract the Mac app uses.
+- `prs` reads each live session's pull request with `gh` for the heartbeat.
 - `keepawake` and `power` hold the Mac awake while sessions run; `lidguard` holds `SleepDisabled` for remote access; `power.sleep_state` reads the heartbeat's `power`; `bundle` links `tether` and `wm` to the built-in agent.
 
 ### Mac app (`mac/`)

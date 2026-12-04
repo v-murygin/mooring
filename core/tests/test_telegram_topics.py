@@ -201,7 +201,8 @@ def test_for_claim_routes_session_kinds_only(conn):
         assert telegram_topics.for_claim(conn, claim_row(sid, kind)) == {
             "message_thread_id": None, "name": "Fix login"}
     assert telegram_topics.TOPIC_KINDS == {
-        "needs_input", "failed", "report", "paused", "schedule", "command_not_done", "live"}
+        "needs_input", "failed", "report", "paused", "schedule", "command_not_done", "live",
+        "pr"}
     for kind in ("machine_down", "watchdog", None):
         assert telegram_topics.for_claim(conn, claim_row(sid, kind)) is None
     assert telegram_topics.for_claim(conn, claim_row(None)) is None

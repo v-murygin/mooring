@@ -400,3 +400,8 @@ CREATE INDEX IF NOT EXISTS idx_telegram_topics_session ON telegram_topics (sessi
 -- NULL until its first report or when the agent could not read it. Core reads a silent Mac
 -- whose last beat had the lid closed with sleep allowed, or came from a dark wake, as asleep.
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS power jsonb;
+
+-- The session's pull request as the agent read it with gh,
+-- `{number, url, state, checks, conflict, review}`, NULL when its branch has none or none was
+-- read yet; an ended session keeps its last value.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS pr jsonb;

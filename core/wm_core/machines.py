@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 
 from psycopg.types.json import Jsonb
 
-from . import http, sessions
+from . import http, prs, sessions
 
 log = logging.getLogger("wm-core")
 
@@ -242,6 +242,8 @@ def record_heartbeat(conn, machine_id: int, body: dict, now: datetime) -> str:
         f"UPDATE machines SET {', '.join(sets)} WHERE id = %(id)s RETURNING name", params
     ).fetchone()
     sessions.reconcile(conn, machine_id, snapshot, boot_time, now)
+    if "prs" in body:
+        prs.apply(conn, machine_id, body["prs"], now)
     return row["name"]
 
 

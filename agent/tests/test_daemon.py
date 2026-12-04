@@ -114,7 +114,7 @@ def make_daemon(*, client=None, forwarder=None, external=None, panes=list,
                 accounts=lambda: {"active": 1, "accounts": [], "auto_running": False},
                 folders=list, cswap_version=lambda: "claude-swap 0.29.0",
                 extra_threads=(), monotonic=None, now=lambda: NOW, timings=None, status=None,
-                keep_awake=None, launcher_pid=None, sleep_state=None, lid_guard=None):
+                keep_awake=None, launcher_pid=None, sleep_state=None, lid_guard=None, prs=None):
     components = Components(
         client=client or FakeClient(), handlers=handlers or {}, panes=panes,
         session_map=session_map if session_map is not None else SessionMap(),
@@ -123,7 +123,7 @@ def make_daemon(*, client=None, forwarder=None, external=None, panes=list,
         cswap_version=cswap_version,
         config=AgentConfig(roots=(Path("~/work"),), models=("opus",), forbidden_modes=()),
         extra_threads=extra_threads, status=status, keep_awake=keep_awake, lid_guard=lid_guard,
-        launcher_pid=launcher_pid, sleep_state=sleep_state)
+        launcher_pid=launcher_pid, sleep_state=sleep_state, prs=prs)
     return Daemon(components, now=now, timings=timings or Timings(), monotonic=monotonic or time.monotonic)
 
 
@@ -259,6 +259,101 @@ def test_accounts_and_folders_cadence():
     clock.t += 300
     assert "recent_folders" not in beat()                    # unchanged
     assert versions == [1000, 1060, 1135, 1136, 1300, 1600]       # cswap re-read with accounts only
+
+
+A = {"number": 7, "url": "https://github.com/o/r/pull/7", "state": "open", "checks": "passing",
+     "conflict": False, "review": "none"}
+B = {**A, "checks": "failing"}
+LIVE3 = PaneInfo(3, False, None, None, 103, 0, cwd="/r")
+LIVE4 = PaneInfo(4, False, None, None, 104, 0, cwd="/r")
+DEAD5 = PaneInfo(5, True, 0, None, None, 0, cwd="/r")
+
+
+class PrSource:
+    """Each read waits for the beat that started it to be posted, so it lands on the next."""
+    def __init__(self, value):
+        self.value = value
+        self.calls = []
+        self.go = threading.Event()
+
+    def __call__(self, panes):
+        self.calls.append([p.session_id for p in panes])
+        self.go.wait(5)
+        self.go.clear()
+        return dict(self.value)
+
+
+def _pr_beat(d, client):
+    d.heartbeat_once()
+    reader = d._prs_reader
+    if reader is not None and reader.is_alive():
+        d._c.prs.go.set()
+        assert wait_until(lambda: not reader.is_alive())
+    return client.posted(HEARTBEAT)[-1]
+
+
+def test_prs_cadence_and_changes_only():
+    clock = Clock()
+    client = FakeClient()
+    source = PrSource({3: A})
+    d = make_daemon(client=client, monotonic=clock, prs=source,
+                    panes=lambda: [LIVE3, LIVE4, DEAD5])
+    assert "prs" not in _pr_beat(d, client)                  # read started, not waited on
+    assert source.calls == [[3, 4]]                          # live panes only
+    clock.t += 15
+    assert _pr_beat(d, client)["prs"] == {"3": A}
+    clock.t += 15
+    assert "prs" not in _pr_beat(d, client)
+    assert len(source.calls) == 1                            # not due before Timings.prs
+    clock.t += 120
+    assert "prs" not in _pr_beat(d, client)                  # re-read, unchanged
+    clock.t += 15
+    assert "prs" not in _pr_beat(d, client) and len(source.calls) == 2
+    source.value = {3: B}
+    clock.t += 120
+    _pr_beat(d, client)
+    clock.t += 15
+    assert _pr_beat(d, client)["prs"] == {"3": B}
+    source.value = {3: B, 4: None}
+    clock.t += 120
+    _pr_beat(d, client)
+    clock.t += 15
+    assert _pr_beat(d, client)["prs"] == {"4": None}
+
+
+def test_prs_lost_with_a_failed_beat_go_out_on_the_next_one():
+    client = FakeClient(script={f"POST {HEARTBEAT}": [200, 503]})
+    d = make_daemon(client=client, prs=PrSource({3: A}), panes=lambda: [LIVE3])
+    _pr_beat(d, client)
+    assert d.heartbeat_once() is False
+    assert client.posted(HEARTBEAT)[-1]["prs"] == {"3": A}
+    assert _pr_beat(d, client)["prs"] == {"3": A}
+    assert "prs" not in _pr_beat(d, client)
+
+
+def test_prs_absent_session_keeps_its_value():
+    clock = Clock()
+    client = FakeClient()
+    source = PrSource({3: A})
+    d = make_daemon(client=client, monotonic=clock, prs=source, panes=lambda: [LIVE3])
+    _pr_beat(d, client)
+    assert _pr_beat(d, client)["prs"] == {"3": A}
+    source.value = {}                                        # the lookup for 3 failed
+    clock.t += 120
+    _pr_beat(d, client)
+    assert "prs" not in _pr_beat(d, client)
+    source.value = {3: A}
+    clock.t += 120
+    _pr_beat(d, client)
+    assert "prs" not in _pr_beat(d, client)                  # still the value core has
+
+
+def test_prs_none_component_sends_nothing():
+    client = FakeClient()
+    d = make_daemon(client=client, panes=lambda: [LIVE3])
+    for _ in range(3):
+        d.heartbeat_once()
+    assert all("prs" not in beat for beat in client.posted(HEARTBEAT))
 
 
 def test_accounts_lost_with_a_failed_beat_go_out_on_the_next_one():

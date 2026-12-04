@@ -378,4 +378,19 @@ describe('SessionInfo', () => {
     expect(screen.getByText('Worktree removed')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Remove worktree' })).toBeNull()
   })
+
+  it('shows the pull request with its status, linking to it', () => {
+    const pr = { number: 123, url: 'https://github.com/o/r/pull/123', state: 'merged' as const,
+      checks: 'passing' as const, conflict: false, review: 'approved' as const }
+    renderInfo(detail({ pr, pr_status: 'merged' }))
+    const facts = screen.getByRole('region', { name: 'Session' })
+    const link = within(facts).getByRole('link', { name: '#123 · Merged' })
+    expect(link).toHaveAttribute('href', 'https://github.com/o/r/pull/123')
+    expect(within(facts).getByText('Pull request')).toBeInTheDocument()
+  })
+
+  it('has no pull request row without one', () => {
+    renderInfo(detail())
+    expect(within(screen.getByRole('region', { name: 'Session' })).queryByText('Pull request')).toBeNull()
+  })
 })

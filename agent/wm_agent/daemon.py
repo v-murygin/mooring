@@ -68,6 +68,8 @@ class Timings:
     attachments_sweep: float = 3600.0
     # How often the machine's name is read again for the status file.
     whoami: float = 600.0
+    # How often each live session's pull request is read with gh.
+    prs: float = 120.0
 
 
 # The built-in long-lived threads and how long each may go without progress.
@@ -120,6 +122,9 @@ class Components:
     # The heartbeat's `power` object (`power.sleep_state`), so core can tell a Mac asleep from
     # one that is gone; None leaves it out of the beat.
     sleep_state: Callable[[], dict | None] | None = None
+    # Each live pane's pull request (`prs.PrReader.read`): `{session id: value or None}`, a
+    # failed lookup absent; None leaves `prs` out of the beat.
+    prs: Callable[[list[PaneInfo]], dict[int, dict | None]] | None = None
 
 
 @dataclass
@@ -166,6 +171,13 @@ class Daemon:
         self._folders_unsent: list[str] | None = None
         self._whoami_reader: threading.Thread | None = None
         self._whoami_ok_at: float | None = None
+        self._prs_read_at: float | None = None
+        self._prs_reader: threading.Thread | None = None
+        self._prs_read: dict[int, dict | None] | None = None
+        self._prs_read_lock = threading.Lock()
+        # what core accepted, and what differs from it and waits for a beat that lands
+        self._prs_sent: dict[int, dict | None] = {}
+        self._prs_unsent: dict[int, dict | None] = {}
         # pane monitor
         self._ends: dict[tuple[int, int | None], _End] = {}
         self._swept_at: float | None = None
@@ -341,6 +353,7 @@ class Daemon:
              "exit_status": p.dead_status, "pane_pid": p.pane_pid} for p in panes]
         self._read_accounts()
         self._read_folders()
+        self._read_prs(panes)
         body = {
             "agent_version": cli.agent_version(),
             "cswap_version": self._cswap_version,
@@ -355,6 +368,9 @@ class Daemon:
             body["recent_folders"] = self._folders_unsent
         if self._c.sleep_state is not None:
             body["power"] = self._c.sleep_state()
+        sent_prs = dict(self._prs_unsent)
+        if sent_prs:
+            body["prs"] = {str(sid): value for sid, value in sent_prs.items()}
         try:
             status, answer = self._c.client.request("POST", "/api/machine/heartbeat", body,
                                                     retry=False)
@@ -382,6 +398,9 @@ class Daemon:
             self._accounts_sent, self._accounts_unsent = body["accounts"], None
         if "recent_folders" in body:
             self._folders_sent, self._folders_unsent = body["recent_folders"], None
+        self._prs_sent.update(sent_prs)
+        for sid in sent_prs:
+            self._prs_unsent.pop(sid, None)
         return True
 
     def _note_core(self, ok: bool, reason: str | None = None, detail: str | None = None) -> None:
@@ -458,6 +477,37 @@ class Daemon:
         value = self._c.folders()
         changed = self._folders_sent is None or value != self._folders_sent
         self._folders_unsent = value if changed else None
+
+    def _read_prs(self, panes: list[PaneInfo] | None) -> None:
+        """gh runs on a reader thread of its own, never waited on: a read lands on a later
+        beat. Only a value that differs from what core accepted waits to be sent."""
+        if self._c.prs is None:
+            return
+        reader = self._prs_reader
+        idle = reader is None or not reader.is_alive()
+        if idle and panes is not None and self._due(self._prs_read_at, self._t.prs):
+            self._prs_read_at = self._mono()
+            live = [p for p in panes if not p.dead]
+            reader = threading.Thread(target=self._prs_read_once, args=(live,),
+                                      name="wm-prs", daemon=True)
+            self._prs_reader = reader
+            reader.start()
+        with self._prs_read_lock:
+            read, self._prs_read = self._prs_read, None
+        for sid, value in (read or {}).items():
+            if sid in self._prs_sent and self._prs_sent[sid] == value:
+                self._prs_unsent.pop(sid, None)
+            else:
+                self._prs_unsent[sid] = value
+
+    def _prs_read_once(self, panes: list[PaneInfo]) -> None:
+        try:
+            value = self._c.prs(panes)
+        except Exception as error:  # noqa: BLE001 - a failed read is retried when due
+            log.warning("pull request read failed (%s)", type(error).__name__)
+            return
+        with self._prs_read_lock:
+            self._prs_read = value
 
     # --- pane monitor ---------------------------------------------------------------------
 
