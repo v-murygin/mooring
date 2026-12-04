@@ -16,6 +16,7 @@ from wm_telegram import (
     history,
     home,
     lists,
+    live,
     machines_view,
     nav,
     newsession,
@@ -63,7 +64,7 @@ def handlers(monkeypatch):
     for module, label in [(home, "home"), (sessions_view, "sessions"),
                           (machines_view, "machines"), (history, "history"),
                           (settings_view, "settings"), (prompts, "prompts"),
-                          (schedules_view, "schedules")]:
+                          (schedules_view, "schedules"), (live, "live")]:
         monkeypatch.setattr(module, "handle", make(f"{label}.handle"))
         for entry in ("open", "open_card"):
             if hasattr(module, entry):
@@ -240,6 +241,9 @@ SCREEN_PRESSES = [
     (nav.schedule_delete(1, 0), "schedules"),
     (nav.schedule_delete(1, 0, confirm=True), "schedules"),
     (nav.schedule_time(1, 0), "schedules"),
+    (nav.live_stop(1), "live"),
+    (nav.live_stop(1, confirm=True), "live"),
+    (nav.live_cancel(1), "live"),
 ]
 
 

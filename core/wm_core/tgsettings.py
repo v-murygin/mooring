@@ -13,20 +13,21 @@ from . import http, presence, scheduler
 
 # Every `notifications.kind` a writer sets: notify's builders, the scheduler's machine alerts,
 # the watchdog's ledger notices, the scheduled runs' notices (schedules.py) and the notice of an
-# action taken from the panel or Telegram (remote.py).
+# action taken from the panel or Telegram (remote.py), and the live status message (live.py).
 KINDS = (
     "needs_input", "failed", "report", "paused", "machine_down", "machine_back", "restarted",
-    "command_not_done", "watchdog", "schedule", "schedule_missed", "remote_action",
+    "command_not_done", "watchdog", "schedule", "schedule_missed", "remote_action", "live",
 )
 LEVELS = ("normal", "silent", "off")
 # The level of a kind the owner never set: a sound only where the owner must act. A report, a
 # pause, a Mac back, a restart (the owner's own, or one "offline" already sounded for) and a
-# scheduled run's start, skip or miss are news, so they arrive silent.
+# scheduled run's start, skip or miss are news, so they arrive silent. The live status message
+# is off until the owner turns it on.
 DEFAULTS = {
     "needs_input": "normal", "failed": "normal", "report": "silent", "paused": "silent",
     "machine_down": "normal", "machine_back": "silent", "restarted": "silent",
     "command_not_done": "normal", "watchdog": "normal", "schedule": "silent",
-    "schedule_missed": "silent", "remote_action": "silent",
+    "schedule_missed": "silent", "remote_action": "silent", "live": "off",
 }
 # The messages the bot exists for: they may go silent, never unsent.
 NEVER_OFF = frozenset({"needs_input", "failed", "machine_down"})

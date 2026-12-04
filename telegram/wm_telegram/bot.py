@@ -20,6 +20,7 @@ from . import (
     home,
     link,
     lists,
+    live,
     machines_view,
     nav,
     newsession,
@@ -193,6 +194,7 @@ CALLBACKS = {
     **{prefix: _screen(history) for prefix in ("hm", "hi", "hg")},
     **{prefix: _screen(schedules_view) for prefix in ("tl", "t", "te", "tr", "trc", "td", "tdc",
                                                          "tm")},
+    **{prefix: _screen(live) for prefix in ("lx", "lxc", "lxn")},
     "cf": _screen(settings_view),
     "rr": _screen(prompts),
 }

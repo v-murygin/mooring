@@ -315,7 +315,8 @@ def test_claim_takes_the_newest_row_of_a_thread_and_suppresses_older(conn):
     assert _claim(conn)["id"] == before
     _deliver(conn, before, 1)
     claimed = _claim(conn)
-    assert (claimed["id"], claimed["thread_step"]) == (done, "final_ok")
+    # the backlog held the thread's first step: the newest is leased as a first
+    assert (claimed["id"], claimed["thread_step"]) == (done, "first")
     for nid in (first, progress):
         row = _stored(conn, nid)
         assert row["delivered_at"] is not None and row["suppressed_at"] == row["delivered_at"]

@@ -267,7 +267,7 @@ def test_a_drop_locks_in_id_order_so_it_never_deadlocks_a_thread_claim(conn, _da
         muter.start()
         time.sleep(0.3)
         try:
-            newest = outbox._newest_step(claiming, key, 1001, http.utcnow())
+            newest, _ = outbox._newest_step(claiming, key, 1001, http.utcnow())
             claiming.commit()
             out["claim"] = newest
         except psycopg.Error as err:

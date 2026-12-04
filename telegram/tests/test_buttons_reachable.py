@@ -20,6 +20,7 @@ from wm_telegram import (
     history,
     home,
     lists,
+    live,
     machines_view,
     nav,
     newsession,
@@ -221,6 +222,11 @@ class Walk:
             markup = delivery.build_keyboard([], [{"text": "Details", "data": data}])
             self.tg.calls.append(("send_message", {"reply_markup": markup}))
             self.harvest("watchdog notice")
+        # a live status message as core writes it, and its Stop confirm
+        stop = {"text": "Stop", "data": nav.live_stop(nav.ID_MAX), "style": "danger"}
+        for markup in (delivery.build_keyboard([], [stop]), live.confirm_markup(nav.ID_MAX)):
+            self.tg.calls.append(("send_message", {"reply_markup": markup}))
+            self.harvest("live status")
 
 
 @pytest.fixture
@@ -234,7 +240,7 @@ def recorders(monkeypatch):
         monkeypatch.setattr(module, "handle", handle)
 
     for module in (home, sessions_view, machines_view, history, prompts, settings_view,
-                   schedules_view):
+                   schedules_view, live):
         screen(module)
     for module, name in ((answer_buttons, "handle_answer_callback"),
                          (newsession, "handle_ns_callback"), (lists, "handle_switch_callback")):

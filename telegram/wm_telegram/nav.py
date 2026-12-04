@@ -17,7 +17,7 @@ FILTERS = "anriex"
 # Notification kind codes of the Settings screen.
 KINDS = {"n": "needs_input", "f": "failed", "r": "report", "p": "paused", "d": "machine_down",
          "b": "machine_back", "x": "restarted", "c": "command_not_done", "w": "watchdog",
-         "t": "schedule", "u": "schedule_missed", "a": "remote_action"}
+         "t": "schedule", "u": "schedule_missed", "a": "remote_action", "l": "live"}
 # Agent watchdog command codes.
 WATCHDOG = {"r": "restart", "s": "start", "t": "stop"}
 # Resume model codes: the model step of a session that has none of its own.
@@ -68,6 +68,9 @@ _GRAMMAR = {prefix: re.compile(pattern, re.ASCII) for prefix, pattern in {
     "td": rf"td:(?P<t>{_ID}):(?P<p>{_PAGE})",
     "tdc": rf"tdc:(?P<t>{_ID}):(?P<p>{_PAGE})",
     "tm": rf"tm:(?P<t>{_ID}):(?P<p>{_PAGE})",
+    "lx": rf"lx:(?P<s>{_ID})",
+    "lxc": rf"lxc:(?P<s>{_ID})",
+    "lxn": rf"lxn:(?P<s>{_ID})",
     "ts": rf"ts:(?P<s>{_ID}):(?P<b>{_BACK})",
     "tsp": rf"tsp:(?P<s>{_ID}):(?P<k>[{PRESETS}])",
     "tt": rf"tt:(?P<s>{_ID})",
@@ -259,6 +262,15 @@ def schedule_presets(s: int, b: str) -> str:
 def schedule_preset(s: int, k: str) -> str:
     """`k` is a code of PRESETS."""
     return _out(f"tsp:{s}:{k}")
+
+
+def live_stop(s: int, confirm: bool = False) -> str:
+    """A live status message's Stop (`lx`), and its confirm (`lxc`)."""
+    return _out(f"{'lxc' if confirm else 'lx'}:{s}")
+
+
+def live_cancel(s: int) -> str:
+    return _out(f"lxn:{s}")
 
 
 def topic(s: int) -> str:

@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import http, redact, sessions, states
+from . import http, live, redact, sessions, states
 
 log = logging.getLogger("wm-core")
 
@@ -203,6 +203,7 @@ def _ingest_one(conn, item, owned: set[int], now: datetime) -> str:
     elif type_ == "wm.meta":
         _merge_meta(conn, row, fields)
     sessions.apply_effect(conn, session_id, effect, event_id, now)
+    live.after_event(conn, view, effect, event, now)
     return "accepted"
 
 

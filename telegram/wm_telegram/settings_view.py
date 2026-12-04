@@ -19,7 +19,7 @@ PRESETS = {1: ("22:00", "08:00"), 2: ("23:00", "07:00"), 3: ("00:00", "08:00")}
 LABELS = {"n": "Needs input", "f": "Failed", "r": "Reports", "p": "Paused at limit",
           "d": "Machine not responding", "b": "Machine back", "x": "Machine restarted",
           "c": "Command not done", "w": "Agent watchdog", "t": "Scheduled runs",
-          "u": "Scheduled run missed", "a": "Remote actions"}
+          "u": "Scheduled run missed", "a": "Remote actions", "l": "Live status"}
 # Mirrors core's tgsettings.NEVER_OFF.
 NEVER_OFF = frozenset({"needs_input", "failed", "machine_down"})
 CORE_DOWN = f"{ui.CORE_DOWN} - settings unchanged"

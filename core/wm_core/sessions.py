@@ -273,6 +273,9 @@ def end_session(conn, session_id: int, reason: str, *, exit_status: int | None, 
     notice = notify.ended(view, reason, detail if detail is not None else exit_status)
     if notice is not None:
         notify.write(conn, notice, session_id=session_id)
+    from . import live  # imported here: live imports scheduler, which imports this module
+
+    live.closed(conn, view, now)
     return True
 
 

@@ -154,7 +154,8 @@ def _post(tg, chat_id: int, row: dict, text: str, markup: dict | None,
     a row of no thread and a step with no earlier message are sent, into `topic_id` when one is
     given. Progress and success edit the thread's message (an edit makes no sound), sent
     silently in its place when Telegram no longer lets it be edited; a failure deletes it and
-    is sent, so it makes a sound."""
+    is sent, so it makes a sound; a first step with an earlier message deletes that one and is
+    sent with the row's own sound."""
     step, prior = row.get("thread_step"), row.get("thread_message_id")
     silent = bool(row.get("silent"))
     if prior is not None and step in ("progress", "final_ok"):
@@ -166,8 +167,11 @@ def _post(tg, chat_id: int, row: dict, text: str, markup: dict | None,
             if not ui.message_gone(err):
                 raise
         silent = True
-    elif prior is not None and step == "final_fail":
-        tg.delete_message(chat_id, prior)  # False past 48 hours: it stays, the failure is sent
+    elif prior is not None and step in ("first", "final_fail"):
+        # a failure, or a thread starting its message over (a live status message's new turn):
+        # the old message goes and the new one is sent at the bottom. False past 48 hours: it
+        # stays, and the new one is sent anyway.
+        tg.delete_message(chat_id, prior)
     sent = tg.send_message(chat_id, text, reply_markup=markup, silent=silent,
                            link_preview=link_preview, message_thread_id=topic_id)
     return _message_id(sent)

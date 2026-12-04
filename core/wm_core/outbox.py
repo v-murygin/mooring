@@ -30,7 +30,9 @@ def claim(conn, now) -> dict | None:
     Threads (one action's steps, one message) are per chat. A step is offered only when no
     older step of its thread is still out in that chat, and then the thread's NEWEST
     undelivered step in that chat is leased in its place and the older ones there are marked
-    delivered and suppressed: a backlog becomes one message showing the latest state. The
+    delivered and suppressed: a backlog becomes one message showing the latest state. When one
+    of those older steps was a `first`, a leased `progress` or `final_ok` comes back as a
+    `first`, so the bot starts the message over (a `final_fail` already does). The
     answer's `thread_message_id` is the Telegram message the thread's delivered steps ended on
     in that chat, or None.
 
@@ -55,8 +57,11 @@ def claim(conn, now) -> dict | None:
         if due is None:
             return None
         chat_id = due["chat_id"]
-        nid = (due["notification_id"] if due["thread_key"] is None
-               else _newest_step(conn, due["thread_key"], chat_id, now))
+        restart = False
+        if due["thread_key"] is None:
+            nid = due["notification_id"]
+        else:
+            nid, restart = _newest_step(conn, due["thread_key"], chat_id, now)
         conn.execute(
             "UPDATE notification_deliveries SET claimed_at = %s "
             "WHERE notification_id = %s AND chat_id = %s",
@@ -64,6 +69,8 @@ def claim(conn, now) -> dict | None:
         )
         row = _row(conn, nid, chat_id)
         row["thread_message_id"] = _thread_message_id(conn, row["thread_key"], chat_id)
+        if restart and row["thread_step"] in ("progress", "final_ok"):
+            row["thread_step"] = "first"
         decision = tgsettings.effective(row, settings, now)
         if decision == "send":
             return {**row, "topic": telegram_topics.for_claim(conn, row)}
@@ -81,20 +88,22 @@ def _suppress(conn, ids: list[int], chat_id: int, now) -> None:
     )
 
 
-def _newest_step(conn, thread_key: str, chat_id: int, now) -> int:
-    """The notice id of the thread's newest undelivered step in the chat; the older undelivered
-    steps there are marked delivered and suppressed. Locks in id order, the order every claim
-    takes."""
-    ids = [r["notification_id"] for r in conn.execute(
-        "SELECT d.notification_id FROM notification_deliveries d "
+def _newest_step(conn, thread_key: str, chat_id: int, now) -> tuple[int, bool]:
+    """The notice id of the thread's newest undelivered step in the chat, and whether an older
+    undelivered step there was a `first` (the thread starts its message over, so the newest is
+    leased as a `first`); the older ones are marked delivered and suppressed. Locks in id order,
+    the order every claim takes."""
+    found = conn.execute(
+        "SELECT d.notification_id, n.thread_step FROM notification_deliveries d "
         "JOIN notifications n ON n.id = d.notification_id "
         "WHERE n.thread_key = %s AND d.chat_id = %s "
         "AND d.delivered_at IS NULL AND d.refused_at IS NULL "
         "ORDER BY d.notification_id FOR UPDATE OF d",
         (thread_key, chat_id),
-    ).fetchall()]
+    ).fetchall()
+    ids = [r["notification_id"] for r in found]
     _suppress(conn, ids[:-1], chat_id, now)
-    return ids[-1]
+    return ids[-1], any(r["thread_step"] == "first" for r in found[:-1])
 
 
 def _thread_message_id(conn, thread_key: str | None, chat_id: int) -> int | None:

@@ -339,6 +339,17 @@ def test_first_sends(fake_core, tg):
     assert acked(7, 100) in fake_core.calls
 
 
+def test_a_first_step_with_an_earlier_message_starts_it_over_at_the_bottom(fake_core, tg):
+    """A new turn of a live status thread: the last turn's message goes, the new one is sent
+    in its place at the bottom, with the row's own sound."""
+    serve(fake_core, step(7, "first", prior=55, silent=True))
+    run(fake_core, tg)
+    assert [n for n, _ in tg.calls] == ["delete_message", "send_message"]
+    assert tg.calls[0][1] == {"chat_id": CHAT_ID, "message_id": 55}
+    assert tg.sent()[0]["silent"] is True
+    assert acked(7, 100) in fake_core.calls
+
+
 @pytest.mark.parametrize("name", ["progress", "final_ok", "final_fail"])
 def test_a_step_with_no_message_to_change_sends(fake_core, tg, name):
     serve(fake_core, step(7, name, prior=None))

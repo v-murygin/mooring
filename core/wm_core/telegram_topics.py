@@ -11,7 +11,7 @@ from . import answers, http, notify, redact
 
 # The notice kinds that belong to one session; every other notice goes to the main chat.
 TOPIC_KINDS = frozenset(
-    {"needs_input", "failed", "report", "paused", "schedule", "command_not_done"}
+    {"needs_input", "failed", "report", "paused", "schedule", "command_not_done", "live"}
 )
 # Kinds that go to a topic only when one is bound: each run of a schedule is a new session, so
 # its "started" line alone never makes a topic.
