@@ -32,3 +32,8 @@ How to use, run, deploy and develop Tether, which runs and watches Claude Code s
 ## Development
 
 - [Development](development.md): prerequisites, a local run, the test database, the web app against a backend, and issues and labels.
+
+## Specs in progress
+
+- [Agent engine: the agent contract](specs/agent-engine.md): how Tether drives Claude Code, Codex and ACP agents through one contract: the bridge, commands, events, answers, capabilities, modes, data and tests.
+- [Agent engine: findings](specs/agent-engine-findings.md): what Claude Code, Codex and ACP agents send and accept headless, the base for the agent contract.
