@@ -34,7 +34,7 @@ struct AgentPage: View {
                         .textSelection(.enabled)
                 }
             }
-            if tool != nil {
+            if AgentRoute.showsAccounts(tool: tool) {
                 AgentAccountsSection(agent: agent, press: press)
             }
             about

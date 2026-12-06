@@ -18,36 +18,51 @@ struct AgentListRowsTests {
         }
     }
 
-    private func account(_ agent: String, id: Int = 1, active: Bool = false, signedIn: Bool = true) -> AccountRow {
-        AccountRow(
-            agent: agent, id: id, name: "\(agent) \(id)", email: nil, active: active, signedIn: signedIn,
-            fiveHourPct: nil, sevenDayPct: nil, windows: [], ringDescription: "", loginExpires: nil,
-            canSwitch: false
-        )
+    private func account(_ agent: String, id: Int = 1, active: Bool = false, signedIn: Bool = true) -> [String: Any] {
+        [
+            "agent": agent, "id": id, "label": "\(agent) \(id)", "active": active, "signed_in": signedIn,
+            "usage": ["fiveHour": NSNull(), "sevenDay": NSNull()],
+        ]
+    }
+
+    /// One catalog entry: (agent, signed in, below its minimum version).
+    private func status(
+        accounts: [[String: Any]], catalog: [(String, Bool, Bool)] = []
+    ) throws -> AgentStatus {
+        try ContractFiles.decode(AgentStatus.self, "status-v1.json") { object in
+            object["agents"] = catalog.map { agent, signedIn, belowMin in
+                ["agent": agent, "version": "1.0.0", "signed_in": signedIn, "models": 1,
+                 "min_version": NSNull(), "below_min": belowMin] as [String: Any]
+            }
+            object["accounts"] = accounts
+        }
     }
 
     private func make(
-        _ tools: [ToolRow], accounts: [AccountRow] = [], custom: [CustomAgent] = [], disabled: [String] = []
-    ) -> [AgentListRow] {
-        let groups = Dictionary(grouping: accounts, by: \.agent).map { (agent: $0.key, title: $0.key, rows: $0.value) }
-        return AgentListRows.make(tools: tools, accounts: groups, custom: custom, disabled: disabled)
+        _ tools: [ToolRow], accounts: [[String: Any]] = [], catalog: [(String, Bool, Bool)] = [],
+        custom: [CustomAgent] = [], disabled: [String] = []
+    ) throws -> [AgentListRow] {
+        AgentListRows.make(
+            tools: tools, status: try status(accounts: accounts, catalog: catalog), now: Date(), custom: custom,
+            disabled: disabled
+        )
     }
 
     @Test func stateOrderNotInstalledFirst() throws {
         let row = try tool("codex", found: false, version: nil, update: "available", latest: "0.174.0")
-        #expect(make([row], accounts: [account("codex", signedIn: false)])[0].state == .notInstalled)
+        #expect(try make([row], accounts: [account("codex", signedIn: false)])[0].state == .notInstalled)
     }
 
     @Test func notSignedInBeatsUpdate() throws {
         let row = try tool("codex", version: "0.100.0", update: "available", latest: "0.174.0")
         let accounts = [account("codex", id: 1, signedIn: false), account("codex", id: 2, signedIn: false)]
-        #expect(make([row], accounts: accounts)[0].state == .notSignedIn)
+        #expect(try make([row], accounts: accounts)[0].state == .notSignedIn)
     }
 
     @Test func oneSignedInAccountIsSignedIn() throws {
         let row = try tool("codex", version: "0.174.0")
         let accounts = [account("codex", id: 1, signedIn: false), account("codex", id: 2)]
-        #expect(make([row], accounts: accounts)[0].state == .version("0.174.0"))
+        #expect(try make([row], accounts: accounts)[0].state == .version("0.174.0"))
     }
 
     @Test func noAccountsReportedShowsVersion() throws {
@@ -58,12 +73,12 @@ struct AgentListRowsTests {
 
     @Test func updateShowsLatest() throws {
         let row = try tool("codex", version: "0.100.0", update: "available", latest: "0.174.0")
-        #expect(make([row], accounts: [account("codex")])[0].state == .update(to: "0.174.0"))
+        #expect(try make([row], accounts: [account("codex")])[0].state == .update(to: "0.174.0"))
     }
 
     @Test func updateWithoutLatestShowsVersion() throws {
         let row = try tool("codex", version: "0.100.0", update: "available")
-        #expect(make([row])[0].state == .version("0.100.0"))
+        #expect(try make([row])[0].state == .version("0.100.0"))
     }
 
     @Test func activeAccountChosen() throws {
@@ -110,5 +125,34 @@ struct AgentListRowsTests {
     @Test func onlyAgentGroupTools() throws {
         let rows = try make([tool("codex"), tool("uv", group: "helper"), tool("cswap", group: "accounts")])
         #expect(rows.map(\.id) == ["codex"])
+    }
+
+    /// Hermes, OpenCode, agy and Claude without cswap have no account entries; the catalog says
+    /// whether they are signed in, as on the agent's page.
+    @Test func catalogOnlySignedOutIsNotSignedIn() throws {
+        let row = try make([tool("hermes")], catalog: [("hermes", false, false)])[0]
+        #expect(row.state == .notSignedIn)
+        #expect(row.account == nil)
+    }
+
+    @Test func belowMinimumVersionIsNotNotSignedIn() throws {
+        let row = try make(
+            [tool("hermes", version: "0.1.0", update: "available", latest: "0.23.4")],
+            catalog: [("hermes", false, true)]
+        )[0]
+        #expect(row.state == .update(to: "0.23.4"))
+    }
+
+    @Test func catalogSignedInShowsNoAccountName() throws {
+        let row = try make([tool("hermes", version: "0.23.4")], catalog: [("hermes", true, false)])[0]
+        #expect(row.state == .version("0.23.4"))
+        #expect(row.account == nil)
+    }
+
+    @Test func notReadStatusShowsVersion() throws {
+        let rows = AgentListRows.make(
+            tools: [try tool("hermes", version: "0.23.4")], status: nil, now: Date(), custom: [], disabled: []
+        )
+        #expect(rows[0].state == .version("0.23.4"))
     }
 }

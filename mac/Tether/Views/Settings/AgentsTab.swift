@@ -19,6 +19,7 @@ struct AgentsTab: View {
     @State private var editing: SheetTarget?
     @State private var removing: CustomAgent?
     @State private var restartAsk: AgentConfirm?
+    @State private var route = AgentRoute()
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -198,7 +199,7 @@ struct AgentsTab: View {
     private var customAgents: [CustomAgent] { config.config?.config.customAgents ?? [] }
     private var rows: [AgentListRow] {
         AgentListRows.make(
-            tools: tools.report?.tools ?? [], accounts: status.accountGroups, custom: customAgents,
+            tools: tools.report?.tools ?? [], status: status.agent, now: status.now(), custom: customAgents,
             disabled: disabled
         )
     }
@@ -272,23 +273,21 @@ struct AgentsTab: View {
 
     // MARK: Routes
 
-    /// A route from the menu or the doctor opens an agent's page; a cswap action opens Claude
-    /// Code's and, as in Tools, waits while another action holds the agent.
+    /// A route from the menu or the doctor opens an agent's page once; a tool run there (cswap's
+    /// on Claude Code's page) waits, as in Tools, while another action holds the agent.
     private func takeRoutedAction() {
         guard router.tab == .agents, let pending = router.pendingAction else { return }
+        if let agent = route.pageToOpen(for: pending) { show(agent) }
         switch pending {
-        case .showAgent(let agent):
-            _ = router.takeAction()
-            show(agent)
+        case .showAgent:
+            take()
         case .checkCswap:
-            show(AccountsDisplay.claude)
             guard !tools.locked(by: runner) else { return }
-            _ = router.takeAction()
+            take()
             if tools.refusal == nil { Task { await tools.checkCswap() } }
-        case .runTool(let id, let action) where id == "cswap":
-            show(AccountsDisplay.claude)
+        case .runTool(let id, let action) where AgentRoute.page(for: pending) != nil:
             guard let report = tools.report, !tools.locked(by: runner) else { return }
-            _ = router.takeAction()
+            take()
             guard let tool = report.tools.first(where: { $0.id == id }),
                   let action = tool.actions.first(where: { $0.id == action })
             else { return }
@@ -296,6 +295,11 @@ struct AgentsTab: View {
         default:
             return
         }
+    }
+
+    private func take() {
+        _ = router.takeAction()
+        route.taken()
     }
 
     /// An agent the rows do not have opens nothing once they are read; before, the page waits

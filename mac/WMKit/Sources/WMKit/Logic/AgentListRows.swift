@@ -21,16 +21,19 @@ public struct AgentListRow: Equatable, Sendable, Identifiable {
 }
 
 public enum AgentListRows {
-    /// The agent tools in report order, then the custom agents in config order.
+    /// The agent tools in report order, then the custom agents in config order. Sign-in comes
+    /// from the agent's page accounts, so the list and the page agree; the account shown is only
+    /// a named one, never the page's catalog placeholder.
     public static func make(
-        tools: [ToolRow], accounts: [(agent: String, title: String, rows: [AccountRow])],
-        custom: [CustomAgent], disabled: [String]
+        tools: [ToolRow], status: AgentStatus?, now: Date, custom: [CustomAgent], disabled: [String]
     ) -> [AgentListRow] {
+        let groups = status.map { AccountsDisplay.groups($0, now: now) } ?? []
         let builtIn = tools.filter { $0.group == "agent" }.map { tool in
-            let rows = accounts.first { $0.agent == tool.id }?.rows ?? []
+            let named = groups.first { $0.agent == tool.id }?.rows ?? []
+            let page = AccountsDisplay.page(agent: tool.id, status: status, now: now)
             return AgentListRow(
-                id: tool.id, name: tool.name, isCustom: false, state: state(tool, accounts: rows),
-                account: rows.first { $0.active } ?? rows.first,
+                id: tool.id, name: tool.name, isCustom: false, state: state(tool, page: page),
+                account: named.first { $0.active } ?? named.first,
                 hasSwitch: CustomAgentEdit.hasSwitch(agent: tool.id, found: tool.found),
                 isOn: !disabled.contains(tool.id)
             )
@@ -44,9 +47,11 @@ public enum AgentListRows {
         return builtIn + added
     }
 
-    private static func state(_ tool: ToolRow, accounts: [AccountRow]) -> AgentListState {
+    private static func state(_ tool: ToolRow, page: AgentPageAccounts) -> AgentListState {
         guard tool.found else { return .notInstalled }
-        if !accounts.isEmpty, !accounts.contains(where: \.signedIn) { return .notSignedIn }
+        if case .rows(let accounts) = page, !accounts.isEmpty, !accounts.contains(where: \.signedIn) {
+            return .notSignedIn
+        }
         if let latest = tool.latest?.version, tool.update == .available { return .update(to: latest) }
         return .version(tool.version)
     }

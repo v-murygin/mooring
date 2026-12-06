@@ -2,7 +2,7 @@ import SwiftUI
 import WMKit
 
 /// One agent of the Agents list on one line. A click opens the agent's page, except on the
-/// switch, which keeps its own hit area beside the button.
+/// switch, which keeps its own hit area beside the button; the chevron is no focus stop of its own.
 struct AgentListRowView<Switch: View>: View {
     let row: AgentListRow
     /// The status symbol, or nil while one of the agent's tool runs goes.
@@ -40,13 +40,11 @@ struct AgentListRowView<Switch: View>: View {
             .buttonStyle(.plain)
             .accessibilityHint("Opens its page")
             toggle
-            Button(action: open) {
-                Image(systemName: "chevron.forward")
-                    .foregroundStyle(.tertiary)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHidden(true)
+            Image(systemName: "chevron.forward")
+                .foregroundStyle(.tertiary)
+                .contentShape(.rect)
+                .onTapGesture(perform: open)
+                .accessibilityHidden(true)
         }
     }
 

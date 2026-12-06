@@ -55,8 +55,11 @@ struct DoctorRowsTests {
         ("restart", "agent_running", .ctl(.restart)),
         ("pair", "paired", .open(.connection, .pairAgain)),
         ("tool:tmux", "tool_tmux", .open(.tools, .runTool(id: "tmux", action: "install"))),
-        ("tool:hermes", "tool_hermes", .open(.tools, .runTool(id: "hermes", action: "install"))),
-        ("tool:hermes:update", "agent_version_hermes", .open(.tools, .runTool(id: "hermes", action: "update"))),
+        ("tool:uv:update", "tool_uv", .open(.tools, .runTool(id: "uv", action: "update"))),
+        ("tool:hermes", "tool_hermes", .open(.agents, .runTool(id: "hermes", action: "install"))),
+        ("tool:hermes:update", "agent_version_hermes", .open(.agents, .runTool(id: "hermes", action: "update"))),
+        ("tool:codex", "tool_codex", .open(.agents, .runTool(id: "codex", action: "install"))),
+        ("tool:claude:update", "agent_version_claude", .open(.agents, .runTool(id: "claude", action: "update"))),
         ("open_settings:agents:codex", "codex_homes", .open(.agents, .showAgent("codex"))),
         ("open_settings:agents", "x", .open(.agents, nil)),
         ("tool:cswap:update", "x", .open(.agents, .runTool(id: "cswap", action: "update"))),
@@ -106,7 +109,7 @@ struct DoctorRowsTests {
             return DoctorRows.target(forFix: id, check: check.id)
         }
         #expect(fixes.contains(.signIn(agent: "codex", id: 2)))
-        #expect(fixes.contains(.open(.tools, .runTool(id: "hermes", action: "update"))))
+        #expect(fixes.contains(.open(.agents, .runTool(id: "hermes", action: "update"))))
         for bad in ["signin:", "signin:agy", "signin::1", "signin:agy:0", "signin:agy:-1", "signin:agy:x",
                     "signin:agy:1:2", "tool:hermes:remove", "tool::update"] {
             #expect(DoctorRows.target(forFix: bad, check: "x") == nil, "\(bad)")

@@ -2,7 +2,7 @@
 
 The agent is the `tether` program that runs on each Mac. It runs the Mac's platform sessions headless in tmux, watches the Claude Code sessions you start by hand, and talks to the server. This page installs it, pairs it, updates it and removes it, and lists where its files live. The server side (apps, domain, environment variables) is in [deploy.md](../deploy.md). The menu bar app is in [mac-app.md](mac-app.md). When something fails, see [troubleshooting.md](troubleshooting.md).
 
-Prerequisites: macOS, [uv](https://docs.astral.sh/uv/), tmux, git and Claude Code. The Mac app's Settings > Tools (or `tether tools`) checks and installs them, and also Codex, Hermes Agent, Antigravity CLI and OpenCode, which are optional: `tether tools run <agent> install` or Install in Settings > Tools runs the vendor's own installer line, shown in full first. `tether doctor` (Settings > Diagnostics) then checks each installed agent for its version and its sign-in.
+Prerequisites: macOS, [uv](https://docs.astral.sh/uv/), tmux, git and Claude Code. The Mac app's Settings > Tools and Settings > Agents (or `tether tools`) check and install them, and also Codex, Hermes Agent, Antigravity CLI and OpenCode, which are optional: `tether tools run <agent> install` or Install on the agent's page in Settings > Agents runs the vendor's own installer line, shown in full first. `tether doctor` (Settings > Diagnostics) then checks each installed agent for its version and its sign-in.
 
 ## Install
 

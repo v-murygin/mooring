@@ -218,7 +218,7 @@ struct ToolsTab: View {
     /// while another action holds the agent the link waits instead of being dropped.
     private func takeRoutedAction() {
         guard let report = tools.report, let pending = router.pendingAction else { return }
-        guard case .runTool(let id, let action) = pending, id != "cswap" else { return }
+        guard case .runTool(let id, let action) = pending, AgentRoute.page(for: pending) == nil else { return }
         guard !tools.locked(by: runner) else { return }
         _ = router.takeAction()
         guard let tool = report.tools.first(where: { $0.id == id }),

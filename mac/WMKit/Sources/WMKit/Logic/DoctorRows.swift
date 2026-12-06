@@ -78,7 +78,8 @@ public struct DoctorRows: Equatable, Sendable {
 
     /// The action behind a check's fix; nil for one this app has no button for. `tool:cswap` is
     /// the access check on `cswap_reads` and the install on the missing tool, in the Agents tab;
-    /// `tool:<id>` installs, `tool:<id>:update` updates, in Tools. `open_settings:agents:<id>`
+    /// `tool:<id>` installs, `tool:<id>:update` updates: a built-in agent on its page in Agents,
+    /// any other tool in Tools. `open_settings:agents:<id>`
     /// opens that agent's page. `signin:<agent>:<id>` checks only the shape here:
     /// `SignInTerminalFile` refuses an agent the status does not list.
     public static func target(forFix id: String, check: String) -> DoctorFixTarget? {
@@ -96,9 +97,9 @@ public struct DoctorRows: Equatable, Sendable {
         let parts = id.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
         switch parts.first {
         case "tool" where parts.count == 2 && !parts[1].isEmpty:
-            return .open(.tools, .runTool(id: parts[1], action: "install"))
+            return .open(toolTab(parts[1]), .runTool(id: parts[1], action: "install"))
         case "tool" where parts.count == 3 && !parts[1].isEmpty && parts[2] == "update":
-            return .open(.tools, .runTool(id: parts[1], action: "update"))
+            return .open(toolTab(parts[1]), .runTool(id: parts[1], action: "update"))
         case "signin" where parts.count == 3 && !parts[1].isEmpty:
             guard let account = Int(parts[2]), account > 0 else { return nil }
             return .signIn(agent: parts[1], id: account)
@@ -111,5 +112,9 @@ public struct DoctorRows: Equatable, Sendable {
             return parts.count == 2 ? .open(tab, nil) : nil
         }
         return nil
+    }
+
+    private static func toolTab(_ id: String) -> SettingsTab {
+        CustomAgentEdit.builtIn.contains(id) ? .agents : .tools
     }
 }
