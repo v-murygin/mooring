@@ -124,8 +124,12 @@ export function SessionInfo({ detail, machine, onChanged, stop, socket = null, p
         )}
       </div>
 
-      {machine && switchesAccounts(s.agent) && hasAccountChoice(machine, s.agent) && (
+      {machine && (
+        // Claude with a choice lists every account with its Switch; any other session shows
+        // the account it runs on and its limits, as information.
         <AccountSwitch machine={machine} agent={s.agent} onSwitched={onChanged} rows
+          only={switchesAccounts(s.agent) && hasAccountChoice(machine, s.agent)
+            ? undefined : (s.account ?? activeAccount(machine, s.agent)?.id ?? -1)}
           title={<GroupTitle>Account</GroupTitle>} />
       )}
 
