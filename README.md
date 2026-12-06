@@ -1,10 +1,10 @@
 # Tether
 
-Tether runs and watches Claude Code, Codex and ACP agent (Hermes, agy, OpenCode) sessions on your Macs from a web panel and a Telegram bot. Each Mac runs an agent that runs its sessions headless in tmux, speaks each agent's own protocol with them (Claude Code's stream-json, `codex app-server`'s JSON-RPC, the Agent Client Protocol of `<agent> acp`) and reports to a small self-hosted server. From a browser or a phone you start, watch, chat with, answer and stop those sessions, and you are told when one needs input, ends or is lost.
+Tether runs and watches coding agent sessions on your Macs from a web panel and a Telegram bot: Claude Code, Codex, Hermes Agent, Antigravity CLI (agy), OpenCode and any other agent you add that speaks the Agent Client Protocol (ACP). Each Mac runs an agent that runs its sessions headless in tmux, speaks each agent's own protocol with them (Claude Code's stream-json, `codex app-server`'s JSON-RPC, the Agent Client Protocol of `<agent> acp`) and reports to a small self-hosted server. From a browser or a phone you start, watch, chat with, answer and stop those sessions, and you are told when one needs input, ends or is lost.
 
 What it does:
 
-- Starts, resumes, stops and forks sessions on any paired Mac and account, also in their own git worktree, and archives finished ones; New session picks the agent the Mac reports (Claude Code, Codex, Hermes, agy or OpenCode) and, for Codex, one of its accounts, each a `CODEX_HOME` folder.
+- Starts, resumes, stops and forks sessions on any paired Mac and account, also in their own git worktree, and archives finished ones; New session picks the agent the Mac reports (Claude Code, Codex, Hermes, agy, OpenCode or one you added) and, for Claude Code and Codex, one of the agent's accounts (a cswap account, a `CODEX_HOME` folder).
 - Shows each session as a chat you prompt, answer and interrupt, with its git changes, context gauge and todo bar; takes images and files from the phone.
 - Moves a conversation between the panel and the Mac as one session: Continue in panel takes over a `claude` started in a terminal, and Continue on the Mac hands a panel session to its Mac, opened from a Tether.app notice or `tether continue`.
 - Tells you in Telegram, and optionally by web push, when a session needs input, ends or is lost; questions are answered from either place.
@@ -80,7 +80,7 @@ All docs are listed in [docs/README.md](docs/README.md): guides for using Tether
 
 ## Status
 
-Version 0.12.0. The five component versions (agent, core, panel, telegram and the Mac app) move in lockstep, and `tests/test_versions.py` checks that they match. Releases are published on [GitHub Releases](https://github.com/v-murygin/tether/releases). Tether is a private project with a single owner; issues are tracked on GitHub ([labels](docs/development.md#issues-and-labels)).
+Version 0.13.1. The five component versions (agent, core, panel, telegram and the Mac app) move in lockstep, and `tests/test_versions.py` checks that they match. Releases are published on [GitHub Releases](https://github.com/v-murygin/tether/releases). Tether is a private project with a single owner; issues are tracked on GitHub ([labels](docs/development.md#issues-and-labels)).
 
 ## Third-party code
 

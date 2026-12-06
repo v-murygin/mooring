@@ -71,7 +71,7 @@ Codex has no `auto` mode. Every `turn/start` carries `collaborationMode`: `plan`
 
 ## ACP agents
 
-Hermes, agy and OpenCode speak the Agent Client Protocol: JSON-RPC 2.0 over stdio, one `<program> acp` per session, one adapter for all three, and what differs is each agent's profile (`agent/wm_agent/adapters/acp_profiles.py`): its program and arguments, its minimum version, the config option value each Tether mode sets, whether it asks before a shell command, whether it lists slash commands, its sign-in command and the command that reopens a session by id. The [ACP schema](https://agentclientprotocol.com/protocol/schema) is the reference for the messages.
+Hermes, agy and OpenCode speak the Agent Client Protocol: JSON-RPC 2.0 over stdio, one `<program> acp` per session, one adapter for all three, and what differs is each agent's profile (`agent/wm_agent/adapters/acp_profiles.py`): its program and arguments, its minimum version, the config option value each Tether mode sets, whether it asks before a shell command, whether it lists slash commands, its sign-in command and the command that reopens a session by id. The [ACP schema](https://agentclientprotocol.com/protocol/schema) is the reference for the messages. An agent the owner adds (`custom_agents`) runs through the same adapter with a profile made from its entry and has no recordings; what it offers is in [Sessions](../sessions.md#agents-turned-off-and-agents-you-add).
 
 | Agent | Minimum version | Signs in with | Reopens a session with |
 |---|---|---|---|

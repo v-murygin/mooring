@@ -1,13 +1,13 @@
 # Tether docs
 
-How to use, run, deploy and develop Tether, which runs and watches Claude Code sessions on your Macs from a web panel and a Telegram bot.
+How to use, run, deploy and develop Tether, which runs and watches coding agent sessions (Claude Code, Codex, Hermes, agy, OpenCode and your own ACP agents) on your Macs from a web panel and a Telegram bot.
 
 ## Guides
 
 - [Install the agent](guides/install.md): install, pair and update the agent on a Mac, the watchdog, cswap's first use, and removing a machine.
 - [The panel](guides/panel.md): sessions, chat and history, attachments, changes, worktrees, archive, schedules and web push on a phone.
 - [The Telegram bot](guides/telegram.md): what the bot shows and how to act on sessions from Telegram.
-- [Tether for Mac](guides/mac-app.md): the menu bar app, its settings, keep awake, remote access with the lid closed, the built-in agent, tools, accounts and its own updates.
+- [Tether for Mac](guides/mac-app.md): the menu bar app, its settings, keep awake, remote access with the lid closed, the built-in agent, the coding agents and their accounts, tools and its own updates.
 - [Troubleshooting](guides/troubleshooting.md): symptoms, the check for each and the fix, including an offline machine.
 
 ## Operating

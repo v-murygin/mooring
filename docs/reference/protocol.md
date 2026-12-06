@@ -8,9 +8,9 @@ Three interfaces carry data between Tether's parts. This page is their reference
 | [Agent socket](#agent-socket) | the agent and the panel | one websocket per Mac, opened by the agent |
 | [Mac app contract](#the-mac-app-contract) | the `tether` CLI and the Mac app | JSON on stdout and two state files |
 
-Inside a Mac, hooks and `tether ask`, `report` and `meta` reach the agent through [the spool](#the-spool), a folder of files, and the agent reaches each platform session's Claude through [the bridge socket](#the-bridge-socket).
+Inside a Mac, hooks and `tether ask`, `report` and `meta` reach the agent through [the spool](#the-spool), a folder of files, and the agent reaches each platform session's agent CLI through [the bridge socket](#the-bridge-socket).
 
-The agent is the only part that talks to Claude Code and tmux. Everything it sends to core is built from an allowlist of fields: prompt text, tool input and output, file contents and tokens are never sent to core or logged.
+The agent is the only part that talks to the agent CLIs (Claude Code, Codex, the ACP agents) and tmux. Everything it sends to core is built from an allowlist of fields: prompt text, tool input and output, file contents and tokens are never sent to core or logged.
 
 ## Machine API
 
@@ -79,7 +79,7 @@ What the other args hold depends on the agent, and the agent turns them into its
 
 A `stop` carries `session_id`, and for Continue on the Mac also `handoff: {agent, agent_session_id, cwd, account?}`: ids and a folder only, `account` only when the session is pinned. A `resume` of an external session that is still live (Continue in panel while it is idle) carries `stop_external: {agent_pid, agent_pid_start}`, the hand-started process the agent stops before it resumes. Its result's `data.external_stopped` (bool) comes on every outcome: true once that process is gone, false when it was not stopped. A `failed` result without `external_stopped: true`, such a resume that expires unclaimed, or one that gets no result in time and whose pane two non-null snapshots in a row then leave out while the row is still `starting`, puts the row back as that process's live `external` row: `state` `idle` (the state core took the resume in, so a retry is taken), the pid and pid start from `stop_external`, the current generation kept, no end, `core.continue_failed {generation, command_id}` recorded and a `command_not_done` notice written. The timeout alone decides nothing, because the resume may have run while core was down: a heartbeat that lists its pane at the new generation, before or after the timeout, moves the row to `running`, and it stays a platform row. A `failed` result with `external_stopped: true` ends the row `start_failed`, as any failed resume.
 
-Owner text (a start's prompt, a resume's message) reaches Claude as one JSON string inside its protocol, written by the runtime right after its `initialize` request; it is never an argv item, a tmux argument or shell input. The agent answers with `POST .../result` and `{status, detail, data}`, where `status` is `done` or `failed`. A result that core refuses with a 5xx is retried for 120 seconds.
+Owner text (a start's prompt, a resume's message) reaches the agent CLI as one JSON string inside its protocol, written by the runtime (for Claude right after its `initialize` request, for Codex and an ACP agent once the conversation is open); it is never an argv item, a tmux argument or shell input. The agent answers with `POST .../result` and `{status, detail, data}`, where `status` is `done` or `failed`. A result that core refuses with a 5xx is retried for 120 seconds.
 
 Two args move a conversation between the panel and the Mac ([sessions](../sessions.md)); the agent checks both before it acts and fails a command whose args are malformed:
 
@@ -333,7 +333,7 @@ The history list adds each Codex home's `thread/list` (sorted by update time, at
 
 | `op` | `args` | `data` |
 |---|---|---|
-| `commands` | none | `{items}`, each `{name, description, argument_hint}`: the live session's slash commands, from Claude's answer to `initialize` and its `commands_changed` messages |
+| `commands` | none | `{items}`, each `{name, description, argument_hint}`: the live session's slash commands, from Claude's answer to `initialize` and its `commands_changed` messages, or an ACP agent's latest `available_commands_update`; none for an agent without `slash_commands` |
 | `files` | `q`, a search string of at most 200 characters | The matching files of the git repository, at most 50 |
 | `changes` | none | The working tree's changes |
 | `diff` | `path`, a file | One file's diff |

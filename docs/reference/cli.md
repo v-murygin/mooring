@@ -33,13 +33,14 @@ The commands, in the order of a Mac's life:
 | [`config`](#tether-config) | Read or change `config.toml` |
 | [`tools`](#tether-tools) | The programs the agent uses |
 | [`accounts`](#tether-accounts) | Switch the active cswap account, or sign an agent's account in |
+| [`agents`](#tether-agents) | Check that a command speaks ACP before it is added as your own agent |
 | [`machine`](#tether-machine) | Rename this Mac on the platform |
 | [`continue`](#tether-continue) | Open a session handed over to this Mac in this terminal |
 | [`dev`](#tether-dev) | For development: record an agent CLI's protocol as a test fixture |
 
 ## `--json`
 
-Every command the Mac app calls takes `--json`: `pair`, `join`, `status`, `doctor`, `ctl`, `config`, `tools`, `accounts` and `machine`. With it the command prints JSON on stdout and nothing else, and the exit code still tells success from failure.
+Every command the Mac app calls takes `--json`: `pair`, `join`, `status`, `doctor`, `ctl`, `config`, `tools`, `accounts`, `agents` and `machine`. With it the command prints JSON on stdout and nothing else, and the exit code still tells success from failure.
 
 - **One object.** Most commands print one line, `{"v": 1, "ok": true, ...}` on success or `{"v": 1, "ok": false, "error": {"code", "message"}, ...}` on failure. The `message` is meant to be shown as is; the `code` is what a program branches on. The codes and their texts are in [Error codes](#error-codes).
 - **A stream.** `join` and `tools run` print one JSON object per line while they work, ending with a line whose `t` is `done`.
@@ -176,9 +177,9 @@ With `--json` the answer is the object in [`mac/Contract/wm-status-v1.json`](../
 tether doctor [--json]
 ```
 
-Runs about 44 checks of the install and the agent: the executable launchd runs, pairing, the LaunchAgents, the launcher, whether the agent is loaded, running and alive, the fuse, the version, the watchdog, whether core answers and accepts the token, the panel link, the hooks, the fast hook, the agents, the tools, roots, the console session and keep awake. Each has an `id`, a severity (`error`, `warn` or `info`), a `title`, a `detail` and a `fix` (an action the app offers, a line of text, or none).
+Runs the checks of the install and the agent: the executable launchd runs, pairing, the LaunchAgents, the launcher, whether the agent is loaded, running and alive, the fuse, the version, the watchdog, whether core answers and accepts the token, the panel link, the hooks, the fast hook, the agents, the tools, roots, the console session and keep awake. Each has an `id`, a severity (`error`, `warn` or `info`), a `title`, a `detail` and a `fix` (an action the app offers, a line of text, or none).
 
-The agents' checks come three per agent of the registry, in its order (`claude`, `codex`, `hermes`, `agy`, `opencode`), then two for the Codex folders:
+The agents' checks come three per built-in agent, in the registry's order (`claude`, `codex`, `hermes`, `agy`, `opencode`; the owner's `custom_agents` get none), then two for the Codex folders:
 
 | Check | Severity | Fails when | Fix |
 |---|---|---|---|

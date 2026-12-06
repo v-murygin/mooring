@@ -1,6 +1,6 @@
 # Claude Code facts
 
-Tether drives a platform session through Claude Code's stream-json protocol, watches an external session through its hooks, and reads both through their transcript files; none of these is a stable API. This page records what Tether measured and now relies on. Each fact below is observed behaviour of the CLI, and the code that depends on it is named, so a Claude Code upgrade can be checked against this page.
+Tether drives a platform session through Claude Code's stream-json protocol, watches an external session through its hooks, and reads both through their transcript files; none of these is a stable API. This page records what Tether measured and relies on. Each fact below is observed behaviour of the CLI, and the code that depends on it is named, so a Claude Code upgrade can be checked against this page. Codex's and the ACP agents' facts are in [Agents](agent-clis.md).
 
 Measured on `claude` 2.1.329 to 2.1.337, `tmux` 3.7c, `cswap` 0.29.0, with the platform sessions in panes of a tmux server started by a LaunchAgent. When a new Claude Code release changes one of these facts, change the code and this page together.
 

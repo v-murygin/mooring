@@ -64,7 +64,7 @@ cswap switch <number>
 
 Run `cswap list --json` from a Terminal started from the login session, answer the prompt with Always Allow, then run one `cswap switch` by hand to the account that is already active (or back and forth once). After that the agent's own calls (each limited to 30 s) pass without a prompt; run the check again.
 
-A session runs on the Mac's active account by default and follows it: a `cswap switch` (by hand, from the Mac app, the panel or Telegram) moves every such session to the new account, also one that is running. A session pinned to an account, when you start or resume it in the panel or Telegram, runs `cswap run <number> --share-history -- claude -p ...` in its own pane instead: it stays on that account whatever the Mac switches to, and its transcripts stay in `~/.claude/projects` like any other.
+A Claude session runs on the Mac's active account by default and follows it: a `cswap switch` (by hand, from the Mac app, the panel or Telegram) moves every such session to the new account, also one that is running. A session pinned to an account, when you start or resume it in the panel or Telegram, runs `cswap run <number> --share-history -- claude -p ...` in its own pane instead: it stays on that account whatever the Mac switches to, and its transcripts stay in `~/.claude/projects` like any other.
 
 ## Codex
 
@@ -132,7 +132,7 @@ The hook entries in `~/.claude/settings.json` do nothing without a paired agent,
 | `~/.local/state/workflow-murygin/spool/` | hook records, agent events and report files waiting for the forwarder |
 | `~/.local/state/workflow-murygin/b/` | each platform session's bridge socket (folder 0700) |
 | `~/.local/state/workflow-murygin/offsets.json` | the forwarder's read offsets |
-| `~/.local/state/workflow-murygin/agent.log` | the agent log (rotating); never holds prompts, Claude's protocol lines or transcript text |
+| `~/.local/state/workflow-murygin/agent.log` | the agent log (rotating); never holds prompts, an agent's protocol lines or transcript text |
 | `~/.local/state/workflow-murygin/attachments/cs-<id>/` | files sent from the panel to one session (see [panel.md](panel.md#attachments)) |
 | `~/.local/state/workflow-murygin/agent.crashloop` | present when the crash-loop fuse stopped the agent |
 | `~/.local/state/workflow-murygin/status.json` | the agent's own state, rewritten every few seconds; read by `tether status` and the Mac app |
@@ -145,4 +145,4 @@ The hook entries in `~/.claude/settings.json` do nothing without a paired agent,
 | `~/Library/Logs/workflow-murygin-watchdog.out.log` and `workflow-murygin-watchdog.err.log` | the same for the watchdog LaunchAgent |
 | `~/Library/LaunchAgents/com.murygin.workflow-murygin.agent.plist` and `...watchdog.plist` | the two LaunchAgents, labels `com.murygin.workflow-murygin.agent` and `com.murygin.workflow-murygin.watchdog` |
 
-The tmux server of the platform sessions runs on its own socket `wm`. Each pane runs the session's bridge, which owns `claude -p`; there is nothing to type into. When Claude exits the pane stays until core has the end: a session you stopped is closed then, one that exited or crashed 10 minutes later, with Claude's error output still on it.
+The tmux server of the platform sessions runs on its own socket `wm`. Each pane runs the session's bridge, which owns the agent CLI (`claude -p`, `codex app-server` or `<agent> acp`); there is nothing to type into. When the CLI exits the pane stays until core has the end: a session you stopped is closed then, one that exited or crashed 10 minutes later, with the CLI's error output still on it.
