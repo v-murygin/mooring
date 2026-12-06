@@ -166,41 +166,64 @@ struct AccountsDisplayTests {
 
     // MARK: The agent's page
 
+    private func rows(_ page: AgentPageAccounts) -> [AccountRow] {
+        guard case .rows(let rows) = page else {
+            Issue.record("expected rows, got \(page)")
+            return []
+        }
+        return rows
+    }
+
     @Test func anAgentWithoutAccountEntriesShowsOneAccountFromItsCatalogEntry() throws {
         let read = try status(agents: ["claude", "hermes", "opencode"], accounts: [], signedOut: ["opencode"])
 
-        let hermes = try #require(AccountsDisplay.pageRows(agent: "hermes", status: read, now: now))
-        let opencode = try #require(AccountsDisplay.pageRows(agent: "opencode", status: read, now: now))
+        let hermes = rows(AccountsDisplay.page(agent: "hermes", status: read, now: now))
+        let opencode = rows(AccountsDisplay.page(agent: "opencode", status: read, now: now))
 
         #expect(hermes.map(\.id) == [1])
         #expect(hermes.map(\.signedIn) == [true])
         #expect(hermes.map(\.name) == ["Signed in"])
-        #expect(hermes[0].windows.isEmpty && hermes[0].fiveHourPct == nil && !hermes[0].canSwitch)
+        #expect(hermes.first?.windows.isEmpty == true && hermes.first?.fiveHourPct == nil)
+        #expect(hermes.first?.canSwitch == false)
         #expect(opencode.map(\.signedIn) == [false])
     }
 
     @Test func claudeWithoutCswapShowsTheOneAccountClaudeReports() throws {
         let read = try status(agents: ["claude"], accounts: [])
 
-        let rows = try #require(AccountsDisplay.pageRows(agent: "claude", status: read, now: now))
+        let claude = rows(AccountsDisplay.page(agent: "claude", status: read, now: now))
 
-        #expect(rows.map(\.id) == [1])
-        #expect(rows.map(\.signedIn) == [true])
+        #expect(claude.map(\.id) == [1])
+        #expect(claude.map(\.signedIn) == [true])
     }
 
     @Test func accountEntriesComeBeforeTheCatalog() throws {
         let read = try status(agents: ["claude", "codex"], accounts: [entry("claude", id: 2, label: "work")])
 
-        let rows = try #require(AccountsDisplay.pageRows(agent: "claude", status: read, now: now))
+        let claude = rows(AccountsDisplay.page(agent: "claude", status: read, now: now))
 
-        #expect(rows.map(\.id) == [2])
-        #expect(rows.map(\.name) == ["work"])
+        #expect(claude.map(\.id) == [2])
+        #expect(claude.map(\.name) == ["work"])
     }
 
     @Test func notReadYetWithoutAStatusOrACatalogEntry() throws {
         let read = try status(agents: ["codex"], accounts: [])
 
-        #expect(AccountsDisplay.pageRows(agent: "claude", status: nil, now: now) == nil)
-        #expect(AccountsDisplay.pageRows(agent: "hermes", status: read, now: now) == nil)
+        #expect(AccountsDisplay.page(agent: "claude", status: nil, now: now) == .notRead)
+        #expect(AccountsDisplay.page(agent: "hermes", status: read, now: now) == .notRead)
+    }
+
+    /// The probe reports an agent below its minimum version as signed out; Sign In cannot fix that.
+    @Test func anAgentBelowItsMinimumVersionAsksForAnUpdateNotASignIn() throws {
+        let read = try ContractFiles.decode(AgentStatus.self, "status-v1.json") { object in
+            object["agents"] = [
+                ["agent": "hermes", "version": "0.1.0", "signed_in": false, "models": 0,
+                 "min_version": "0.23.0", "below_min": true] as [String: Any],
+            ]
+            object["accounts"] = []
+        }
+
+        #expect(AccountsDisplay.page(agent: "hermes", status: read, now: now)
+            == .tooOld("Hermes Agent is older than the version Tether needs. Update it, then sign in if it asks."))
     }
 }

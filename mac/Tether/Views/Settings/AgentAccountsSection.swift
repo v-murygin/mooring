@@ -33,13 +33,15 @@ private struct ClaudeAccountsSection: View {
 
     var body: some View {
         Section("Accounts") {
-            if let rows {
+            switch status.pageAccounts(agent: AccountsDisplay.claude) {
+            case .rows(let rows):
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     accountRow(row)
                 }
-            } else {
-                Text("The agent has not read the accounts yet.")
-                    .foregroundStyle(.secondary)
+            case .tooOld(let line):
+                AccountsNote(line: line)
+            case .notRead:
+                AccountsNote(line: AccountsNote.notRead)
             }
             if !hasCswap {
                 Text("cswap adds more accounts.")
@@ -53,10 +55,6 @@ private struct ClaudeAccountsSection: View {
             }
         }
         CswapGroup(press: press, installed: hasCswap)
-    }
-
-    private var rows: [AccountRow]? {
-        status.pageAccounts(agent: AccountsDisplay.claude)
     }
 
     private var hasCswap: Bool {
@@ -168,7 +166,8 @@ private struct OtherAccountsSection: View {
 
     var body: some View {
         Section("Accounts") {
-            if let rows {
+            switch status.pageAccounts(agent: agent) {
+            case .rows(let rows):
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     AccountRowView(
                         title: row.signedIn ? row.name : "Not signed in", active: row.active, subtitle: nil,
@@ -180,15 +179,23 @@ private struct OtherAccountsSection: View {
                     }
                 }
                 SignInProblem(problem: problem)
-            } else {
-                Text("The agent has not read the accounts yet.")
-                    .foregroundStyle(.secondary)
+            case .tooOld(let line):
+                AccountsNote(line: line)
+            case .notRead:
+                AccountsNote(line: AccountsNote.notRead)
             }
         }
     }
+}
 
-    private var rows: [AccountRow]? {
-        status.pageAccounts(agent: agent)
+/// A line in place of the accounts: not read yet, or the agent is too old to report them.
+private struct AccountsNote: View {
+    static let notRead = "The agent has not read the accounts yet."
+    let line: String
+
+    var body: some View {
+        Text(line)
+            .foregroundStyle(.secondary)
     }
 }
 
