@@ -190,13 +190,25 @@ describe('SessionInfo', () => {
     expect(screen.getByText('Hermes runs shell commands without asking, in every mode')).toBeInTheDocument()
   })
 
-  it("a Codex session shows Codex's accounts, which do not switch", () => {
+  it("a Codex session shows its account as information, with no switch of the Mac's", () => {
     renderInfo(detail({ agent: 'codex', account: null }), { machine: MACHINE })
     expect(screen.getByText("#1 - me@example.com, the Mac's active account")).toBeInTheDocument()
-    const group = screen.getByRole('region', { name: 'Account' })
-    expect(within(group).getByText('me@example.com')).toBeInTheDocument()
-    expect(within(group).queryByText('a@x')).toBeNull()
-    expect(within(group).queryAllByRole('button')).toHaveLength(0)
+    expect(screen.queryByRole('region', { name: 'Account' })).toBeNull()
+    expect(screen.queryAllByRole('button', { name: /^Switch to/ })).toHaveLength(0)
+  })
+
+  it('a Hermes session shows its account without a switch', () => {
+    const hermes = { agent: 'hermes', id: 1, label: 'nous', active: true, signed_in: true, usage: null }
+    renderInfo(detail({ agent: 'hermes', account: null }),
+      { machine: { ...MACHINE, accounts: [...MACHINE.accounts!, hermes] } })
+    expect(screen.getByText("#1 - nous, the Mac's active account")).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 3, name: 'Account' })).toBeNull()
+  })
+
+  it('a Claude session with one account has no switch', () => {
+    renderInfo(detail({ account: null }), { machine: { ...MACHINE, accounts: MACHINE.accounts!.slice(0, 1) } })
+    expect(screen.getByText("#1 - a@x, the Mac's active account")).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 3, name: 'Account' })).toBeNull()
   })
 
   it('shows the report of a live session in full', () => {

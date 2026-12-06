@@ -32,7 +32,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { WorktreeSwitch } from '@/components/WorktreeSwitch'
 import { effortsFor, fitEffort, modelsFor, pickModel } from '@/lib/agentModels'
 import {
-  CLAUDE, activeAccount, agentEntry, agentLabel, agentsOf, defaultMode, gatesWarning, modeChoices, modesOf,
+  CLAUDE, agentEntry, agentLabel, agentsOf, defaultMode, gatesWarning, hasAccountChoice, modeChoices, modesOf,
   startable,
 } from '@/lib/agents'
 import { clearDraft, loadDraft, saveDraft } from '@/lib/drafts'
@@ -524,7 +524,7 @@ function AccountRow({ machine, agent, account, setAccount }: {
   account: number | null
   setAccount: (n: number | null) => void
 }) {
-  if (!activeAccount(machine, agent)) return null
+  if (!hasAccountChoice(machine, agent)) return null
   return (
     <Row tile={<UserRound aria-hidden="true" strokeWidth={1.75} />} className="py-2.5">
       <div className="min-w-0 flex-1">

@@ -92,6 +92,10 @@ export function accountsOf(machine: WithAccounts, agent: string): Account[] {
   return (machine?.accounts ?? []).filter((a) => a.agent === agent)
 }
 
+/** Two or more accounts of the agent on the Mac: only then is there an account to choose. */
+export const hasAccountChoice = (machine: WithAccounts, agent: string): boolean =>
+  accountsOf(machine, agent).length >= 2
+
 /** The account a session of `agent` without one runs on; null with none. */
 export function activeAccount(machine: WithAccounts, agent: string): Account | null {
   return accountsOf(machine, agent).find((a) => a.active) ?? null

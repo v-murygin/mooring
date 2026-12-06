@@ -253,6 +253,25 @@ describe('NewSession', () => {
     expect(screen.getByText('Hermes runs shell commands without asking, in every mode')).toBeInTheDocument()
   })
 
+  it('a one-account agent has no Account row, and its start sends no account', async () => {
+    const hermes = { ...codex, agent: 'hermes', modes: ['ask'], capabilities: { ...codex.capabilities, gates_commands: false } }
+    const one = [...accounts, { agent: 'hermes', id: 1, label: 'nous', active: true, signed_in: true, usage: null }]
+    const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) =>
+      url === '/_api/machines' ? reply({ machines: [{ ...machines[1], accounts: one, agents: [claude, hermes] }] })
+        : url === '/_api/sessions' && init?.method === 'POST' ? reply({ session_id: 42, command_id: 'c' }, 201)
+          : reply({}, 404))
+    vi.stubGlobal('fetch', fetchMock)
+    renderAt('/new?machine=4')
+    fireEvent.click(await folder('/work/a'))
+    await screen.findByLabelText('Account')
+    fireEvent.click(screen.getByRole('radio', { name: 'Hermes' }))
+    expect(screen.queryByLabelText('Account')).toBeNull()
+    expect(screen.queryByText('Account')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+    await screen.findByText('session page')
+    expect(created(fetchMock)).not.toHaveProperty('account')
+  })
+
   it('a remembered mode of the old names is dropped for the default', async () => {
     localStorage.setItem('wm-new-session:4:/work/a',
       JSON.stringify({ model: 'sonnet', effort: 'low', permission_mode: 'acceptEdits' }))

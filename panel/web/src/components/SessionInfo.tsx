@@ -20,7 +20,7 @@ import { modelEffort, projectName, sessionTitle } from '@/components/SessionHead
 import { Timeline } from '@/components/Timeline'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import type { CommandFollow } from '@/components/useCommandFollow'
-import { accountsOf, activeAccount, agentEntry, agentLabel, canSession, gatesWarning } from '@/lib/agents'
+import { accountsOf, activeAccount, agentEntry, agentLabel, canSession, gatesWarning, hasAccountChoice, switchesAccounts } from '@/lib/agents'
 import { supportsFeatures } from '@/lib/agentVersion'
 import type { SessionSocket } from '@/lib/sessionSocket'
 import { PR_LABEL, prTone } from '@/lib/pr'
@@ -124,7 +124,7 @@ export function SessionInfo({ detail, machine, onChanged, stop, socket = null, p
         )}
       </div>
 
-      {machine && accountsOf(machine, s.agent).length > 0 && (
+      {machine && switchesAccounts(s.agent) && hasAccountChoice(machine, s.agent) && (
         <AccountSwitch machine={machine} agent={s.agent} onSwitched={onChanged} rows
           title={<GroupTitle>Account</GroupTitle>} />
       )}
