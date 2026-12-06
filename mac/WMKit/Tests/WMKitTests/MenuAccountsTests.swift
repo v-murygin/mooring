@@ -71,10 +71,10 @@ struct MenuAccountsTests {
         #expect(items[1].action == .nothing)
     }
 
-    @Test func anAgentWithoutSwitchingOpensSettingsAccountsAndKeepsTheSwitchInThePanel() throws {
+    @Test func anAgentWithoutSwitchingOpensItsSettingsPageAndKeepsTheSwitchInThePanel() throws {
         let items = try claudeItems(plan(try status(), canSwitch: false))
 
-        #expect(items.map(\.action) == [.openSettings, .openSettings])
+        #expect(items.map(\.action) == [.openAgent("claude"), .openAgent("claude")])
         #expect(AccountSwitchText.keepsPanelButton(canSwitch: false))
         #expect(!AccountSwitchText.keepsPanelButton(canSwitch: true))
     }
@@ -83,7 +83,7 @@ struct MenuAccountsTests {
         let items = try claudeItems(plan(try status(active: 2)))
 
         #expect(items.map(\.action.switches) == [true, false])
-        #expect(!MenuAccountAction.openSettings.switches)
+        #expect(!MenuAccountAction.openAgent("codex").switches)
     }
 
     @Test func menuGroupsByAgent() throws {
@@ -98,7 +98,7 @@ struct MenuAccountsTests {
         #expect(plan.groups.map(\.title) == ["Claude Code", "Codex"])
         let codex = plan.groups[1].items
         #expect(codex.map(\.name) == ["b@example.com", "Codex 2"])
-        #expect(codex.map(\.action) == [.openSettings, .openSettings])
+        #expect(codex.map(\.action) == [.openAgent("codex"), .openAgent("codex")])
         #expect(codex.map(\.checked) == [true, false])
         #expect(codex[1].detail == "Not signed in")
     }

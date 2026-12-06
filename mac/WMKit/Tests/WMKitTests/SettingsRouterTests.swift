@@ -105,6 +105,18 @@ struct SettingsRouterTests {
         #expect(router.pendingAction == nil)
     }
 
+    @Test func anAgentRouteHeldBySheetRunsOnRelease() {
+        let router = SettingsRouter(tab: .connection)
+        router.hold()
+        router.open(.agents, action: .showAgent("codex"))
+        #expect(router.tab == .connection)
+
+        router.release()
+
+        #expect(router.tab == .agents)
+        #expect(router.takeAction() == .showAgent("codex"))
+    }
+
     @Test func aReleaseWithNothingRoutedLeavesTheTab() {
         let router = SettingsRouter(tab: .connection)
         router.hold()
@@ -116,15 +128,7 @@ struct SettingsRouterTests {
 
     @Test func everyTabHasAStableRawValue() {
         #expect(SettingsTab.allCases.map(\.rawValue) == [
-            "general", "agent", "agents", "connection", "accounts", "power", "tools", "diagnostics",
+            "general", "agent", "agents", "connection", "power", "tools", "diagnostics",
         ])
-    }
-}
-
-struct SettingsTabTests {
-    @Test func accountsShowsOnlyWhileCswapIsFound() {
-        #expect(SettingsTab.shown(cswapFound: true) == SettingsTab.allCases)
-        let withoutAccounts: [SettingsTab] = [.general, .agent, .agents, .connection, .power, .tools, .diagnostics]
-        #expect(SettingsTab.shown(cswapFound: false) == withoutAccounts)
     }
 }

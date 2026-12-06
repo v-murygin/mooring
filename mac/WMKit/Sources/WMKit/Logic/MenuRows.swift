@@ -48,7 +48,7 @@ public enum MenuRows {
 /// What choosing an account's menu item does.
 public enum MenuAccountAction: Equatable, Sendable {
     case switchTo(number: Int, name: String)
-    case openSettings
+    case openAgent(String)
     case nothing
 
     public var switches: Bool {
@@ -88,7 +88,7 @@ public struct MenuAccountsPlan: Equatable, Sendable {
             let items = status.accounts.filter { $0.agent == agent }.map { entry in
                 let row = AccountsDisplay.row(entry, now: now, timeZone: timeZone)
                 let action: MenuAccountAction =
-                    if agent != AccountsDisplay.claude || !canSwitch { .openSettings }
+                    if agent != AccountsDisplay.claude || !canSwitch { .openAgent(agent) }
                     else if row.canSwitch { .switchTo(number: row.id, name: row.name) }
                     else { .nothing }
                 return Item(

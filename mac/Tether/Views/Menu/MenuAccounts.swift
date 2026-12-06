@@ -26,7 +26,7 @@ struct MenuAccounts: View {
     private func items(_ items: [MenuAccountsPlan.Item]) -> some View {
         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
             Button {
-                if case .openSettings = item.action { MenuWindow.close() }
+                if case .openAgent = item.action { MenuWindow.close() }
                 commands.choose(item.action)
             } label: {
                 HStack(spacing: 8) {

@@ -45,7 +45,6 @@ extension SettingsTab {
         case .agent: "Service"
         case .agents: "Agents"
         case .connection: "Connection"
-        case .accounts: "Accounts"
         case .power: "Power"
         case .tools: "Tools"
         case .diagnostics: "Diagnostics"
@@ -58,7 +57,6 @@ extension SettingsTab {
         case .agent: "cpu"
         case .agents: "brain"
         case .connection: "network"
-        case .accounts: "person.2"
         case .power: "bolt"
         case .tools: "wrench.and.screwdriver"
         case .diagnostics: "stethoscope"
@@ -75,7 +73,7 @@ struct SettingsRoot: View {
     var body: some View {
         @Bindable var router = router
         TabView(selection: $router.tab) {
-            ForEach(shownTabs, id: \.self) { tab in
+            ForEach(SettingsTab.allCases, id: \.self) { tab in
                 Tab(tab.title, systemImage: tab.symbol, value: tab) {
                     pane(tab)
                 }
@@ -83,11 +81,6 @@ struct SettingsRoot: View {
         }
         .onChange(of: router.tab, initial: true) { _, tab in
             preferences.settingsTab = tab
-        }
-        .onChange(of: shownTabs, initial: true) {
-            if !shownTabs.contains(router.tab) {
-                router.tab = .general
-            }
         }
         .onAppear { status.settingsOpen = true }
         .onDisappear { status.settingsOpen = false }
@@ -98,12 +91,6 @@ struct SettingsRoot: View {
         }
     }
 
-    /// Accounts shows while cswap is found; before the first scan, while the agent has seen it.
-    private var shownTabs: [SettingsTab] {
-        let found = tools.report.map { $0.tools.contains { $0.id == "cswap" && $0.found } }
-        return SettingsTab.shown(cswapFound: found ?? (status.agent?.cswapVersion != nil))
-    }
-
     @ViewBuilder
     private func pane(_ tab: SettingsTab) -> some View {
         switch tab {
@@ -111,7 +98,6 @@ struct SettingsRoot: View {
         case .agent: AgentTab()
         case .agents: AgentsTab()
         case .connection: ConnectionTab()
-        case .accounts: AccountsTab()
         case .power: PowerTab()
         case .tools: ToolsTab()
         case .diagnostics: DiagnosticsTab()
