@@ -25,9 +25,9 @@ class ScriptedCore(FakeCore):
             "needs_input_kind": needs_input_kind, "open_markers": open_markers,
             "other_prompt": other_prompt})
 
-    def session(self, session_id, machine_name):
+    def session(self, session_id, machine_name, agent="claude"):
         self.reply("GET", f"/api/sessions/{session_id}", 200, {
-            "session": {"id": session_id, "machine_name": machine_name},
+            "session": {"id": session_id, "machine_name": machine_name, "agent": agent},
             "events": [], "answer": None})
 
 
@@ -117,11 +117,22 @@ def test_busy_reply_text(ctx, core, panel, tg):
     assert answers(tg) == ["cs-42 is busy - not sent"]
 
 
-def test_a_stale_reply_says_claude_stopped_before_it_got_the_prompt(ctx, core, panel, tg):
+@pytest.mark.parametrize("agent, name", [
+    ("claude", "Claude"), ("codex", "Codex"), ("opencode", "OpenCode"), ("goose", "goose")])
+def test_a_stale_reply_names_the_agent_that_stopped(ctx, core, panel, tg, agent, name):
     core.lookup(555, session_id=42)
+    core.session(42, "Mac", agent=agent)
     panel.script = [(409, {"reason": "stale"})]
     handle_reply(ctx, reply())
-    assert answers(tg) == ["cs-42 did not get that - Claude stopped - not sent"]
+    assert answers(tg) == [f"cs-42 did not get that - {name} stopped - not sent"]
+
+
+def test_a_stale_reply_without_a_session_read_says_the_agent(ctx, core, panel, tg):
+    core.lookup(555, session_id=42)
+    core.reply("GET", "/api/sessions/42", 404, {"detail": "not found"})
+    panel.script = [(409, {"reason": "stale"})]
+    handle_reply(ctx, reply())
+    assert answers(tg) == ["cs-42 did not get that - the agent stopped - not sent"]
 
 
 def test_a_model_command_reply_says_it_is_not_sent_and_is_sent_once(ctx, core, panel, tg):
@@ -296,8 +307,10 @@ def test_outcome_text_covers_every_result():
     assert outcome_text("sent", 42, "Mac") == "Sent to cs-42"
     assert outcome_text("busy", 42, "Mac") == "cs-42 is busy - not sent"
     assert outcome_text("stale", 42, "Mac") == "That request is no longer open - not sent"
+    assert outcome_text("prompt_stale", 42, "Mac", "codex") == (
+        "cs-42 did not get that - Codex stopped - not sent")
     assert outcome_text("prompt_stale", 42, "Mac") == (
-        "cs-42 did not get that - Claude stopped - not sent")
+        "cs-42 did not get that - the agent stopped - not sent")
     assert outcome_text("model_command", 42, "Mac") == ui.USE_MODEL_CHIP
     assert outcome_text("offline", 42, "Mac") == "Mac is offline - not sent"
     assert outcome_text("not_platform", 42, "Mac") == (

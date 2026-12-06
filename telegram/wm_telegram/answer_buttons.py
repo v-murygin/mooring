@@ -137,9 +137,9 @@ def _machine(session: dict) -> str:
     return session.get("machine_name") or replies.MACHINE_FALLBACK
 
 
-def _not_sent(result: str, session_id: int, machine: str) -> str:
+def _not_sent(result: str, session_id: int, machine: str, agent: str | None) -> str:
     """`Not sent: <outcome_text>` without its own trailing "- not sent" (HTML)."""
-    text = replies.outcome_text(result, session_id, machine).removesuffix(_NOT_SENT_SUFFIX)
+    text = replies.outcome_text(result, session_id, machine, agent).removesuffix(_NOT_SENT_SUFFIX)
     if result not in ("offline", "unreachable", "core_unreachable"):  # these start with a name
         text = text[:1].lower() + text[1:]
     return f"Not sent: {text}"
@@ -264,9 +264,8 @@ def handle_answer_callback(ctx, callback: dict) -> None:
                               f"\n\n{answered_line(_label(message, data, choice, session))}"))
         return
     reopened = _reopen(ctx, session_id, marker_id, generation)
-    _tg_safe(ui.edit, ctx, message,
-             _result_text(message, read,
-                          f"\n\n{_not_sent(result, session_id, _machine(session))}"))
+    not_sent = _not_sent(result, session_id, _machine(session), session.get("agent"))
+    _tg_safe(ui.edit, ctx, message, _result_text(message, read, f"\n\n{not_sent}"))
     if reopened and result in _RETRYABLE and message.get("reply_markup"):
         _tg_safe(ctx.tg.edit_reply_markup, ctx.chat_id, card_id, message["reply_markup"])
 
@@ -308,9 +307,9 @@ def handle_other_reply(ctx, message: dict, target: dict) -> None:
     result = send_answer(ctx, session_id, denial)
     if result != "sent":
         _reopen(ctx, session_id, marker_id, generation)
-        answer(replies.outcome_text(result, session_id, machine))
+        answer(replies.outcome_text(result, session_id, machine, session.get("agent")))
         return
     result = ctx.panel.prompt(session_id, text)
-    outcome = replies.outcome_text(result, session_id, machine)
+    outcome = replies.outcome_text(result, session_id, machine, session.get("agent"))
     # The denial landed and cannot be taken back: say so when only the text did not.
     answer(outcome if result == "sent" else f"Denied. {outcome}")

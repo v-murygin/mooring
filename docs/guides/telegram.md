@@ -34,7 +34,7 @@ The bot serves the owner's chat only; anything from another chat or user is drop
 
 - "Core is unreachable" (with "not sent", "not stopped", "not resumed" or "settings unchanged") - the bot could not reach core; nothing was done. Retry when core is back.
 - "Core refused: ..." - core answered with a refusal and gave its reason; the same text is toasted on an action.
-- "cs-N is busy - not sent", "That request is no longer open - not sent", "<machine> is offline - not sent", "Tether's panel is unreachable - not sent", "cs-N did not accept that - not sent", "cs-N did not get that - Claude stopped - not sent", "Change the model with the model chip in the panel - it changes a running session's model at once" - see [troubleshooting.md](troubleshooting.md).
+- "cs-N is busy - not sent", "That request is no longer open - not sent", "<machine> is offline - not sent", "Tether's panel is unreachable - not sent", "cs-N did not accept that - not sent", "cs-N did not get that - <Agent> stopped - not sent" (the session's agent), "Change the model with the model chip in the panel - it changes a running session's model at once" - see [troubleshooting.md](troubleshooting.md).
 - "<machine> is asleep - open its lid, or turn on Remote access in the Tether app - nothing started" - a new session was asked for on a Mac asleep; nothing was sent.
 - "Already sent" - that confirm was already acted on (a double tap); to repeat the action press it again on its card.
 - "Already resumed" - the session is no longer ended (a double tap of Resume, or it was resumed elsewhere); the card shows its state now.

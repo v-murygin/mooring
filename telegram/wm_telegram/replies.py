@@ -8,6 +8,7 @@ the agent acked.
 """
 
 from . import answer_buttons, nav, newsession, prompts, question_form, ui
+from .actions import agent_label
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
@@ -32,7 +33,7 @@ _OUTCOMES = {
     "sent": "Sent to cs-{session_id}",
     "busy": "cs-{session_id} is busy - not sent",
     "stale": "That request is no longer open - not sent",
-    "prompt_stale": "cs-{session_id} did not get that - Claude stopped - not sent",
+    "prompt_stale": "cs-{session_id} did not get that - {agent} stopped - not sent",
     "rejected": "cs-{session_id} did not accept that - not sent",
     "model_command": USE_MODEL_CHIP,
     "offline": "{machine} is offline - not sent",
@@ -42,10 +43,11 @@ _OUTCOMES = {
 }
 
 
-def outcome_text(result: str, session_id: int, machine_name: str) -> str:
-    """What the owner reads for one `PanelInput` result (HTML: the name is escaped)."""
+def outcome_text(result: str, session_id: int, machine_name: str, agent: str | None = None) -> str:
+    """What the owner reads for one `PanelInput` result (HTML: the names are escaped)."""
     template = _OUTCOMES.get(result, _OUTCOMES["unreachable"])
-    return template.format(session_id=session_id, machine=esc(machine_name))
+    name = agent_label(agent) if agent else "the agent"
+    return template.format(session_id=session_id, machine=esc(machine_name), agent=esc(name))
 
 
 def _has_answer_buttons(original: dict) -> bool:
@@ -54,12 +56,13 @@ def _has_answer_buttons(original: dict) -> bool:
                for row in keyboard for button in row)
 
 
-def _machine_name(ctx, session_id: int) -> str:
+def _session_names(ctx, session_id: int) -> tuple[str, str | None]:
+    """The session's machine name and agent, read only when a reply has to name them."""
     try:
         session = ctx.core.call("GET", f"/api/sessions/{session_id}").get("session") or {}
     except (CoreDown, CoreRefused):
-        return MACHINE_FALLBACK
-    return session.get("machine_name") or MACHINE_FALLBACK
+        return MACHINE_FALLBACK, None
+    return session.get("machine_name") or MACHINE_FALLBACK, session.get("agent")
 
 
 def ended_offer(s: int) -> tuple[str, dict]:
@@ -157,5 +160,6 @@ def type_into(ctx, message: dict, target: dict) -> None:
         return
 
     result = ctx.panel.prompt(session_id, text)
-    machine = _machine_name(ctx, session_id) if result == "offline" else MACHINE_FALLBACK
-    answer(outcome_text(result, session_id, machine))
+    machine, agent = (_session_names(ctx, session_id) if result in ("offline", "prompt_stale")
+                      else (MACHINE_FALLBACK, None))
+    answer(outcome_text(result, session_id, machine, agent))

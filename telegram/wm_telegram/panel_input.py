@@ -3,7 +3,7 @@
 Stdlib only. `POST <base>/internal/sessions/<id>/prompt|decide|interrupt` answer one result word,
 never an exception: "sent" once the agent acked; a 409's `reason` ("stale" for a request the
 agent no longer holds, "busy" for a turn that cannot take the prompt, or Claude not yet
-initialized; a prompt's "stale" is "prompt_stale": Claude stopped before it got the line); a 400
+initialized; a prompt's "stale" is "prompt_stale": the agent stopped before it got the line); a 400
 with the agent's reason `bad_decision`, `too_long`, `bad_frame` or `model_command` is "rejected"
 (the agent did not accept it, sending it again fails again; a prompt's `model_command` is its
 own word); 503 "offline"; 404
@@ -79,7 +79,7 @@ class PanelInput:
             if err.code == 409:
                 reason = _reason_of(err)
                 if reason == "stale" and route == "prompt":
-                    return "prompt_stale"   # the line never reached Claude, not a closed request
+                    return "prompt_stale"   # the line never reached the agent, not a closed request
                 return reason if reason in _CONFLICT_REASONS else "unreachable"
             if err.code == 400:
                 reason = _reason_of(err)

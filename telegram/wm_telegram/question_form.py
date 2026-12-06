@@ -331,7 +331,8 @@ def _submit(ctx, callback: dict, key, draft: Draft) -> None:
         answer_buttons._tg_safe(ui.put, ctx, form_id, text)
         return
     reopened = answer_buttons._reopen(ctx, draft.session_id, draft.marker_id, generation)
-    note = answer_buttons._not_sent(result, draft.session_id, answer_buttons._machine(session))
+    note = answer_buttons._not_sent(result, draft.session_id, answer_buttons._machine(session),
+                                    session.get("agent"))
     text, markup = _review_screen(draft)
     keep = reopened and result in answer_buttons._RETRYABLE
     if not keep:

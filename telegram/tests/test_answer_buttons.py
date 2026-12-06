@@ -471,6 +471,15 @@ def test_a_failed_denial_reopens_and_sends_no_prompt(ctx, core, panel, tg):
     assert tg.sent()[-1]["text"] == "Mac Studio is offline - not sent"
 
 
+def test_a_prompt_after_the_denial_names_the_agent_that_stopped(ctx, core, panel, tg):
+    core.session["agent"] = "codex"
+    press(ctx, PERMISSION, "other")
+    panel.script = [(200, {"sent": True}), (409, {"reason": "stale"})]
+    reply(ctx, "mine", message_id=17)
+    assert tg.sent()[-1]["text"] == (
+        f"Denied. cs-{SID} did not get that - Codex stopped - not sent")
+
+
 def test_a_busy_prompt_after_the_denial_says_the_denial_landed(ctx, core, panel, tg):
     press(ctx, PERMISSION, "other")
     panel.script = [(200, {"sent": True}), (409, {"reason": "busy"})]
