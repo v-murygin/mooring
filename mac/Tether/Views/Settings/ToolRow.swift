@@ -48,8 +48,8 @@ struct ToolRowView: View {
     let copy: (String, String) -> Void
     /// Shown after the row's buttons: the Agents tab's on/off switch.
     var accessory: AnyView?
-    /// An agent's page has no copy lines.
-    var showsCopyLines = true
+    /// An agent's page header: no copy lines, and the path is in its About.
+    var isPageHeader = false
 
     @Environment(ToolsStore.self) private var tools
     @Environment(ActionRunner.self) private var runner
@@ -83,7 +83,7 @@ struct ToolRowView: View {
                 ToolOutputDisclosure(lines: progress.transcript)
                     .padding(.leading, 32)
             }
-            ForEach(showsCopyLines ? tool.actions.filter { $0.kind.value == .copy } : [], id: \.id) { action in
+            ForEach(!isPageHeader ? tool.actions.filter { $0.kind.value == .copy } : [], id: \.id) { action in
                 copyLine(action)
                     .padding(.leading, 32)
             }
@@ -113,7 +113,7 @@ struct ToolRowView: View {
     private func secondLine(_ state: ToolRowState, _ progress: RunProgress?) -> some View {
         switch state {
         case .upToDate, .unchecked:
-            if let path = tool.path {
+            if !isPageHeader, let path = tool.path {
                 Text(path)
                     .font(.callout)
                     .foregroundStyle(.secondary)

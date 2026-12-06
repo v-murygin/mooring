@@ -53,7 +53,7 @@ struct AgentPage: View {
         if let tool {
             ToolRowView(
                 tool: tool, copied: .constant(nil), press: press, copy: { _, _ in }, accessory: toggle,
-                showsCopyLines: false
+                isPageHeader: true
             )
         } else if let custom {
             HStack(spacing: 10) {
