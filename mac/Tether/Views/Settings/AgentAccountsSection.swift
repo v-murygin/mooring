@@ -43,11 +43,6 @@ private struct ClaudeAccountsSection: View {
             case .notRead:
                 AccountsNote(line: AccountsNote.notRead)
             }
-            if !hasCswap {
-                Text("cswap adds more accounts.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
             switchStatus
             SignInProblem(problem: problem)
             if hasCswap, AccountSwitchText.keepsPanelButton(canSwitch: commands.canSwitchAccounts) {
@@ -138,7 +133,7 @@ private struct CswapGroup: View {
                     Text("Auto-switch: on")
                 }
             } else {
-                Text("Several Claude accounts: cswap keeps them and switches between them")
+                Text("Several Claude accounts: cswap keeps them and switches between them.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
