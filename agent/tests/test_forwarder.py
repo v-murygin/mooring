@@ -24,8 +24,8 @@ def ids(numbers):
 
 def record(n, *, event_type="Stop", fields=None, session_id=5):
     return {"v": 1, "event_id": ids([n])[0], "at": datetime.now(UTC).isoformat(),
-            "type": event_type, "claude_session_id": "c-1", "cwd": "/w", "claude_pid": 1000,
-            "claude_pid_start": None, "wm_session_id": session_id, "session_id": session_id,
+            "type": event_type, "agent_session_id": "c-1", "cwd": "/w", "agent_pid": 1000,
+            "agent_pid_start": None, "wm_session_id": session_id, "session_id": session_id,
             "generation": 0, "fields": fields or {}}
 
 
@@ -244,7 +244,7 @@ def test_unreachable_attribution_sends_the_records_before_it(tmp_path):
 
 def test_a_skipped_attribution_moves_past_the_record(tmp_path):
     where, offsets = tmp_path / "spool", tmp_path / "offsets.json"
-    nameless = record(0, session_id=None) | {"claude_pid": None}
+    nameless = record(0, session_id=None) | {"agent_pid": None}
     write_lines(where, [nameless, record(1)])
     client = FakeClient()
     fwd = make(client, where, offsets, attributor_platform(client))

@@ -2,8 +2,9 @@
 `{"t": "answer", "id", "ok": true, "data"}` or `{"t": "answer", "id", "ok": false, "reason"}`
 up, through `Channel.send_reliable`.
 
-The ops read a session's folder (commands and skills, files, git changes, one file's diff), only
-inside a cwd `argv.resolve_cwd` accepts. Each runs on its own thread under its own timeout; only
+The ops read a session's folder (files, git changes, one file's diff), only inside a cwd
+`argv.resolve_cwd` accepts, and `commands` the live session's slash commands, as Claude reported
+them to the runtime (a session the runtime does not run answers `not_mapped`). Each runs on its own thread under its own timeout; only
 the op, the duration and the outcome are logged.
 """
 import collections
@@ -15,7 +16,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from wm_agent import argv, claude_paths, commandscan, gitinfo
+from wm_agent import argv, gitinfo
 from wm_agent.config import AgentConfig
 
 log = logging.getLogger("wm.queries")
@@ -104,11 +105,14 @@ class Queries:
     the answer."""
 
     def __init__(self, channel, config: AgentConfig, *,
+                 commands: Callable[[int], tuple[dict, ...] | None] = lambda _session: None,
                  timeouts: dict[str, float] | None = None):
+        """`commands` is `Runtime.commands`."""
         self._channel = channel
         self._config = config
+        self._session_commands = commands
         self._timeouts = dict(DEFAULT_TIMEOUTS, **(timeouts or {}))
-        self._ops: dict[str, Callable[[Path, dict], dict]] = {
+        self._ops: dict[str, Callable[[Path, dict, int], dict]] = {
             "commands": self._commands, "files": self._files, "changes": self._changes,
             "diff": self._diff}
         self._lock = threading.Lock()
@@ -138,7 +142,8 @@ class Queries:
         if busy:
             self._refuse(query_id, op, "busy")
             return
-        threading.Thread(target=self._serve, args=(query_id, op, frame["cwd"], args),
+        threading.Thread(target=self._serve,
+                         args=(query_id, op, frame["cwd"], args, int(session)),
                          name=f"wm-query-{op}", daemon=True).start()
 
     def _refuse(self, query_id: str, op: str, reason: str) -> None:
@@ -149,14 +154,14 @@ class Queries:
 
     # --- the query threads --------------------------------------------------------------
 
-    def _serve(self, query_id: str, op: str, raw_cwd: str, args: dict) -> None:
+    def _serve(self, query_id: str, op: str, raw_cwd: str, args: dict, session: int) -> None:
         started = time.monotonic()
         box: dict = {}
         done = threading.Event()
 
         def work() -> None:
             try:
-                box["data"] = self._run(op, raw_cwd, args)
+                box["data"] = self._run(op, raw_cwd, args, session)
             except _Bad as bad:
                 box["reason"] = bad.reason
             except gitinfo.GitRefused as refused:
@@ -177,12 +182,12 @@ class Queries:
         else:
             self._answer(query_id, op, reason=box["reason"], started=started)
 
-    def _run(self, op: str, raw_cwd: str, args: dict) -> dict:
+    def _run(self, op: str, raw_cwd: str, args: dict, session: int) -> dict:
         try:
             cwd = argv.resolve_cwd(raw_cwd, self._config.roots)
         except argv.Refused as refused:
             raise _Bad("outside_roots" if refused.reason == _OUTSIDE else "no_folder") from None
-        return self._ops[op](cwd, args)
+        return self._ops[op](cwd, args, session)
 
     def _answer(self, query_id: str, op: str, *, data: dict | None = None,
                 reason: str | None = None, started: float | None = None) -> None:
@@ -197,8 +202,11 @@ class Queries:
 
     # --- the ops ------------------------------------------------------------------------
 
-    def _commands(self, cwd: Path, _args: dict) -> dict:
-        return {"items": commandscan.scan(cwd, claude_paths.config_dir())}
+    def _commands(self, _cwd: Path, _args: dict, session: int) -> dict:
+        items = self._session_commands(session)
+        if items is None:
+            raise _Bad("not_mapped")
+        return {"items": list(items)}
 
     def _candidates(self, cwd: Path) -> tuple[list[tuple[str, bool]], bool]:
         now = time.monotonic()
@@ -215,7 +223,7 @@ class Queries:
                 self._files_cache.popitem(last=False)
         return listed, capped
 
-    def _files(self, cwd: Path, args: dict) -> dict:
+    def _files(self, cwd: Path, args: dict, _session: int) -> dict:
         query = args.get("q", "")
         if not isinstance(query, str) or len(query) > QUERY_MAX_CHARS or "\0" in query:
             raise _Bad("bad_request")
@@ -224,10 +232,10 @@ class Queries:
         return {"items": [{"path": path, "dir": folder} for path, folder in best],
                 "truncated": more or capped}
 
-    def _changes(self, cwd: Path, _args: dict) -> dict:
+    def _changes(self, cwd: Path, _args: dict, _session: int) -> dict:
         return gitinfo.changes(cwd)
 
-    def _diff(self, cwd: Path, args: dict) -> dict:
+    def _diff(self, cwd: Path, args: dict, _session: int) -> dict:
         path = args.get("path")
         if not isinstance(path, str):
             raise _Bad("bad_request")

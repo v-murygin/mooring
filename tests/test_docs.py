@@ -21,6 +21,17 @@ PROCESS_WORDS = (
     re.compile(r"\bplan [0-9]", re.IGNORECASE),
     re.compile(r"workflow\." + "mury" + r"gin\.app", re.IGNORECASE),
 )
+# Spec and plan folders are work notes: they live in the issue tracker, never in the repository.
+# The patterns are assembled so that this file does not name what it forbids.
+SPECS_FOLDER = "docs/" + "specs"
+SPECS_TRACE = re.compile("|".join((
+    "docs/" + "specs",
+    r"\b" + "specs" + "/",
+    "Specs in " + "progress",
+    "agent-" + r"engine(-[a-z-]+)?\.md",
+    r"\bTask [0-9]+\b",
+    r"\bwave [0-9]+\b",
+)))
 ENV_SOURCES = ("core/wm_core", "panel/wm_panel", "telegram/wm_telegram", "agent/wm_agent")
 CONFIGURATION = "docs/reference/configuration.md"
 # A name in a Python string literal (os.environ[...], .get(...) or a constant naming the
@@ -183,6 +194,25 @@ def code_env_names(root: Path) -> set[str]:
     return names
 
 
+def specs_traces(root: Path) -> list[str]:
+    """`file` for each file under the specs folder and `file:line` for each line of any other
+    text file that names it, a plan or a task number; hidden folders at the root are tools'."""
+    found = []
+    for rel in candidate_files(root):
+        if rel.startswith(SPECS_FOLDER + "/"):
+            found.append(rel)
+            continue
+        if rel.startswith("."):
+            continue
+        try:
+            lines = (root / rel).read_text(encoding="utf-8").splitlines()
+        except UnicodeDecodeError:
+            continue
+        found += [f"{rel}:{number}" for number, line in enumerate(lines, start=1)
+                  if SPECS_TRACE.search(line)]
+    return found
+
+
 def _process_scope(root: Path) -> list[str]:
     return [rel for rel in markdown_files(root)
             if rel.startswith("docs/") or Path(rel).name in ("README.md", "AGENTS.md")]
@@ -235,6 +265,11 @@ def test_no_process_words_in_the_docs():
     assert hits == [], "\n".join(hits)
 
 
+def test_no_specs_folder_or_links():
+    traces = specs_traces(ROOT)
+    assert traces == [], "\n".join(traces)
+
+
 def test_configuration_lists_exactly_the_variables_the_code_reads():
     doc = ROOT / CONFIGURATION
     assert doc.is_file(), f"{CONFIGURATION} is missing"
@@ -284,3 +319,15 @@ def test_env_names_come_from_literals_and_shell_expansions(tmp_path):
                                  "# WM_COMMENT is prose\n")
     (source / "hook.sh").write_text('spool=${WM_THREE:-}\necho "$WM_FOUR"\n')
     assert code_env_names(tmp_path) == {"WM_ONE", "WM_TWO", "WM_THREE", "WM_FOUR"}
+
+
+def test_specs_guard_catches_a_new_folder(tmp_path):
+    repo = _git_repo(tmp_path)
+    (repo / "docs").mkdir()
+    (repo / SPECS_FOLDER).mkdir()
+    (repo / SPECS_FOLDER / "x.md").write_text("# X\n")
+    (repo / "README.md").write_text(f"# Top\n\n[x]({SPECS_FOLDER}/x.md)\n")
+    (repo / "a.py").write_text(f"# Task {3} of the work\nx = 1  # clean\n")
+    (repo / ".tool").mkdir()
+    (repo / ".tool" / "n.md").write_text(f"{SPECS_FOLDER}\n")
+    assert specs_traces(repo) == ["README.md:3", "a.py:1", f"{SPECS_FOLDER}/x.md"]

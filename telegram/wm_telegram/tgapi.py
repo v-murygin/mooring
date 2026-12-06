@@ -119,9 +119,11 @@ UNHELD = frozenset({"answerCallbackQuery"})
 
 
 def rich_refused(err) -> bool:
-    """True for a 4xx other than 429 on a rich send or edit: Telegram does not know the method
-    or cannot take the rich content, and the plain text is sent instead."""
-    return isinstance(err, urllib.error.HTTPError) and 400 <= err.code < 500 and err.code != 429
+    """True for a 4xx other than 401 and 429 on a rich send or edit: Telegram does not know the
+    method or cannot take the rich content, and the plain text is sent instead. A 401 is about
+    the bot's token, which the plain call would meet again; a 429 is about the moment."""
+    return (isinstance(err, urllib.error.HTTPError) and 400 <= err.code < 500
+            and err.code not in (401, 429))
 
 
 def method_unknown(err) -> bool:

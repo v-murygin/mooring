@@ -6,7 +6,9 @@
 # stay the claude process. Exit 0 whenever `wm` is missing (mid-upgrade). Every early
 # exit reads stdin to its end first: claude writes the whole payload, and a hook that
 # leaves it unread breaks claude's pipe. `wm install` fills both placeholders already
-# shell-quoted.
+# shell-quoted. A claude the bridge started (`WM_BRIDGED` set) is a platform session the
+# agent reads from its protocol: no event of it runs the hook.
+[ -z "${WM_BRIDGED:-}" ] || { cat >/dev/null; exit 0; }
 wm=__WM__
 [ -x "$wm" ] || { cat >/dev/null; exit 0; }
 case "$1" in

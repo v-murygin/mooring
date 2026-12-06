@@ -18,16 +18,16 @@ describe('sessions api', () => {
   it('listSessions builds the filter query', async () => {
     const fetchMock = vi.fn().mockImplementation(async () => reply(200, { sessions: [{ id: 1 }] }))
     vi.stubGlobal('fetch', fetchMock)
-    const rows = await listSessions({ view: 'ended', machine_id: 2, origin: 'local' })
+    const rows = await listSessions({ view: 'ended', machine_id: 2, origin: 'external' })
     expect(rows).toEqual([{ id: 1 }])
-    expect(fetchMock.mock.calls[0][0]).toBe('/_api/sessions?view=ended&machine_id=2&origin=local')
+    expect(fetchMock.mock.calls[0][0]).toBe('/_api/sessions?view=ended&machine_id=2&origin=external')
     await listSessions()
     expect(fetchMock.mock.calls[1][0]).toBe('/_api/sessions')
   })
 
   it('answer surfaces a 409 as ApiError', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(409, { detail: 'not open' })))
-    const err = await answer(7, { marker_id: 1, choice: 'yes', generation: 0 }).catch((e) => e)
+    const err = await answer(7, { marker_id: 1, decision: 'allow', generation: 0 }).catch((e) => e)
     expect(err).toBeInstanceOf(ApiError)
     expect(err.status).toBe(409)
   })

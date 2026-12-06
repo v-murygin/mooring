@@ -1,18 +1,15 @@
 """Replies to session messages: the routing order, "Sent" only after the panel's ack,
 and the panel input client's mapping of every answer."""
 
-import re
-from pathlib import Path
-
 import pytest
 from fake_core import FakeCore
 from fake_panel import FakePanel
 
-from wm_telegram import answer_buttons, bot, newsession, replies
+from wm_telegram import answer_buttons, bot, newsession, replies, ui
 from wm_telegram.bot import BotContext
 from wm_telegram.core import Core
 from wm_telegram.panel_input import PanelInput
-from wm_telegram.replies import BUILTIN_COMMANDS, DIALOG_KINDS, handle_reply, outcome_text
+from wm_telegram.replies import DIALOG_KINDS, handle_reply, outcome_text
 
 OWNER = 42
 TOKEN = "telegram-token-for-tests"
@@ -89,19 +86,17 @@ def answers(tg):
     return [kw["text"] for kw in tg.sent()]
 
 
-def test_reply_goes_to_the_input_route_and_says_sent_only_after_ack(ctx, core, panel, tg):
+def test_reply_sends_prompt(ctx, core, panel, tg):
     core.lookup(555, session_id=42, origin="platform", state="running")
     panel.script = [(200, {"sent": True})]
     handle_reply(ctx, reply(to=555, text="go on"))
-    assert panel.calls == [("POST", "/internal/sessions/42/input", {"text": "go on"})]
+    assert panel.calls == [("POST", "/internal/sessions/42/prompt", {"text": "go on"})]
     assert panel.headers[0]["Authorization"] == f"Bearer {TOKEN}"
     assert tg.sent()[-1]["text"] == "Sent to cs-42"
     assert tg.sent()[-1]["reply_to"] == 7
+    assert not [p for _, p, _ in core.calls if p.endswith("/typed")]
 
-    # The keys landed, so core hears of it (remote.py). Next the panel answers 503, and the
-    # machine name comes from the session, fetched only now.
-    assert [(m, p) for m, p, _ in core.calls if p.startswith("/api/sessions/")] == [
-        ("POST", "/api/sessions/42/typed")]
+    # The panel answers 503: the machine name comes from the session, fetched only now.
     core.session(42, "Mac Studio")
     panel.script = [(503, {"reason": "offline"})]
     handle_reply(ctx, reply(to=555, text="go on"))
@@ -113,14 +108,35 @@ def test_reply_goes_to_the_input_route_and_says_sent_only_after_ack(ctx, core, p
     handle_reply(ctx, reply(to=555, text="go on"))
     assert tg.sent()[-1]["text"] == "Tether's panel is unreachable - not sent"
     assert not any(text.startswith("Sent") for text in answers(tg)[1:])
-    assert [p for _, p, _ in core.calls].count("/api/sessions/42/typed") == 1
 
 
-def test_reply_while_the_panel_types_answers_panel_is_typing(ctx, core, panel, tg):
+def test_busy_reply_text(ctx, core, panel, tg):
     core.lookup(555, session_id=42)
-    panel.script = [(409, {"reason": "panel_typing"})]
+    panel.script = [(409, {"reason": "busy"})]
     handle_reply(ctx, reply())
-    assert answers(tg) == ["Panel is typing - not sent"]
+    assert answers(tg) == ["cs-42 is busy - not sent"]
+
+
+def test_a_stale_reply_says_claude_stopped_before_it_got_the_prompt(ctx, core, panel, tg):
+    core.lookup(555, session_id=42)
+    panel.script = [(409, {"reason": "stale"})]
+    handle_reply(ctx, reply())
+    assert answers(tg) == ["cs-42 did not get that - Claude stopped - not sent"]
+
+
+def test_a_model_command_reply_says_it_is_not_sent_and_is_sent_once(ctx, core, panel, tg):
+    core.lookup(555, session_id=42)
+    panel.script = [(400, {"reason": "model_command"})]
+    handle_reply(ctx, reply())
+    assert answers(tg) == [ui.USE_MODEL_CHIP]
+    assert len(panel.calls) == 1
+
+
+def test_a_reply_to_a_platformless_session_says_read_only(ctx, core, panel, tg):
+    core.lookup(555, session_id=42)
+    panel.script = [(404, {"reason": "not_platform"})]
+    handle_reply(ctx, reply())
+    assert answers(tg) == ["This session was started outside the platform - read-only"]
 
 
 def test_offline_without_a_session_read_says_the_machine(ctx, core, panel, tg):
@@ -232,29 +248,34 @@ def test_a_reply_to_an_other_prompt_goes_to_handle_other_reply(ctx, core, panel,
     assert panel.calls == [] and tg.sent() == []
 
 
-def test_a_multiline_reply_is_sent_as_one_text_then_enter(ctx, core, panel, tg):
+def test_a_multiline_reply_is_sent_as_one_prompt(ctx, core, panel, tg):
     text = "a\nb; $(x)\n-- 'q'"
     core.lookup(555, session_id=42)
     handle_reply(ctx, reply(text=text))
-    assert panel.calls == [("POST", "/internal/sessions/42/input", {"text": text})]
+    assert panel.calls == [("POST", "/internal/sessions/42/prompt", {"text": text})]
     assert answers(tg) == ["Sent to cs-42"]
 
 
 def test_ask_kind_is_typed_into(ctx, core, panel, tg):
     core.lookup(555, session_id=42, state="needs_input", needs_input_kind="ask")
     handle_reply(ctx, reply(markup=ANSWER_BUTTONS))
-    assert panel.calls == [("POST", "/internal/sessions/42/input", {"text": "go on"})]
+    assert panel.calls == [("POST", "/internal/sessions/42/prompt", {"text": "go on"})]
     assert answers(tg) == ["Sent to cs-42"]
 
 
-@pytest.mark.parametrize("kind", ["startup", "quota"])
-def test_startup_and_quota_kinds_are_never_typed_into(ctx, core, panel, tg, kind):
-    # A TUI menu waits there (folder trust, the usage limit): Enter would pick its default.
-    core.lookup(555, session_id=42, state="needs_input", needs_input_kind=kind)
+def test_a_startup_marker_takes_no_reply(ctx, core, panel, tg):
+    core.lookup(555, session_id=42, state="needs_input", needs_input_kind="startup")
     handle_reply(ctx, reply(markup=ANSWER_BUTTONS))
     handle_reply(ctx, reply(markup=OPEN_ONLY))
     assert panel.calls == []
-    assert answers(tg) == ["Open the terminal in the panel to answer this one."] * 2
+    assert answers(tg) == ["The agent did not start - stop this session and start it again."] * 2
+
+
+def test_a_quota_marker_takes_a_reply_as_a_prompt(ctx, core, panel, tg):
+    core.lookup(555, session_id=42, state="needs_input", needs_input_kind="quota")
+    handle_reply(ctx, reply())
+    assert panel.calls == [("POST", "/internal/sessions/42/prompt", {"text": "go on"})]
+    assert answers(tg) == ["Sent to cs-42"]
 
 
 def test_a_lookup_refusal_says_core_failed_or_why(ctx, core, panel, tg, seen):
@@ -266,15 +287,6 @@ def test_a_lookup_refusal_says_core_failed_or_why(ctx, core, panel, tg, seen):
     assert panel.calls == [] and seen == []
 
 
-def test_a_dialog_the_agent_sees_first_is_refused_like_a_known_one(ctx, core, panel, tg):
-    core.lookup(555, session_id=42, state="running")
-    panel.script = [(409, {"reason": "dialog_open"})]
-    handle_reply(ctx, reply(markup=ANSWER_BUTTONS))
-    handle_reply(ctx, reply(markup=OPEN_ONLY))
-    assert answers(tg) == ["Use the buttons above", "Answer in the panel"]
-    assert len(panel.calls) == 2
-
-
 def test_a_message_without_text_is_ignored(ctx, core, panel, tg, seen):
     handle_reply(ctx, reply(text=None))
     assert core.calls == [] and panel.calls == [] and tg.sent() == [] and seen == []
@@ -282,16 +294,25 @@ def test_a_message_without_text_is_ignored(ctx, core, panel, tg, seen):
 
 def test_outcome_text_covers_every_result():
     assert outcome_text("sent", 42, "Mac") == "Sent to cs-42"
-    assert outcome_text("panel_typing", 42, "Mac") == "Panel is typing - not sent"
+    assert outcome_text("busy", 42, "Mac") == "cs-42 is busy - not sent"
+    assert outcome_text("stale", 42, "Mac") == "That request is no longer open - not sent"
+    assert outcome_text("prompt_stale", 42, "Mac") == (
+        "cs-42 did not get that - Claude stopped - not sent")
+    assert outcome_text("model_command", 42, "Mac") == ui.USE_MODEL_CHIP
     assert outcome_text("offline", 42, "Mac") == "Mac is offline - not sent"
-    assert outcome_text("not_typable", 42, "Mac") == (
-        "This session cannot be typed into - open it in the panel")
-    assert outcome_text("dialog_open", 42, "Mac") == (
-        "A dialog is open - use the buttons above, or answer in the panel")
-    assert outcome_text("dialog_changed", 42, "Mac") == (
-        "The dialog on screen changed - answer in the panel")
+    assert outcome_text("not_platform", 42, "Mac") == (
+        "This session was started outside the platform - read-only")
     assert outcome_text("unreachable", 42, "Mac") == "Tether's panel is unreachable - not sent"
     assert outcome_text("core_unreachable", 42, "Mac") == "Tether's server is unreachable - not sent"
+    assert outcome_text("rejected", 42, "Mac") == "cs-42 did not accept that - not sent"
+
+
+def test_a_rejected_reply_says_it_was_not_accepted_and_is_not_offline(ctx, core, panel, tg):
+    core.lookup(555, session_id=42)
+    panel.script = [(400, {"reason": "too_long"})]
+    handle_reply(ctx, reply())
+    assert answers(tg) == ["cs-42 did not accept that - not sent"]
+    assert len(panel.calls) == 1                      # never sent again
 
 
 # --- the panel input client ---
@@ -303,13 +324,16 @@ def client(panel):
 
 @pytest.mark.parametrize("status, body, result", [
     (200, {"sent": True}, "sent"),
-    (409, {"reason": "panel_typing"}, "panel_typing"),
-    (409, {"reason": "dialog_open"}, "dialog_open"),
-    (409, {"reason": "dialog_changed"}, "dialog_changed"),
+    (409, {"reason": "stale"}, "stale"),
+    (409, {"reason": "busy"}, "busy"),
+    (409, {"reason": "panel_typing"}, "unreachable"),
     (409, {"reason": "something_new"}, "unreachable"),
     (409, "not json", "unreachable"),
     (503, {"reason": "offline"}, "offline"),
-    (404, {"reason": "not_typable"}, "not_typable"),
+    (404, {"reason": "not_platform"}, "not_platform"),
+    (400, {"reason": "bad_decision"}, "rejected"),
+    (400, {"reason": "too_long"}, "rejected"),
+    (400, {"reason": "bad_frame"}, "rejected"),
     (502, {"reason": "core_unreachable"}, "core_unreachable"),
     (502, {"reason": "panel_misconfigured"}, "unreachable"),
     (401, {"reason": "unauthorized"}, "unreachable"),
@@ -318,60 +342,64 @@ def client(panel):
 ])
 def test_panel_input_maps_every_answer(client, panel, status, body, result):
     panel.script = [(status, body)]
-    assert client.send_text(42, "hi") == result
+    assert client.prompt(42, "hi") == ("prompt_stale" if result == "stale" else result)
+    panel.script = [(status, body)]
+    assert client.decide(42, "r1", decision="allow") == result
+    panel.script = [(status, body)]
+    assert client.interrupt(42) == result
 
 
-def test_send_keys_bodies(client, panel):
-    assert client.send_keys(42, "1") == "sent"
-    assert client.send_keys(42, "\x1b[B\r", expect="Yes, allow once") == "sent"
-    assert client.send_keys(42, "free text", enter=True) == "sent"
-    assert [body for _, _, body in panel.calls] == [
-        {"keys": "1"}, {"keys": "\x1b[B\r", "expect": "Yes, allow once"},
-        {"keys": "free text", "enter": True}]
-    assert all(path == "/internal/sessions/42/input" for _, path, _ in panel.calls)
+def test_a_prompt_answers_stale_and_model_command_with_its_own_words(client, panel):
+    panel.script = [(409, {"reason": "stale"})]
+    assert client.prompt(42, "hi") == "prompt_stale"
+    panel.script = [(400, {"reason": "model_command"})]
+    assert client.prompt(42, "/model") == "model_command"
+    panel.script = [(400, {"reason": "model_command"})]
+    assert client.decide(42, "r1", decision="allow") == "rejected"
+
+
+def test_panel_input_bodies(client, panel):
+    assert client.prompt(42, "go on") == "sent"
+    assert client.decide(42, "req-1", decision="allow_always") == "sent"
+    assert client.decide(42, "req-2", answers={"Colour?": "Red"}) == "sent"
+    assert client.interrupt(42) == "sent"
+    assert panel.calls == [
+        ("POST", "/internal/sessions/42/prompt", {"text": "go on"}),
+        ("POST", "/internal/sessions/42/decide",
+         {"request_id": "req-1", "decision": "allow_always"}),
+        ("POST", "/internal/sessions/42/decide",
+         {"request_id": "req-2", "answers": {"Colour?": "Red"}}),
+        ("POST", "/internal/sessions/42/interrupt", None)]
     assert all(h["Authorization"] == f"Bearer {TOKEN}" for h in panel.headers)
-    assert all(h["Content-Type"] == "application/json" for h in panel.headers)
+
+
+def test_a_decision_and_answers_never_travel_together(client):
+    with pytest.raises(ValueError):
+        client.decide(42, "r1")
+    with pytest.raises(ValueError):
+        client.decide(42, "r1", decision="allow", answers={"q": "a"})
 
 
 def test_a_hung_or_absent_panel_is_unreachable_and_the_token_never_leaks(panel, capsys):
     panel.hang_seconds = 2
     hung = PanelInput(panel.url, TOKEN, timeout=0.2)
-    assert hung.send_text(42, "hi") == "unreachable"
+    assert hung.prompt(42, "hi") == "unreachable"
     absent = PanelInput("http://127.0.0.1:1", TOKEN, timeout=0.5)
-    assert absent.send_keys(42, "1") == "unreachable"
-    assert PanelInput("", TOKEN).send_text(42, "hi") == "unreachable"  # unset URL
+    assert absent.decide(42, "r1", decision="deny") == "unreachable"
+    assert PanelInput("", TOKEN).prompt(42, "hi") == "unreachable"  # unset URL
     out = capsys.readouterr()
     assert TOKEN not in out.out + out.err
 
 
-def test_a_partial_slash_command_is_never_typed(ctx, core, panel, tg):
-    # Claude Code runs `/help` for a typed `/hel`.
+def test_a_lone_slash_command_is_a_prompt(ctx, core, panel, tg):
+    # Nothing completes a command name now: the text goes to the agent as it is.
     core.lookup(555, session_id=42)
-    for text in ("/hel", "/hel \n", "/", "/knap"):
-        handle_reply(ctx, reply(text=text))
-    assert panel.calls == []
-    refusal = ("Not sent - /{} is not a built-in command. "
-               "Add a word after it to send a skill command")
-    assert answers(tg) == [refusal.format(name) for name in ("hel", "hel", "", "knap")]
-
-
-def test_an_exact_built_in_a_command_with_words_and_a_path_are_typed(ctx, core, panel, tg):
-    core.lookup(555, session_id=42)
-    texts = ["/compact", "/help ", "/review the diff", "/Users/me/a.png"]
+    texts = ["/hel", "/", "/knap", "/compact", "/review the diff", "/notes.md"]
     for text in texts:
         handle_reply(ctx, reply(text=text))
     assert [body["text"] for _, _, body in panel.calls] == texts
-    assert answers(tg) == ["Sent to cs-42"] * 4
-
-
-def test_a_lone_token_with_a_dot_is_text_not_a_command(ctx, core, panel, tg):
-    # A command name never has a dot: `/notes.md` is a file name, typed as it is.
-    core.lookup(555, session_id=42)
-    texts = ["/notes.md", "/v1.2", "/.env"]
-    for text in texts:
-        handle_reply(ctx, reply(text=text))
-    assert [body["text"] for _, _, body in panel.calls] == texts
-    assert answers(tg) == ["Sent to cs-42"] * 3
+    assert all(path == "/internal/sessions/42/prompt" for _, path, _ in panel.calls)
+    assert answers(tg) == ["Sent to cs-42"] * len(texts)
 
 
 def test_a_no_break_space_after_model_does_not_slip_through(ctx, core, panel, tg):
@@ -379,12 +407,7 @@ def test_a_no_break_space_after_model_does_not_slip_through(ctx, core, panel, tg
     handle_reply(ctx, reply(text="/model\u00a0haiku"))
     handle_reply(ctx, reply(text="/effort\u2003low"))
     assert panel.calls == []
-    assert answers(tg) == ["Change the model with the model chip in the panel - it restarts the session safely"] * 2
-
-
-def test_the_built_in_names_are_the_panels():
-    source = Path(__file__).resolve().parents[2] / "panel/web/src/lib/builtinCommands.ts"
-    assert BUILTIN_COMMANDS == set(re.findall(r"\{ name: '([^']+)'", source.read_text()))
+    assert answers(tg) == [ui.USE_MODEL_CHIP] * 2
 
 
 def test_model_and_effort_are_never_typed(ctx, core, panel, tg):
@@ -393,7 +416,7 @@ def test_model_and_effort_are_never_typed(ctx, core, panel, tg):
     for text in ("/model haiku", "/model", "/effort high", " /MODEL x"):
         handle_reply(ctx, reply(text=text))
     assert panel.calls == []
-    chip = "Change the model with the model chip in the panel - it restarts the session safely"
+    chip = ui.USE_MODEL_CHIP
     assert answers(tg) == [chip] * 4
 
 
@@ -403,7 +426,7 @@ def test_an_ended_session_is_not_offered_a_resume_with_model_or_effort(ctx, core
     core.lookup(555, session_id=42, state="ended")
     for text in ("/model haiku", "/effort", "\u00a0/MODEL\u2003x"):
         handle_reply(ctx, reply(text=text))
-    chip = "Change the model with the model chip in the panel - it restarts the session safely"
+    chip = ui.USE_MODEL_CHIP
     assert answers(tg) == [chip] * 3
     assert all(kw["reply_markup"] is None for kw in tg.sent())
     assert panel.calls == []

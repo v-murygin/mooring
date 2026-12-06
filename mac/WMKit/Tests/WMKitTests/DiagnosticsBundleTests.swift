@@ -43,13 +43,16 @@ struct DiagnosticsBundleTests {
         let scrubbed = DiagnosticsBundle.scrubAccounts(try ContractFiles.data("wm-status-v1.json"))
         let object = try JSONSerialization.jsonObject(with: scrubbed) as! [String: Any]
         let agent = object["agent"] as! [String: Any]
-        let accounts = (agent["accounts"] as! [String: Any])["accounts"] as! [[String: Any]]
+        let accounts = (agent["cswap"] as! [String: Any])["accounts"] as! [[String: Any]]
         #expect(accounts.count == 1)
         #expect(Set(accounts[0].keys) == ["number", "alias", "active"])
         #expect(accounts[0]["number"] as? Int == 1)
         #expect(accounts[0]["alias"] as? String == "work")
         #expect(accounts[0]["active"] as? Bool == false)
-        #expect((agent["accounts"] as! [String: Any])["active"] as? Int == 2)
+        #expect((agent["cswap"] as! [String: Any])["active"] as? Int == 2)
+        let perAgent = agent["accounts"] as! [[String: Any]]
+        #expect(perAgent.map { Set($0.keys) } == Array(repeating: ["agent", "id", "active", "signed_in"], count: 2))
+        #expect(perAgent.map { $0["agent"] as? String } == ["claude", "codex"])
     }
 
     @Test func aStatusFileAloneIsScrubbedToo() throws {

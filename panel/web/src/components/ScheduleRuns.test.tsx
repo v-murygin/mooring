@@ -7,7 +7,7 @@ import { ScheduleRuns } from './ScheduleRuns'
 
 const SCHEDULE: Schedule = {
   id: 1, name: 'Morning triage', machine_id: 4, cwd: '/work/app', prompt: 'triage the inbox', title: null,
-  model: 'opus', effort: 'high', permission_mode: 'auto', switch_to: null, worktree: false,
+  agent: 'claude', model: 'opus', effort: 'high', permission_mode: 'auto', account: null, worktree: false,
   recurrence: { kind: 'daily', time: '09:00', days: [] }, tz: 'America/New_York',
   anchor_at: '2026-11-01T00:00:00Z', overlap: 'skip', catch_up_minutes: 720, enabled: true,
   next_run_at: '2026-11-23T14:00:00Z', created_by: 'panel', created_at: '2026-11-01T00:00:00Z',

@@ -2,6 +2,7 @@
 import json
 import os
 from datetime import UTC, datetime
+from pathlib import Path
 
 from wm_agent.claude_paths import config_dir
 from wm_agent.history import scan
@@ -53,17 +54,18 @@ def test_history_titles_from_ai_title_or_first_prompt():
     write("-w-other", ID_D, [FIRST, {"type": "assistant", "cwd": "/w/other"}], 4000)
 
     items = scan()
-    assert [i["claude_session_id"] for i in items] == [ID_D, ID_C, ID_B, ID_A]
-    by_id = {i["claude_session_id"]: i for i in items}
+    assert [i["agent_session_id"] for i in items] == [ID_D, ID_C, ID_B, ID_A]
+    by_id = {i["agent_session_id"]: i for i in items}
     assert by_id[ID_A]["title"] == "Named by -n"
     assert by_id[ID_B]["title"] == "Two"
     assert by_id[ID_C]["title"] == "x" * 80
     assert by_id[ID_D]["title"] is None
     assert by_id[ID_A]["cwd"] == "/w/app" and by_id[ID_D]["cwd"] == "/w/other"
     assert by_id[ID_A]["last_at"] == datetime.fromtimestamp(1000, UTC).isoformat()
-    assert set(by_id[ID_A]) == {"claude_session_id", "cwd", "title", "last_at"}
+    assert set(by_id[ID_A]) == {"agent", "agent_session_id", "cwd", "title", "last_at", "account"}
+    assert by_id[ID_A]["agent"] == "claude" and by_id[ID_A]["account"] is None
 
-    assert [i["claude_session_id"] for i in scan(limit=2)] == [ID_D, ID_C]
+    assert [i["agent_session_id"] for i in scan(limit=2)] == [ID_D, ID_C]
 
 
 def test_history_ignores_subagent_files_and_garbage_lines():
@@ -75,8 +77,53 @@ def test_history_ignores_subagent_files_and_garbage_lines():
     path.write_text("not json\n" + path.read_text() + "[1, 2]\n")
     os.utime(path, (1000, 1000))
     items = scan()
-    assert [(i["claude_session_id"], i["title"]) for i in items] == [(ID_A, "hello")]
+    assert [(i["agent_session_id"], i["title"]) for i in items] == [(ID_A, "hello")]
 
 
 def test_history_is_empty_without_a_projects_dir():
     assert scan() == []
+
+
+HEADLESS = Path(__file__).parent / "fixtures" / "claude" / "transcripts" / "headless-sdk-cli.jsonl"
+ID_HEADLESS = "77777777-7777-4777-8777-777777777777"
+
+
+def test_headless_transcript_listed():
+    # what `claude -p` writes for a platform session: queue lines first, `entrypoint: sdk-cli`
+    lines = [json.loads(line) for line in HEADLESS.read_text().splitlines()]
+    write("-work-app", ID_HEADLESS, lines, 5000)
+    (item,) = scan()
+    assert item == {"agent": "claude", "agent_session_id": ID_HEADLESS, "cwd": "/work/app",
+                    "title": "Rename utils helper",
+                    "last_at": datetime.fromtimestamp(5000, UTC).isoformat(), "account": None}
+    write("-work-app", ID_HEADLESS, [line for line in lines if line["type"] != "ai-title"], 5000)
+    assert scan()[0]["title"] == "Rename the helper in utils"
+
+
+def test_codex_threads_listed_with_agent(tmp_path):
+    """Codex's threads join Claude's rows, newest first, each naming its agent and the Codex
+    account (home) it was found in, so a resume reopens it there."""
+    from tests.test_codex_history import LISTED, THREADS, FakeRun
+    from wm_agent.codex_history import TITLE_MAX, Threads
+    newest, second = LISTED[0], LISTED[1]
+    assert newest["updatedAt"] - second["updatedAt"] > 1
+    # Claude's conversation falls between the newest thread and the next
+    write("-w-app", ID_A, [FIRST, user("hello")], newest["updatedAt"] - 1)
+    run = FakeRun([[THREADS], [THREADS]])
+    threads = Threads((tmp_path / "home-1", tmp_path / "home-2"), env={}, cwd=tmp_path, run=run)
+    items = scan(others=threads)
+    assert [(i["agent"], i["account"]) for i in items] == [
+        ("codex", 1), ("codex", 2), ("claude", None),
+        *[("codex", account) for _ in LISTED[1:] for account in (1, 2)]]
+    assert items[0] == {
+        "agent": "codex", "agent_session_id": newest["id"], "cwd": newest["cwd"],
+        "title": newest["preview"].strip()[:TITLE_MAX],
+        "last_at": datetime.fromtimestamp(newest["updatedAt"], UTC).isoformat(), "account": 1}
+    assert scan(limit=2, others=threads) == items[:2]
+
+
+def test_codex_failure_keeps_claude_rows():
+    def broken():
+        raise RuntimeError("boom")
+    write("-w-app", ID_A, [FIRST, user("hello")], 1000)
+    assert [i["agent"] for i in scan(others=broken)] == ["claude"]

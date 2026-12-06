@@ -115,7 +115,7 @@ def test_a_waiting_session_counts_as_live():
     from wm_agent.tmux import PaneInfo
 
     status = LocalStatus(Credentials("https://x", 3, "t"),
-                         AgentConfig(roots=(), models=(), forbidden_modes=()))
+                         AgentConfig(roots=(), forbidden_modes=()))
     pane = PaneInfo(session_id=42, dead=False, dead_status=None, dead_signal=None,
                     pane_pid=777, generation=1)
     status.note_panes([pane], waiting=lambda pid: True)

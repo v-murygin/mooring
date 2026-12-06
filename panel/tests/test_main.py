@@ -19,7 +19,7 @@ def test_spa_routes_serve_index(monkeypatch, web_dir):
     monkeypatch.setattr(access, "install", lambda app: None)
     client = TestClient(main.create_app(web_dir))
     for path in ("/", "/sessions/7", "/new", "/machines", "/schedules", "/schedules/new",
-                 "/schedules/3", "/health", "/settings"):
+                 "/schedules/3", "/health", "/settings", "/machines/3/shell"):
         r = client.get(path)
         assert r.status_code == 200 and "<html" in r.text
     assert client.get("/.env").status_code == 404

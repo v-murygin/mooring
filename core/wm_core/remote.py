@@ -1,26 +1,17 @@
-"""A notice when a session is started, resumed or typed into, or a Mac's account is switched,
-from the panel or Telegram, so someone who got into either one leaves a trace.
+"""A notice when a session is started or resumed, a Mac's account is switched, or a machine shell
+is opened, from the panel or Telegram, so someone who got into either one leaves a trace.
 
 Kind `remote_action`: silent out of the box; `normal` makes a sound and also sends it by web
 push; `off` drops it. It goes to the main chat, never to a session's topic. A start or resume
-is one notice per command. Typing is one notice per session after QUIET with no typing from either front: the panel and
-the bot report it on `POST /api/sessions/<id>/typed`, since keys never pass through core.
+is one notice per command; a shell is one notice per browser socket.
 """
 
-import re
-import uuid
-from datetime import datetime, timedelta
-
-from psycopg.types.json import Jsonb
-
-from . import http, notify
+from . import notify
 
 KIND = "remote_action"
-QUIET = timedelta(minutes=30)
 SHIELD = "\U0001f6e1️"
 FRONTS = {"panel": "the panel", "telegram": "Telegram"}
-_STATUS = {"start": "Started", "resume": "Resumed", "typed": "Typed into"}
-TYPED_EVENT = "core.typed_remotely"
+_STATUS = {"start": "Started", "resume": "Resumed"}
 
 
 def _session(conn, session_id: int) -> dict | None:
@@ -56,42 +47,13 @@ def account_switch(conn, actor: str, machine_id: int, account: int, command_id: 
         return
     row = conn.execute("SELECT name, accounts FROM machines WHERE id = %s",
                        (machine_id,)).fetchone()
-    name = notify.account_name((row["accounts"] or {}).get("accounts"), account)
+    name = notify.account_name(row["accounts"], account)
     title = notify.headline(SHIELD, f"Account switched from {FRONTS[actor]}", row["name"])
     notify.write(conn, _notice(title, f"To {name}.", f"remote:{command_id}"), session_id=None)
 
 
-def typed(conn, actor: str, session_id: int, now: datetime) -> bool:
-    """Record one report of typing; notice it (True) when the last report is QUIET ago or
-    there is none."""
-    if conn.execute("SELECT 1 FROM sessions WHERE id = %s FOR UPDATE",
-                    (session_id,)).fetchone() is None:
-        raise http.HttpError(404, "not found")
-    last = conn.execute(
-        "SELECT max(at) AS at FROM session_events WHERE session_id = %s AND type = %s",
-        (session_id, TYPED_EVENT),
-    ).fetchone()["at"]
-    event_id = str(uuid.uuid4())
-    conn.execute(
-        "INSERT INTO session_events (event_id, session_id, type, at, payload) "
-        "VALUES (%s, %s, %s, %s, %s)",
-        (event_id, session_id, TYPED_EVENT, now, Jsonb({"by": actor})),
-    )
-    if last is not None and now - last < QUIET:
-        return False
-    row = _session(conn, session_id)
-    title = notify.headline(SHIELD, f"{_STATUS['typed']} from {FRONTS[actor]}", _name(row))
-    text = f"cs-{row['id']} on {row['machine']}, the first input in 30 minutes."
-    notify.write(conn, _notice(title, text, f"remote:typed:{session_id}:{event_id}"),
-                 session_id=session_id)
-    return True
-
-
-def _typed_route(ctx):
-    return 200, {"noticed": typed(ctx.conn, ctx.principal.actor,
-                                  http.path_id(ctx.params["id"]), ctx.now)}
-
-
-ROUTES = [
-    http.Route("POST", re.compile(r"/api/sessions/(?P<id>\d+)/typed"), "owner", _typed_route),
-]
+def shell_opened(conn, name: str, viewer: str) -> None:
+    """The owner opened the shell of the machine called `name` from the panel; `viewer` is the
+    browser socket, so a reload is a new notice and a repeat of the same call is none."""
+    title = notify.headline(SHIELD, "Shell opened from the panel", name)
+    notify.write(conn, _notice(title, f"On {name}.", f"remote:shell:{viewer}"), session_id=None)

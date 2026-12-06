@@ -14,18 +14,21 @@ export type Overlap = 'skip' | 'wait' | 'parallel'
 export type RunStatus = 'waiting' | 'started' | 'skipped' | 'missed' | 'failed' | 'cancelled'
 
 /** The POST body. Optional fields are left out to take core's
- *  default; only `title` and `switch_to` take null, which clears them on a
- *  PATCH. */
+ *  default; only `title` and `account` take null, which clears them on a
+ *  PATCH. `account` pins each run's session to that account; null runs it on the
+ *  Mac's active account. */
 export interface ScheduleBody {
   name: string
   machine_id: number
   cwd: string
   prompt: string
   title?: string | null
+  /** One of the Mac's reported agents; its model, effort, mode and account follow it. */
+  agent: string
   model: string
   effort: string
   permission_mode: string
-  switch_to?: number | null
+  account?: number | null
   worktree?: boolean
   recurrence: Recurrence
   tz?: string
@@ -51,10 +54,11 @@ export interface Schedule {
   cwd: string
   prompt: string
   title: string | null
+  agent: string
   model: string
   effort: string
   permission_mode: string
-  switch_to: number | null
+  account: number | null
   worktree: boolean
   recurrence: Recurrence
   tz: string

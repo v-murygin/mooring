@@ -1,0 +1,102 @@
+import type { Account, AgentReport } from '@/api/machines'
+import { PERMISSION_MODES } from '@/lib/sessionOptions'
+
+/** One agent as the Mac reports it. Every picker and control reads these entries and a
+ *  session's own capabilities, never a list of its own. */
+export type AgentEntry = AgentReport
+
+/** One of Tether's mode names. */
+export type Mode = string
+
+export const CLAUDE = 'claude'
+
+/** What the panel calls an agent; any other agent is shown by its name. */
+export const AGENT_LABELS: Record<string, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  hermes: 'Hermes',
+  agy: 'agy',
+  opencode: 'OpenCode',
+}
+
+/** The command that signs an agent in, run in the machine's shell. */
+const SIGN_IN: Record<string, string> = {
+  claude: 'claude, then /login',
+  codex: 'codex login',
+  hermes: 'hermes model',
+  agy: 'agy acp --login',
+  opencode: 'opencode auth login',
+}
+
+type WithAgents = { agents?: AgentReport[] | null } | null | undefined
+type WithAccounts = { accounts?: Account[] | null } | null | undefined
+
+export const agentLabel = (agent: string): string => AGENT_LABELS[agent] ?? agent
+
+export const signInLine = (agent: string): string | null => SIGN_IN[agent] ?? null
+
+/** The agents the Mac reported, in its order; none until it has. */
+export function agentsOf(machine: WithAgents): AgentEntry[] {
+  return machine?.agents ?? []
+}
+
+export function agentEntry(machine: WithAgents, agent: string): AgentEntry | null {
+  return agentsOf(machine).find((a) => a.agent === agent) ?? null
+}
+
+/** The modes the agent keeps, in Tether's order; a mode it lacks is never offered. */
+export function modesOf(entry: Pick<AgentEntry, 'modes'> | null | undefined): Mode[] {
+  const kept = entry?.modes ?? []
+  return PERMISSION_MODES.filter((m) => kept.includes(m))
+}
+
+/** A mode picker's choices for the agent: its modes, the row's own first when the agent
+ *  does not keep it, so a select never shows a value it cannot offer. */
+export function modeChoices(entry: Pick<AgentEntry, 'modes'> | null | undefined, current: Mode | null): Mode[] {
+  const modes = modesOf(entry)
+  return current && !modes.includes(current) ? [current, ...modes] : modes
+}
+
+/** A capability flag of a session (`agent.identified`'s) or of an agent's entry; a flag left
+ *  out, or capabilities not known yet, read as false. */
+export function can(of: { capabilities?: Record<string, boolean> | null } | null | undefined, flag: string): boolean {
+  return of?.capabilities?.[flag] === true
+}
+
+/** A capability flag of a session: its own (`agent.identified`'s), else its agent's on the Mac
+ *  until it has identified. */
+export function canSession(
+  session: { agent: string; capabilities?: Record<string, boolean> | null },
+  machine: WithAgents, flag: string,
+): boolean {
+  return can({ capabilities: session.capabilities ?? agentEntry(machine, session.agent)?.capabilities }, flag)
+}
+
+/** One agent's accounts on the Mac, in its order. */
+export function accountsOf(machine: WithAccounts, agent: string): Account[] {
+  return (machine?.accounts ?? []).filter((a) => a.agent === agent)
+}
+
+/** The account a session of `agent` without one runs on; null with none. */
+export function activeAccount(machine: WithAccounts, agent: string): Account | null {
+  return accountsOf(machine, agent).find((a) => a.active) ?? null
+}
+
+/** The Mac's account switch is cswap's, so only Claude's accounts switch. */
+export const switchesAccounts = (agent: string): boolean => agent === CLAUDE
+
+/** A new session's mode: `auto` for Claude and `ask` for any other agent, when the agent
+ *  keeps it, else its first mode. The agent is named, not read from the entry: a Mac that has
+ *  not reported its agents still has Claude's default. */
+export function defaultMode(agent: string, entry: Pick<AgentEntry, 'modes'> | null | undefined): Mode {
+  const preferred = agent === CLAUDE ? 'auto' : 'ask'
+  const modes = modesOf(entry)
+  return modes.includes(preferred) || modes.length === 0 ? preferred : modes[0]
+}
+
+/** The line for an agent that runs shell commands without asking (`gates_commands` not
+ *  true); null for one that asks, or while its capabilities are not known. */
+export function gatesWarning(agent: string, capabilities: Record<string, boolean> | null | undefined): string | null {
+  if (!capabilities || capabilities.gates_commands === true) return null
+  return `${agentLabel(agent)} runs shell commands without asking, in every mode`
+}

@@ -400,7 +400,7 @@ def test_the_tick_offers_a_day_old_worktree_for_removal(conn):
     conn.execute("UPDATE machines SET last_seen_at = %s, agent_version = '0.4.0' WHERE id = %s",
                  (now, machine_id))
     session_id = conn.execute(
-        "INSERT INTO sessions (machine_id, origin, cwd, claude_session_id, generation, state, "
+        "INSERT INTO sessions (machine_id, origin, cwd, agent_session_id, generation, state, "
         "created_by, ended_at, worktree) VALUES (%s, 'platform', '/r', gen_random_uuid(), 0, "
         "'ended', 'test', %s, %s) RETURNING id",
         (machine_id, now - sessions.WORKTREE_CLEANUP_AFTER - timedelta(minutes=1),

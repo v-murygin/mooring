@@ -52,6 +52,12 @@ public final class ConfigStore {
         }
     }
 
+    /// Writes Codex's account folders, the first one the default; `CodexHomesEdit` builds the list.
+    @discardableResult
+    public func setCodexHomes(_ homes: [String]) async -> ConfigSetAnswer? {
+        await set("codex_homes", to: homes)
+    }
+
     /// Sets one key to `value` as JSON; then reads the config and `wm status` again. `saving`
     /// holds until the config read back shows the new value, so no control offers the old one.
     @discardableResult

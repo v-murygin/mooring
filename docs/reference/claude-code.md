@@ -1,12 +1,12 @@
 # Claude Code facts
 
-Tether drives Claude Code through its hooks, its transcript files and its terminal, none of which is a stable API. This page records what Tether measured and now relies on. Each fact below is observed behaviour of the CLI, and the code that depends on it is named, so a Claude Code upgrade can be checked against this page.
+Tether drives a platform session through Claude Code's stream-json protocol, watches an external session through its hooks, and reads both through their transcript files; none of these is a stable API. This page records what Tether measured and now relies on. Each fact below is observed behaviour of the CLI, and the code that depends on it is named, so a Claude Code upgrade can be checked against this page.
 
-Measured on `claude` 2.1.329 and 2.1.330, `tmux` 3.7c, `cswap` 0.29.0, with the sessions in 200x50 panes of a tmux server started by a LaunchAgent. When a new Claude Code release changes one of these facts, change the code and this page together. [Dialog keys](dialog-keys.md) holds the keystroke tables for every dialog.
+Measured on `claude` 2.1.329 to 2.1.337, `tmux` 3.7c, `cswap` 0.29.0, with the platform sessions in panes of a tmux server started by a LaunchAgent. When a new Claude Code release changes one of these facts, change the code and this page together.
 
 ## Hooks
 
-Every hook payload carries `session_id`, `cwd`, `transcript_path` and `hook_event_name`. Tether registers hooks for `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `PermissionDenied`, `PostToolUse`, `PostToolUseFailure`, `Elicitation`, `ElicitationResult`, `Notification`, `Stop`, `StopFailure` and `SessionEnd`, plus `PreToolUse` for `AskUserQuestion` only. `tether hook` keeps an allowlist of these fields and drops the rest (see [the spool](protocol.md#the-spool)).
+Every hook payload carries `session_id`, `cwd`, `transcript_path` and `hook_event_name`. Tether registers hooks for `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `PermissionDenied`, `PostToolUse`, `PostToolUseFailure`, `Elicitation`, `ElicitationResult`, `Notification`, `Stop`, `StopFailure` and `SessionEnd`, plus `PreToolUse` for `AskUserQuestion` only. `tether hook` keeps an allowlist of these fields and drops the rest (see [the spool](protocol.md#the-spool)). The hooks fire in a platform session's `claude -p` too; the hook sees `WM_BRIDGED=1` there and writes nothing, since the protocol already says it.
 
 | Event | Fields Tether uses or the CLI sends |
 |---|---|
@@ -26,13 +26,15 @@ Every hook payload carries `session_id`, `cwd`, `transcript_path` and `hook_even
 
 A tool event matches its request by a hash of the agent id, the tool name and the tool input (`call_key`). Two tools break that rule: the input of a `PostToolUse` for `AskUserQuestion` and `ExitPlanMode` differs from the request's, so their call keys cannot match.
 
+Claude Code sets `CLAUDE_CODE_ENTRYPOINT` in a hook's environment to how it was launched. Its values are those of the `app.entrypoint` attribute in Claude Code's [monitoring documentation](https://code.claude.com/docs/en/monitoring-usage#standard-attributes): `cli`, `sdk-cli`, `sdk-ts`, `sdk-py`, `claude-vscode`, `claude-desktop`, `claude-desktop-3p` (Claude Desktop on a third-party deployment), `claude-in-slack`, and `remote`, `remote_desktop`, `remote_mobile` for cloud sessions. The documentation names no JetBrains value: the JetBrains plugin starts the `claude` command in the IDE's terminal, so such a session reads `cli`. `tether hook` adds `runs_in` to every `SessionStart` record (`agent/wm_agent/hook.py`): `cli` gives `terminal`, `claude-desktop` and `claude-desktop-3p` give `desktop`, `claude-vscode` gives `ide`, and any other value or none gives null. No other event carries it.
+
 A `background_tasks` entry, on `Stop` and `SubagentStop`, is `{id, type, status, description, agent_type}` where `type` is `subagent` or `workflow`; the list is empty when none runs.
 
 ### What fires and what does not
 
-- A dialog answered No, or dismissed with Esc, fires no hook: no `PostToolUse`, no `PermissionDenied`, no `Stop`. The agent removes the waiting markers of a dialog it answered itself, because no event will.
+- A dialog answered No, or dismissed with Esc, fires no hook: no `PostToolUse`, no `PermissionDenied`, no `Stop`.
 - `PermissionDenied` fires only for an auto-mode classifier denial.
-- Some dialogs fire no hook and no `Notification` at all, for example the "Teach auto mode about your environment?" dialog after a turn. A waiting marker cannot see it, so a message typed with Enter at that moment answers it.
+- Some dialogs fire no hook and no `Notification` at all, for example the "Teach auto mode about your environment?" dialog after a turn. A waiting marker cannot see it.
 - A confirmation for `/model` fires no hook.
 
 ### Notifications
@@ -46,44 +48,33 @@ A `background_tasks` entry, on `Stop` and `SubagentStop`, is `{id, type, status,
 
 `permission_prompt` and `elicitation_dialog` arrive about 6 seconds after the request they announce.
 
-## Terminal
+## Headless protocol
 
-- **Typing.** A message is typed with `tmux send-keys -l -- <text>` and then `\r`, with no gap and no bracketed paste. The text and the Enter can be two separate sends, and a multi-line message is one `UserPromptSubmit` whose `prompt` holds the newline. A typed `/command args` or `@path` submits exactly as typed and attaches the file.
-- **Dialogs.** A digit in a numbered menu selects and confirms at once; Enter confirms the highlighted row, which is the first when the menu opens. Free-text rows need the digit, then the text, then Enter as separate sends. The tables are in [dialog keys](dialog-keys.md), and `core/wm_core/dialog_keys.py` encodes them; a test reads the table so the two cannot disagree.
-- **Ghost text.** After a turn the input box can show a dim suggestion. It is not input: it is not submitted and typed text replaces it. Anything that reads the input box must ignore dim text.
-- **Folder trust.** A folder Claude Code has not worked in opens a dialog with `No, exit` (the default) and `Yes, I trust this folder`; accept with Down then Enter. No hook fires before it.
+A platform session runs `claude -p --input-format stream-json --output-format stream-json --verbose --replay-user-messages --permission-prompt-tool stdio`, one JSON object per line on stdin and stdout (`agent/wm_agent/adapters/claude.py`, the argv in `agent/wm_agent/argv.py`).
+
+- **Initialize.** The client sends a `control_request` `initialize`; the `control_response` carries `claude_code_version`, `commands` (each `name`, `description`, `argumentHint`) and `models` (each `value` such as `opus`, `resolvedModel` such as `claude-opus-5-5`, `displayName`, `supportsEffort`, `supportedEffortLevels`), and Claude writes nothing before it. The answer also holds `agents`, `output_style`, `available_output_styles` and `account` (the signed-in account's email, organization and `subscriptionType`); Tether reads only the three fields above and, from `account`, whether one is present, which is `signed_in`. The email and the organization never leave the agent (`agent/wm_agent/agents_probe.py`). The answer lists every slash command, skill and plugin command the Mac has (298 on the Mac it was measured on). An adopted session sends a second `initialize` for these; whether a second answer matches the first is not measured. Claude writes its `system` `init` line (`session_id`, `model`, `permissionMode`) once a turn starts; its `model` is the resolved id, so the adapter maps it back to the table's `value` and an alias and its id are one model. A `system` `commands_changed` message carries the new `commands`.
+- **Prompts.** A prompt is one `user` line, `{type: "user", message: {role: "user", content: <text>}}`, written exactly as given: newlines, quotes, `$(...)` and a leading `/` reach Claude as text. A `/command` in that text runs as it would typed. A turn ends with one `result` line; its `subtype` is `success`, `error_during_execution` (also after an interrupt) or another error. A `user` line written during a turn with `"priority": "later"` waits until the turn ends and runs as a turn of its own, with its own `result`; the adapter writes every prompt during a turn that way. Not measured yet: whether Claude runs a `later` message written while no turn runs, and what an interrupt does to the prompts queued behind the turn; the adapter sets its queue count back to 0 at an interrupted turn's `result`.
+- **Messages on stdout.** Every `assistant` and `user` message Claude writes to its transcript also goes to stdout, with `message.id` on an assistant line, `parent_tool_use_id` naming a subagent's call, and a tool result's structured answer as `tool_use_result`; the adapter turns them into chat items ([Chat items](chat-items.md)). `--replay-user-messages` writes each prompt back as a `user` line with the `uuid` its transcript line carries and `isReplay: true`, so a live prompt item has the transcript's id and its fork point. Expected, not yet measured on a recorded run: the echo comes as a line of the prompt's own turn (the adapter takes an `isReplay` line as a line of the turn that runs, and never as a turn's opener), and a task notification Claude adds itself is echoed without the `origin` (`kind: task-notification`) and `promptSource: system` its transcript line has. Its text still opens with `<task-notification>`, so `forkcut.is_prompt` refuses it as a fork point either way; the redacted fixture `full-session.jsonl` has the transcript's `origin` but not that tag, which is why a stream line built from it looks like a prompt in `test_claude_items.py`.
+- **Permissions.** A tool that needs permission arrives as a `control_request` `can_use_tool` with `tool_name`, `input`, `tool_use_id` and, when Claude offers them, `permission_suggestions`. The answer is a `control_response` with `{behavior: "allow", updatedInput}` or `{behavior: "deny", message}`; `allow_always` sends the suggestions back as `updatedPermissions`. `AskUserQuestion` arrives the same way, and its answer is an allow whose `updatedInput` adds `answers`, `{<question>: <label>}`, several labels joined with ", ".
+- **Slash commands.** A `/command` typed as a prompt runs and answers as an `assistant` text with a `result` of zero turns; `/context`, `/cost` and `/compact` work. A command that opens a menu in the terminal answers in text instead: `/mcp` gives a server count and points to the terminal, `/model` gives the usage and the model list, and `/config` takes `key=value`. So the composer sends a slash command as an ordinary prompt and lists the names from the `initialize` answer (the [`commands` query](protocol.md#queries)). `/model` and `/effort` are the exceptions: Claude Code would save the choice as the Mac's default, so the adapter refuses them (`model_command`) and the model is changed with `set_model` instead ([Models and effort](#models-and-effort)).
+- **Interrupt.** A `control_request` `interrupt` stops the turn; Claude may withdraw an open request with `control_cancel_request`, and the turn ends with a `result`.
+- **Live changes.** `{subtype: "set_permission_mode", mode}` answers `{mode}` and Claude writes a `system` `status` message with the new `permissionMode`; Claude writes such a message on its own too, for example `default` after a plan is approved. `{subtype: "set_model", model}` answers `{model: <resolved id>}`; whether Claude also writes a new `init` with no turn running is unverified, so the adapter never opens a turn on an `init`; neither touches `~/.claude/settings.json`. An `error` response refuses the change.
+- **Usage.** `{subtype: "get_usage"}` answers `rate_limits.five_hour` and `rate_limits.seven_day`, each `utilization` and `resets_at`; the adapter reads `utilization` as a percent and `resets_at` as an ISO time or Unix seconds, which a recorded answer has yet to confirm. Each turn also writes a `rate_limit_event`: `rate_limit_info.status` (`allowed`, `allowed_warning`, `rejected`), `rateLimitType`, `resetsAt` (Unix seconds, 0 for none, the reset of the window `rateLimitType` names), `unifiedWindows.<kind>.utilization` from 0 to 1, and `errorCode: "credits_required"` for a subscription with no usage left. A failed turn after a `rejected` or `credits_required` event ends as `limit` (`agent/wm_agent/adapters/claude.py`).
+- **Unknown requests.** A control request the client does not answer leaves Claude waiting, so the adapter answers every other subtype with an error.
+- **Model probe.** The agent learns the models from a `claude -p` with the same stream-json flags and no `--permission-prompt-tool` that gets one `initialize` and then a closed stdin (`agent/wm_agent/agents_probe.py`). The answer's `account` says whether Claude is signed in. Expected, not yet measured on a recorded run: such a process writes no transcript and spends no usage, since no prompt reaches it.
+- **Environment.** In `-p` an `ANTHROPIC_API_KEY` overrides the subscription and bills the API, so the agent strips it from the session's environment unless the Mac's `claude_api_key` is on. The session's environment is the agent's tmux server's: a key set after that server started reaches no session until the server restarts.
+- **Effort.** Claude reports no effort on the protocol; it is the one the session was started with.
 
 ## Permission modes
 
-The CLI accepts `--permission-mode` `acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk` or `plan`. The payload's `permission_mode` is `default` (for `manual`), `plan`, `acceptEdits`, `auto` or `bypassPermissions`. `bypassPermissions` needs `--allow-dangerously-skip-permissions` as well.
+The CLI accepts `--permission-mode` `acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk` or `plan`. The payload's `permission_mode` is `default` (for `manual`), `plan`, `acceptEdits`, `auto` or `bypassPermissions`. `bypassPermissions` needs `--allow-dangerously-skip-permissions` as well, and a live `set_permission_mode` to it works only in a session started with that flag. The flag only makes the mode available, so every start passes it unless `full` is in the Mac's `forbidden_modes` (`agent/wm_agent/commands.py`).
 
-Shift+Tab (the literal `\x1b[Z`) cycles the mode:
-
-| Session started with | Cycle |
-|---|---|
-| any mode, no bypass flag | manual, acceptEdits, plan, auto, then manual again |
-| `bypassPermissions`, or with `--allow-dangerously-skip-permissions` | manual, acceptEdits, plan, bypassPermissions, auto, then manual again |
-| `dontAsk` | leaves on the first press to manual and never returns; after that the first row's cycle applies |
-
-The footer is the last non-blank line of the screen, and its left part names the mode. `agent/wm_agent/modeswitch.py` matches these substrings in that line:
-
-| Mode | Footer contains |
-|---|---|
-| manual | `manual mode on` |
-| acceptEdits | `accept edits on` |
-| plan | `plan mode on` |
-| auto | `auto mode on` |
-| bypassPermissions | `bypass permissions on` |
-| dontAsk | `don't ask on` |
-
-During a turn the hint after the mode changes (`esc to interrupt`), but the mode words stay. The same line can also carry `· ← for agents`, `· /tasks to see subagents`, `· ctrl+t to hide tasks`, an effort indicator on the right, or a tmux focus-events hint. 0.3 seconds after a press the footer shows the new mode, and presses sent back to back each move one step; the worst distance is 4 presses.
-
-A press writes no transcript entry. The next prompt's `user` entry carries `permissionMode`, as does `UserPromptSubmit.permission_mode`. `permission-mode` entries are metadata Claude Code appends at its flush points (after a turn's first request, at a turn's end, at exit), not when the mode changes: a press during a turn shows up in the block written at that turn's end, and a press while idle shows up with the next prompt. The panel shows the mode the agent acked until a newer entry arrives.
+Tether's six modes map one to one onto these: Ask `manual`, Auto edit `acceptEdits`, Plan `plan`, Auto `auto`, Allowed only `dontAsk`, Full access `bypassPermissions` (`agent/wm_agent/argv.py`). Claude reports `manual` back as `default`. A platform session changes mode live with `set_permission_mode` (see [Headless protocol](#headless-protocol)).
 
 ## Models and effort
 
 - **Context window.** `/context` reports a 1M-token window for `claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5` and `claude-haiku-5-5`; the transcript's model id carries no `[1m]` suffix. The panel's table (`panel/web/src/lib/contextWindow.ts`) treats those four ids and any id ending in `[1m]` as 1,000,000 and any other id as 200,000.
-- **Switching.** Typing `/model <alias>` works but asks for confirmation mid-conversation, and it writes `"model"` into the user's `~/.claude/settings.json` as the default for every new session on that Mac, even when the session was started with `--setting-sources project,local`. `/effort` saves a default the same way. Tether therefore has no model or effort switch for a live session: it sets both at start, resume and fork. Effort is readable without typing: assistant entries carry `effort` and `perTurnEffort`, and hooks carry `effort {level}`.
+- **Switching.** Typing `/model <alias>` works but asks for confirmation mid-conversation, and it writes `"model"` into the user's `~/.claude/settings.json` as the default for every new session on that Mac, even when the session was started with `--setting-sources project,local`. `/effort` saves a default the same way. Tether therefore never sends either: it changes the model of a running session with the `set_model` control request, which saves nothing, sets effort at start, resume and fork (an effort change restarts the session with resume), and refuses a prompt that opens with `/model` or `/effort`. Effort is readable without typing: assistant entries carry `effort` and `perTurnEffort`, and hooks carry `effort {level}`.
 - **Todos.** Claude Code 5.x models have no todo tool unless `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` is set in the session's environment, which the agent does for every session it starts. The tools are then `TaskCreate` (input `{subject, description, activeForm}`; the result's `task.id` is `"1"`, `"2"`, ... in creation order) and `TaskUpdate` (input `{taskId, status}`; statuses `pending`, `in_progress`, `completed`). Older models use `TodoWrite`. The panel rebuilds the list from whichever the transcript holds, the newest source winning.
 
 ## Environment of a child process
@@ -94,11 +85,11 @@ Claude Code 2.1.x, its hooks and an IDE's terminal set names in the environment 
 
 | Goal | Command | Result |
 |---|---|---|
-| New session | `claude [prompt] --session-id <uuid> [-n <title>] ...` | `SessionStart` `source` `startup` |
-| Continue a conversation | `cd <cwd from the transcript> && claude "<message>" --resume <id>` | Keeps `<id>`; `source` `resume`. `--resume` must run in the conversation's folder |
-| Fork | `claude [prompt] --resume <id> --fork-session --session-id <new> [-n <title>] ...` | A new id with the history copied, `source` `fork`. The source file is untouched, so the source may be running |
+| New session | `claude -p ... --session-id <uuid>` | `SessionStart` `source` `startup` |
+| Continue a conversation | `cd <cwd from the transcript> && claude -p ... --resume <id>` | Keeps `<id>`; `source` `resume`. `--resume` must run in the conversation's folder |
+| Fork | `claude -p ... --resume <id> --fork-session --session-id <new>` | A new id with the history copied, `source` `fork`. The source file is untouched, so the source may be running |
 
-`--resume <id> --session-id <uuid>` without `--fork-session` exits 1 with "--session-id with --continue or --resume also needs --fork-session". The agent adds `--model`, `--effort`, `--permission-mode` and the folder grant below to each of them (`agent/wm_agent/argv.py`).
+`--resume <id> --session-id <uuid>` without `--fork-session` exits 1 with "--session-id with --continue or --resume also needs --fork-session". The agent adds `--model`, `--effort`, `--permission-mode` and the folder grant below to each of them (`agent/wm_agent/argv.py`); the prompt or message is the first `user` line.
 
 ### Forking from a message
 
@@ -109,7 +100,7 @@ Measured on `claude` 2.1.332 with a three-turn conversation made with `-p`:
 - A resume of such a copy keeps the copy's id: new turns are appended to `<new id>.jsonl`, and no other file is made. The source file is untouched.
 - `--resume-session-at <message uuid>` cuts a resumed conversation too, but only with `-p`, so an interactive session cannot use it.
 
-The recorded interactive sessions (2.1.329, `agent/tests/fixtures/transcripts/`) hold more:
+The recorded interactive sessions (2.1.329, `agent/tests/fixtures/claude/transcripts/`) hold more:
 
 - `system` lines (`turn_duration`, `stop_hook_summary`, `compact_boundary`, `local_command`) carry `uuid` and `parentUuid` too.
 - `file-history-snapshot` and `file-history-delta` lines carry no `sessionId`. A snapshot's `messageId` is the `uuid` of the prompt it belongs to, and the one of a new prompt (`isSnapshotUpdate: false`) can come lines before that prompt, or after it.
@@ -133,7 +124,7 @@ A session must read the files a person uploads through the panel. They live in a
 
 - `--add-dir <folder>` asks for trust whenever the folder is not trusted itself, not under a trusted parent in `~/.claude.json` and not inside the session's working folder. The dialog says "Adding a new directory", and Esc ends `claude` with status 1. The answer is not stored, so it asks on every start.
 - `--settings '{"permissions":{"additionalDirectories":["<folder>"]}}'` grants the folder with no dialog, on start, resume and fork. Its `permissions` merge with those of other sources instead of replacing them.
-- Two `--settings` flags keep only the last. A `tether run` session whose owner passed their own `--settings` therefore gets no grant, and its first read of an attachment asks.
+- Two `--settings` flags keep only the last, so the agent passes one.
 
 The agent uses the `--settings` form for every start, resume, fork and scheduled run.
 
@@ -164,4 +155,13 @@ A session can run in `<repo>/.claude/worktrees/cs-<id>` on branch `wm/cs-<id>`, 
 
 `cswap list --json` takes about 0.1 seconds and prints no update notice (`cswap status` prints one first). On 0.29.0 it prints an object `{schemaVersion, activeAccountNumber, accounts, unclaimedCredentials}`. An account has `number`, `email`, `organizationName`, `organizationUuid`, `isOrganization`, `active`, `usageStatus` (`ok` or `relogin_required`), `usage`, `usageFetchedAt`, `usageAgeSeconds`, `loginExpiresAt`, `lastGoodUsage`, `lastGoodFetchedAt` and `lastGoodAgeSeconds`. `usage` is null when `relogin_required`; otherwise it has `fiveHour {pct}`, `sevenDay {pct, resetsAt, ...}` and `scoped[]`. There is no alias key, and `organizationName` can hold the email address, so it counts as personal data.
 
+Accounts per session (`agent/wm_agent/cswap.py`, `agent/wm_agent/commands.py`). These are the expected behaviour of cswap 0.29.0, checked in the tests only with a fake `cswap`; a run on a real Mac has yet to confirm them:
+
+- `cswap switch <n>` changes the account of every `claude` on the Mac, also a headless `claude -p` that is running: its next request goes out as account `<n>`, with no restart. A session not pinned to an account follows it this way.
+- `cswap run <n> --share-history -- claude -p ...` runs that one `claude` on account `<n>` and leaves the Mac's active account as it is. With `--share-history` its transcript is written under `~/.claude/projects`, where the chat, the history list, resume and the fork cut read it. cswap may start `claude` as its own child, so the bridge starts its child in a process group of its own and a stop signals the whole group.
+
 No cswap command reports whether auto-switching runs. `pgrep -fl 'cswap auto'` misses the engine when the menu-bar app hosts it; the app's `menubar_settings.json` holds `auto_switch_enabled`.
+
+## Terms of use
+
+Claude Code's legal page lets a subscriber sign in to the unmodified `claude` binary, and states that the plan limits assume ordinary individual use of Claude Code and the Agent SDK; its restrictions are on a third party that offers Claude login or routes other users' requests through plan credentials. Tether runs the owner's own `claude` on the owner's own Macs, signed in as the owner: it starts the binary the owner installed, with the owner's login, and offers its panel and bot to no one else. In `-p` mode an `ANTHROPIC_API_KEY` in the environment wins over the subscription and bills the API, so the agent removes it from the session's environment unless the Mac's `claude_api_key` is on, and `--bare` (which never reads the subscription login) is never passed. Sources: [legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), [authentication](https://code.claude.com/docs/en/authentication) and [headless](https://code.claude.com/docs/en/headless). The terms can change; the owner's own reading of them decides.

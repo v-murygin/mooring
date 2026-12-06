@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 
@@ -14,7 +14,7 @@ function detail(over: Partial<SessionDetail['session']> = {}, events: SessionDet
     session: {
       id: 42, machine_id: 2, machine_name: 'studio', online: true, account: 1, origin: 'platform',
       title: 'Fix it', cwd: '/Users/me/app', model: 'opus', effort: 'high', permission_mode: 'auto',
-      state: 'running', display_state: 'running', needs_input_kind: null, markers: [],
+      state: 'running', display_state: 'running', needs_input_kind: null, markers: [], agent: 'claude',
       generation: 3, meta: {}, created_at: '2026-11-20T10:00:00Z', last_activity_at: null,
       ended_at: null, end_reason: null, tmux_name: 'cs-42', report: null, report_status: null,
       report_attachments: null, ...over,
@@ -26,15 +26,13 @@ function detail(over: Partial<SessionDetail['session']> = {}, events: SessionDet
 
 const MACHINE: Machine = {
   id: 2, name: 'studio', online: true, last_seen_at: null, agent_version: null,
-  cswap_version: null, cswap_auto: false, roots: null, recent_folders: null, has_watchdog: false,
-  non_ended_sessions: 1,
-  accounts: {
-    active: 1, auto_running: false,
-    accounts: [
-      { number: 1, email: 'a@x', alias: null, active: true, usage: null, login_expires_at: null },
-      { number: 2, email: 'b@x', alias: null, active: false, usage: null, login_expires_at: null },
-    ],
-  },
+  cswap_version: null, roots: null, recent_folders: null, has_watchdog: false,
+  non_ended_sessions: 1, agents: null,
+  accounts: [
+    { agent: 'claude', id: 1, label: 'a@x', active: true, signed_in: true, usage: null },
+    { agent: 'claude', id: 2, label: 'b@x', active: false, signed_in: true, usage: null },
+    { agent: 'codex', id: 1, label: 'me@example.com', active: true, signed_in: true, usage: null },
+  ],
 }
 
 function reply(body: unknown, status = 200) {
@@ -101,7 +99,7 @@ describe('SessionInfo', () => {
     renderInfo(detail())
     fireEvent.click(screen.getByRole('button', { name: 'Stop session' }))
     expect(screen.getByRole('dialog', { name: 'Stop Fix it?' })).toHaveTextContent(
-      'Ends the Claude Code session in cs-42 on studio. Resume starts it again.')
+      'Ends the Claude session in cs-42 on studio. Resume starts it again.')
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
     expect(await screen.findByText('studio is unreachable - not done')).toBeInTheDocument()
     expect(screen.queryByText('Stopping...')).toBeNull()
@@ -114,7 +112,8 @@ describe('SessionInfo', () => {
     expect(within(facts).getByText('auto')).toBeInTheDocument()
     expect(within(facts).getByText('3')).toBeInTheDocument()
     expect(within(facts).getByText('opus / high')).toBeInTheDocument()
-    expect(within(facts).getByText('#1')).toBeInTheDocument()
+    // Pinned, on a Mac not read yet: the number alone.
+    expect(within(facts).getByText('#1, pinned')).toBeInTheDocument()
     expect(within(facts).getByText('/Users/me/app')).toBeInTheDocument()
     expect(within(facts).getByText('offline')).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Dates' })).toHaveTextContent('Started')
@@ -160,6 +159,44 @@ describe('SessionInfo', () => {
       .getByRole('button', { name: 'Switch to #2 - b@x' }))
     expect(screen.getByRole('dialog', { name: 'Switch studio to #2?' })).toHaveTextContent(
       'Switching studio to #2 also switches its 1 other running sessions')
+  })
+
+  it("says the session's account: the Mac's active one, or the one it is pinned to", () => {
+    renderInfo(detail({ account: null }), { machine: MACHINE })
+    expect(screen.getByText("#1 - a@x, the Mac's active account")).toBeInTheDocument()
+    cleanup()
+    renderInfo(detail({ account: 2 }), { machine: MACHINE })
+    expect(screen.getByText('#2 - b@x, pinned')).toBeInTheDocument()
+  })
+
+  it("names the session's agent", () => {
+    renderInfo(detail({ agent: 'codex' }))
+    expect(within(screen.getByRole('region', { name: 'Session' })).getByText('Codex')).toBeInTheDocument()
+  })
+
+  it('warns for an agent that runs commands without asking, from its capabilities or else its entry', () => {
+    renderInfo(detail({ agent: 'hermes', capabilities: { gates_commands: false } }))
+    expect(screen.getByText('Hermes runs shell commands without asking, in every mode')).toBeInTheDocument()
+    cleanup()
+    renderInfo(detail({ capabilities: { gates_commands: true } }))
+    expect(screen.queryByText(/runs shell commands without asking/)).toBeNull()
+    cleanup()
+    const hermes = {
+      agent: 'hermes', version: '1', signed_in: true, models: [], default_model: null, modes: ['ask'],
+      capabilities: { gates_commands: false },
+      min_version: null, below_min: false,
+    }
+    renderInfo(detail({ agent: 'hermes', capabilities: null }), { machine: { ...MACHINE, agents: [hermes] } })
+    expect(screen.getByText('Hermes runs shell commands without asking, in every mode')).toBeInTheDocument()
+  })
+
+  it("a Codex session shows Codex's accounts, which do not switch", () => {
+    renderInfo(detail({ agent: 'codex', account: null }), { machine: MACHINE })
+    expect(screen.getByText("#1 - me@example.com, the Mac's active account")).toBeInTheDocument()
+    const group = screen.getByRole('region', { name: 'Account' })
+    expect(within(group).getByText('me@example.com')).toBeInTheDocument()
+    expect(within(group).queryByText('a@x')).toBeNull()
+    expect(within(group).queryAllByRole('button')).toHaveLength(0)
   })
 
   it('shows the report of a live session in full', () => {
@@ -217,7 +254,7 @@ describe('SessionInfo', () => {
     renderInfo(detail())
     expect(screen.queryByRole('button', { name: 'Fork' })).toBeNull()
     cleanup()
-    renderInfo(detail({ claude_session_id: 'abc' }))
+    renderInfo(detail({ agent_session_id: 'abc' }))
     fireEvent.click(screen.getByRole('button', { name: 'Fork' }))
     expect(screen.getByRole('dialog', { name: 'Fork cs-42' })).toBeInTheDocument()
   })
@@ -225,9 +262,6 @@ describe('SessionInfo', () => {
   it('Repeat on a schedule opens the schedule form from this session, when it has a first prompt', () => {
     renderInfo(detail({ start_prompt: 'fix the build' }))
     expect(screen.getByRole('link', { name: 'Repeat on a schedule' })).toHaveAttribute('href', '/schedules/new?from=42')
-    cleanup()
-    renderInfo(detail({ origin: 'local', start_prompt: 'fix the build' }))
-    expect(screen.getByRole('link', { name: 'Repeat on a schedule' })).toBeInTheDocument()
     cleanup()
     // No first prompt to repeat, or a session the platform did not start.
     renderInfo(detail({ start_prompt: null }))
@@ -251,7 +285,7 @@ describe('SessionInfo', () => {
         ] })
         : reply({}, 404)))
     const openTab = vi.fn()
-    publishSessionTabs({ tab: 'chat', available: ['chat', 'terminal', 'changes'], openTab })
+    publishSessionTabs({ tab: 'chat', available: ['chat', 'changes'], openTab })
     renderInfo(detail(), { machine: AT_040 })
     const item = screen.getByRole('button', { name: 'Changes' })
     expect(await screen.findByText('2 files, +13 -1')).toBeInTheDocument()
@@ -274,7 +308,7 @@ describe('SessionInfo', () => {
     cleanup()
 
     // No Changes tab on screen (an agent below 0.4.0): no item.
-    publishSessionTabs({ tab: 'chat', available: ['chat', 'terminal'], openTab })
+    publishSessionTabs({ tab: 'chat', available: ['chat'], openTab })
     renderInfo(detail(), { machine: MACHINE })
     expect(screen.queryByRole('button', { name: 'Changes' })).toBeNull()
   })
@@ -288,7 +322,7 @@ describe('SessionInfo', () => {
         ] })
         : reply({}, 404))
     vi.stubGlobal('fetch', fetchMock)
-    publishSessionTabs({ tab: 'chat', available: ['chat', 'terminal', 'changes'], openTab: () => {} })
+    publishSessionTabs({ tab: 'chat', available: ['chat', 'changes'], openTab: () => {} })
     const view = render(<MemoryRouter><Framed d={detail()} placement="column" machine={AT_040} /></MemoryRouter>)
     expect(await screen.findByText('1 file, +3 -1')).toBeInTheDocument()
     added = 7
@@ -392,5 +426,57 @@ describe('SessionInfo', () => {
   it('has no pull request row without one', () => {
     renderInfo(detail())
     expect(within(screen.getByRole('region', { name: 'Session' })).queryByText('Pull request')).toBeNull()
+  })
+
+  it('continue on the mac hidden without continue_on_mac and on external rows', () => {
+    const canResume = { capabilities: { continue_on_mac: true } }
+    // Offered on a live platform session whose agent reopens a conversation in a terminal.
+    renderInfo(detail({ ...canResume, state: 'idle', display_state: 'idle' }))
+    expect(screen.getByRole('button', { name: 'Continue on the Mac' })).toBeInTheDocument()
+    cleanup()
+    for (const hidden of [
+      { capabilities: { continue_on_mac: false, resume: true } },
+      { capabilities: null },
+      {},
+      { ...canResume, origin: 'external' as const },
+      { ...canResume, ...ENDED },
+      { ...canResume, state: 'starting' as const, display_state: 'starting' },
+      { ...canResume, handoff_pending: true },
+      { ...canResume, stopping: true },
+    ]) {
+      renderInfo(detail(hidden))
+      expect(screen.queryByRole('button', { name: 'Continue on the Mac' })).toBeNull()
+      cleanup()
+    }
+  })
+
+  it("continue on the mac reads its agent's entry on the Mac until the session has identified", () => {
+    const claude = {
+      agent: 'claude', version: '2.1.0', signed_in: true, models: [], default_model: null, modes: ['ask'],
+      capabilities: { continue_on_mac: true },
+      min_version: null, below_min: false,
+    }
+    renderInfo(detail({ capabilities: null, state: 'idle', display_state: 'idle' }), { machine: { ...MACHINE, agents: [claude] } })
+    expect(screen.getByRole('button', { name: 'Continue on the Mac' })).toBeInTheDocument()
+    cleanup()
+    // Its own capabilities win once it has them.
+    renderInfo(detail({ capabilities: { continue_on_mac: false }, state: 'idle', display_state: 'idle' }),
+      { machine: { ...MACHINE, agents: [claude] } })
+    expect(screen.queryByRole('button', { name: 'Continue on the Mac' })).toBeNull()
+  })
+
+  it('continue on the mac asks the Mac and follows the stop', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string) =>
+      url.includes('/commands/')
+        ? reply({ command: { id: 'c1', type: 'stop', status: 'done', detail: null } })
+        : reply({ command_id: 'c1' }))
+    vi.stubGlobal('fetch', fetchMock)
+    const refreshed = detail({ ...ENDED, end_reason: 'handed_off' })
+    renderInfo(detail({ capabilities: { continue_on_mac: true }, state: 'idle', display_state: 'idle' }), { refreshed })
+    fireEvent.click(screen.getByRole('button', { name: 'Continue on the Mac' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Continue on the Mac' }))
+    await waitFor(() => expect(postsTo(fetchMock, '/sessions/42/handoff')).toHaveLength(1))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(fetchMock.mock.calls.some(([u]) => String(u) === '/_api/commands/c1')).toBe(true)
   })
 })

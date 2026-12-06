@@ -68,7 +68,7 @@ def test_create_passes_worktree_arg(conn):
     assert "worktree" not in commands_for(conn, plain)[0]["args"]
     for bad in ("yes", 1, None):
         status, out = call(conn, "POST", "/api/sessions", PANEL_TOKEN, {
-            "machine_id": mid, "cwd": REPO, "model": "opus", "effort": "high",
+            "machine_id": mid, "cwd": REPO, "agent": "claude", "model": "opus", "effort": "high",
             "permission_mode": "auto", "worktree": bad})
         assert status == (201 if bad is None else 400), (bad, out)
 

@@ -36,14 +36,15 @@ class Clock:
 
 def _entry(session_id, origin="platform"):
     return Entry(session_id=session_id, generation=0, pane_pid=7000 + session_id, origin=origin,
-                 started_at=datetime.now(UTC), prompted=True, saw_hook=True,
-                 claude_session_id=None, transcript_path=None)
+                 started_at=datetime.now(UTC), prompted=True, identified=True,
+                 agent_session_id=None, transcript_path=None, agent="claude")
 
 
 @pytest.fixture
 def smap():
     session_map = SessionMap()
     session_map.put(_entry(7))
+    session_map.put(_entry(8, "unknown"))
     session_map.put(_entry(9, "external"))
     return session_map
 
@@ -334,7 +335,7 @@ def test_uploads_registered_in_assemble(monkeypatch):
 
     monkeypatch.setattr(channel, "Channel", Recording)
     monkeypatch.setattr(tmux, "list_panes", list)
-    config = AgentConfig(roots=(Path.home(),), models=("opus",), forbidden_modes=())
+    config = AgentConfig(roots=(Path.home(),), forbidden_modes=())
     daemon = assemble.build(config, Credentials("http://127.0.0.1:9", 1, "token"))
     for kind in ("upload-begin", "upload-chunk", "upload-end"):
         assert isinstance(built[0]._handlers[kind].__self__, Attachments)

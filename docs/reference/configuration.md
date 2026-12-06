@@ -88,7 +88,7 @@ The agent reads a few variables, mostly to redirect its files for tests:
 | `WM_TMUX_SOCKET` | `wm` | The private tmux socket name. |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's own config folder; the agent reads transcripts and the enabled plugins there. `tether install` always writes its hooks to `~/.claude/settings.json`. |
 
-Two more are set by Tether, not by you. The agent puts `WM_SESSION_ID` (the session's numeric id) and `WM_SPOOL` in the environment of every Claude Code session it starts, so a hook or a `tether run`, `ask`, `report` or `meta` call inside a session knows which session it belongs to. The Mac app's launcher passes `WM_LAUNCHER_PID` to the agent, which removes it from its own environment at start so nothing it starts inherits it.
+Two more are set by Tether, not by you. The agent puts `WM_SESSION_ID` (the session's numeric id) and `WM_SPOOL` in the environment of every platform session it starts, whatever its agent, so a hook or a `tether ask`, `report` or `meta` call inside a session knows which session it belongs to. `WM_BRIDGED` is set for the agent process of every session; `tether hook` writes nothing when it is set. A `claude` started from inside such a session inherits it, so its hooks write nothing either and it does not show up as an external session. The Mac app's launcher passes `WM_LAUNCHER_PID` to the agent, which removes it from its own environment at start so nothing it starts inherits it.
 
 ### config.toml
 
@@ -97,19 +97,21 @@ Two more are set by Tether, not by you. The agent puts `WM_SESSION_ID` (the sess
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `roots` | list of strings | your home folder | Folders a session may start in and the panel's folder browser shows. At most 20; `~` expands. Folders inside Desktop, Documents, Downloads, iCloud Drive or external disks are protected by macOS: prefer folders outside them, such as `~/Development`. |
-| `models` | list of strings | `["opus", "fable", "sonnet", "haiku"]` | Model names a session start accepts. |
-| `forbidden_modes` | list of strings | `[]` | Permission modes a platform start (panel, Telegram, schedule) refuses and the panel never switches a session to. A `tether run` start is not checked: its arguments go to `claude` unchanged, so `--permission-mode <mode>` or `--dangerously-skip-permissions` (also typed as plain `claude` through the `install --alias` alias) starts a local session in a forbidden mode, and the panel and Telegram can type into it. A `permissions.defaultMode` in a `settings.json` is not checked either, because it is not in the argv. |
-| `keep_awake.when` | `off`, `sessions`, `always` | `sessions` | When the Mac stays awake: never, while a session's tmux pane is open (plus 2 minutes after the last one ends), or always. Scheduled runs and remote starts need `always`: a schedule never starts on a sleeping Mac; with the lid closed, also `keep_awake.lid`. |
+| `forbidden_modes` | list of strings | `[]` | Permission modes a platform start (panel, Telegram, schedule) and a live mode change refuse, for every agent, by Tether's names; with `full` listed, sessions start without `--allow-dangerously-skip-permissions`. The names: `ask`, `auto_edit`, `plan`, `auto`, `allowed_only`, `full`. Any other name stops the agent with an error that names it. A `permissions.defaultMode` in a `settings.json` is not checked, because it is not in the argv. |
+| `machine_shell` | `true`, `false` | `true` | Whether the panel may open this Mac's machine shell. `false` refuses every open, and the page says so. Read at agent start. |
+| `claude_api_key` | `true`, `false` | `false` | Whether a Claude session keeps `ANTHROPIC_API_KEY` and bills the API. `false` strips it, so sessions run on the signed-in account. It concerns Claude only: a Codex or ACP agent never keeps an API key. The key reaches a session only through the environment of the agent's tmux server (`tmux -L wm`), never through a file; that server takes the agent's environment when it starts and keeps it. So put the key in the agent's environment, restart the agent, and once no session runs end the server (`tmux -L wm kill-server`) so the next start opens one that has it. The key itself never goes in this file. Read at agent start; `tether config set claude_api_key true` sets it. |
+| `codex_homes` | list of strings | `["~/.codex"]` | The Codex accounts of this Mac, one `CODEX_HOME` folder each; the first is the one a session without an account uses. Account `n` is the `n`-th folder; each must be an absolute path once `~` expands and none may be listed twice, and an empty list stops the agent. A new folder must exist before its first use: Codex refuses a `CODEX_HOME` that does not exist, so create it with `mkdir`, then sign it in with `tether accounts signin codex <n>` in a terminal. Every Codex process Tether starts, and the one `tether continue` execs for a Codex session, runs without `OPENAI_API_KEY`, `CODEX_API_KEY` and `ANTHROPIC_API_KEY`. Read at agent start; `tether config set codex_homes '["~/.codex", "~/.codex-work"]'` sets it (at least one folder, none twice, a symlink to a listed folder counts as the same). |
+| `keep_awake.when` | `off`, `sessions`, `always` | `sessions` | When the Mac stays awake: never, while a session runs, also while it waits for your reply (plus 2 minutes after the last one ends), or always. Scheduled runs and remote starts need `always`: a schedule never starts on a sleeping Mac; with the lid closed, also `keep_awake.lid`. |
 | `keep_awake.power` | `ac`, `any` | `ac` | Keep awake only on the power adapter, or also on battery. |
 | `keep_awake.display` | `allow`, `on` | `allow` | Whether the display may sleep. A dark display stops nothing. |
 | `keep_awake.lid` | `off`, `sessions`, `always` | `off` | Remote access: when the Mac stays awake with its lid closed (the system `SleepDisabled` flag, through the sudoers rule the Mac app installs). Needs that rule; without it the state reads `needs_permission`. |
 | `keep_awake.battery_floor` | `10`, `20`, `30`, `40`, `50` | `20` | On battery, the percent under which remote access lets the Mac sleep again. |
 
-A wrong type for `roots`, `models` or `forbidden_modes` is refused with its key named; a bad `keep_awake` value is logged and that key keeps its default, so a hand edit never stops the agent.
+A key not in this table, or a wrong type for `roots`, `forbidden_modes`, `machine_shell`, `claude_api_key` or `codex_homes`, stops the agent with an error that names the key; a bad `keep_awake` value is logged and that key keeps its default, so a hand edit never stops the agent.
 
 ```toml
 roots = ["~/Development"]
-forbidden_modes = ["bypassPermissions"]
+forbidden_modes = ["full"]
 
 [keep_awake]
 when = "sessions"
@@ -127,16 +129,20 @@ battery_floor = "20"
 | `~/.config/workflow-murygin/config.toml` | The keys above |
 | `~/.local/state/workflow-murygin/agent.alive` | Touched every few seconds while the agent is healthy; the watchdog restarts an agent whose file goes stale |
 | `~/.local/state/workflow-murygin/agent.log` | The agent's log, rotated at 5 MiB with 3 backups |
-| `~/.local/state/workflow-murygin/status.json`, `watchdog.json` | The agent's and the watchdog's status files the Mac app reads |
-| `~/.local/state/workflow-murygin/spool/` | Hook records waiting for the agent (folder 0700) |
-| `~/.local/state/workflow-murygin/panes/cs-<id>.log` | One log per session's pane, capped at 8 MiB |
+| `~/.local/state/workflow-murygin/status.json`, `watchdog.json` | The agent's and the watchdog's status files the Mac app reads. `status.json` carries `agents`, one row per agent the catalog holds, `{agent, version, signed_in, models, min_version, below_min}` (`models` a count); `accounts`, the heartbeat's list of every agent's accounts, `{agent, id, label, active, signed_in, usage}`; and `cswap`, cswap's last good read `{read_at, active, auto_running, accounts}` beside `cswap_version`. No token or provider key enters it; a label is the most an account shows |
+| `~/.local/state/workflow-murygin/spool/` | Hook records and agent events waiting for the forwarder (folder 0700) |
+| `~/.local/state/workflow-murygin/b/<id>.sock` | Each platform session's bridge socket, whatever its agent (folder 0700, socket 0600, one client at a time) |
 | `~/.local/state/workflow-murygin/attachments/cs-<id>/` | Files uploaded to a session |
+| `~/.local/state/workflow-murygin/handoffs/<id>.json` | A session handed over to this Mac: `{session_id, agent, agent_session_id, cwd, account, at}` (file 0600, folder 0700), read by `tether continue`. It appears once core has the session's end (until then it waits beside it as `<id>-<generation>.staged`); removed when `tether continue` hands over to the agent's command, when the next run attaches to the session, when a start or resume opens the session's pane (one that fails first keeps it), and 7 days after `at`. `status.json` lists them under `handoffs` as `[{session_id, at}]` |
 | `~/.local/state/workflow-murygin/bin/wm-hook-fast` | The fast-path hook script `tether install` writes |
 | `~/.local/state/workflow-murygin/lid.held` | Present while the agent holds `SleepDisabled` for remote access |
 | `~/.local/bin/tether`, `wm` | Links into `Tether.app/Contents/Resources/agent/bin/tether` for the built-in agent |
 | `/etc/sudoers.d/tether` | The remote access rule: `pmset -a disablesleep 0` and `1` for this account |
 | `~/.local/state/workflow-murygin/agent.crashloop`, `agent.starts` | The crash-loop fuse |
 | `~/.local/state/workflow-murygin/launcher.off` | Present when you chose `tether install --no-launcher` |
+| `~/.local/state/workflow-murygin/agents.json` | The models each agent reported last, sent with the heartbeat ([protocol](protocol.md#heartbeat)) |
+| `~/.local/state/workflow-murygin/probe/<agent>/` | The folder an ACP agent's model probe (`hermes acp`, `agy acp`, `opencode acp`) opens its empty session in (folder 0700); an agent that lists its sessions may list one there |
+| `~/.local/state/workflow-murygin/opencode/permission-<mode>.json` | The permission block an OpenCode session starts with, named in `OPENCODE_CONFIG` (file 0600, folder 0700), one per Tether mode |
 | `~/.local/state/workflow-murygin/offsets.json`, `tools-latest.json`, `watchdog.owner`, `control.lock`, `accounts.reread` | Internal bookkeeping |
 | `~/Library/LaunchAgents/com.murygin.workflow-murygin.agent.plist`, `...watchdog.plist` | The two jobs |
 | `~/Library/Logs/workflow-murygin-agent.out.log`, `...-agent.err.log`, `...-watchdog.out.log`, `...-watchdog.err.log` | What launchd captures from each job |

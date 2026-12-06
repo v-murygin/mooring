@@ -8,13 +8,9 @@
     "roots_effective": [
       "/Users/owner"
     ],
-    "models": [
-      "opus",
-      "fable",
-      "sonnet",
-      "haiku"
-    ],
-    "forbidden_modes": [],
+    "forbidden_modes": ["full"],
+    "claude_api_key": false,
+    "codex_homes": ["/Users/owner/.codex"],
     "keep_awake": {
       "when": "sessions",
       "power": "ac",

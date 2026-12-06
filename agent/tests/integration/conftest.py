@@ -1,6 +1,7 @@
 """The integration harness: a real core on a real Postgres, the real panel behind a test Access
 key, a real tmux on a private socket, the assembled agent in a thread, and a fake `claude` that
-fires hooks through `wm hook`.
+is a stream-json peer in a platform session's pane and fires hooks through `wm hook` when started
+by hand.
 
 Knobs: `WM_TEST_DSN` (default port 56129; unreachable is an ERROR, never a skip),
 and `WM_IT_TMUX_SOCKET` (required, `wm-test-*` only). Core binds port 0 and its log says where;
@@ -28,7 +29,7 @@ from websockets.sync.client import connect
 from tests import realtmux
 from tests.ports import CORE_STARTED, free_port, logged_port, uvicorn_says, wait_serving
 from wm_agent import assemble, install, keepawake, pairing, paths
-from wm_agent.config import DEFAULT_MODELS, AgentConfig, Credentials, load_credentials
+from wm_agent.config import AgentConfig, Credentials, load_credentials
 from wm_agent.daemon import Timings
 
 REPO = Path(__file__).resolve().parents[3]
@@ -49,7 +50,8 @@ IT_TIMINGS = Timings(heartbeat=1, panes=0.5, claim_wait=2, claim_timeout=5, ack_
                      alive=0.5)
 # Every long-lived thread a Daemon starts; an agent counts as stopped once none is alive.
 DAEMON_THREADS = ("wm-claim", "wm-heartbeat", "wm-panes", "wm-alive", "wm-forwarder",
-                  "wm-external", "wm-channel", "wm-agent-channel", "wm-terminal")
+                  "wm-external", "wm-channel", "wm-agent-channel", "wm-chat", "wm-runtime",
+                  "wm-agents")
 
 _SQL = """
 import json, os, sys
@@ -311,6 +313,42 @@ def _install_fake_claude(target: Path) -> None:
     target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
+_FAKE_CSWAP = '''#!{python}
+import json, os, sys
+argv = sys.argv[1:]
+with open(os.environ["WM_FAKE_LOG"], "a") as log:
+    log.write(json.dumps({{"name": "cswap", "argv": argv, "cwd": os.getcwd()}}) + "\\n")
+if argv[:1] == ["run"] and "--" in argv:
+    os.environ["WM_FAKE_CSWAP_ACCOUNT"] = argv[1]
+    rest = argv[argv.index("--") + 1:]
+    os.execvp(rest[0], rest)
+out = os.environ.get("WM_FAKE_CSWAP_STDOUT")
+if out and argv[:1] == ["list"]:
+    sys.stdout.write(open(out).read())
+'''
+
+
+def _install_fake_cswap(target: Path) -> None:
+    """`cswap` next to the fake claude, where a pane finds it before any real one: it logs as
+    the suite's other fakes do, prints `$WM_FAKE_CSWAP_STDOUT` for `list`, and `run <n> ... --
+    <argv>` runs `<argv>` in its own place with `WM_FAKE_CSWAP_ACCOUNT=<n>`."""
+    target.write_text(_FAKE_CSWAP.format(python=sys.executable))
+    target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+# The agents the catalog probes besides Claude. A pane's PATH (`install.launchd_path_env`) also
+# holds Homebrew's folder, where a real one may live; each is shadowed on `$HOME/.local/bin` by
+# a stand-in that is not installed (exit 127), unless a test installs its own fake there.
+ABSENT_AGENTS = ("codex", "hermes", "agy", "opencode")
+
+
+def _install_absent_agents(folder: Path) -> None:
+    for name in ABSENT_AGENTS:
+        target = folder / name
+        target.write_text("#!/bin/sh\nexit 127\n")
+        target.chmod(0o755)
+
+
 def _write_fast_hook() -> Path:
     """The fast-path script exactly as `wm install` renders it."""
     fast = paths.state_dir() / "bin" / "wm-hook-fast"
@@ -323,12 +361,15 @@ def _write_fast_hook() -> Path:
 
 
 @pytest.fixture
-def fake_claude(agent_env, monkeypatch, tmp_path) -> FakeClaude:
+def fake_claude(agent_env, short_state, monkeypatch, tmp_path) -> FakeClaude:
     """`claude` on `$HOME/.local/bin`, the first entry of the PATH a pane gets
-    (`install.launchd_path_env`), and first on this process's PATH."""
+    (`install.launchd_path_env`), and first on this process's PATH, with a fake `cswap` beside
+    it. The state folder is a short one, so a bridge's socket path stays under macOS's limit."""
     assert WM.exists(), f"{WM} is missing: run uv sync in agent/"
     target = agent_env.home / ".local" / "bin" / "claude"
     _install_fake_claude(target)
+    _install_fake_cswap(target.parent / "cswap")
+    _install_absent_agents(target.parent)
     _write_fast_hook()
     log = tmp_path / "fake-claude.jsonl"
     log.touch()
@@ -413,22 +454,31 @@ FAKED = ("launchctl", "uv", "brew", "gh", "cswap", "caffeinate", "xcode-select")
 
 @pytest.fixture
 def agent(agent_env, paired, real_tmux, core_server, fake_claude, work):
-    """A factory: build the agent with the test timings and run it in a thread."""
+    """A factory: build the agent with the test timings and run it in a thread; `config`
+    replaces the default one (the work folder as the only root, no forbidden mode)."""
     running: list[AgentHandle] = []
-    config = AgentConfig(roots=(work,), models=DEFAULT_MODELS, forbidden_modes=())
+    default = AgentConfig(roots=(work,), forbidden_modes=())
     assert keepawake.CAFFEINATE != "/usr/bin/caffeinate", "the agent must get the fake caffeinate"
     for name in FAKED:
         found = shutil.which(name)
-        assert found is not None and Path(found).parent == agent_env.bin_dir, \
+        fakes = (agent_env.bin_dir, fake_claude.path.parent) if name == "cswap" \
+            else (agent_env.bin_dir,)
+        assert found is not None and Path(found).parent in fakes, \
             f"{name} resolves to {found}, not the fake"
 
-    def start() -> AgentHandle:
+    def start(config: AgentConfig = default) -> AgentHandle:
         daemon = assemble.build(config, paired.creds, timings=IT_TIMINGS)
         stop = threading.Event()
         thread = threading.Thread(target=daemon.run, args=(stop,), name="it-agent", daemon=True)
         thread.start()
         handle = AgentHandle(daemon, stop, thread)
         running.append(handle)
+        # core refuses a start until the Mac reported its models: the probe of the fake claude,
+        # then a beat that carries them
+        deadline = time.monotonic() + 15
+        while not daemon._agents_sent:
+            assert time.monotonic() < deadline, "no heartbeat carried the models in 15 s"
+            time.sleep(0.05)
         return handle
 
     yield start

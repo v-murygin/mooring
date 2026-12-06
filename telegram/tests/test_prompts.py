@@ -24,7 +24,7 @@ CASES = [
     ("type", 42, None, "cs-42 · type a message", "Message for cs-42"),
     ("resume", 42, None, "cs-42 · resume with a message", "First message after resume"),
     ("tag", 3, "Mac Studio", "Mac Studio (m3) · update agent to tag", "v0.2.1"),
-    ("new", None, None, "New session · send the prompt", "What should Claude do?"),
+    ("new", None, None, "New session · send the prompt", "What should the agent do?"),
     ("time", 5, None, "Schedule t5 · new time", "09:30"),
 ]
 
@@ -161,7 +161,7 @@ def test_a_reply_to_a_type_prompt_is_typed_like_a_notice_reply(live, fake_core, 
     replies.handle_reply(live, prompt_reply("cs-43 · type a message"))
     replies.handle_reply(live, prompt_reply("cs-44 · type a message"))
     replies.handle_reply(live, prompt_reply("cs-45 · type a message"))
-    assert panel.calls == [("POST", "/internal/sessions/42/input", {"text": "go on"})]
+    assert panel.calls == [("POST", "/internal/sessions/42/prompt", {"text": "go on"})]
     assert replies_of(tg) == [
         ("Sent to cs-42", None, 7),
         ("cs-43 has ended.", replies.ended_offer(43)[1], 7),
@@ -183,7 +183,7 @@ def test_a_type_prompt_for_a_dialog_or_terminal_kind_is_refused_like_a_notice_re
     replies.handle_reply(live, prompt_reply("cs-42 · type a message"))
     # a prompt carries no answer buttons, so a dialog is answered in the panel
     expected = (replies.ANSWER_IN_PANEL if kind in replies.DIALOG_KINDS
-                else replies.OPEN_TERMINAL)
+                else replies.NOT_STARTED)
     assert replies_of(tg) == [(expected, None, 7)]
     assert panel.calls == []
 
@@ -286,29 +286,29 @@ def test_resume_with_this_message_without_the_text_says_too_old(live, fake_core,
     assert tg.calls == [("answer_callback", {"callback_id": "cb1", "text": prompts.TOO_OLD})] * 2
 
 
-MODEL_FIRST = ("cs-42 needs a model first - press Resume on its card",
-               {"inline_keyboard": [[{"text": "Session card", "callback_data": "s:42:h"}]]})
-
-
-@pytest.mark.parametrize("origin", ["external", "local"])
-def test_a_resume_of_a_row_without_its_own_settings_points_to_the_card(live, fake_core, tg,
-                                                                       origin):
-    # an external or `wm run` row stores no model, effort or mode: core refuses a bare resume,
-    # and the card's Resume is where the model is asked
-    world(fake_core, worlds.session(42, 1, state="ended", origin=origin, model=None,
+def test_a_resume_of_a_row_without_its_own_settings_takes_the_machines_default(
+        live, fake_core, tg):
+    # an external row stores no model, effort or mode: core refuses a bare resume, so the
+    # Mac's default model goes with it
+    world(fake_core, worlds.session(42, 1, state="ended", origin="external", model=None,
                                     effort=None, permission_mode=None))
     replies.handle_reply(live, prompt_reply("cs-42 · resume with a message"))
     bot.handle_update(live, press("rr:42"))
+    settings = {"model": "opus", "effort": "high", "permission_mode": "auto"}
+    assert posts(fake_core) == [("/api/sessions/42/resume", {"message": "go on", **settings}),
+                                ("/api/sessions/42/resume", {"message": "carry on", **settings})]
+    assert [kw["text"] for name, kw in tg.calls if name == "send_message"] == [
+        "Resume sent - cs-42"]
+
+
+def test_a_resume_of_a_row_without_settings_on_a_silent_machine_says_why(live, fake_core, tg):
+    worlds.serve(fake_core, [worlds.machine(1, "Mac Studio", agents=None)],
+                 [worlds.session(42, 1, state="ended", origin="external", model=None,
+                                 effort=None, permission_mode=None)])
+    replies.handle_reply(live, prompt_reply("cs-42 · resume with a message"))
     assert posts(fake_core) == []
-    text, markup = MODEL_FIRST
-    assert tg.calls == [
-        ("send_message", {"chat_id": OWNER, "text": text, "reply_markup": markup,
-                          "parse_mode": "HTML", "silent": False, "reply_to": 7,
-                          "force_reply": False, "link_preview": True,
-                          "force_reply_placeholder": None}),
-        ("edit_message", {"chat_id": OWNER, "message_id": 300, "text": text,
-                          "reply_markup": markup}),
-        ("answer_callback", {"callback_id": "cb1", "text": None})]
+    assert [kw["text"] for name, kw in tg.calls if name == "send_message"] == [
+        "Mac Studio has not reported its models - not resumed"]
 
 
 def test_a_live_row_without_settings_is_posted_and_cores_reason_said(live, fake_core, tg):

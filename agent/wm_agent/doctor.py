@@ -16,7 +16,8 @@ from pathlib import Path
 
 import psutil
 
-from wm_agent import cliout, install, launcher, paths, status_cli, tools, watchdog
+from wm_agent import agents_probe, cliout, install, launcher, paths, status_cli, tools, watchdog
+from wm_agent.adapters import registry
 from wm_agent.config import (
     KeepAwakeConfig,
     is_protected,
@@ -34,17 +35,8 @@ WATCHDOG_MAX_SECONDS = 60
 PANEL_GRACE_SECONDS = 60
 CSWAP_READ_MAX_SECONDS = 300
 
-CHECK_IDS: tuple[str, ...] = (
-    "wm_path", "paired", "agent_plist", "launcher", "agent_loaded", "agent_running",
-    "agent_alive", "fuse", "agent_status", "stuck_threads", "version_match", "plist_current",
-    "watchdog",
-    "core_health", "core_token", "panel_link", "hooks", "fast_hook", "tool_claude", "tool_tmux",
-    "tool_uv", "tool_git", "tool_cswap", "cswap_reads", "roots", "roots_protected", "console",
-    "keep_awake",
-)
-
 CORE_HEALTH_NOTE = "Check the network, then the server in Coolify"
-PANEL_LINK_NOTE = "Sessions run; the panel's Terminal and Chat tabs are dead until it reconnects"
+PANEL_LINK_NOTE = "Sessions run; the panel's Chat tab is dead until it reconnects"
 CONSOLE_NOTE = "Run over SSH: Keychain checks are unknown here"
 SETTINGS_NOTE = "Fix ~/.claude/settings.json by hand, then use Repair install"
 
@@ -60,6 +52,7 @@ class DoctorContext:
     tools: list[dict] | BaseException
     settings: tuple[dict, bytes | None] | BaseException
     roots: tuple[Path, ...] | BaseException
+    codex_homes: tuple[Path, ...] | BaseException
     keep_awake: KeepAwakeConfig | BaseException
     managername: str | BaseException
     launcher: str | None | BaseException
@@ -112,6 +105,7 @@ def collect_context(*, run=watchdog.run, health=public_health, tools=tools.disco
         "tools": lambda: tools(run=run),
         "settings": lambda: install._read_settings(install._settings_path()),
         "roots": lambda: load_config().roots,
+        "codex_homes": lambda: load_config().codex_homes,
         "keep_awake": load_keep_awake,
         "managername": lambda: _managername(run),
         "launcher": lambda: _launcher_reason(run),
@@ -428,7 +422,7 @@ def _tool_cswap(ctx):
     if row["found"]:
         return _passed(row["version"] or row["path"])
     agent = _agent_file(ctx) or {}
-    if agent.get("cswap_version") or agent.get("accounts"):
+    if agent.get("cswap_version") or agent.get("cswap"):
         return _failed("The agent reads cswap, but tether cannot find it",
                        action("tool:cswap", "Install cswap"))
     return _passed("Not installed: accounts are not shown")
@@ -439,14 +433,160 @@ def _cswap_reads(ctx):
         return _passed("cswap is not installed")
     if not _running(ctx):
         return _passed("Not running")
-    accounts = (_agent_file(ctx) or {}).get("accounts")
-    age = cliout.ago(accounts.get("read_at") if isinstance(accounts, dict) else None, ctx.now)
+    read = (_agent_file(ctx) or {}).get("cswap")
+    age = cliout.ago(read.get("read_at") if isinstance(read, dict) else None, ctx.now)
     fix = action("tool:cswap", "Check cswap Access")
     if age is None:
         return _failed("The agent has not read cswap yet", fix)
     if age >= CSWAP_READ_MAX_SECONDS:
         return _failed(f"Last read {age // 60} min ago", fix)
     return _passed(f"Last read {age} s ago")
+
+
+# -- the agents ----------------------------------------------------------------------------
+
+def _label(agent: str) -> str:
+    tool = next((tool for tool in tools.TOOLS if tool.id == agent), None)
+    return tool.name if tool else agent
+
+
+def _catalog_entry(ctx, agent: str) -> dict | None:
+    """The agent's row in `status.json` `agents`, or None."""
+    rows = (_agent_file(ctx) or {}).get("agents")
+    return next((row for row in rows if isinstance(row, dict) and row.get("agent") == agent),
+                None) if isinstance(rows, list) else None
+
+
+def _agent_accounts(ctx, agent: str) -> list[dict]:
+    rows = (_agent_file(ctx) or {}).get("accounts")
+    return [row for row in rows if isinstance(row, dict) and row.get("agent") == agent] \
+        if isinstance(rows, list) else []
+
+
+def _signin_id(ctx, agent: str) -> int:
+    """The account a Sign In fix signs in: cswap's active one for Claude, else the first."""
+    if agent == "claude":
+        active = ((_agent_file(ctx) or {}).get("cswap") or {}).get("active")
+        if type(active) is int and active >= 1:
+            return active
+    return 1
+
+
+def _signin(agent: str, account: int) -> dict:
+    return action(f"signin:{agent}:{account}", "Sign In")
+
+
+def _agent_tool(agent: str):
+    """Claude is required; any other agent not installed is fine, unless the agent runs it."""
+    label = _label(agent)
+
+    def judge(ctx):
+        row = _tool_row(ctx, agent)
+        if row["found"]:
+            return _passed(row["version"] or row["path"])
+        install_it = action(f"tool:{agent}", f"Install {label}")
+        if agent == registry.HOOKED_AGENT:
+            return _failed("Not found", install_it)
+        if _catalog_entry(ctx, agent) is not None:
+            return _failed(f"The agent runs {label}, but tether cannot find it", install_it)
+        return _passed(f"Not installed: {label} sessions are not offered")
+    return judge
+
+
+def _agent_version(agent: str):
+    label = _label(agent)
+
+    def judge(ctx):
+        row = _tool_row(ctx, agent)
+        if not row["found"]:
+            return _passed("Not installed")
+        minimum = agents_probe.min_version(agent)
+        version = row["version"]
+        if minimum is None:
+            return _passed(f"{version or 'Unknown version'}; no minimum")
+        if version is None:
+            return _passed(f"Unknown version; {minimum} or newer is needed")
+        if agents_probe.version_below(version, minimum):
+            return _failed(f"{version} is older than {minimum}",
+                           action(f"tool:{agent}:update", f"Update {label}"))
+        return _passed(f"{version}, {minimum} or newer is needed")
+    return judge
+
+
+def _agent_signed_in(agent: str):
+    label = _label(agent)
+
+    def judge(ctx):
+        if not _tool_row(ctx, agent)["found"]:
+            return _passed("Not installed")
+        if not _running(ctx):
+            return _passed("Unknown: the agent is not running")
+        if agent == "codex" and _agent_accounts(ctx, agent):
+            return _passed("The Codex folders check judges each folder")
+        entry = _catalog_entry(ctx, agent)
+        if entry is None:
+            return _passed(f"Unknown: the agent has not asked {label} yet")
+        if entry.get("below_min"):
+            return _passed(f"Unknown: {label} is older than its minimum version")
+        if entry.get("signed_in") is not True:
+            return _failed("Not signed in", _signin(agent, _signin_id(ctx, agent)))
+        return _passed("Signed in")
+    return judge
+
+
+def _codex_homes(ctx):
+    if not _tool_row(ctx, "codex")["found"]:
+        return _passed("Codex is not installed")
+    homes = _value(ctx.codex_homes)
+    bad = [str(home) for home in homes if not (home.is_absolute() and home.is_dir()
+                                               and os.access(home, os.R_OK | os.X_OK))]
+    if bad:
+        return _failed("Not a readable folder: " + ", ".join(bad),
+                       action("open_settings:accounts", "Open Accounts Settings"))
+    return _passed(", ".join(map(str, homes)))
+
+
+def _codex_signed_in(ctx):
+    if not _tool_row(ctx, "codex")["found"]:
+        return _passed("Codex is not installed")
+    if not _running(ctx):
+        return _passed("Unknown: the agent is not running")
+    accounts = _agent_accounts(ctx, "codex")
+    if not accounts:
+        return _passed("Unknown: the agent has not read the Codex folders yet")
+    out = [row for row in accounts if row.get("signed_in") is not True]
+    if out:
+        homes = _value(ctx.codex_homes)
+
+        def named(row: dict) -> str:
+            number = row.get("id")
+            home = homes[number - 1] if type(number) is int and 1 <= number <= len(homes) \
+                else None
+            return f"{row.get('label')} ({home})" if home else str(row.get("label"))
+
+        return _failed("Not signed in: " + ", ".join(map(named, out)),
+                       _signin("codex", out[0].get("id") or 1))
+    return _passed(f"{len(accounts)} of {len(accounts)} signed in")
+
+
+def _agent_checks() -> tuple[Check, ...]:
+    """Per agent of the registry, in its order: installed, new enough, signed in; then each
+    Codex folder."""
+    checks: list[Check] = []
+    for agent in registry.AGENTS:
+        label = _label(agent)
+        checks += [
+            Check(f"tool_{agent}", "error" if agent == registry.HOOKED_AGENT else "info",
+                  f"{label} is installed", _agent_tool(agent)),
+            Check(f"agent_version_{agent}", "warn", f"{label} is new enough",
+                  _agent_version(agent)),
+            Check(f"signed_in_{agent}", "warn", f"{label} is signed in", _agent_signed_in(agent)),
+        ]
+    if "codex" in registry.AGENTS:
+        checks += [Check("codex_homes", "error", "Every Codex folder is readable", _codex_homes),
+                   Check("codex_signed_in", "warn", "Every Codex folder is signed in",
+                         _codex_signed_in)]
+    return tuple(checks)
 
 
 def _roots(ctx):
@@ -521,7 +661,7 @@ CHECKS: tuple[Check, ...] = (
     Check("panel_link", "warn", "The panel link is open", _panel_link),
     Check("hooks", "error", "Claude Code's hooks point at tether", _hooks),
     Check("fast_hook", "error", "The fast hook is installed", _fast_hook),
-    Check("tool_claude", "error", "Claude Code is installed", _tool("claude")),
+    *_agent_checks(),
     Check("tool_tmux", "error", "tmux is installed", _tool("tmux")),
     Check("tool_uv", "error", "uv is installed", _tool("uv")),
     Check("tool_git", "error", "git is installed", _tool("git")),
@@ -532,6 +672,9 @@ CHECKS: tuple[Check, ...] = (
     Check("console", "info", "Running on this Mac's own screen", _console),
     Check("keep_awake", "info", "Keep-awake follows its setting", _keep_awake),
 )
+
+
+CHECK_IDS: tuple[str, ...] = tuple(check.id for check in CHECKS)
 
 
 def run_checks(ctx: DoctorContext, checks: tuple[Check, ...] = CHECKS) -> list[dict]:

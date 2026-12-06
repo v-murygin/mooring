@@ -11,6 +11,7 @@ import {
 } from '@/api/schedules'
 import { getSession, type SessionDetail } from '@/api/sessions'
 import { AccountSelect } from '@/components/AccountSwitch'
+import { AgentPicker } from '@/components/AgentPicker'
 import { Banner } from '@/components/Banner'
 import { Field } from '@/components/Field'
 import { FolderPicker } from '@/components/FolderPicker'
@@ -29,8 +30,12 @@ import {
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import { FolderRow, Row } from '@/routes/NewSession'
+import { effortsFor, fitEffort, modelChoices, modelsFor, pickModel } from '@/lib/agentModels'
+import {
+  CLAUDE, activeAccount, agentEntry, agentLabel, agentsOf, defaultMode, modeChoices, modesOf,
+} from '@/lib/agents'
 import { canonicalRule, DEFAULT_TZ, nextLine } from '@/lib/schedules'
-import { DEFAULT_OPTIONS, EFFORTS, MODELS, PERMISSION_MODES, withCurrent } from '@/lib/sessionOptions'
+import { DEFAULT_EFFORT, modeLabel, withCurrent } from '@/lib/sessionOptions'
 import { toneText } from '@/lib/tone'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn, errorText } from '@/lib/utils'
@@ -61,7 +66,7 @@ const CATCH_UP_HOURS = [0, 1, 3, 6, 12, 24, 48]
 /** Core's cap on a schedule's name. */
 const NAME_MAX = 80
 const DEFAULT_CATCH_UP = 12 * 60
-const BYPASS = 'bypassPermissions'
+const FULL_ACCESS = 'full'
 /** The preview is asked for this long after the last change. */
 const PREVIEW_MS = 300
 
@@ -83,9 +88,13 @@ interface Draft {
   cwd: string
   account: number | null
   worktree: boolean
-  model: string
+  /** null: Claude when the Mac runs it signed in, else its first signed-in agent. */
+  agent: string | null
+  /** null: the Mac's default for the agent. Drawn and sent fitted to the Mac's models. */
+  model: string | null
   effort: string
-  permission_mode: string
+  /** null: the agent's default mode. */
+  permission_mode: string | null
   when: When
   tz: string
   overlap: Overlap
@@ -148,11 +157,12 @@ function draftOf(s?: Schedule): Draft {
     title: s?.title ?? '',
     machineId: s?.machine_id ?? null,
     cwd: s?.cwd ?? '',
-    account: s?.switch_to ?? null,
+    account: s?.account ?? null,
     worktree: s?.worktree ?? false,
-    model: s?.model ?? DEFAULT_OPTIONS.model,
-    effort: s?.effort ?? DEFAULT_OPTIONS.effort,
-    permission_mode: s?.permission_mode ?? DEFAULT_OPTIONS.permission_mode,
+    agent: s?.agent ?? null,
+    model: s?.model ?? null,
+    effort: s?.effort ?? DEFAULT_EFFORT,
+    permission_mode: s?.permission_mode ?? null,
     when: whenOf(s?.recurrence, s?.tz ?? DEFAULT_TZ),
     tz: s?.tz ?? DEFAULT_TZ,
     overlap: s?.overlap ?? 'skip',
@@ -181,28 +191,29 @@ function draftFromSession(src: SessionDetail['session']): Partial<Draft> {
     machineId: src.machine_id,
     cwd,
     worktree: Boolean(tree),
-    model: src.model ?? DEFAULT_OPTIONS.model,
-    effort: src.effort ?? DEFAULT_OPTIONS.effort,
-    permission_mode: src.permission_mode ?? DEFAULT_OPTIONS.permission_mode,
+    agent: src.agent,
+    model: src.model,
+    effort: src.effort ?? DEFAULT_EFFORT,
+    permission_mode: src.permission_mode,
   }
 }
 
-/** The whole body, or null until the form names a machine and a folder.
- *  `switch_to` is the account picked, or null for "Keep the current account":
- *  a schedule runs later, on whatever account the Mac is on then, so the
- *  Mac's account today plays no part. */
+/** The whole body, or null until the form names a machine, a folder, an agent, a model
+ *  and a mode. `account` is the account of the agent each run's session is pinned to, or
+ *  null for the agent's active account at the time of the run. */
 function bodyOf(d: Draft, machineId: number | null): ScheduleBody | null {
-  if (machineId === null || !d.cwd) return null
+  if (machineId === null || !d.cwd || d.agent === null || d.model === null || d.permission_mode === null) return null
   return {
     name: d.name.trim(),
     machine_id: machineId,
     cwd: d.cwd,
     prompt: d.prompt,
     title: d.title.trim() || null,
+    agent: d.agent,
     model: d.model,
     effort: d.effort,
     permission_mode: d.permission_mode,
-    switch_to: d.account,
+    account: d.account,
     worktree: d.worktree,
     recurrence: recurrenceOf(d.when),
     tz: d.tz,
@@ -212,13 +223,13 @@ function bodyOf(d: Draft, machineId: number | null): ScheduleBody | null {
 }
 
 const SIMPLE = [
-  'name', 'machine_id', 'cwd', 'prompt', 'model', 'effort', 'permission_mode', 'worktree', 'tz', 'overlap',
+  'name', 'machine_id', 'cwd', 'prompt', 'agent', 'model', 'effort', 'permission_mode', 'worktree', 'tz', 'overlap',
   'catch_up_minutes',
 ] as const
 
 /** Only what differs from the stored schedule. Never `enabled`: a `once`
  *  that has run is stored disabled, and a whole-form save would read as a
- *  pause and cancel its waiting run. Clearing the title or the account switch
+ *  pause and cancel its waiting run. Clearing the title or the pinned account
  *  is an explicit null. */
 function changesOf(s: Schedule, body: ScheduleBody): Partial<ScheduleBody> {
   const out: Record<string, unknown> = {}
@@ -226,7 +237,7 @@ function changesOf(s: Schedule, body: ScheduleBody): Partial<ScheduleBody> {
     if (body[key] !== s[key]) out[key] = body[key]
   }
   if ((body.title ?? null) !== s.title) out.title = body.title ?? null
-  if ((body.switch_to ?? null) !== s.switch_to) out.switch_to = body.switch_to ?? null
+  if ((body.account ?? null) !== s.account) out.account = body.account ?? null
   if (canonicalRule(body.recurrence) !== canonicalRule(s.recurrence)) out.recurrence = body.recurrence
   return out as Partial<ScheduleBody>
 }
@@ -235,7 +246,7 @@ function changesOf(s: Schedule, body: ScheduleBody): Partial<ScheduleBody> {
 function createBody(body: ScheduleBody): ScheduleBody {
   const out = { ...body }
   if (out.title === null) delete out.title
-  if (out.switch_to === null) delete out.switch_to
+  if (out.account === null) delete out.account
   return out
 }
 
@@ -399,7 +410,28 @@ export function ScheduleForm({ schedule, upcoming, onSaved }: {
   const ordered: Machine[] = machines ? [...machines].sort((a, b) => Number(reachable(b)) - Number(reachable(a))) : []
   const machineId = draft.machineId ?? ordered.find(reachable)?.id ?? null
   const machine = ordered.find((m) => m.id === machineId)
-  const body = bodyOf(draft, machineId)
+  // The agent: the chosen one while the Mac reports it, the stored one while the machine is
+  // the stored one (a Mac that has not reported its agents still keeps its schedule's), else
+  // Claude when signed in, else the Mac's first signed-in agent.
+  const reported = agentsOf(machine)
+  const usable = reported.filter((a) => a.signed_in !== false && a.below_min !== true).map((a) => a.agent)
+  const stored = schedule !== undefined && machineId === schedule.machine_id && draft.agent === schedule.agent
+  const agent = draft.agent !== null && (stored || reported.some((a) => a.agent === draft.agent)) ? draft.agent
+    : usable.includes(CLAUDE) ? CLAUDE : usable[0] ?? null
+  const entry = agent === null ? null : agentEntry(machine, agent)
+  // The Mac's own models for the agent. A new schedule draws and sends one it offers; an
+  // edit keeps the stored model and effort as they are, listed or not, until the owner
+  // changes them, so Save sends only what changed (core refuses a model the Mac no longer
+  // offers).
+  const models = agent === null ? [] : modelsFor(machine, agent)
+  const keepModel = stored && draft.model === schedule.model
+  const model = keepModel ? draft.model : agent === null ? null : pickModel(machine, agent, draft.model)
+  const efforts = agent === null || model === null ? [] : effortsFor(machine, agent, model)
+  const effort = keepModel && draft.effort === schedule.effort ? draft.effort : fitEffort(efforts, draft.effort)
+  // A mode the agent keeps stands; another, or none, is the agent's default.
+  const mode = draft.permission_mode !== null && (entry === null || modesOf(entry).includes(draft.permission_mode))
+    ? draft.permission_mode : defaultMode(agent ?? CLAUDE, entry)
+  const body = bodyOf({ ...draft, agent, model, effort, permission_mode: mode }, machineId)
   const changes = schedule && body ? changesOf(schedule, body) : null
   const dirty = changes !== null && Object.keys(changes).length > 0
   // An empty day list is core's "every day": not what Selected days means.
@@ -412,6 +444,10 @@ export function ScheduleForm({ schedule, upcoming, onSaved }: {
   function pickMachine(id: number) {
     setDraft((d) => ({ ...d, machineId: id, cwd: '', account: null }))
     setBrowsing(false)
+  }
+
+  function pickAgent(next: string) {
+    setDraft((d) => ({ ...d, agent: next, model: null, permission_mode: null, account: null }))
   }
 
   async function submit(e: FormEvent) {
@@ -454,7 +490,7 @@ export function ScheduleForm({ schedule, upcoming, onSaved }: {
           <TextField label="Name" value={draft.name} onChange={(v) => set('name', v)} />
         </FormRow>
         <FormRow>
-          <PromptField value={draft.prompt} onChange={(v) => set('prompt', v)} />
+          <PromptField agent={agent ?? CLAUDE} value={draft.prompt} onChange={(v) => set('prompt', v)} />
         </FormRow>
         <FormRow>
           <TextField label="Title" value={draft.title} onChange={(v) => set('title', v)}
@@ -510,11 +546,10 @@ export function ScheduleForm({ schedule, upcoming, onSaved }: {
                   onPick={(path) => { set('cwd', path); setBrowsing(false) }} />
               </li>
             )}
-            {machine.accounts && machine.accounts.active !== null && (
+            {agent !== null && activeAccount(machine, agent) && (
               <Row tile={<UserRound aria-hidden="true" strokeWidth={1.75} />} className="py-2.5">
                 <div className="min-w-0 flex-1">
-                  <AccountSelect machine={machine} value={draft.account} onChange={(n) => set('account', n)}
-                    onKeep={() => set('account', null)} />
+                  <AccountSelect machine={machine} agent={agent} value={draft.account} onChange={(n) => set('account', n)} />
                 </div>
               </Row>
             )}
@@ -535,18 +570,29 @@ export function ScheduleForm({ schedule, upcoming, onSaved }: {
       )}
 
       <ItemGroup title="How">
+        {machine && reported.length > 0 && (
+          <FormRow>
+            <AgentPicker machine={machine} value={agent} onChange={pickAgent} />
+          </FormRow>
+        )}
         <FormRow>
-          <Choice label="Model" value={draft.model} onChange={(v) => set('model', v)}
-            options={withCurrent(MODELS, draft.model).map((v) => ({ value: v, label: v }))} />
+          {model === null ? (
+            <Notice tone="warn">{`${machine?.name ?? 'The Mac'} has not reported its models yet - wait for its agent to start`}</Notice>
+          ) : (
+            <Choice label="Model" value={model} onChange={(v) => set('model', v)}
+              options={modelChoices(models, model)} />
+          )}
         </FormRow>
+        {efforts.length > 0 && (
+          <FormRow>
+            <Choice label="Effort" value={effort} onChange={(v) => set('effort', v)}
+              options={withCurrent(efforts, effort).map((v) => ({ value: v, label: v }))} />
+          </FormRow>
+        )}
         <FormRow>
-          <Choice label="Effort" value={draft.effort} onChange={(v) => set('effort', v)}
-            options={withCurrent(EFFORTS, draft.effort).map((v) => ({ value: v, label: v }))} />
-        </FormRow>
-        <FormRow>
-          <Choice label="Permission mode" value={draft.permission_mode} onChange={(v) => set('permission_mode', v)}
-            options={withCurrent(PERMISSION_MODES, draft.permission_mode).map((v) => ({ value: v, label: v }))} />
-          {draft.permission_mode === BYPASS && (
+          <Choice label="Permission mode" value={mode} onChange={(v) => set('permission_mode', v)}
+            options={modeChoices(entry, mode).map((v) => ({ value: v, label: modeLabel(v) }))} />
+          {mode === FULL_ACCESS && (
             <Notice tone="warn">Runs unattended with every permission granted</Notice>
           )}
         </FormRow>
@@ -632,11 +678,11 @@ export function ScheduleForm({ schedule, upcoming, onSaved }: {
   )
 }
 
-function PromptField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function PromptField({ agent, value, onChange }: { agent: string; value: string; onChange: (v: string) => void }) {
   const id = useId()
   return (
     <Field label="Prompt" htmlFor={id}>
-      <Textarea id={id} rows={4} value={value} placeholder="What should Claude do each time?"
+      <Textarea id={id} rows={4} value={value} placeholder={`What should ${agentLabel(agent)} do each time?`}
         onChange={(e) => onChange(e.target.value)} />
     </Field>
   )

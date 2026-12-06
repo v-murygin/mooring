@@ -3,8 +3,11 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 import App from './App'
 
-// Both lazy chunks fail to load, as an old tab's hashed files do after a deploy.
+// Every lazy chunk fails to load, as an old tab's hashed files do after a deploy.
 vi.mock('./routes/Schedules', () => {
+  throw new Error('Failed to fetch dynamically imported module')
+})
+vi.mock('./routes/Shell', () => {
   throw new Error('Failed to fetch dynamically imported module')
 })
 vi.mock('./components/CommandPalette', () => {
@@ -33,6 +36,15 @@ describe('a chunk that cannot load', () => {
     vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, reload })
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
     expect(reload).toHaveBeenCalledOnce()
+  })
+
+  it('the shell screen, the only one with xterm, is a chunk of its own', async () => {
+    // It resolves lazily or not at all: the mock above makes a static import of the screen
+    // fail this whole file, so only the route's own dynamic import can reach it.
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    open('/machines/3/shell')
+    expect(await screen.findByText('Could not load this screen.')).toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: 'Primary' })).toBeInTheDocument()
   })
 
   it('a palette that cannot load leaves the screen in place', async () => {

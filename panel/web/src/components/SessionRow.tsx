@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from 'react'
 import {
-  Archive, ArchiveRestore, Check, Cloud, Copy, ExternalLink, FolderOpen, PenLine, Moon, SquareArrowOutUpRight, SquareTerminal, TriangleAlert, WifiOff,
+  Archive, ArchiveRestore, Check, Cloud, Copy, ExternalLink, FolderOpen, PenLine, Moon, SquareArrowOutUpRight, TriangleAlert, WifiOff,
   type LucideIcon,
 } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -32,7 +32,6 @@ import { cn } from '@/lib/utils'
 
 const ORIGIN_ICON: Record<SessionOrigin, LucideIcon> = {
   platform: Cloud,
-  local: SquareTerminal,
   external: ExternalLink,
 }
 

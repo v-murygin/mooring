@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 
 from . import (
     answer_buttons,
+    continue_as,
     history,
     home,
     link,
@@ -190,7 +191,8 @@ CALLBACKS = {
     "nw": _new_prompt,
     "h": _screen(home),
     **{prefix: _screen(sessions_view) for prefix in ("sl", "s", "sc", "sx", "sxc", "rn", "rp",
-                                                      "tp", "sa", "su", "ts", "tsp", "tt")},
+                                                      "tp", "sa", "su", "ts", "tsp", "tt",
+                                                      "cp", "cpc", "mc", "mca", "mci")},
     **{prefix: _screen(machines_view) for prefix in ("ml", "m", "wd", "wdc", "wu", "wo",
                                                       "we")},
     **{prefix: _screen(history) for prefix in ("hm", "hi", "hg")},
@@ -199,6 +201,7 @@ CALLBACKS = {
     **{prefix: _screen(live) for prefix in ("lx", "lxc", "lxn")},
     "cf": _screen(settings_view),
     "rr": _screen(prompts),
+    **{prefix: _screen(continue_as) for prefix in ("pa", "pac", "pax")},
 }
 
 

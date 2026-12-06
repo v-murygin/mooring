@@ -1,7 +1,7 @@
 import { ApiError, fetchJson, socketUrl } from '@/api/client'
 import { reloadForAccess } from '@/lib/access'
 
-export type SessionOrigin = 'platform' | 'local' | 'external'
+export type SessionOrigin = 'platform' | 'external'
 
 export type SessionFilter = {
   view?: 'active' | 'ended' | 'all' | 'archived'
@@ -10,15 +10,22 @@ export type SessionFilter = {
   origin?: SessionOrigin
 }
 
-/** One open dialog on a session (core `states.Marker`, as stored in `markers`). */
+/** One open dialog on a session (core `states.Marker`, as stored in `markers`).
+ *  `request_id` is the agent's request it waits on; null for a marker nothing can answer
+ *  (`startup`, `quota`). An approval's `options` are the decisions it offers. */
 export interface Marker {
   id: number
   kind: string
+  request_id: string | null
   tool_name?: string | null
   options?: string[]
   multi?: boolean
   text?: string | null
 }
+
+/** What a session's agent can do (`agent.identified`'s `capabilities`); null until the agent
+ *  has identified itself. The fronts read these, never the agent's name. */
+export type Capabilities = Record<string, boolean>
 
 /** A session's own git worktree: set from the start result;
  *  `removed_at` once removed, `kept_at` (+ `has_changes`) once the automatic
@@ -40,6 +47,8 @@ export interface SessionRow {
   machine_name: string
   online: boolean
   asleep?: boolean
+  /** The account the session is pinned to; null for a session on the Mac's active
+   *  account, which follows a switch of the Mac. */
   account: number | null
   origin: SessionOrigin
   title: string | null
@@ -59,10 +68,16 @@ export interface SessionRow {
   last_activity_at: string | null
   ended_at: string | null
   end_reason: string | null
+  /** Why the last turn failed; `usage_limit` while the session is paused at the limit. */
+  last_error?: string | null
   tmux_name: string | null
+  /** The agent the session runs (`claude`, `codex`, ...). */
+  agent: string
+  /** The agent's own id of the conversation; null until the agent says it. */
+  agent_session_id?: string | null
+  capabilities?: Capabilities | null
   /** The 0.4.0 columns are optional here so a row from an older core, or a
    *  fixture written before them, still types; core 0.4.0 always sends them. */
-  claude_session_id?: string | null
   archived_at?: string | null
   forked_from?: number | null
   worktree?: Worktree | null
@@ -111,8 +126,11 @@ export interface QuestionAnswer {
   other?: string | null
 }
 
+/** An approval's decisions, as core offers them; the panel writes its own labels. */
+export type Decision = 'allow' | 'allow_always' | 'deny'
+
 export interface AnswerOffer {
-  buttons: { choice: string; label: string }[]
+  buttons: { decision: Decision }[]
   reason: string | null
   /** A dialog with several questions or a multi-select one: `buttons` is empty then. */
   questions?: AnswerQuestion[]
@@ -129,6 +147,18 @@ export interface SessionDetail {
     /** Another session's worktree (removed or not) that holds this session's
      *  folder, for a session with no worktree of its own, such as a fork. */
     in_worktree?: Pick<Worktree, 'path' | 'repo'> | null
+  /** Continue on the Mac was asked for during a turn and waits
+   *  for the turn to end. */
+  handoff_pending?: boolean
+  /** A stop sent after the newest start or resume, a handoff's too,
+   *  waits, was taken or is done, and the session has not ended. */
+  stopping?: boolean
+  /** For an ended `handed_off` row: the command that opens the
+   *  conversation again on its Mac (ids only); null for any other row. */
+  continue_command?: string | null
+  /** Where a hand-started session runs, from its entrypoint;
+   *  null for one with none. */
+  runs_in?: 'terminal' | 'desktop' | 'ide' | null
   }
   events: SessionEvent[]
   answer: AnswerOffer
@@ -137,12 +167,15 @@ export interface SessionDetail {
 export interface NewSessionBody {
   machine_id: number
   cwd: string
+  /** One of the Mac's reported agents; a fork leaves it out and takes its source's. */
+  agent?: string
   model: string
   effort: string
   permission_mode: string
   prompt?: string
   title?: string
-  switch_to?: number
+  /** Pins the session to this account; left out, it runs on the Mac's active account. */
+  account?: number
   resume_from?: string
   /** The source session's id: core takes its folder and conversation. */
   fork_from?: number
@@ -158,7 +191,9 @@ export interface ResumeBody {
   effort?: string
   permission_mode?: string
   message?: string
-  switch_to?: number
+  /** Left out, the session keeps its pin; null unpins it (the Mac's active account);
+   *  a number pins it to that account. */
+  account?: number | null
 }
 
 export type CommandState = 'pending' | 'claimed' | 'done' | 'failed' | 'expired'
@@ -207,18 +242,30 @@ export const stopSession = (id: number) => post<{ command_id: string }>(`/sessio
 export const resumeSession = (id: number, body: ResumeBody) =>
   post<{ command_id: string }>(`/sessions/${id}/resume`, body)
 
-/** A 409 (the dialog is no longer open) rejects with `ApiError` status 409. */
+/** Continue on the Mac. `command_id` when the stop was sent (follow it with
+ *  `waitForCommand`); `pending` when the session is in a turn and core sends the stop once
+ *  the turn ends. A refusal rejects with `ApiError` carrying core's text. */
+export type HandoffResult = { command_id: string } | { pending: true }
+
+export const handoffSession = (id: number) => post<HandoffResult>(`/sessions/${id}/handoff`)
+
+/** What core hands back for a consumed marker: the agent's request and the answer to give
+ *  it, a decision or the whole answer of a question. A 409 (the dialog is no longer open)
+ *  rejects with `ApiError` status 409. */
+export type Answered =
+  | { request_id: string; decision: string }
+  | { request_id: string; answers: Record<string, string> }
+
 export const answer = (
   id: number,
-  body: { marker_id: number; choice: string; generation: number; text?: string },
-) => post<{ keys: string; expect: string }>(`/sessions/${id}/answers`, body)
+  body: { marker_id: number; generation: number; decision: Decision },
+) => post<Answered>(`/sessions/${id}/answers`, body)
 
-/** The same endpoint for a dialog with `questions`: one answer per question, in order.
- *  The free text rides inside the keys core returns. */
+/** The same endpoint for a dialog with `questions`: one answer per question, in order. */
 export const answerQuestions = (
   id: number,
   body: { marker_id: number; generation: number; answers: QuestionAnswer[] },
-) => post<{ keys: string; expect: string }>(`/sessions/${id}/answers`, body)
+) => post<Answered>(`/sessions/${id}/answers`, body)
 
 /** Only an ended session can be archived (409 otherwise); idempotent. */
 export const archiveSession = (id: number) => post<{ session: SessionRow }>(`/sessions/${id}/archive`)
@@ -284,13 +331,11 @@ export const sessionSocketUrl = (id: number) => socketUrl(`/ws/session/${id}`)
 // A 503 is "machine offline", a 504 "machine did not answer", a 409 the
 // agent's reason (`outside_roots`, `no_folder`, a git refusal...).
 
-/** One `/` suggestion from the agent's `commands` answer. */
+/** One `/` suggestion: a slash command of the live session, as Claude reported it. */
 export interface CommandItem {
   name: string
-  kind: 'command' | 'skill'
-  source: 'user' | 'project' | 'plugin'
-  plugin: string | null
   description: string | null
+  argument_hint: string | null
 }
 
 /** One `@` suggestion: a path relative to the session's folder. */

@@ -1,19 +1,47 @@
 import { fetchJson } from '@/api/client'
 
+/** One account of one agent on the Mac, from its heartbeat. `id` counts from 1 within its
+ *  agent (Claude's cswap number, Codex's home folder); `active` marks the one a session of
+ *  that agent without an account runs on. `usage` is `{fiveHour: {pct, resetsAt},
+ *  sevenDay: {pct, resetsAt}}` or null. */
 export interface Account {
-  number: number
-  email: string | null
-  alias: string | null
+  agent: string
+  id: number
+  label: string
   active: boolean
+  signed_in: boolean
   usage: Record<string, unknown> | null
-  login_expires_at: string | null
 }
 
-/** NULL on the machine until its agent's first report. */
-export interface Accounts {
-  active: number | null
-  accounts: Account[]
-  auto_running: boolean
+/** An account as every list names it: `#2 - work`. */
+export function accountLabel(a: Pick<Account, 'id' | 'label'>): string {
+  return a.label ? `#${a.id} - ${a.label}` : `#${a.id}`
+}
+
+/** One model an agent offers, as Claude names it: `value` is what a session stores and
+ *  core checks, `label` what a picker shows, `efforts` the levels it takes (none: no
+ *  effort choice). */
+export interface AgentModel {
+  value: string
+  label: string
+  efforts: string[]
+}
+
+/** One agent on the Mac, from its heartbeat: its models, the Tether modes it keeps and what
+ *  it can do (the table `agent.identified` carries). Claude's also says whether cswap's
+ *  automatic account switch runs. Read it through `lib/agents`. */
+export interface AgentReport {
+  agent: string
+  version: string | null
+  signed_in: boolean | null
+  models: AgentModel[]
+  default_model: string | null
+  modes: string[]
+  capabilities: Record<string, boolean>
+  /** The first version Tether runs, or null; `below_min` when the Mac's is older. */
+  min_version: string | null
+  below_min: boolean
+  auto_switch?: { running: boolean }
 }
 
 export interface Machine {
@@ -25,10 +53,12 @@ export interface Machine {
   last_seen_at: string | null
   agent_version: string | null
   cswap_version: string | null
-  /** Derived from `accounts.auto_running`; null while `accounts` is. */
-  cswap_auto: boolean | null
   roots: string[] | null
-  accounts: Accounts | null
+  /** Every agent's accounts in one list; null until the Mac's first report. Read it
+   *  through `lib/agents`. */
+  accounts: Account[] | null
+  /** The agents the Mac runs; null until its first report. Read it through `lib/agents`. */
+  agents: AgentReport[] | null
   recent_folders: string[] | null
   has_watchdog: boolean
   non_ended_sessions: number

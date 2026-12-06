@@ -18,23 +18,8 @@ from wm_panel import relay
 
 @pytest.fixture(autouse=True)
 def fresh_registry(monkeypatch):
-    """A registry per test: a leaked claim or ack would couple the tests."""
+    """A registry per test: a leaked ack would couple the tests."""
     monkeypatch.setattr(relay, "registry", relay.Registry())
-    monkeypatch.setattr(relay, "_route_locks", {})
-
-
-@pytest.fixture(autouse=True)
-def typed_reports(monkeypatch):
-    """Every `POST /api/sessions/<id>/typed` the relay makes, instead of a real core."""
-    reports = []
-
-    def call(method, path, body=None, **_):
-        reports.append((method, path, body))
-        return 200, {"noticed": False}
-
-    monkeypatch.setattr(relay, "_typed_at", {})
-    monkeypatch.setattr(relay.upstream, "call", call)
-    return reports
 
 
 class FakeWs:
@@ -75,11 +60,15 @@ class FakeWs:
         self.sent.clear()
 
 
-def acker(delay=0.0, ok=True, reason=None):
-    """An agent that answers every acked `keys` frame after `delay` seconds."""
+ACTIONS = ("prompt", "decide", "interrupt", "mode", "model")
+
+
+def acker(delay=0.0, ok=True, reason=None, **extra):
+    """An agent that answers every acked `prompt`, `decide`, `interrupt`, `mode` and `model`
+    frame after `delay` seconds; `extra` adds fields to the ack (`queued`, `steered`, `next_turn`)."""
     def on_send(ws, frame):
-        if frame["t"] == "keys" and "ack" in frame:
-            answer = {"t": "ack", "ack": frame["ack"], "ok": ok}
+        if frame["t"] in ACTIONS and "ack" in frame:
+            answer = {"t": "ack", "ack": frame["ack"], "ok": ok, **extra}
             if reason is not None:
                 answer["reason"] = reason
             asyncio.get_running_loop().call_later(delay, ws.push, answer)
@@ -98,18 +87,12 @@ async def agent(machine_id, on_send=None):
     return ws
 
 
-async def viewer(session_id, machine_id, streams=("terminal",)):
+async def viewer(session_id, machine_id, streams=("chat",)):
     ws = FakeWs()
     v = relay.registry.attach_viewer(ws, session_id, machine_id, frozenset(streams))
     asyncio.create_task(relay.serve_viewer(ws, v))
     await settle()
     return ws, v
-
-
-async def claim(ws):
-    ws.push({"t": "claim"})
-    await settle()
-    return ws.frames("claim")[-1]["writer"]
 
 
 HEX_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -120,29 +103,24 @@ HEX_ID = re.compile(r"^[0-9a-f]{32}$")
 def test_two_machines_never_cross():
     async def body():
         w1, v1 = await viewer("1", 1)
-        w2, v2 = await viewer("2", 2)
+        w2, _ = await viewer("2", 2)
         a = await agent(1)
         assert {"t": "agent", "online": True} not in w2.frames()   # machine 1 came up, not 2
         b = await agent(2)
-        assert a.frames("attach") == [{"t": "attach", "session": "1", "viewer": v1.viewer_id}]
-        assert b.frames("attach") == [{"t": "attach", "session": "2", "viewer": v2.viewer_id}]
         w1.clear()
         w2.clear()
 
-        b.push({"t": "out", "session": "1", "b64": "eA=="})
+        chat = {"t": "chat", "session": "1", "viewer": v1.viewer_id, "items": []}
+        b.push(chat)
         await settle()
         assert w1.sent == [] and w2.sent == []
-
-        raw = json.dumps({"t": "out", "session": "1", "b64": "eA=="})
-        a.push(raw)
+        a.push(chat)
         await settle()
-        assert w1.sent == [raw] and w2.sent == []
+        assert w1.frames("chat") == [chat] and w2.sent == []
 
-        assert await claim(w2) is True
-        w2.push({"t": "keys", "text": "ls\r"})
+        w2.push({"t": "prompt", "text": "hi", "ack": "p1"})
         await settle()
-        assert b.frames("keys") == [{"t": "keys", "session": "2", "text": "ls\r"}]
-        assert a.frames("keys") == []
+        assert [f["text"] for f in b.frames("prompt")] == ["hi"] and a.frames("prompt") == []
 
         future = relay.registry.expect_ack(1, "x1")
         b.push({"t": "ack", "ack": "x1", "ok": True})
@@ -155,242 +133,401 @@ def test_two_machines_never_cross():
     asyncio.run(body())
 
 
-def test_chat_and_terminal_viewers_get_only_their_stream():
+def test_a_chat_frame_reaches_only_the_viewer_it_names():
     async def body():
-        wt, t = await viewer("1", 1, ("terminal",))
-        wc, c = await viewer("1", 1, ("chat",))
+        w1, v1 = await viewer("1", 1)
+        w2, _ = await viewer("1", 1)
         a = await agent(1)
-        wt.clear()
-        wc.clear()
+        w1.clear()
+        w2.clear()
 
-        out = json.dumps({"t": "out", "session": "1", "b64": "eA=="})
-        a.push(out)
-        a.push({"t": "out", "session": "1", "b64": "eQ==", "viewer": c.viewer_id})
+        to_1 = json.dumps({"t": "chat", "session": "1", "viewer": v1.viewer_id, "items": []})
+        a.push(to_1)
         await settle()
-        assert wt.sent == [out] and wc.sent == []
+        assert w1.sent == [to_1] and w2.sent == []
 
-        to_c = json.dumps({"t": "chat", "session": "1", "viewer": c.viewer_id, "entries": []})
-        a.push(to_c)
-        a.push({"t": "chat", "session": "1", "viewer": t.viewer_id, "entries": []})
+        # The terminal stream is gone: an `out` frame reaches nobody.
+        a.push({"t": "out", "session": "1", "b64": "eA=="})
+        a.push({"t": "out", "session": "1", "viewer": v1.viewer_id, "b64": "eA=="})
         await settle()
-        assert wc.sent == [to_c] and wt.sent == [out]
+        assert w1.sent == [to_1] and w2.sent == []
 
     asyncio.run(body())
 
 
-def test_keys_without_the_writer_claim_are_dropped():
-    async def body():
-        wt, _ = await viewer("1", 1, ("terminal",))
-        wc, _ = await viewer("1", 1, ("chat",))
-        a = await agent(1)
+# --- prompt, decide and interrupt -------------------------------------------
 
-        wt.push({"t": "keys", "text": "rm -rf /"})
-        await settle()
-        assert a.frames("keys") == []
-
-        assert await claim(wt) is True
-        # The frame names another session; the relay rebuilds it from the socket's own.
-        wt.push({"t": "keys", "text": "a", "session": "99"})
-        await settle()
-        assert a.frames("keys") == [{"t": "keys", "session": "1", "text": "a"}]
-
-        wt.push({"t": "release"})
-        await settle()
-        assert await claim(wc) is False       # no terminal stream, no keyboard
-        wc.push({"t": "keys", "text": "b"})
-        wc.push({"t": "resize", "cols": 80, "rows": 24})
-        await settle()
-        assert a.frames("keys") == [{"t": "keys", "session": "1", "text": "a"}]
-        assert a.frames("resize") == []
-
-    asyncio.run(body())
-
-
-def test_browser_keys_are_reported_to_core_once_a_minute_per_session(typed_reports,
-                                                                    monkeypatch):
-    clock = [1000.0]
-    monkeypatch.setattr(relay, "_typed_clock", lambda: clock[0])
-
-    async def body():
-        w1, _ = await viewer("1", 1, ("terminal",))
-        w2, _ = await viewer("2", 1, ("terminal",))
-        await agent(1)
-        assert await claim(w1) is True and await claim(w2) is True
-        w1.push({"t": "keys", "text": "a"})
-        w1.push({"t": "keys", "text": "b"})
-        w2.push({"t": "keys", "text": "c"})
-        w1.push({"t": "resize", "cols": 80, "rows": 24})
-        await settle()
-        await asyncio.sleep(0.05)
-        # the reports run in threads, so they may land in either order
-        assert sorted(typed_reports) == [("POST", "/api/sessions/1/typed", {}),
-                                         ("POST", "/api/sessions/2/typed", {})]
-        clock[0] += relay.TYPED_REPORT_SECONDS
-        w1.push({"t": "keys", "text": "d"})
-        await settle()
-        await asyncio.sleep(0.05)
-        assert typed_reports[-1] == ("POST", "/api/sessions/1/typed", {})
-        assert len(typed_reports) == 3
-
-    asyncio.run(body())
-
-
-def test_keys_that_never_reach_an_agent_are_not_reported(typed_reports):
-    async def body():
-        w, _ = await viewer("1", 1, ("terminal",))
-        w.push({"t": "keys", "text": "a"})  # no writer claim
-        await settle()
-        await asyncio.sleep(0.05)
-        assert typed_reports == []
-
-    asyncio.run(body())
-
-
-def test_a_core_that_is_down_does_not_stop_the_keys(typed_reports, monkeypatch):
-    def down(*args, **kwargs):
-        raise relay.upstream.UpstreamDown("ConnectError")
-
-    monkeypatch.setattr(relay.upstream, "call", down)
-
-    async def body():
-        w, _ = await viewer("1", 1, ("terminal",))
-        a = await agent(1)
-        assert await claim(w) is True
-        w.push({"t": "keys", "text": "a"})
-        w.push({"t": "keys", "text": "b"})
-        await settle()
-        await asyncio.sleep(0.05)
-        assert [f["text"] for f in a.frames("keys")] == ["a", "b"]
-
-    asyncio.run(body())
-
-
-# --- the input route ---------------------------------------------------------
-
-def test_input_route_answers_panel_typing_when_a_writer_holds_the_claim():
-    async def body():
-        w, _ = await viewer("1", 1)
-        a = await agent(1, acker())
-        assert await claim(w) is True
-        assert await relay.route_input("1", 1, text="hi") == "panel_typing"
-        assert a.frames("keys") == []
-
-    asyncio.run(body())
-
-
-def test_input_route_takes_a_lapsed_claim_and_releases_it():
-    async def body():
-        w, v = await viewer("1", 1)
-        await agent(1, acker())
-        assert relay.registry.claim_writer(
-            "1", v, now=time.monotonic() - relay.WRITER_IDLE_SECONDS - 1) == (True, None)
-        assert await relay.route_input("1", 1, text="hi") == "sent"
-        await settle()
-        # The browser whose claim lapsed is told it lost the keyboard.
-        assert w.frames("claim")[-1] == {"t": "claim", "writer": False, "taken": True}
-        other = relay.Viewer(None, "1", 1, frozenset({"terminal"}), "probe")
-        assert relay.registry.claim_writer("1", other) == (True, None)
-        assert all(not x.viewer_id.startswith("route-")
-                   for x in relay.registry.viewers.get("1", ()))
-
-    asyncio.run(body())
-
-
-def test_input_route_says_sent_only_after_the_agent_acks():
-    async def body():
-        a = await agent(1, acker(delay=0.2))
-        task = asyncio.create_task(relay.route_input("1", 1, text="hi"))
-        await asyncio.sleep(0.1)
-        assert not task.done()
-        assert await task == "sent"
-        [frame] = a.frames("keys")
-        assert HEX_ID.match(frame.pop("ack"))
-        assert frame == {"t": "keys", "session": "1", "text": "hi", "enter": True,
-                         "guard": "prompt"}
-
-        a.clear()
-        assert await relay.route_input("1", 1, keys="1", expect="Yes") == "sent"
-        [frame] = a.frames("keys")
-        assert HEX_ID.match(frame.pop("ack"))
-        assert frame == {"t": "keys", "session": "1", "text": "1", "expect": "Yes"}
-
-        a.clear()
-        assert await relay.route_input("1", 1, keys="my answer", enter=True) == "sent"
-        [frame] = a.frames("keys")
-        assert HEX_ID.match(frame.pop("ack"))
-        assert frame == {"t": "keys", "session": "1", "text": "my answer", "enter": True}
-
-    asyncio.run(body())
-
-
-def test_a_viewer_answer_press_carries_expect_and_gets_its_own_ack():
+def test_prompt_frame_reaches_agent_without_claim():
     async def body():
         w, _ = await viewer("1", 1)
         other, _ = await viewer("1", 1)
-        a = await agent(1, acker(ok=False, reason="dialog_changed"))
-        assert await claim(w) is True
+        a = await agent(1, acker())
 
-        w.push({"t": "keys", "text": "1", "expect": "Yes", "ack": "b1"})
+        w.push({"t": "prompt", "text": "hello", "ack": "p1", "session": "99", "x": 1})
         await settle()
-        [frame] = a.frames("keys")
+        [frame] = a.frames("prompt")
         relay_ack = frame.pop("ack")
-        assert relay_ack != "b1" and HEX_ID.match(relay_ack)
-        assert frame == {"t": "keys", "session": "1", "text": "1", "expect": "Yes"}
-        assert w.frames("ack") == [{"t": "ack", "ack": "b1", "ok": False,
-                                    "reason": "dialog_changed"}]
+        assert HEX_ID.match(relay_ack) and relay_ack != "p1"
+        assert frame == {"t": "prompt", "session": "1", "text": "hello"}
+        assert w.frames("ack") == [{"t": "ack", "ack": "p1", "ok": True}]
         assert other.frames("ack") == []
+        assert relay.registry._viewer_acks == {}
 
-        # `expect` only with `ack` and never with `enter` or `guard`, and bounded.
-        w.push({"t": "keys", "text": "1", "expect": "Yes"})
-        w.push({"t": "keys", "text": "1", "expect": "Yes", "enter": True, "ack": "b9"})
-        w.push({"t": "keys", "text": "1", "expect": "Yes", "guard": "prompt", "ack": "b9"})
-        w.push({"t": "keys", "text": "1", "expect": "Y" * 201, "ack": "b9"})
-        w.push({"t": "keys", "text": "1", "expect": "Yes", "ack": "b" * 65})
+        # A second viewer prompts too: there is no keyboard to hold.
+        other.push({"t": "prompt", "text": "again", "ack": "p2"})
         await settle()
-        assert len(a.frames("keys")) == 1
+        assert [f["text"] for f in a.frames("prompt")] == ["hello", "again"]
 
-        a.on_send = None                      # the agent stops answering
-        w.push({"t": "keys", "text": "2", "expect": "No", "ack": "b2"})
+    asyncio.run(body())
+
+
+def test_a_prompt_refusal_comes_back_with_the_agents_reason():
+    async def body():
+        w, _ = await viewer("1", 1)
+        a = await agent(1, acker(ok=False, reason="busy"))
+        w.push({"t": "prompt", "text": "hello", "ack": "p1"})
         await settle()
-        assert len(a.frames("keys")) == 2
+        assert w.frames("ack") == [{"t": "ack", "ack": "p1", "ok": False, "reason": "busy"}]
+
+        a.on_send = None                      # the agent stops answering, then goes away
+        w.push({"t": "prompt", "text": "again", "ack": "p2"})
+        await settle()
         a.hang_up()
         await settle()
-        assert w.frames("ack")[-1] == {"t": "ack", "ack": "b2", "ok": False,
+        assert w.frames("ack")[-1] == {"t": "ack", "ack": "p2", "ok": False,
                                        "reason": "offline"}
+
+    asyncio.run(body())
+
+
+def test_a_prompt_with_no_agent_is_answered_offline():
+    async def body():
+        w, _ = await viewer("1", 1)
+        w.push({"t": "prompt", "text": "hello", "ack": "p1"})
+        await settle()
+        assert w.frames("ack") == [{"t": "ack", "ack": "p1", "ok": False,
+                                    "reason": "offline"}]
+        assert relay.registry._viewer_acks == {}
+
+    asyncio.run(body())
+
+
+def test_a_prompt_that_is_not_taken_never_reaches_the_agent():
+    async def body():
+        w, _ = await viewer("1", 1)
+        a = await agent(1, acker())
+        for bad in ({"text": "x", "ack": "b" * 65}, {"text": "x", "ack": 7}, {"text": "x"}):
+            w.push({"t": "prompt", **bad})
+        await settle()
+        # No usable ack: dropped, nothing to answer.
+        assert a.frames("prompt") == [] and w.frames("ack") == []
+
+        for bad in ("", 3, ["a"], None, "x" * (relay.MAX_TEXT_BYTES + 1),
+                    "\u00e9" * relay.MAX_TEXT_BYTES):
+            w.push({"t": "prompt", "text": bad, "ack": "p9"})
+        await settle()
+        assert a.frames("prompt") == []
+        reasons = [f["reason"] for f in w.frames("ack")]
+        assert reasons == ["bad_request"] * 4 + ["too_long"] * 2
+        assert all(f["ok"] is False for f in w.frames("ack"))
+
+        # A text at the limit goes through, as one frame under the agent client's max_size.
+        w.clear()
+        w.push({"t": "prompt", "text": "x" * relay.MAX_TEXT_BYTES, "ack": "p10"})
+        await settle()
+        [frame] = a.frames("prompt")
+        assert len(json.dumps(frame)) < 1024 * 1024
+        assert w.frames("ack") == [{"t": "ack", "ack": "p10", "ok": True}]
+
+    asyncio.run(body())
+
+
+def test_a_text_that_escapes_past_the_frame_limit_is_too_long():
+    async def body():
+        w, _ = await viewer("1", 1)
+        a = await agent(1, acker())
+        # 256 KiB of control characters is 1.5 MiB once JSON has escaped it.
+        w.push({"t": "prompt", "text": "\x01" * relay.MAX_TEXT_BYTES, "ack": "p1"})
+        await settle()
+        assert a.frames("prompt") == []
+        assert w.frames("ack") == [{"t": "ack", "ack": "p1", "ok": False, "reason": "too_long"}]
+
+    asyncio.run(body())
+
+
+def test_decide_frame_forwarded():
+    async def body():
+        w, _ = await viewer("1", 1)
+        a = await agent(1, acker())
+
+        w.push({"t": "decide", "request_id": "req-1", "decision": "allow", "ack": "d1",
+                "session": "99", "x": 1})
+        answers = {"Which color?": "Red", "Which sizes?": "S, M", "Why?": "blue"}
+        w.push({"t": "decide", "request_id": "req-2", "answers": answers, "ack": "d2"})
+        await settle()
+        first, second = a.frames("decide")
+        assert HEX_ID.match(first.pop("ack")) and HEX_ID.match(second.pop("ack"))
+        assert first == {"t": "decide", "session": "1", "request_id": "req-1",
+                         "decision": "allow"}
+        assert second == {"t": "decide", "session": "1", "request_id": "req-2",
+                          "answers": answers}
+        assert [f["ack"] for f in w.frames("ack")] == ["d1", "d2"]
+
+        a.on_send = acker(ok=False, reason="stale")
+        w.push({"t": "decide", "request_id": "req-3", "decision": "deny", "ack": "d3"})
+        await settle()
+        assert w.frames("ack")[-1] == {"t": "ack", "ack": "d3", "ok": False, "reason": "stale"}
+
+    asyncio.run(body())
+
+
+def test_a_decide_that_is_not_taken_never_reaches_the_agent():
+    async def body():
+        w, _ = await viewer("1", 1)
+        a = await agent(1, acker())
+        for bad in ({"request_id": "r", "ack": "d"},                                # neither
+                    {"request_id": "r", "decision": "allow", "answers": {}, "ack": "d"},  # both
+                    {"request_id": "", "decision": "allow", "ack": "d"},
+                    {"request_id": 3, "decision": "allow", "ack": "d"},
+                    {"request_id": "r" * 201, "decision": "allow", "ack": "d"},
+                    {"request_id": "r", "decision": "", "ack": "d"},
+                    {"request_id": "r", "decision": "x" * 65, "ack": "d"},
+                    {"request_id": "r", "decision": 1, "ack": "d"},
+                    {"request_id": "r", "answers": "yes", "ack": "d"},
+                    {"request_id": "r", "answers": {}, "ack": "d"},
+                    {"request_id": "r", "answers": [{"picks": [1], "other": None}], "ack": "d"},
+                    {"request_id": "r", "answers": {"Which?": 1}, "ack": "d"},
+                    {"request_id": "r", "answers": {"Why?": "x" * 70_000}, "ack": "d"}):
+            w.push({"t": "decide", **bad})
+        await settle()
+        assert a.frames("decide") == []
+        assert [f["reason"] for f in w.frames("ack")] == ["bad_decision"] * 13
+
+    asyncio.run(body())
+
+
+def test_interrupt_frame_forwarded():
+    async def body():
+        w, _ = await viewer("1", 1)
+        a = await agent(1, acker())
+        w.push({"t": "interrupt", "ack": "i1", "session": "99", "text": "x"})
+        await settle()
+        [frame] = a.frames("interrupt")
+        assert HEX_ID.match(frame.pop("ack"))
+        assert frame == {"t": "interrupt", "session": "1"}
+        assert w.frames("ack") == [{"t": "ack", "ack": "i1", "ok": True}]
+
+    asyncio.run(body())
+
+
+def test_mode_frame_forwarded():
+    async def body():
+        w, _ = await viewer("1", 1)
+        a = await agent(1, acker())
+        names = ("ask", "auto_edit", "plan", "auto", "allowed_only", "full")
+        for name in names:
+            w.push({"t": "mode", "mode": name, "ack": "m-" + name, "session": "99", "x": 1})
+        await settle()
+        frames = a.frames("mode")
+        assert all(HEX_ID.match(f.pop("ack")) for f in frames)
+        assert frames == [{"t": "mode", "session": "1", "mode": name} for name in names]
+        assert [f["ack"] for f in w.frames("ack")] == ["m-" + name for name in names]
+        assert all(f["ok"] is True for f in w.frames("ack"))
+        assert relay.registry._viewer_acks == {}
+
+    asyncio.run(body())
+
+
+def test_model_frame_forwarded():
+    async def body():
+        w, _ = await viewer("1", 1)
+        a = await agent(1, acker())
+        w.push({"t": "model", "model": "opus[1m]", "ack": "m1", "session": "99", "x": 1})
+        w.push({"t": "model", "model": "claude-opus-4.5_x", "ack": "m2"})
+        await settle()
+        first, second = a.frames("model")
+        assert HEX_ID.match(first.pop("ack")) and HEX_ID.match(second.pop("ack"))
+        assert first == {"t": "model", "session": "1", "model": "opus[1m]"}
+        assert second == {"t": "model", "session": "1", "model": "claude-opus-4.5_x"}
+        assert w.frames("ack") == [{"t": "ack", "ack": "m1", "ok": True},
+                                   {"t": "ack", "ack": "m2", "ok": True}]
+
+    asyncio.run(body())
+
+
+def test_model_frame_carries_effort():
+    async def body():
+        w, _ = await viewer("1", 1)
+        a = await agent(1, acker())
+        w.push({"t": "model", "model": "gpt-5.5-codex", "effort": "low", "ack": "m1"})
+        await settle()
+        (frame,) = a.frames("model")
+        frame.pop("ack")
+        assert frame == {"t": "model", "session": "1", "model": "gpt-5.5-codex", "effort": "low"}
+
+        # an effort of any other shape is refused, nothing is sent
+        for bad in ("", "low; ls", "a" * 33, "hi gh", "a/b", 3, None, ["low"]):
+            w.push({"t": "model", "model": "gpt-5.5-codex", "effort": bad, "ack": "m2"})
+        await settle()
+        assert len(a.frames("model")) == 1
+        assert w.frames("ack")[-8:] == [
+            {"t": "ack", "ack": "m2", "ok": False, "reason": "bad_frame"}] * 8
+
+        # a thought level of any case, digits and . _ - is passed on
+        for good in ("LOW", "Medium", "thought_2.5-x", "a" * 32):
+            w.push({"t": "model", "model": "gpt-5.5-codex", "effort": good, "ack": "m4"})
+        await settle()
+        assert [f["effort"] for f in a.frames("model")[1:]] == ["LOW", "Medium", "thought_2.5-x", "a" * 32]
+
+        # the agent's refusal of the effort reaches the sender as its own word
+        a.on_send = acker(ok=False, reason="bad_effort")
+        w.push({"t": "model", "model": "gpt-5.5-codex", "effort": "max", "ack": "m3"})
+        await settle()
+        assert w.frames("ack")[-1] == {"t": "ack", "ack": "m3", "ok": False, "reason": "bad_effort"}
+
+    asyncio.run(body())
+
+
+def test_mode_frame_bad_name_refused():
+    async def body():
+        w, _ = await viewer("1", 1)
+        a = await agent(1, acker())
+        for bad in ("", "PLAN", "plan\n", "plan ", "bypassPermissions", "acceptEdits",
+                    "plan; ls", 3, None, ["plan"], {"mode": "plan"}):
+            w.push({"t": "mode", "mode": bad, "ack": "m1"})
+        w.push({"t": "mode", "ack": "m1"})
+        await settle()
+        assert a.frames("mode") == []
+        acks = w.frames("ack")
+        assert len(acks) == 12
+        assert all(f == {"t": "ack", "ack": "m1", "ok": False, "reason": "bad_frame"}
+                   for f in acks)
+
+    asyncio.run(body())
+
+
+def test_model_frame_shell_text_refused():
+    async def body():
+        w, _ = await viewer("1", 1)
+        a = await agent(1, acker())
+        for bad in ("", "opus; rm -rf /", "$(id)", "`id`", "opus --flag", "opus\n",
+                    "../opus", "a" * 65, "mod\u00e9l", 3, None, ["opus"]):
+            w.push({"t": "model", "model": bad, "ack": "m1"})
+        w.push({"t": "model", "ack": "m1"})
+        await settle()
+        assert a.frames("model") == []
+        acks = w.frames("ack")
+        assert len(acks) == 13
+        assert all(f == {"t": "ack", "ack": "m1", "ok": False, "reason": "bad_frame"}
+                   for f in acks)
+
+        w.push({"t": "model", "model": "a" * 64, "ack": "m2"})
+        await settle()
+        assert len(a.frames("model")) == 1
+
+    asyncio.run(body())
+
+
+def test_queued_ack_reaches_sender():
+    async def body():
+        w, _ = await viewer("1", 1)
+        other, _ = await viewer("1", 1)
+        a = await agent(1, acker(queued=True))
+        w.push({"t": "prompt", "text": "next", "ack": "p1"})
+        await settle()
+        assert w.frames("ack") == [{"t": "ack", "ack": "p1", "ok": True, "queued": True}]
+        assert other.frames("ack") == []
+        assert len(a.frames("prompt")) == 1
+
+        # `queued` is only ever the boolean true: anything else is not passed on.
+        a.on_send = acker(queued="yes")
+        w.push({"t": "prompt", "text": "later", "ack": "p2"})
+        await settle()
+        assert w.frames("ack")[-1] == {"t": "ack", "ack": "p2", "ok": True}
+
+    asyncio.run(body())
+
+
+def test_steered_ack_reaches_sender():
+    async def body():
+        w, _ = await viewer("1", 1)
+        other, _ = await viewer("1", 1)
+        a = await agent(1, acker(steered=True))
+        w.push({"t": "prompt", "text": "also this", "ack": "p1"})
+        await settle()
+        assert w.frames("ack") == [{"t": "ack", "ack": "p1", "ok": True, "steered": True}]
+        assert other.frames("ack") == []
+
+        # false passes too (the steer came too late and the text started a turn)
+        a.on_send = acker(steered=False)
+        w.push({"t": "prompt", "text": "later", "ack": "p2"})
+        await settle()
+        assert w.frames("ack")[-1] == {"t": "ack", "ack": "p2", "ok": True, "steered": False}
+
+        # only a boolean is passed on
+        a.on_send = acker(steered="yes")
+        w.push({"t": "prompt", "text": "again", "ack": "p3"})
+        await settle()
+        assert w.frames("ack")[-1] == {"t": "ack", "ack": "p3", "ok": True}
+
+    asyncio.run(body())
+
+
+def test_next_turn_ack_reaches_sender():
+    async def body():
+        w, _ = await viewer("1", 1)
+        a = await agent(1, acker(next_turn=True))
+        w.push({"t": "mode", "mode": "ask", "ack": "m1"})
+        await settle()
+        assert w.frames("ack") == [{"t": "ack", "ack": "m1", "ok": True, "next_turn": True}]
+        a.on_send = acker(next_turn=False)
+        w.push({"t": "model", "model": "gpt-5.5-codex", "ack": "m2"})
+        await settle()
+        assert w.frames("ack")[-1] == {"t": "ack", "ack": "m2", "ok": True, "next_turn": False}
+        a.on_send = acker(next_turn=1)
+        w.push({"t": "mode", "mode": "full", "ack": "m3"})
+        await settle()
+        assert w.frames("ack")[-1] == {"t": "ack", "ack": "m3", "ok": True}
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize("kind,fields", [("mode", {"mode": "plan"}), ("model", {"model": "opus"})])
+def test_every_agent_refusal_of_a_mode_or_model_reaches_the_sender(kind, fields):
+    async def body():
+        w, _ = await viewer("1", 1)
+        other, _ = await viewer("1", 1)
+        a = await agent(1)
+        for reason in ("bad_mode", "forbidden", "unknown_model", "busy", "stale",
+                       "refused", "not_mapped", "bad_frame"):
+            a.on_send = acker(ok=False, reason=reason)
+            w.push({"t": kind, **fields, "ack": "r-" + reason})
+            await settle()
+            assert w.frames("ack")[-1] == {"t": "ack", "ack": "r-" + reason, "ok": False,
+                                           "reason": reason}
         assert other.frames("ack") == []
 
     asyncio.run(body())
 
 
-def test_a_viewer_message_is_one_guarded_frame_and_its_refusal_comes_back():
-    """The message box: text and Enter in ONE frame the agent refuses while a dialog
-    is open, so Enter can never confirm a dialog's highlighted default."""
+def test_keys_frame_is_refused():
     async def body():
         w, _ = await viewer("1", 1)
-        a = await agent(1, acker(ok=False, reason="dialog_open"))
-        assert await claim(w) is True
-
-        w.push({"t": "keys", "text": "hello", "enter": True, "guard": "prompt", "ack": "m1"})
+        a = await agent(1, acker())
+        w.clear()
+        a.clear()
+        for gone in ("keys", "resize", "claim", "release", "attach", "nope"):
+            w.push({"t": gone, "text": "ls\r", "cols": 80, "rows": 24, "target": "plan",
+                    "ack": "k1"})
+        w.push({"t": 3})
         await settle()
-        [frame] = a.frames("keys")
-        assert HEX_ID.match(frame.pop("ack"))
-        assert frame == {"t": "keys", "session": "1", "text": "hello", "enter": True,
-                         "guard": "prompt"}
-        assert w.frames("ack") == [{"t": "ack", "ack": "m1", "ok": False,
-                                    "reason": "dialog_open"}]
-
-        a.on_send = acker()
-        w.push({"t": "keys", "text": "hello", "enter": True, "guard": "prompt", "ack": "m2"})
+        assert w.frames() == [{"t": "error", "reason": "unknown_frame"}] * 7
+        assert a.frames() == []
+        # A frame that is not JSON is dropped without a word, as before.
+        w.push("{not json")
+        w.push([1])
         await settle()
-        assert w.frames("ack")[-1] == {"t": "ack", "ack": "m2", "ok": True}
-
-        # A guard without an ack would refuse unheard; other values are not taken.
-        for bad in ({"guard": "prompt"}, {"guard": "none", "ack": "m3"},
-                    {"enter": "yes", "ack": "m3"}, {"enter": False, "ack": "m3"},
-                    {"ack": 7}):
-            w.push({"t": "keys", "text": "x", **bad})
-        await settle()
-        assert len(a.frames("keys")) == 2
+        assert len(w.frames()) == 7
 
     asyncio.run(body())
 
@@ -401,10 +538,9 @@ def test_a_viewer_ack_the_agent_never_sends_is_forgotten(monkeypatch):
     async def body():
         w, _ = await viewer("1", 1)
         a = await agent(1)                     # never acks
-        assert await claim(w) is True
-        w.push({"t": "keys", "text": "1", "expect": "Yes", "ack": "b1"})
+        w.push({"t": "interrupt", "ack": "b1"})
         await settle()
-        [frame] = a.frames("keys")
+        [frame] = a.frames("interrupt")
         assert relay.registry._viewer_acks
         await asyncio.sleep(0.1)
         assert relay.registry._viewer_acks == {}
@@ -416,101 +552,98 @@ def test_a_viewer_ack_the_agent_never_sends_is_forgotten(monkeypatch):
     asyncio.run(body())
 
 
-def test_route_calls_on_one_session_run_one_after_the_other():
+def test_a_closed_tab_takes_its_awaited_acks_with_it():
     async def body():
-        a = await agent(1, acker(delay=0.1))
-        first = asyncio.create_task(relay.route_input("1", 1, text="one"))
-        second = asyncio.create_task(relay.route_input("1", 1, text="two"))
-        assert await asyncio.gather(first, second) == ["sent", "sent"]
-        assert [f["text"] for f in a.frames("keys")] == ["one", "two"]
-        assert relay._route_locks == {}
-
-        # The wait for the earlier call counts against the later call's budget.
-        a.clear()
-        first = asyncio.create_task(relay.route_input("1", 1, text="one"))
-        second = asyncio.create_task(relay.route_input("1", 1, text="two", timeout=0.05))
-        assert await asyncio.gather(first, second) == ["sent", "offline"]
-        assert [f["text"] for f in a.frames("keys")] == ["one"]
-        assert relay._route_locks == {}
-
-    asyncio.run(body())
-
-
-def test_a_spent_budget_types_nothing():
-    async def body():
-        a = await agent(1, acker())
-        assert await relay.route_input("1", 1, text="hi", timeout=0) == "offline"
-        assert a.frames("keys") == []
-
-    asyncio.run(body())
-
-
-def test_dialog_open_and_dialog_changed_acks_are_their_own_outcomes():
-    async def body():
-        a = await agent(1, acker(ok=False, reason="dialog_open"))
-        assert await relay.route_input("1", 1, text="hi") == "dialog_open"
-        a.on_send = acker(ok=False, reason="dialog_changed")
-        assert await relay.route_input("1", 1, keys="1", expect="Yes") == "dialog_changed"
-        a.on_send = acker(ok=False, reason="something_else")
-        assert await relay.route_input("1", 1, text="hi") == "offline"
-
-    asyncio.run(body())
-
-
-def test_input_route_answers_offline_when_no_ack_in_10s():
-    async def body():
-        assert inspect.signature(relay.route_input).parameters["timeout"].default == 10.0
+        w, _ = await viewer("1", 1)
         a = await agent(1)
-        assert await relay.route_input("1", 1, text="hi", timeout=0.2) == "offline"
-        assert len(a.frames("keys")) == 1
-        probe = relay.Viewer(None, "1", 1, frozenset({"terminal"}), "probe")
-        assert relay.registry.claim_writer("1", probe) == (True, None)   # released
-        relay.registry.release_writer(probe)
-
-        # No agent at all: answered at once, nothing waited for.
-        started = time.monotonic()
-        assert await relay.route_input("2", 2, text="hi") == "offline"
-        assert time.monotonic() - started < 0.1
-
-        # The agent goes away while the route waits.
-        task = asyncio.create_task(relay.route_input("1", 1, text="hi", timeout=5))
+        w.push({"t": "interrupt", "ack": "b1"})
         await settle()
-        a.hang_up()
-        assert await asyncio.wait_for(task, 1) == "offline"
+        assert relay.registry._viewer_acks
+        w.hang_up()
+        await settle()
+        assert relay.registry._viewer_acks == {}
+        assert a.frames("interrupt") != []
 
     asyncio.run(body())
 
 
-def test_a_not_mapped_ack_is_not_typable():
+# --- the internal route's send ----------------------------------------------
+
+def test_route_frame_says_sent_only_after_the_agent_acks():
     async def body():
-        await agent(1, acker(ok=False, reason="not_mapped"))
-        assert await relay.route_input("1", 1, text="hi") == "not_typable"
+        a = await agent(1, acker(delay=0.05))
+        task = asyncio.create_task(relay.route_frame("1", 1, "prompt", {"text": "hi"}))
+        await settle()
+        assert not task.done()
+        [frame] = a.frames("prompt")
+        assert HEX_ID.match(frame.pop("ack"))
+        assert frame == {"t": "prompt", "session": "1", "text": "hi"}
+        assert await asyncio.wait_for(task, 1) == "sent"
+        assert relay.registry._acks == {}
+
+        assert await relay.route_frame("1", 1, "interrupt", {}) == "sent"
+        assert a.frames("interrupt")[0]["session"] == "1"
+        assert await relay.route_frame(
+            "1", 1, "decide", {"request_id": "r", "decision": "allow"}) == "sent"
+        assert a.frames("decide")[0]["request_id"] == "r"
 
     asyncio.run(body())
 
 
-def test_an_agent_reconnect_re_attaches_terminal_viewers_and_tells_them_online():
+def test_route_frame_maps_the_agents_refusals():
     async def body():
-        wt, t = await viewer("1", 1, ("terminal",))
+        a = await agent(1, acker(ok=False, reason="stale"))
+        for reason, outcome in (("stale", "stale"), ("busy", "busy"),
+                                ("not_mapped", "not_platform"), ("too_long", "too_long"),
+                                ("bad_decision", "bad_decision"), ("bad_frame", "bad_frame"),
+                                ("model_command", "model_command"), ("weird", "offline")):
+            a.on_send = acker(ok=False, reason=reason)
+            assert await relay.route_frame("1", 1, "prompt", {"text": "x"}) == outcome, reason
+        assert relay.registry._acks == {}
+
+    asyncio.run(body())
+
+
+def test_route_frame_answers_offline_without_an_agent_or_an_ack():
+    async def body():
+        assert await relay.route_frame("1", 1, "prompt", {"text": "x"}) == "offline"
+        a = await agent(1)                                   # never acks
+        started = time.monotonic()
+        assert await relay.route_frame("1", 1, "prompt", {"text": "x"}, timeout=0.1) == "offline"
+        assert time.monotonic() - started < 1
+        assert len(a.frames("prompt")) == 1
+        assert relay.registry._acks == {}
+
+        # A spent budget sends nothing.
+        assert await relay.route_frame("1", 1, "prompt", {"text": "x"}, timeout=0.0) == "offline"
+        assert len(a.frames("prompt")) == 1
+
+    asyncio.run(body())
+
+
+# --- the agent socket --------------------------------------------------------
+
+def test_an_agent_reconnect_tells_every_viewer_online_and_chat_viewers_to_reattach():
+    async def body():
         wc, _ = await viewer("1", 1, ("chat",))
+        wn, _ = await viewer("1", 1, ())
         old = await agent(1)
-        wt.clear()
         wc.clear()
+        wn.clear()
 
         new = await agent(1)
-        assert new.frames("attach") == [{"t": "attach", "session": "1", "viewer": t.viewer_id}]
-        assert wt.frames("agent") == [{"t": "agent", "online": True}]
+        assert new.frames() == []                      # no attach: the terminal is gone
         assert wc.frames("agent") == [{"t": "agent", "online": True}]
+        assert wn.frames("agent") == [{"t": "agent", "online": True}]
+        assert wc.frames("chat-reattach") == [{"t": "chat-reattach"}]
+        assert wn.frames("chat-reattach") == []
 
         old.hang_up()
         await settle()
         assert relay.registry.has_agent(1)
-        assert wt.frames("agent") == [{"t": "agent", "online": True}]
-        assert await claim(wt) is True
-        wt.push({"t": "keys", "text": "a"})
+        wc.push({"t": "interrupt", "ack": "i1"})
         await settle()
-        assert new.frames("keys") == [{"t": "keys", "session": "1", "text": "a"}]
-        assert old.frames("keys") == []
+        assert len(new.frames("interrupt")) == 1 and old.frames("interrupt") == []
 
     asyncio.run(body())
 
@@ -524,9 +657,9 @@ def test_a_stale_agent_socket_ending_leaves_the_live_one_alone():
         old = await agent(1)
         new = await agent(1, acker(delay=0.1))
         w.clear()
-        route = asyncio.create_task(relay.route_input("1", 1, text="hi"))
+        route = asyncio.create_task(relay.route_frame("1", 1, "prompt", {"text": "hi"}))
         await settle()
-        assert len(new.frames("keys")) == 1
+        assert len(new.frames("prompt")) == 1
         old.hang_up()
         await settle()
         assert relay.registry.agents[1] is new
@@ -546,29 +679,26 @@ def test_a_replaced_agent_socket_speaks_for_the_machine_no_more():
     """Re-pairing keeps the machine id: a removed Mac's socket still open after another Mac
     pairs under that id must reach none of its viewers and answer none of its waits."""
     async def body():
-        wt, t = await viewer("1", 1, ("terminal",))
         wc, c = await viewer("1", 1, ("chat",))
         old = await agent(1)
         new = await agent(1)
-        wt.clear()
         wc.clear()
         query = asyncio.create_task(relay.request_query(1, "1", "/w", "files", {}))
-        route = asyncio.create_task(relay.route_input("1", 1, text="hi", timeout=1.0))
+        route = asyncio.create_task(relay.route_frame("1", 1, "prompt", {"text": "hi"},
+                                                      timeout=1.0))
         await settle()
         [asked] = new.frames("query")
-        [keys] = new.frames("keys")
+        [prompt] = new.frames("prompt")
 
-        old.push({"t": "out", "session": "1", "b64": "eA=="})
-        old.push({"t": "out", "session": "1", "viewer": t.viewer_id, "b64": "eA=="})
-        old.push({"t": "chat", "session": "1", "viewer": c.viewer_id, "entries": []})
+        old.push({"t": "chat", "session": "1", "viewer": c.viewer_id, "items": []})
         old.push({"t": "answer", "id": asked["id"], "ok": True, "data": {"from": "old"}})
-        old.push({"t": "ack", "ack": keys["ack"], "ok": True})
+        old.push({"t": "ack", "ack": prompt["ack"], "ok": True})
         await settle()
-        assert wt.sent == [] and wc.sent == []
+        assert wc.sent == []
         assert not query.done() and not route.done()
 
         new.push({"t": "answer", "id": asked["id"], "ok": True, "data": {"from": "new"}})
-        new.push({"t": "ack", "ack": keys["ack"], "ok": True})
+        new.push({"t": "ack", "ack": prompt["ack"], "ok": True})
         assert await asyncio.wait_for(query, 1) == {"from": "new"}
         assert await asyncio.wait_for(route, 1) == "sent"
 
@@ -577,13 +707,13 @@ def test_a_replaced_agent_socket_speaks_for_the_machine_no_more():
 
 def test_after_a_reconnect_the_new_socket_carries_the_machine():
     async def body():
-        w, _ = await viewer("1", 1)
+        w, v = await viewer("1", 1)
         old = await agent(1)
         old.hang_up()
         await settle()
         new = await agent(1)
         w.clear()
-        raw = json.dumps({"t": "out", "session": "1", "b64": "eA=="})
+        raw = json.dumps({"t": "chat", "session": "1", "viewer": v.viewer_id, "items": []})
         new.push(raw)
         await settle()
         assert w.sent == [raw]
@@ -614,80 +744,14 @@ def test_closing_an_agent_closes_its_socket_and_tells_viewers_offline():
     asyncio.run(body())
 
 
-# --- one keyboard (ported) ---------------------------------------------------
+def test_the_terminal_and_writer_parts_are_gone():
+    for name in ("claim_writer", "release_writer", "may_write", "relay_out", "terminal_viewers",
+                 "_note_typed", "_browser_keys", "route_input", "_dimension", "_viewer_mode"):
+        assert not hasattr(relay, name) and not hasattr(relay.Registry, name), name
+    for name in ("WRITER_IDLE_SECONDS", "MAX_TERMINAL_DIMENSION", "MAX_KEYS_CHARS",
+                 "MAX_EXPECT_CHARS", "MAX_MODE_CHARS", "TYPED_REPORT_SECONDS"):
+        assert not hasattr(relay, name), name
 
-def test_only_one_viewer_holds_the_keyboard():
-    async def body():
-        a, _ = await viewer("1", 1)
-        b, _ = await viewer("1", 1)
-        assert await claim(a) is True
-        assert await claim(b) is False
-
-    asyncio.run(body())
-
-
-def test_a_viewer_without_the_terminal_stream_never_holds_the_keyboard():
-    async def body():
-        chat, _ = await viewer("1", 1, ("chat",))
-        await agent(1, acker())
-        assert await claim(chat) is False
-        assert await relay.route_input("1", 1, text="hi") == "sent"
-
-    asyncio.run(body())
-
-
-def test_the_displaced_writer_is_told_its_keyboard_was_taken(monkeypatch):
-    monkeypatch.setattr(relay, "WRITER_IDLE_SECONDS", 0)
-
-    async def body():
-        a, _ = await viewer("1", 1)
-        b, _ = await viewer("1", 1)
-        assert await claim(a) is True
-        assert await claim(b) is True                     # the idle lapse
-        assert a.frames("claim")[-1] == {"t": "claim", "writer": False, "taken": True}
-
-    asyncio.run(body())
-
-
-def test_an_idle_claim_is_taken_over_after_sixty_seconds():
-    registry = relay.Registry()
-    a = relay.Viewer(None, "1", 1, frozenset({"terminal"}), "v1")
-    b = relay.Viewer(None, "1", 1, frozenset({"terminal"}), "v2")
-    assert registry.claim_writer("1", a, now=1000.0) == (True, None)
-    assert registry.claim_writer(
-        "1", b, now=1000.0 + relay.WRITER_IDLE_SECONDS - 1) == (False, None)
-    assert registry.claim_writer(
-        "1", b, now=1000.0 + relay.WRITER_IDLE_SECONDS) == (True, a)
-    assert registry.may_write("1", a) is False
-
-
-def test_an_oversized_keys_frame_is_dropped_before_it_reaches_the_agent():
-    async def body():
-        w, _ = await viewer("1", 1)
-        a = await agent(1)
-        assert await claim(w) is True
-        w.push({"t": "keys", "text": "x" * (relay.MAX_KEYS_CHARS + 1)})
-        w.push({"t": "keys", "text": "x" * relay.MAX_KEYS_CHARS})
-        await settle()
-        assert [f["text"] for f in a.frames("keys")] == ["x" * relay.MAX_KEYS_CHARS]
-
-    asyncio.run(body())
-
-
-def test_a_resize_needs_the_claim_and_a_believable_geometry():
-    async def body():
-        w, _ = await viewer("1", 1)
-        b, _ = await viewer("1", 1)
-        a = await agent(1)
-        assert await claim(w) is True
-        b.push({"t": "resize", "cols": 80, "rows": 24})       # not the writer
-        w.push({"t": "resize", "cols": 99999, "rows": 24})    # not a pane
-        w.push({"t": "resize", "cols": True, "rows": 24})     # bool is an int
-        w.push({"t": "resize", "cols": 120, "rows": 40})
-        await settle()
-        assert a.frames("resize") == [{"t": "resize", "session": "1", "cols": 120, "rows": 40}]
-
-    asyncio.run(body())
 
 
 def test_a_session_id_is_a_positive_decimal_and_nothing_else():
@@ -782,84 +846,6 @@ def test_query_refused_reason_passed(caplog):
     asyncio.run(body())
     assert "query changes not_a_repo" in caplog.text and "query files ok" in caplog.text
     assert "secret/path.py" not in caplog.text and "/w" not in caplog.text
-
-
-# --- the mode switch ---------------------------------------------------------
-
-def mode_acker(mode="plan", ok=True, reason=None):
-    def on_send(ws, frame):
-        if frame["t"] == "mode":
-            answer = {"t": "ack", "ack": frame["ack"], "ok": ok, "mode": mode}
-            if reason is not None:
-                answer["reason"] = reason
-            asyncio.get_running_loop().call_soon(ws.push, answer)
-    return on_send
-
-
-def test_mode_frame_dropped_without_claim():
-    async def body():
-        w, _ = await viewer("1", 1)
-        wc, _ = await viewer("1", 1, ("chat",))
-        a = await agent(1, mode_acker())
-        w.push({"t": "mode", "target": "plan", "ack": "m1"})
-        await claim(wc)                                   # refused: no terminal stream
-        wc.push({"t": "mode", "target": "plan", "ack": "m2"})
-        await settle()
-        assert a.frames("mode") == []
-        # Dropped silently: no ack either, so nothing tells a prober what exists.
-        assert w.frames("ack") == [] and wc.frames("ack") == []
-
-    asyncio.run(body())
-
-
-def test_mode_frame_rebuilt_with_url_session():
-    async def body():
-        w, _ = await viewer("1", 1)
-        a = await agent(1)
-        assert await claim(w) is True
-        w.push({"t": "mode", "target": "plan", "ack": "m1", "session": "99", "x": 1})
-        await settle()
-        [frame] = a.frames("mode")
-        relay_ack = frame.pop("ack")
-        assert HEX_ID.match(relay_ack) and relay_ack != "m1"
-        assert frame == {"t": "mode", "session": "1", "target": "plan"}
-        # A target that is not a short string, or no browser ack, is not taken.
-        for bad in ({"target": "x" * 33, "ack": "m2"}, {"target": 3, "ack": "m2"},
-                    {"target": "", "ack": "m2"}, {"target": "plan"},
-                    {"target": "plan", "ack": "b" * 65}):
-            w.push({"t": "mode", **bad})
-        await settle()
-        assert len(a.frames("mode")) == 1
-
-    asyncio.run(body())
-
-
-def test_mode_ack_reaches_browser_with_mode():
-    async def body():
-        w, _ = await viewer("1", 1)
-        other, _ = await viewer("1", 1)
-        a = await agent(1, mode_acker(mode="plan"))
-        assert await claim(w) is True
-        w.push({"t": "mode", "target": "plan", "ack": "m1"})
-        await settle()
-        assert w.frames("ack") == [{"t": "ack", "ack": "m1", "ok": True, "mode": "plan"}]
-        assert other.frames("ack") == []
-
-        a.on_send = mode_acker(mode="default", ok=False, reason="mode_unreachable")
-        w.push({"t": "mode", "target": "bypassPermissions", "ack": "m2"})
-        await settle()
-        assert w.frames("ack")[-1] == {"t": "ack", "ack": "m2", "ok": False,
-                                       "reason": "mode_unreachable", "mode": "default"}
-
-        a.on_send = None                                  # the agent goes away unanswered
-        w.push({"t": "mode", "target": "plan", "ack": "m3"})
-        await settle()
-        a.hang_up()
-        await settle()
-        assert w.frames("ack")[-1] == {"t": "ack", "ack": "m3", "ok": False,
-                                       "reason": "offline"}
-
-    asyncio.run(body())
 
 
 # --- uploads -----------------------------------------------------------------

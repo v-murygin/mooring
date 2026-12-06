@@ -28,6 +28,7 @@ final class AppServices {
     let menu: MenuCommands
     let logs: LogStore
     let notifier: HealthNotifier
+    let handoffNotifier: HandoffNotifier
     let poster: any NotificationPosting
     /// A fixture's checks answer from its scenario, never from a real signature.
     let codeChecker: any CodeChecking
@@ -84,9 +85,15 @@ final class AppServices {
             onOpen: { opener.show($0) },
             isEnabled: { preferences.notifyAgentHealth }
         )
+        handoffNotifier = HandoffNotifier(
+            status: status, poster: poster, store: UserDefaultsHandoffNoticedStore(defaults: defaults)
+        )
         // A fixture never asks for the permission: its notices stay in the recorder.
         if live {
-            let responder = NotificationResponder { opener.show($0) }
+            let menu = menu
+            let responder = NotificationResponder(
+                onOpen: { opener.show($0) }, onContinue: { menu.openHandoffInTerminal(sessionID: $0) }
+            )
             UNUserNotificationCenter.current().delegate = responder
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
             notificationResponder = responder
@@ -98,6 +105,7 @@ final class AppServices {
             status.start()
             menu.begin()
             notifier.start()
+            handoffNotifier.start()
         }
     }
 

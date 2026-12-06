@@ -16,7 +16,7 @@ struct AccountSwitcherTests {
         -> (AccountSwitcher, StatusStore)
     {
         var file = try ContractFiles.object("status-v1.json")
-        file["accounts"] = [
+        file["cswap"] = [
             "read_at": "2026-11-22T15:42:00Z", "active": active, "auto_running": false,
             "accounts": [1, 2].map { number in
                 ["number": number, "email": NSNull(), "alias": number == 1 ? "work" : "home",
@@ -90,7 +90,7 @@ struct AccountSwitcherTests {
         let status = StatusStore(stateDir: state.url, client: nil, isAlive: { _ in true })
         try ContractFiles.json(try {
             var file = try ContractFiles.object("status-v1.json")
-            file["accounts"] = ["read_at": NSNull(), "active": 2, "auto_running": false, "accounts": [
+            file["cswap"] = ["read_at": NSNull(), "active": 2, "auto_running": false, "accounts": [
                 ["number": 1, "email": NSNull(), "alias": "work", "active": false, "usage": NSNull(),
                  "login_expires_at": NSNull()] as [String: Any],
             ]]

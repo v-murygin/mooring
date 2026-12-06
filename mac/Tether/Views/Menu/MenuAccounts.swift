@@ -2,21 +2,35 @@ import AppKit
 import SwiftUI
 import WMKit
 
-/// One row per cswap account: its ring of what is used, the percentages and when the most used
-/// window resets. The active account is checked; choosing another asks to switch.
+/// A group per agent, one row per account: its ring of what is used, the percentages and when the
+/// most used window resets. The active account is checked; choosing another Claude account asks
+/// to switch, any other account opens Settings > Accounts.
 struct MenuAccounts: View {
     let plan: MenuAccountsPlan
     @Environment(MenuCommands.self) private var commands
 
     var body: some View {
-        MenuSectionLabel("Accounts")
-        ForEach(Array(plan.items.enumerated()), id: \.offset) { _, item in
+        ForEach(plan.groups, id: \.agent) { group in
+            MenuSectionLabel(group.title)
+            items(group.items)
+        }
+        if plan.showsAutoSwitch {
+            Text("Auto-switch on")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func items(_ items: [MenuAccountsPlan.Item]) -> some View {
+        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
             Button {
                 if case .openSettings = item.action { MenuWindow.close() }
                 commands.choose(item.action)
             } label: {
                 HStack(spacing: 8) {
-                    Image(nsImage: RingsImage.make(item.account))
+                    Image(nsImage: RingsImage.make(fiveHour: item.fiveHourPct, sevenDay: item.sevenDayPct))
                     VStack(alignment: .leading, spacing: 0) {
                         Text(item.name).lineLimit(1)
                         Text(item.detail)
@@ -35,13 +49,6 @@ struct MenuAccounts: View {
             .buttonStyle(MenuRowStyle())
             .disabled(item.action.switches && commands.accountSwitchLocked)
         }
-        if plan.showsAutoSwitch {
-            Text("Auto-switch on")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
     }
 }
 
@@ -51,8 +58,8 @@ enum RingsImage {
     private static let side: CGFloat = 16
     private static let lineWidth: CGFloat = 2.5
 
-    static func make(_ account: Account) -> NSImage {
-        let windows = [account.usage?.fiveHour?.pct, account.usage?.sevenDay?.pct]
+    static func make(fiveHour: Double?, sevenDay: Double?) -> NSImage {
+        let windows = [fiveHour, sevenDay]
         let tighter = windows.compactMap { $0 }.max()
         let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
             ring(in: rect.insetBy(dx: 1.5, dy: 1.5), pct: tighter)

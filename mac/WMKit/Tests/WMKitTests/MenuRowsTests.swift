@@ -69,23 +69,13 @@ struct MenuRowsTests {
             == ["Waiting · 2 h", "Running · 12 min", "Running"])
     }
 
-    @Test func anAccountIsNamedByItsAliasElseTheEmailsLocalPart() throws {
-        let named = try Self.account(alias: "work", email: "a@example.com", fiveHour: nil, sevenDay: nil)
-        let unnamed = try Self.account(alias: nil, email: "dev@example.com", fiveHour: nil, sevenDay: nil)
-        let blank = try Self.account(alias: nil, email: nil, fiveHour: nil, sevenDay: nil)
-
-        #expect(MenuRows.name(named) == "work")
-        #expect(MenuRows.name(unnamed) == "dev")
-        #expect(MenuRows.name(blank) == "Account 1")
-    }
-
     @Test func anAccountSaysHowMuchIsUsedAndWhenTheMostUsedWindowResets() throws {
         let account = try Self.account(
             alias: "work", email: nil, active: true,
             fiveHour: (40, "2026-11-22T19:00:00Z"), sevenDay: (72, "2026-11-25T05:00:00Z")
         )
 
-        #expect(MenuRows.detail(account, now: Self.now, timeZone: Self.newYork)
+        #expect(MenuRows.detail(account.usage, now: Self.now, timeZone: Self.newYork)
             == "5h 40% · 7d 72% · resets Nov 25, 00:00")
     }
 
@@ -95,13 +85,13 @@ struct MenuRowsTests {
             fiveHour: (95, "2026-11-22T19:00:00Z"), sevenDay: (30, "2026-11-25T05:00:00Z")
         )
 
-        #expect(MenuRows.detail(account, now: Self.now, timeZone: Self.newYork)
+        #expect(MenuRows.detail(account.usage, now: Self.now, timeZone: Self.newYork)
             == "5h 95% · 7d 30% · resets 14:00")
     }
 
     @Test func anAccountWithoutUsageSaysSo() throws {
         let account = try Self.account(alias: "work", email: nil, fiveHour: nil, sevenDay: nil)
 
-        #expect(MenuRows.detail(account, now: Self.now, timeZone: Self.newYork) == "Usage unknown")
+        #expect(MenuRows.detail(account.usage, now: Self.now, timeZone: Self.newYork) == "Usage unknown")
     }
 }

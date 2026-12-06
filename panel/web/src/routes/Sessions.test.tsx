@@ -49,7 +49,7 @@ function row(over: Partial<SessionRow>): SessionRow {
     id: 42, machine_id: 2, machine_name: 'studio', online: true, account: 1, origin: 'platform',
     title: 'Fix it', cwd: '/Users/me/Development/app', model: 'opus', effort: 'high',
     permission_mode: 'auto', state: 'running', display_state: 'running', needs_input_kind: null,
-    markers: [], generation: 0, meta: {}, created_at: '2026-11-20T10:00:00Z',
+    markers: [], agent: 'claude', generation: 0, meta: {}, created_at: '2026-11-20T10:00:00Z',
     last_activity_at: '2026-11-20T10:05:00Z', ended_at: null, end_reason: null,
     tmux_name: 'cs-42', ...over,
   }
@@ -58,7 +58,7 @@ function row(over: Partial<SessionRow>): SessionRow {
 function machine(id: number, name: string): Machine {
   return {
     id, name, online: true, last_seen_at: null, agent_version: null, cswap_version: null,
-    cswap_auto: null, roots: null, accounts: null, recent_folders: null, has_watchdog: false,
+    roots: null, accounts: null, agents: null, recent_folders: null, has_watchdog: false,
     non_ended_sessions: 0,
   }
 }
@@ -136,7 +136,7 @@ describe('Sessions', () => {
       row({ id: 51, title: 'Book one', machine_id: 1, machine_name: 'book', online: false,
             display_state: 'unknown - machine offline' }),
       row({ id: 52, title: 'Asking one', state: 'needs_input', display_state: 'needs_input',
-            markers: [{ id: 1, kind: 'question', text: 'Which way?\nmore' }] }),
+            markers: [{ id: 1, kind: 'question', request_id: 'req-1', text: 'Which way?\nmore' }] }),
       row({ id: 53, title: 'Busy one' }),
     ])
     render(<MemoryRouter><Sessions /></MemoryRouter>)

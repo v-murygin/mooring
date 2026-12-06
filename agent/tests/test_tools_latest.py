@@ -21,6 +21,11 @@ REAL_HTTP_GET = tools._http_get
 CLAUDE = "https://downloads.claude.ai/claude-code-releases/latest"
 PYPI = "https://pypi.org/pypi/claude-swap/json"
 GITHUB = "https://api.github.com/repos/astral-sh/uv/releases/latest"
+CODEX = "https://registry.npmjs.org/@openai/codex/latest"
+HERMES = "https://api.github.com/repos/NousResearch/hermes-agent/releases/latest"
+OPENCODE = "https://registry.npmjs.org/@opencode/cli/latest"
+AGY = ("https://antigravity-cli-auto-updater-974169037036.us-central1.run.app"
+       "/manifests/darwin_arm64.json")
 
 
 def brew_json(version: str) -> str:
@@ -56,6 +61,38 @@ def test_each_source_url_and_field(monkeypatch, tool_id, managed_by, url, body, 
     cache, fetcher = check([row(tool_id, managed_by)], {url: body}, monkeypatch)
     assert [call["url"] for call in fetcher.calls] == [url]
     assert cache["tools"] == {tool_id: {"version": version, "error": None}}
+
+
+@pytest.mark.parametrize(("tool_id", "managed_by", "url", "body", "version"), [
+    ("codex", "native", CODEX,
+     json.dumps({"name": "@openai/codex", "version": "0.174.0", "bin": {"codex": "bin/codex.js"}}),
+     "0.174.0"),
+    ("codex", "brew", CODEX, json.dumps({"version": "0.174.0"}), "0.174.0"),
+    ("hermes", "native", HERMES,
+     json.dumps({"tag_name": "v0.23.6", "name": "Hermes Agent v0.23.6", "prerelease": False}),
+     "0.23.6"),
+    ("opencode", "native", OPENCODE,
+     json.dumps({"name": "@opencode/cli", "version": "2.4.5", "bin": {"opencode": "x"}}), "2.4.5"),
+    ("agy", "script", AGY,
+     json.dumps({"version": "1.5.25", "url": "https://storage.googleapis.com/x.tar.gz",
+                 "sha512": "ab"}), "1.5.25"),
+])
+def test_agent_latest_sources_parse(monkeypatch, tool_id, managed_by, url, body, version):
+    cache, fetcher = check([row(tool_id, managed_by)], {url: body}, monkeypatch)
+    assert [call["url"] for call in fetcher.calls] == [url]
+    assert cache["tools"] == {tool_id: {"version": version, "error": None}}
+
+
+@pytest.mark.parametrize(("tool_id", "url", "body"), [
+    ("codex", CODEX, json.dumps({"version": "rust-v0.174.0"})),
+    ("hermes", HERMES, json.dumps({"tag_name": "release-0.23.6"})),
+    ("hermes", HERMES, json.dumps({"tag_name": "vv0.23.6"})),
+    ("agy", AGY, json.dumps({"version": None})),
+    ("opencode", OPENCODE, json.dumps({"version": "latest"})),
+])
+def test_an_agent_answer_that_is_not_a_version_fails(monkeypatch, tool_id, url, body):
+    cache, _ = check([row(tool_id, "native")], {url: body}, monkeypatch)
+    assert cache["tools"][tool_id]["error"]["code"] == "latest_failed"
 
 
 @pytest.mark.parametrize(("tool_id", "managed_by", "found"), [
@@ -247,9 +284,13 @@ def a_brew_mac(agent_env, monkeypatch, *, gh="gh version 2.102.0 (2026-09-30)"):
     prints(brew_bin / "tmux", "tmux 3.8")
     prints(brew_bin / "uv", "uv 0.13.9 (Homebrew 2026-11-17 aarch64-apple-darwin)")
     prints(brew_bin / "gh", gh)
+    release = prints(home / ".codex" / "packages" / "standalone" / "releases" / "0.173.0" / "codex",
+                     "codex-cli 0.173.0")
+    link(home / ".local" / "bin" / "codex", release)
 
 
 ALL_ANSWERS = {CLAUDE: "2.1.330\n", PYPI: json.dumps({"info": {"version": "1.2.0"}}),
+               CODEX: json.dumps({"name": "@openai/codex", "version": "0.174.0"}),
                brew_url("tmux"): brew_json("3.8"), brew_url("uv"): brew_json("0.13.9"),
                brew_url("gh"): brew_json("2.105.0")}
 
@@ -288,8 +329,9 @@ def test_tools_answer_matches_the_contract(agent_env, monkeypatch, capsys):
     assert answer["tools"] == checked["tools"]
     assert answer["latest_checked_at"] == checked["latest_checked_at"]
     assert {r["id"]: r["update"] for r in answer["tools"]} == {
-        "claude": "current", "cswap": "available", "tmux": "current", "uv": "current",
-        "git": None, "gh": "available", "brew": None}
+        "claude": "current", "codex": "available", "hermes": None, "agy": None, "opencode": None,
+        "cswap": "available", "tmux": "current", "uv": "current", "git": None,
+        "gh": "available", "brew": None}
 
 
 def test_a_failure_shows_in_the_row_as_the_contract_has_it(agent_env, monkeypatch, capsys):
@@ -316,7 +358,7 @@ def test_cache_written_atomic_0600_and_read_without_network(agent_env, monkeypat
     written = json.loads(path.read_text())
     assert written["v"] == 1
     assert written["tools"]["gh"] == {"version": "2.105.0", "error": None}
-    assert set(written["tools"]) == {"claude", "cswap", "tmux", "uv", "gh"}
+    assert set(written["tools"]) == {"claude", "codex", "cswap", "tmux", "uv", "gh"}
     refused = fakes.LatestFetcher()
     monkeypatch.setattr(tools, "_http_get", refused)
     assert tools.main(["--json"]) == 0
@@ -374,7 +416,7 @@ def test_latest_takes_no_control_lock(agent_env, monkeypatch, capsys):
         assert tools.main(["latest", "--json"]) == 0
     answer = json.loads(capsys.readouterr().out)
     assert answer["busy"]["action"] == "restart"
-    assert answer["tools"][5]["update"] == "available"
+    assert by_id(answer["tools"])["gh"]["update"] == "available"
 
 
 def test_latest_prints_plain_lines(agent_env, monkeypatch, capsys):

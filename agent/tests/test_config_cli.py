@@ -37,21 +37,27 @@ def test_get_without_a_file_gives_defaults_and_the_home_root(agent_env, capsys):
     assert code == 0
     assert answer == {"v": 1, "ok": True, "path": str(config_path()), "exists": False,
                       "config": {"roots": [], "roots_effective": [str(agent_env.home)],
-                                 "models": ["opus", "fable", "sonnet", "haiku"],
-                                 "forbidden_modes": [],
+                                 "forbidden_modes": [], "claude_api_key": False,
+                                 "codex_homes": [str(agent_env.home / ".codex")],
                                  "keep_awake": {"when": "sessions", "power": "ac",
                                                 "display": "allow", "lid": "off",
                                                 "battery_floor": "20"}}}
     assert not config_path().exists()
 
 
+def test_get_shows_an_empty_codex_homes_as_written(agent_env, capsys):
+    write_config("codex_homes = []\n")
+    assert run(capsys, "get", "--json")[1]["config"]["codex_homes"] == []
+
+
 def test_get_reads_the_file(agent_env, capsys):
-    write_config('roots = ["~/code"]\nmodels = ["opus"]\n\n[keep_awake]\nwhen = "always"\n')
+    write_config('roots = ["~/code"]\nclaude_api_key = true\n\n[keep_awake]\nwhen = "always"\n')
     code, answer = run(capsys, "get", "--json")
     assert code == 0 and answer["exists"] is True
     assert answer["config"] == {"roots": [str(agent_env.home / "code")],
                                 "roots_effective": [str(agent_env.home / "code")],
-                                "models": ["opus"], "forbidden_modes": [],
+                                "forbidden_modes": [], "claude_api_key": True,
+                                "codex_homes": [str(agent_env.home / ".codex")],
                                 "keep_awake": {"when": "always", "power": "ac",
                                                "display": "allow", "lid": "off",
                                                "battery_floor": "20"}}
@@ -61,6 +67,21 @@ def test_get_in_human_form(agent_env, capsys):
     code, out = run(capsys, "get")
     assert code == 0
     assert str(config_path()) in out and str(agent_env.home) in out and "sessions" in out
+
+
+def test_set_claude_api_key_applies_restart(agent_env, capsys):
+    code, answer = run(capsys, "set", "claude_api_key", "true", "--json")
+    assert code == 0
+    assert answer == {"v": 1, "ok": True, "key": "claude_api_key", "value": True,
+                      "applies": "restart", "warnings": []}
+    assert tomllib.loads(config_path().read_text()) == {"claude_api_key": True}
+    assert load_config().claude_api_key is True
+    assert run(capsys, "set", "claude_api_key", "false", "--json")[0] == 0
+    assert load_config().claude_api_key is False
+    for bad in ('"true"', "1", "yes"):
+        code, answer = run(capsys, "set", "claude_api_key", bad, "--json")
+        assert code == 1 and answer["error"]["code"] == "bad_value"
+        assert "claude_api_key" in answer["error"]["message"]
 
 
 def test_set_roots_applies_restart(agent_env, capsys):
@@ -181,11 +202,11 @@ def test_two_backups_in_one_second_keep_both_hand_edits(agent_env, capsys, monke
 
 def test_setting_one_key_keeps_the_others(agent_env, capsys):
     dev = folder(agent_env, "dev")
-    write_config(dump_toml({"roots": [str(dev)], "models": ["opus"],
+    write_config(dump_toml({"roots": [str(dev)], "claude_api_key": True,
                             "keep_awake": {"when": "always"}}))
     assert run(capsys, "set", "keep_awake.display", '"on"', "--json")[0] == 0
     assert tomllib.loads(config_path().read_text()) == {
-        "roots": [str(dev)], "models": ["opus"],
+        "roots": [str(dev)], "claude_api_key": True,
         "keep_awake": {"when": "always", "display": "on"}}
 
 
@@ -194,13 +215,15 @@ def test_unknown_key_is_bad_key(agent_env, capsys):
     assert code == 1
     assert answer["error"] == {
         "code": "bad_key",
-        "message": "Unknown setting models; known: roots, keep_awake.when, keep_awake.power, "
+        "message": "Unknown setting models; known: roots, claude_api_key, keep_awake.when, "
+                   "keep_awake.power, "
                    "keep_awake.display, keep_awake.lid, keep_awake.battery_floor"}
     assert not config_path().exists()
 
 
 @pytest.mark.parametrize(("text", "key"), [
     ('roots = []\nextra = 1\n', "extra"),
+    ('models = ["opus"]\n', "models"),
     ('[keep_awake]\nwhen = "off"\nlinger = 5\n', "keep_awake.linger"),
 ])
 def test_file_with_an_unmanaged_key_is_refused(agent_env, capsys, text, key):
@@ -257,7 +280,7 @@ def test_written_file_0600_in_a_0700_dir_and_round_trips(agent_env, capsys):
 
 
 def test_dump_toml_round_trips_every_managed_shape():
-    data = {"roots": ["/a b", "/ü/\u007f/\x01", 'q"\\'], "models": [], "forbidden_modes": ["x"],
+    data = {"roots": ["/a b", "/ü/\u007f/\x01", 'q"\\'], "forbidden_modes": ["x"], "claude_api_key": False,
             "keep_awake": {"when": "off", "power": "any", "display": "on"}}
     text = dump_toml(data)
     assert tomllib.loads(text) == data
@@ -325,5 +348,77 @@ def test_answers_match_the_contract(agent_env, capsys):
         answer = run(capsys, "set", key, json.dumps(value), "--json")[1]
         assert answer.keys() == fixture.keys()
         assert answer["value"] == value and answer["applies"] == "live"
+    homes = run(capsys, "set", "codex_homes", '["~/.codex", "~/.codex-work"]', "--json")[1]
+    contract.assert_shape(homes, contract.load("wm-config-set-codex-homes-v1.json"))
     contract.assert_shape(run(capsys, "set", "roots", "1", "--json")[1],
                           contract.load("wm-failure-v1.json"))
+
+
+def test_machine_shell_survives_a_write(agent_env, capsys):
+    dev = folder(agent_env, "dev")
+    write_config("machine_shell = false\n")
+    assert run(capsys, "set", "roots", json.dumps([str(dev)]), "--json")[0] == 0
+    assert tomllib.loads(config_path().read_text()) == {"roots": [str(dev)],
+                                                        "machine_shell": False}
+    write_config('machine_shell = "no"\n')
+    code, answer = run(capsys, "set", "roots", json.dumps([str(dev)]), "--json")
+    assert code == 1
+    assert answer["error"] == {"code": "bad_value",
+                               "message": "machine_shell: must be true or false"}
+    assert config_path().read_text() == 'machine_shell = "no"\n'
+
+
+def test_set_codex_homes_applies_restart(agent_env, capsys):
+    code, answer = run(capsys, "set", "codex_homes", '["~/.codex", "/srv/codex-2"]', "--json")
+    assert code == 0
+    assert answer == {"v": 1, "ok": True, "key": "codex_homes",
+                      "value": [str(agent_env.home / ".codex"), "/srv/codex-2"],
+                      "applies": "restart", "warnings": []}
+    assert tomllib.loads(config_path().read_text()) == {
+        "codex_homes": [str(agent_env.home / ".codex"), "/srv/codex-2"]}
+    assert load_config().codex_homes == (agent_env.home / ".codex", Path("/srv/codex-2"))
+
+
+def test_set_codex_homes_keeps_the_other_keys(agent_env, capsys):
+    dev = folder(agent_env, "dev")
+    write_config(f'roots = ["{dev}"]\n')
+    assert run(capsys, "set", "codex_homes", '["/srv/codex"]', "--json")[0] == 0
+    assert tomllib.loads(config_path().read_text()) == {"roots": [str(dev)],
+                                                        "codex_homes": ["/srv/codex"]}
+
+
+@pytest.mark.parametrize("case", ["relative", "empty", "twice", "alias", "not a list",
+                                  "not strings"])
+def test_set_codex_homes_bad_values(agent_env, capsys, case):
+    real = folder(agent_env, "real")
+    (agent_env.home / "alias").symlink_to(real)
+    value, reason = {
+        "relative": (["codex"], "codex is not an absolute path"),
+        "empty": ([], "must list at least one folder"),
+        "twice": (["/srv/a", "/srv/a"], "/srv/a is listed twice"),
+        "alias": ([str(real), "~/alias"], "~/alias is listed twice"),
+        "not a list": ("/srv/a", "must be a list of absolute paths"),
+        "not strings": ([1], "must be a list of absolute paths"),
+    }[case]
+    write_config('codex_homes = ["/srv/old"]\n')
+    before = config_path().read_text()
+    code, answer = run(capsys, "set", "codex_homes", json.dumps(value), "--json")
+    assert code == 1
+    assert answer == {"v": 1, "ok": False,
+                      "error": {"code": "bad_value", "message": f"codex_homes: {reason}"}}
+    assert config_path().read_text() == before
+
+
+def test_codex_homes_survive_a_write(agent_env, capsys):
+    dev = folder(agent_env, "dev")
+    write_config('codex_homes = ["~/.codex", "/srv/codex-2"]\n')
+    assert run(capsys, "get", "--json")[1]["config"]["codex_homes"] == [
+        str(agent_env.home / ".codex"), "/srv/codex-2"]
+    assert run(capsys, "set", "roots", json.dumps([str(dev)]), "--json")[0] == 0
+    assert tomllib.loads(config_path().read_text()) == {
+        "roots": [str(dev)], "codex_homes": ["~/.codex", "/srv/codex-2"]}
+    write_config('codex_homes = "~/.codex"\n')
+    code, answer = run(capsys, "set", "roots", json.dumps([str(dev)]), "--json")
+    assert code == 1
+    assert answer["error"] == {"code": "bad_value",
+                               "message": "codex_homes: must be a list of strings"}

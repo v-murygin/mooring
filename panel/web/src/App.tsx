@@ -28,6 +28,8 @@ const schedules = () => import('./routes/Schedules')
 const Schedules = lazy(() => schedules().then((m) => ({ default: m.Schedules })))
 const NewSchedule = lazy(() => schedules().then((m) => ({ default: m.NewSchedule })))
 const SchedulePage = lazy(() => schedules().then((m) => ({ default: m.SchedulePage })))
+// The machine shell is the only user of `@xterm/xterm`: its chunk is the only one with it.
+const MachineShellPage = lazy(() => import('./routes/Shell').then((m) => ({ default: m.Shell })))
 
 /** Renders `fallback` in place of children that threw. A chunk fails to load when the tab
  *  predates a deploy (the old hashed file is gone) or the Access session expired; React keeps
@@ -82,6 +84,7 @@ function RoutedMain({ className }: { className?: string }) {
         <Route path="/sessions/:id" element={<Session />} />
         <Route path="/new" element={<NewSession />} />
         <Route path="/machines" element={<Machines />} />
+        <Route path="/machines/:id/shell" element={<Later><MachineShellPage /></Later>} />
         <Route path="/schedules" element={<Later><Schedules /></Later>} />
         <Route path="/schedules/new" element={<Later><NewSchedule /></Later>} />
         <Route path="/schedules/:id" element={<Later><SchedulePage /></Later>} />
@@ -94,7 +97,7 @@ function RoutedMain({ className }: { className?: string }) {
 
 /** The frame around every screen: the skip link, the one Primary nav, and the columns.
  *  Under 768 one stack under Happy's floating bar; DETAIL routes (a session, new session,
- *  a machine's detail, a schedule or its form) hide the bar and get no padding for it.
+ *  a machine's detail or its shell, a schedule or its form) hide the bar and get no padding for it.
  *  From 768 a grid of the sidebar (mounted only there) and the main panel, each scrolling
  *  on its own; the sidebar toggles move focus between them. `#main` is focusable, so the
  *  skip link moves focus. The palette and shortcuts live once, below the router. */
@@ -103,11 +106,12 @@ function Shell() {
   const session = useMatch('/sessions/:id')
   const create = useMatch('/new')
   const machines = useMatch('/machines')
+  const machineShell = useMatch('/machines/:id/shell')
   // `/schedules/new` matches this too: both are details.
   const schedule = useMatch('/schedules/:id')
   const { search } = useLocation()
   const machine = machines !== null && new URLSearchParams(search).has('machine')
-  const detail = session !== null || create !== null || machine || schedule !== null
+  const detail = session !== null || create !== null || machine || machineShell !== null || schedule !== null
   const wide = useMediaQuery(WIDE)
   const { sidebarOpen, setSidebarOpen } = useShell()
   useShortcuts()

@@ -321,13 +321,86 @@ def test_actions_post_once_and_say_cores_answer(world, fake_core):
         False, "Tether's server is unreachable - not sent")
 
 
+def test_the_model_chip_text_says_it_changes_a_running_session():
+    assert ui.USE_MODEL_CHIP == ("Change the model with the model chip in the panel - it changes "
+                                 "a running session's model at once")
+
+
+@pytest.mark.parametrize("efforts, expected", [
+    (["low", "medium", "high", "max"], "high"),
+    (["low", "medium"], "medium"),
+    (["low"], "low"),
+    ([], "high"),
+    (None, "high"),
+    (["xhigh", "max"], "xhigh"),
+    (["max", "xhigh"], "max"),
+    (["high"], "high"),
+])
+def test_effort_for_is_high_or_the_nearest_the_model_offers(efforts, expected):
+    assert actions.effort_for(efforts) == expected
+
+
+def test_resume_session_takes_the_default_model_of_a_row_without_one(world, fake_core):
+    bare = {"id": 42, "machine_id": 1, "agent": "claude", "state": "ended", "model": None,
+            "effort": None, "permission_mode": None, "machine_name": "Mac Studio"}
+    assert actions.resume_session(world, bare, "go on") == (True, "Resume sent")
+    assert actions.resume_session(world, {**bare, "model": "sonnet", "effort": "low",
+                                          "permission_mode": "plan"}, account=3) == (
+        True, "Resume sent")
+    live = {**bare, "state": "running"}  # core refuses it as running; no lookup is made
+    assert actions.resume_session(world, live) == (True, "Resume sent")
+    assert [(p, b) for m, p, b in fake_core.calls if m == "POST"] == [
+        ("/api/sessions/42/resume", {"message": "go on", "model": "opus", "effort": "high",
+                                     "permission_mode": "auto"}),
+        ("/api/sessions/42/resume", {"account": 3}),
+        ("/api/sessions/42/resume", {}),
+    ]
+
+
+def test_resume_session_says_when_the_machine_reported_no_models(world, fake_core):
+    inner = fake_core.router
+
+    def router(method, path, body):
+        if (method, path) == ("GET", "/api/machines"):
+            _, answer = inner(method, path, body)
+            return 200, {"machines": [{**m, "agents": None} for m in answer["machines"]]}
+        return inner(method, path, body)
+
+    fake_core.router = router
+    bare = {"id": 42, "machine_id": 1, "agent": "claude", "state": "ended", "model": None,
+            "effort": None, "permission_mode": None, "machine_name": "Mac Studio"}
+    assert actions.resume_session(world, bare) == (
+        False, "Mac Studio has not reported its models - not resumed")
+    assert not [1 for m, p, b in fake_core.calls if m == "POST"]
+
+
+def test_resume_session_takes_the_agents_default_model_and_mode(world, fake_core):
+    inner = fake_core.router
+
+    def router(method, path, body):
+        if (method, path) == ("GET", "/api/machines"):
+            _, answer = inner(method, path, body)
+            return 200, {"machines": [{**m, "agents": [*m["agents"], worlds.codex_agent()]}
+                                      for m in answer["machines"]]}
+        return inner(method, path, body)
+
+    fake_core.router = router
+    bare = {"id": 42, "machine_id": 1, "agent": "codex", "state": "ended", "model": None,
+            "effort": None, "permission_mode": None, "machine_name": "Mac Studio"}
+    assert actions.resume_session(world, bare) == (True, "Resume sent")
+    # Codex keeps no `auto`: the nearest safe mode it keeps
+    assert [(p, b) for m, p, b in fake_core.calls if m == "POST"] == [
+        ("/api/sessions/42/resume", {"model": "gpt-5.5-codex", "effort": "high",
+                                     "permission_mode": "auto_edit"})]
+
+
 def test_the_fixture_world_answers_like_core(world, fake_core):
     core = world.core
     machines = core.call("GET", "/api/machines")["machines"]
     assert [(m["id"], m["non_ended_sessions"], m["online"]) for m in machines] == [(1, 1, True)]
     active = core.call("GET", "/api/sessions?view=active")["sessions"]
     assert [(s["id"], s["display_state"], s["machine_name"], s["account"]) for s in active] == [
-        (43, "running", "Mac Studio", 2)]
+        (43, "running", "Mac Studio", None)]
     assert [s["id"] for s in core.call("GET", "/api/sessions?view=ended")["sessions"]] == [42]
     assert core.call("GET", "/api/sessions?view=active&state=idle")["sessions"] == []
     assert core.call("GET", "/api/sessions?view=active&machine_id=2")["sessions"] == []

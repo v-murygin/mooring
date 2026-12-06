@@ -9,10 +9,12 @@ import re
 import signal
 import subprocess
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from wm_agent.launch import SESSION_SCOPED
+from wm_agent.adapters.registry import AGENT_RX
+from wm_agent.bridge import SESSION_SCOPED
 from wm_agent.paths import state_dir
 
 SOCKET = "wm"
@@ -64,61 +66,6 @@ def _ok(argv):
     return subprocess.run(argv, check=False, capture_output=True).returncode == 0
 
 
-def send_keys_argv(session, text):
-    """`tmux send-keys`, LITERALLY, into this session's active pane.
-
-    Without `-l` every argument is read as a KEY NAME, so typed `C-c` would arrive as 0x03. With
-    it, backslashes, UTF-8, CR and control bytes arrive as themselves; the one exception is a
-    trailing `;` (see SEMICOLON). `--` lets text start with a hyphen; `=<session>:` is an exact
-    pane target.
-    """
-    return tmux_argv("send-keys", "-t", f"={session}:", "-l", "--", text)
-
-
-# The one byte `-l` cannot carry, and the hex escape that carries it. tmux's command lexer eats a
-# SINGLE trailing `;` (`-l -- ';'` writes nothing); its `\;` escape also eats a typed backslash.
-# `-H 3b` writes the byte exactly; it is not used for the whole string because `-H` above 0x7f
-# depends on the pane's UTF-8 mode.
-SEMICOLON = ";"
-SEMICOLON_HEX = "3b"
-
-
-def send_semicolons_argv(session, count):
-    """`count` literal `;` bytes, the one thing `send_keys_argv` cannot say."""
-    return tmux_argv("send-keys", "-t", f"={session}:", "-H",
-                     *[SEMICOLON_HEX] * count)
-
-
-def send_keys(session, text):
-    """Type `text` into this session's pane. Did tmux take it?
-
-    One call, or two when the text ends in semicolons: the trailing run is stripped and re-sent
-    as bytes. Answered, never raised: a keystroke must not be able to fail a pass.
-    """
-    body = text.rstrip(SEMICOLON)
-    trailing = len(text) - len(body)
-    if body and not _ok(send_keys_argv(session, body)):
-        # the semicolons are not sent anyway: half a keystroke sequence is worse than none
-        return False
-    return not trailing or _ok(send_semicolons_argv(session, trailing))
-
-
-def resize_window_argv(session, cols, rows):
-    """`tmux resize-window` for the session's CURRENT window (the agent opens exactly one).
-
-    `-x/-y` moves that window's `window-size` from `latest` to `manual`, so a locally attached
-    client stops resizing it; `tmux setw -t <name> -u window-size` puts it back.
-    """
-    return tmux_argv("resize-window", "-t", f"={session}:",
-                     "-x", str(cols), "-y", str(rows))
-
-
-def resize_window(session, cols, rows):
-    """Give this session's window the viewer's geometry. Did tmux take it? The caller checks
-    the bounds."""
-    return _ok(resize_window_argv(session, cols, rows))
-
-
 def kill_session(name):
     """End a session. Did tmux have it?"""
     return _ok(tmux_argv("kill-session", "-t", _target(name)))
@@ -126,7 +73,8 @@ def kill_session(name):
 
 # Platform sessions: `cs-<session_id>` on the private socket, one pane each. tmux sees only the
 # socket, `cs-<digits>`, format strings, digits and the launch spec's path: owner text, the cwd
-# and env values go through `write_launch_spec`, because of the trailing-`;` lexer (SEMICOLON).
+# and env values go through `write_launch_spec`, because tmux's command lexer eats a
+# trailing `;`.
 
 SESSION_PREFIX = "cs-"
 _SESSION_NAME = re.compile(r"cs-(\d+)")
@@ -160,15 +108,17 @@ class TmuxRefused(RuntimeError):
 
 
 def write_launch_spec(session_id: int, generation: int, argv: list[str], cwd: Path,
-                      env: dict[str, str]) -> Path:
-    """`state_dir()/launch/cs-<id>-g<gen>.json`, file 0600, directory 0700, moved
-    into place whole. `wm_agent.launch` removes it before it execs."""
+                      env: dict[str, str], unset: Sequence[str] = ()) -> Path:
+    """`state_dir()/launch/cs-<id>-g<gen>.json` `{argv, cwd, env, session_id, unset}`, file
+    0600, directory 0700, moved into place whole. `wm_agent.bridge` removes it before it starts
+    the agent process, without the `unset` names in its environment."""
     directory = state_dir() / "launch"
     directory.mkdir(parents=True, exist_ok=True)
     os.chmod(directory, 0o700)
     path = directory / f"{session_name(session_id)}-g{_number(generation)}.json"
     temp = path.with_name(path.name + ".tmp")
-    payload = json.dumps({"argv": list(argv), "cwd": str(cwd), "env": dict(env)})
+    payload = json.dumps({"argv": list(argv), "cwd": str(cwd), "env": dict(env),
+                          "session_id": session_id, "unset": list(unset)})
     fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         os.fchmod(fd, 0o600)
@@ -184,21 +134,21 @@ def write_launch_spec(session_id: int, generation: int, argv: list[str], cwd: Pa
 def launcher_argv(spec: Path) -> list[str]:
     """Isolated mode (`-I`): the pane's cwd, `PYTHONPATH` and the user site never reach
     `sys.path`, so a `json.py` in the folder a session starts from is never imported."""
-    return [sys.executable, "-I", "-m", "wm_agent.launch", str(spec)]
+    return [sys.executable, "-I", "-m", "wm_agent.bridge", str(spec)]
 
 
 def client_env() -> dict[str, str]:
     """This process's environment without the session-scoped names: a `new-session` that starts
-    the server hands it this, so a server the agent starts begins clean. The launcher drops the
+    the server hands it this, so a server the agent starts begins clean. The bridge drops the
     same names again, for a server something else started."""
     return {k: v for k, v in os.environ.items() if k not in SESSION_SCOPED}
 
 
 def _run_launch(session_id: int, generation: int, argv: list[str], cwd: Path,
-                env: dict[str, str], build) -> int:
+                env: dict[str, str], build, unset: Sequence[str]) -> int:
     """Write the spec, run the ONE tmux invocation `build(launcher)` returns, and read the pane
     pid it prints. A refused invocation never runs the launcher, so its spec is removed here."""
-    spec = write_launch_spec(session_id, generation, argv, cwd, env)
+    spec = write_launch_spec(session_id, generation, argv, cwd, env, unset)
     result = subprocess.run(tmux_argv(*build(launcher_argv(spec))), check=False,
                             capture_output=True, text=True, env=client_env())
     printed = (result.stdout or "").strip()
@@ -209,18 +159,28 @@ def _run_launch(session_id: int, generation: int, argv: list[str], cwd: Path,
     return int(printed)
 
 
+def _agent_option(t: str, agent: str) -> list[str]:
+    """The chained `set-option` that names the pane's agent (`@wm_agent`). tmux reads a
+    trailing `;` as a command separator, so only a registry-shaped name is let through."""
+    if not AGENT_RX.fullmatch(agent):
+        raise TmuxRefused(f"not an agent name: {agent!r}")
+    return [";", "set-option", "-t", t, "@wm_agent", agent]
+
+
 def new_session(session_id: int, cwd: Path, argv: list[str], env: dict[str, str],
-                generation: int) -> int:
+                generation: int, unset: Sequence[str] = (), *, agent: str) -> int:
     """Open `cs-<id>` running `argv` in `cwd`; the pane pid. One invocation, so the session never
-    exists without `remain-on-exit` or its generation; a session whose chained `set-option` failed
-    is killed before the refusal is raised."""
+    exists without `remain-on-exit`, its generation or its `agent`; a session whose chained
+    `set-option` failed is killed before the refusal is raised."""
     t = target(session_id)
+    agent_option = _agent_option(t, agent)
     try:
         return _run_launch(session_id, generation, argv, cwd, env, lambda launcher: [
             "new-session", "-d", "-P", "-F", "#{pane_pid}", "-s", session_name(session_id),
             "--", *launcher,
             ";", "set-option", "-w", "-t", t, "remain-on-exit", "on",
-            ";", "set-option", "-t", t, "@wm_generation", _number(generation)])
+            ";", "set-option", "-t", t, "@wm_generation", _number(generation),
+            *agent_option], unset)
     except TmuxRefused as refused:
         if refused.printed_pid is not None and has_session(session_name(session_id)):
             kill_session(session_name(session_id))
@@ -228,15 +188,17 @@ def new_session(session_id: int, cwd: Path, argv: list[str], env: dict[str, str]
 
 
 def respawn(session_id: int, argv: list[str], env: dict[str, str], generation: int,
-            cwd: Path) -> int:
-    """Run `argv` again in the DEAD pane of `cs-<id>` as `generation`; the new pid. One
-    invocation, so no reader sees the new process under the old generation. No `-k`: tmux
-    refuses a live pane, which is the refusal a resume of a running session needs."""
+            cwd: Path, unset: Sequence[str] = (), *, agent: str) -> int:
+    """Run `argv` again in the DEAD pane of `cs-<id>` as `generation` (and `agent`); the new
+    pid. One invocation, so no reader sees the new process under the old generation. No `-k`:
+    tmux refuses a live pane, which is the refusal a resume of a running session needs."""
     t = target(session_id)
+    agent_option = _agent_option(t, agent)
     return _run_launch(session_id, generation, argv, cwd, env, lambda launcher: [
         "respawn-pane", "-t", t, "--", *launcher,
         ";", "set-option", "-t", t, "@wm_generation", _number(generation),
-        ";", "display-message", "-p", "-t", t, "#{pane_pid}"])
+        *agent_option,
+        ";", "display-message", "-p", "-t", t, "#{pane_pid}"], unset)
 
 
 @dataclass(frozen=True)
@@ -254,11 +216,15 @@ class PaneInfo:
     created_at: int | None = None
     # The folder of the pane's foreground process (`claude`); None when tmux prints none.
     cwd: str | None = None
+    # THIS generation's start or resume wrote a first prompt (`mark_prompted`).
+    prompted: bool = False
+    # The agent the pane runs (`@wm_agent`); empty when the pane names none.
+    agent: str = ""
 
 
 _PANE_FORMAT = ("#{session_name}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
-                "\t#{pane_pid}\t#{@wm_generation}\t#{@wm_stopped}\t#{session_created}"
-                "\t#{pane_current_path}")
+                "\t#{pane_pid}\t#{@wm_generation}\t#{@wm_stopped}\t#{@wm_prompted}"
+                "\t#{@wm_agent}\t#{session_created}\t#{pane_current_path}")
 
 
 def _signal_number(name: str) -> int | None:
@@ -272,7 +238,7 @@ def _signal_number(name: str) -> int | None:
 
 
 def _pane_info(session_id: int, fields: list[str]) -> PaneInfo:
-    dead_flag, status, sig, pid, generation, stopped, created, cwd = fields
+    dead_flag, status, sig, pid, generation, stopped, prompted, agent, created, cwd = fields
     dead = dead_flag == "1"
     dead_status = int(status) if status else None
     if dead and dead_status is None and sig:
@@ -283,7 +249,9 @@ def _pane_info(session_id: int, fields: list[str]) -> PaneInfo:
     return PaneInfo(session_id, dead, dead_status, sig or None, int(pid) if pid else None,
                     int(generation) if generation else None,
                     stopped=bool(stopped) and stopped == generation,
-                    created_at=int(created) if created else None, cwd=cwd or None)
+                    prompted=bool(prompted) and prompted == generation,
+                    created_at=int(created) if created else None, cwd=cwd or None,
+                    agent=agent)
 
 
 def list_panes() -> list[PaneInfo] | None:
@@ -297,7 +265,7 @@ def list_panes() -> list[PaneInfo] | None:
     try:
         for line in result.stdout.splitlines():
             # the folder is the last field and the only free text: a tab in it stays in it
-            name, *fields = line.split("\t", 8)
+            name, *fields = line.split("\t", 10)
             match = _SESSION_NAME.fullmatch(name)
             if match is None:
                 continue
@@ -317,6 +285,14 @@ def mark_stopped(session_id: int, generation: int) -> bool:
                          _number(generation)))
 
 
+def mark_prompted(session_id: int, generation: int) -> bool:
+    """Note on `cs-<id>` that the start or resume of `generation` wrote a first prompt (a flag,
+    never its text): an agent restart before the runtime saw Claude's answer to `initialize`
+    still spools that prompt's `agent.turn_started`."""
+    return _ok(tmux_argv("set-option", "-t", target(session_id), "@wm_prompted",
+                         _number(generation)))
+
+
 def kill_dead(session_id: int, generation: int) -> bool:
     """Kill `cs-<id>` only if its pane is still dead AND still `generation`. Did
     it kill? A resume in between makes the pane live or another generation, and
@@ -328,6 +304,41 @@ def kill_dead(session_id: int, generation: int) -> bool:
     return kill_session(session_name(session_id))
 
 
-def interrupt(session_id: int) -> bool:
-    """Ctrl-C into the pane: `C-c` as a key NAME, so no `-l` here."""
-    return _ok(tmux_argv("send-keys", "-t", target(session_id), "C-c"))
+# Machine shell: one `machine-shell` session on the private socket, never a `cs-<digits>` name, so
+# `list_panes` never reports it. tmux sees only constants, the checked shell path and home, and
+# digits: the owner's keys reach the shell as pty bytes (`wm_agent.shell`), never as arguments.
+
+SHELL_SESSION = "machine-shell"
+
+
+def shell_target() -> str:
+    """`=machine-shell:` - the exact session and its current window/pane."""
+    return _target(SHELL_SESSION) + ":"
+
+
+def new_shell(argv: list[str], cwd: Path, cols: int, rows: int) -> None:
+    """Open `machine-shell` running `argv` in `cwd` at `cols` x `rows`, without a status line.
+    One invocation; a session whose chained `set-option` failed is killed before the refusal
+    is raised."""
+    result = subprocess.run(tmux_argv(
+        "new-session", "-d", "-s", SHELL_SESSION, "-c", str(cwd), "-x", _number(cols),
+        "-y", _number(rows), "--", *argv,
+        ";", "set-option", "-t", shell_target(), "status", "off"),
+        check=False, capture_output=True, text=True, env=client_env())
+    if result.returncode != 0:
+        if has_shell():
+            kill_shell()
+        raise TmuxRefused((result.stderr or "").strip() or f"tmux exited {result.returncode}")
+
+
+def shell_attach_argv() -> list[str]:
+    """The tmux client the agent runs on its own pty."""
+    return tmux_argv("attach-session", "-t", _target(SHELL_SESSION))
+
+
+def has_shell() -> bool:
+    return has_session(SHELL_SESSION)
+
+
+def kill_shell() -> bool:
+    return kill_session(SHELL_SESSION)

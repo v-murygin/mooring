@@ -1,33 +1,14 @@
 // Adapted from d-kimuson/claude-code-viewer@9367cf006be9965c954e6cd36526f2195dce67ea src/web/app/projects/[projectId]/sessions/[sessionId]/components/conversationList/toolVisualizers/EditVisualizer.tsx (MIT)
 import { FilePen } from "lucide-react";
-import { z } from "zod";
 import { toneText, toneTint } from "@/lib/tone";
 import { cn } from "@/lib/utils";
+import type { ToolOutput } from "../../items";
 import { Clamp } from "../RawJson";
 import { codeMonoClass } from "./constants";
 import { ToolResultStatusBanner } from "./ToolResultStatusBanner";
 import type { ToolVisualizerComponent } from "./types";
 
-const inputSchema = z.looseObject({
-  file_path: z.string(),
-  old_string: z.string().optional(),
-  new_string: z.string().optional(),
-});
-
-const structuredPatchSchema = z.array(
-  z.looseObject({
-    oldStart: z.number(),
-    oldLines: z.number(),
-    newStart: z.number(),
-    newLines: z.number(),
-    lines: z.array(z.string()),
-  }),
-);
-
-const toolUseResultSchema = z.looseObject({
-  filePath: z.string(),
-  structuredPatch: structuredPatchSchema,
-});
+type Patch = { oldStart: number; newStart: number; lines: string[] };
 
 type DiffLine = {
   type: "added" | "deleted" | "unchanged";
@@ -38,7 +19,7 @@ type DiffLine = {
 
 type DiffHunk = { oldStart: number; newStart: number; lines: DiffLine[] };
 
-const convertPatchToHunks = (patches: z.infer<typeof structuredPatchSchema>): DiffHunk[] => {
+const convertPatchToHunks = (patches: Patch[]): DiffHunk[] => {
   return patches.map((patch) => {
     let oldLine = patch.oldStart;
     let newLine = patch.newStart;
@@ -48,58 +29,52 @@ const convertPatchToHunks = (patches: z.infer<typeof structuredPatchSchema>): Di
       const content = line.slice(1);
 
       if (prefix === "-") {
-        const result: DiffLine = {
-          type: "deleted",
-          oldLineNumber: oldLine,
-          content,
-        };
+        const result: DiffLine = { type: "deleted", oldLineNumber: oldLine, content };
         oldLine++;
         return result;
       }
       if (prefix === "+") {
-        const result: DiffLine = {
-          type: "added",
-          newLineNumber: newLine,
-          content,
-        };
+        const result: DiffLine = { type: "added", newLineNumber: newLine, content };
         newLine++;
         return result;
       }
-      const result: DiffLine = {
-        type: "unchanged",
-        oldLineNumber: oldLine,
-        newLineNumber: newLine,
-        content,
-      };
+      const result: DiffLine = { type: "unchanged", oldLineNumber: oldLine, newLineNumber: newLine, content };
       oldLine++;
       newLine++;
       return result;
     });
 
-    return {
-      oldStart: patch.oldStart,
-      newStart: patch.newStart,
-      lines,
-    };
+    return { oldStart: patch.oldStart, newStart: patch.newStart, lines };
   });
 };
 
-// Build a structured patch from old_string/new_string (for permission request previews)
-const buildPatchFromStrings = (
-  oldStr: string,
-  newStr: string,
-): z.infer<typeof structuredPatchSchema> => {
-  const oldLines = oldStr.split("\n");
-  const newLines = newStr.split("\n");
-  return [
-    {
-      oldStart: 1,
-      oldLines: oldLines.length,
-      newStart: 1,
-      newLines: newLines.length,
-      lines: [...oldLines.map((line) => `-${line}`), ...newLines.map((line) => `+${line}`)],
-    },
-  ];
+// A change as one hunk: its old lines removed, its new ones added. An empty side
+// (a new file's old text) has no lines.
+const patchFromChange = (oldStr: string, newStr: string): Patch => {
+  const split = (text: string) => (text === "" ? [] : text.split("\n"));
+  return {
+    oldStart: 1,
+    newStart: 1,
+    lines: [...split(oldStr).map((line) => `-${line}`), ...split(newStr).map((line) => `+${line}`)],
+  };
+};
+
+const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+
+// Unified diff text as hunks. The lines before the first hunk header (the file
+// headers) and the "\ No newline at end of file" notes are no lines of the file.
+const patchesFromDiff = (diff: string): Patch[] => {
+  const patches: Patch[] = [];
+  for (const line of diff.split("\n")) {
+    const hunk = HUNK.exec(line);
+    if (hunk) {
+      patches.push({ oldStart: Number(hunk[1]), newStart: Number(hunk[2]), lines: [] });
+      continue;
+    }
+    const current = patches.at(-1);
+    if (current && /^[-+ ]/.test(line)) current.lines.push(line);
+  }
+  return patches;
 };
 
 const SIGN: Record<DiffLine["type"], string> = { added: "+", deleted: "-", unchanged: " " };
@@ -129,11 +104,7 @@ export const MiddlePath = ({ path }: { path: string }) => {
 
 // The diff is drawn without a fill of its own: a line tint sits on the page
 // or the card, never on a well.
-const renderDiff = (
-  filename: string,
-  patches: z.infer<typeof structuredPatchSchema>,
-  output: unknown,
-) => {
+const renderDiff = (filename: string, patches: Patch[], output: ToolOutput | undefined) => {
   const hunks = convertPatchToHunks(patches);
   let linesAdded = 0;
   let linesDeleted = 0;
@@ -157,8 +128,8 @@ const renderDiff = (
         </div>
         <Clamp max="max-h-[420px]">
           <div className={cn(codeMonoClass, "overflow-x-auto py-1 text-meta")}>
-            {hunks.map((hunk) => (
-              <div key={`${hunk.oldStart}:${hunk.newStart}`} className="min-w-max">
+            {hunks.map((hunk, hunkIndex) => (
+              <div key={hunkIndex} className="min-w-max">
                 {hunk.lines.map((line, index) => (
                   <div key={index} className={cn("flex whitespace-pre", TINT[line.type])}>
                     <span className="num w-9 shrink-0 select-none pr-1 text-right text-muted-foreground">
@@ -184,30 +155,25 @@ const renderDiff = (
   );
 };
 
-export const EditVisualizer: ToolVisualizerComponent = ({ input, output, toolUseResult }) => {
-  const parsedInput = inputSchema.safeParse(input);
-  if (!parsedInput.success) return null;
+/** An edit's `detail`: unified diff text when the agent gives one, else its changes, each
+ *  drawn as its old lines removed and its new ones added. */
+export const EditVisualizer: ToolVisualizerComponent = ({ item }) => {
+  const detail = item.detail;
+  const path = detail?.path;
+  if (typeof path !== "string") return null;
 
-  // Prefer toolUseResult (has full structured patch with context lines)
-  const parsedResult = toolUseResultSchema.safeParse(toolUseResult);
-  if (parsedResult.success) {
-    return renderDiff(parsedResult.data.filePath, parsedResult.data.structuredPatch, output);
+  if (typeof detail?.diff === "string") return renderDiff(path, patchesFromDiff(detail.diff), item.output);
+  if (Array.isArray(detail?.changes) && detail.changes.length > 0) {
+    return renderDiff(path, detail.changes.map((change) => patchFromChange(change.old, change.new)), item.output);
   }
 
-  // Fallback: build diff from old_string/new_string in input (permission request preview)
-  const { old_string: oldStr, new_string: newStr } = parsedInput.data;
-  if (oldStr !== undefined && newStr !== undefined) {
-    return renderDiff(parsedInput.data.file_path, buildPatchFromStrings(oldStr, newStr), output);
-  }
-
-  // No diff data available - show loading state
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <MiddlePath path={parsedInput.data.file_path} />
-      {toolUseResult === undefined && (
+      <MiddlePath path={path} />
+      {!item.output && item.status === "running" && (
         <div className="text-meta text-muted-foreground">Applying edit...</div>
       )}
-      <ToolResultStatusBanner output={output} showSuccess />
+      <ToolResultStatusBanner output={item.output} showSuccess />
     </div>
   );
 };

@@ -2,7 +2,7 @@
 // Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/AgentInput.tsx (MIT)
 
 import {
-  ArrowUp, Check, Folder, FolderSearch, GitBranch, LoaderCircle, Monitor, Shield, Type, UserRound,
+  ArrowUp, Bot, Check, Folder, FolderSearch, GitBranch, LoaderCircle, Monitor, Shield, Type, UserRound,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -11,6 +11,7 @@ import { ApiError } from '@/api/client'
 import { listMachines, reachable, reachWord, type Machine } from '@/api/machines'
 import { createSession, getSession, type NewSessionBody } from '@/api/sessions'
 import { AccountSelect } from '@/components/AccountSwitch'
+import { AgentPicker } from '@/components/AgentPicker'
 import { Banner } from '@/components/Banner'
 import { FolderPicker } from '@/components/FolderPicker'
 import { Lamp } from '@/components/Lamp'
@@ -28,13 +29,23 @@ import {
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import { WorktreeSwitch } from '@/components/WorktreeSwitch'
+import { effortsFor, fitEffort, modelsFor, pickModel } from '@/lib/agentModels'
+import {
+  CLAUDE, activeAccount, agentEntry, agentLabel, agentsOf, defaultMode, gatesWarning, modeChoices, modesOf,
+} from '@/lib/agents'
 import { clearDraft, loadDraft, saveDraft } from '@/lib/drafts'
-import { DEFAULT_OPTIONS, EFFORTS, MODELS, PERMISSION_MODES, withCurrent } from '@/lib/sessionOptions'
+import { DEFAULT_EFFORT, PERMISSION_MODES, modeLabel } from '@/lib/sessionOptions'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn, errorText } from '@/lib/utils'
 import { usePoll } from '@/usePoll'
 
-interface Options { model: string; effort: string; permission_mode: string }
+/** `agent` null: Claude when the Mac runs it signed in, else its first signed-in agent.
+ *  `model` null: the Mac's default for the agent. `permission_mode` null: the agent's
+ *  default. An agent, model, effort or mode the Mac does not offer is fitted to its lists
+ *  where it is drawn, never here. */
+interface Options { agent: string | null; model: string | null; effort: string; permission_mode: string | null }
+
+const NO_OPTIONS: Options = { agent: null, model: null, effort: DEFAULT_EFFORT, permission_mode: null }
 
 const storageKey = (machineId: number, cwd: string) => `wm-new-session:${machineId}:${cwd}`
 
@@ -45,16 +56,17 @@ const DRAFT_SAVE_MS = 400
 function readOptions(key: string): Options {
   try {
     const raw = localStorage.getItem(key)
-    if (!raw) return DEFAULT_OPTIONS
-    const saved = JSON.parse(raw) as Partial<Options>
+    if (!raw) return NO_OPTIONS
+    const saved = JSON.parse(raw) as Partial<Record<keyof Options, unknown>>
     return {
-      model: MODELS.includes(saved.model ?? '') ? saved.model! : DEFAULT_OPTIONS.model,
-      effort: EFFORTS.includes(saved.effort ?? '') ? saved.effort! : DEFAULT_OPTIONS.effort,
-      permission_mode: PERMISSION_MODES.includes(saved.permission_mode ?? '')
-        ? saved.permission_mode! : DEFAULT_OPTIONS.permission_mode,
+      agent: typeof saved.agent === 'string' ? saved.agent : null,
+      model: typeof saved.model === 'string' ? saved.model : null,
+      effort: typeof saved.effort === 'string' ? saved.effort : DEFAULT_EFFORT,
+      permission_mode: typeof saved.permission_mode === 'string' && PERMISSION_MODES.includes(saved.permission_mode)
+        ? saved.permission_mode : null,
     }
   } catch {
-    return DEFAULT_OPTIONS
+    return NO_OPTIONS
   }
 }
 
@@ -68,13 +80,15 @@ function writeOptions(key: string, options: Options): void {
  *  only (the chip shows the value), so it is `aria-label` rather than a drawn
  *  label. `icon` leads the value (the permission mode says itself in words
  *  beside a shield). */
-function Choice({ label, id, value, values, onChange, icon }: {
+function Choice({ label, id, value, values, onChange, icon, word = (v) => v }: {
   label: string
   id: string
   value: string
   values: string[]
   onChange: (value: string) => void
   icon?: ReactNode
+  /** What a value is called on screen. */
+  word?: (value: string) => string
 }) {
   return (
     <Select value={value} onValueChange={onChange}>
@@ -84,7 +98,7 @@ function Choice({ label, id, value, values, onChange, icon }: {
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        {values.map((v) => <SelectItem key={v} value={v}>{v}</SelectItem>)}
+        {values.map((v) => <SelectItem key={v} value={v}>{word(v)}</SelectItem>)}
       </SelectContent>
     </Select>
   )
@@ -165,8 +179,10 @@ export function NewSession() {
   const [pickedMachine, setPickedMachine] = useState<number | null>(askedMachine)
   const [cwd, setCwd] = useState(fixed ? params.get('cwd') ?? '' : '')
   const [browsing, setBrowsing] = useState(false)
-  const [options, setOptions] = useState<Options>(DEFAULT_OPTIONS)
-  const [account, setAccount] = useState<number | null>(null)
+  const [options, setOptions] = useState<Options>(NO_OPTIONS)
+  // A resume from the history list of a Codex thread names the account it was found in.
+  const [account, setAccount] = useState<number | null>(
+    () => (fixed ? Number(params.get('account')) || null : null))
   const [worktree, setWorktree] = useState(false)
   // A resume carries its conversation on: an unrelated draft is not put in
   // its box, nor its own text kept as one.
@@ -216,9 +232,10 @@ export function NewSession() {
       setPickedMachine(src.machine_id)
       setCwd(folder)
       setOptions({
-        model: src.model ?? DEFAULT_OPTIONS.model,
-        effort: src.effort ?? DEFAULT_OPTIONS.effort,
-        permission_mode: src.permission_mode ?? DEFAULT_OPTIONS.permission_mode,
+        agent: src.agent,
+        model: src.model,
+        effort: src.effort ?? DEFAULT_EFFORT,
+        permission_mode: src.permission_mode,
       })
       keepOptions.current = storageKey(src.machine_id, folder)
       setWorktree(Boolean(src.worktree))
@@ -242,6 +259,25 @@ export function NewSession() {
     ?? (fixed ? undefined : ordered.find(reachable))
 
   const key = machine && cwd ? storageKey(machine.id, cwd) : null
+  // The agent: a resume from the history list keeps the one its conversation is of;
+  // otherwise the remembered or picked one while the Mac runs it signed in, else Claude,
+  // else the Mac's first signed-in agent.
+  const fixedAgent = fixed ? params.get('agent') : null
+  const usable = agentsOf(machine).filter((a) => a.signed_in !== false && a.below_min !== true).map((a) => a.agent)
+  const agent = fixedAgent
+    ?? (options.agent !== null && usable.includes(options.agent) ? options.agent
+      : usable.includes(CLAUDE) ? CLAUDE : usable[0] ?? null)
+  const entry = agent === null ? null : agentEntry(machine, agent)
+  // The Mac's own models, modes and accounts for the agent; what is drawn and sent is
+  // always one it offers.
+  const models = agent === null ? [] : modelsFor(machine, agent)
+  const model = agent === null ? null : pickModel(machine, agent, options.model)
+  const efforts = agent === null || model === null ? [] : effortsFor(machine, agent, model)
+  const effort = fitEffort(efforts, options.effort)
+  const mode = options.permission_mode !== null && modesOf(entry).includes(options.permission_mode)
+    ? options.permission_mode : defaultMode(agent ?? CLAUDE, entry)
+  const warning = agent === null ? null : gatesWarning(agent, entry?.capabilities)
+  const chosen: Options = { agent, model, effort, permission_mode: mode }
   useEffect(() => {
     if (!key) return
     if (key === keepOptions.current) {
@@ -258,23 +294,27 @@ export function NewSession() {
     setAccount(null)
   }
 
+  function pickAgent(next: string) {
+    setOptions({ ...options, agent: next, model: null, permission_mode: null })
+    setAccount(null)
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (!machine || !cwd) return
+    if (!machine || !cwd || agent === null || model === null) return
     setBusy(true)
     setRefusal(null)
-    const body: NewSessionBody = { machine_id: machine.id, cwd, ...options }
+    const body: NewSessionBody = { machine_id: machine.id, cwd, agent, model, effort, permission_mode: mode }
     if (prompt.trim()) body.prompt = prompt
     if (title.trim()) body.title = title.trim()
-    const active = machine.accounts?.active
-    if (account !== null && active != null && account !== active) body.switch_to = account
+    if (account !== null) body.account = account
     if (resumeFrom) body.resume_from = resumeFrom
     if (worktree) body.worktree = true
     try {
       const { session_id } = await createSession(body)
       typed.current = false
       if (!noDraft) clearDraft('new')
-      if (key) writeOptions(key, options)
+      if (key) writeOptions(key, chosen)
       navigate(`/sessions/${session_id}`)
     } catch (err) {
       setRefusal(err instanceof Error ? err.message : 'The session was not created')
@@ -320,6 +360,12 @@ export function NewSession() {
                   </Select>
                 </Row>
 
+                {machine && agentsOf(machine).length > 0 && (
+                  <Row tile={<Bot aria-hidden="true" strokeWidth={1.75} />} className="py-2">
+                    <AgentPicker machine={machine} value={agent} onChange={pickAgent} fixed={fixedAgent !== null} />
+                  </Row>
+                )}
+
                 {machine && (fixed ? (
                   <Row tile={<Folder aria-hidden="true" strokeWidth={1.75} />}>
                     <p className="machine min-w-0 flex-1 break-all py-1.5 text-body" translate="no">{cwd}</p>
@@ -361,7 +407,9 @@ export function NewSession() {
                   </Row>
                 )}
 
-                {machine && <AccountRow machine={machine} account={account} setAccount={setAccount} />}
+                {machine && agent !== null && (
+                  <AccountRow machine={machine} agent={agent} account={account} setAccount={setAccount} />
+                )}
 
                 <Row tile={<Type aria-hidden="true" strokeWidth={1.75} />}>
                   <Input id="ns-title" value={title} autoComplete="off" aria-label="Title (optional)"
@@ -382,24 +430,34 @@ export function NewSession() {
               )}
 
               {machine && !reachable(machine) && <OfflineHelp machine={machine} variant="inline" />}
+              {warning && <Notice tone="warn">{warning}</Notice>}
+              {machine && reachable(machine) && models.length === 0 && (
+                <Notice tone="warn">{`${machine.name} has not reported its models yet - wait for its agent to start`}</Notice>
+              )}
               {refusal && <Notice>{refusal}</Notice>}
 
               <div data-sticky-dock className="sticky bottom-0 z-10 -mx-4 mt-auto bg-background/90 px-4 pb-safe pt-3 backdrop-blur-xl md:static md:mx-0 md:bg-transparent md:p-0 md:backdrop-blur-none">
                 <div className="flex flex-col gap-2 rounded-2xl border border-border bg-card p-3 focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-background">
                   <Textarea id="ns-prompt" aria-label="Prompt" rows={3} value={prompt}
-                    placeholder="What should Claude do?"
+                    placeholder={`What should ${agent === null ? 'it' : agentLabel(agent)} do?`}
                     className="min-h-16 resize-none border-0 bg-transparent p-1 focus-visible:ring-0 focus-visible:ring-offset-0"
                     onChange={(e) => setPrompt(e.target.value)} />
                   <div className="flex flex-wrap items-center gap-2">
-                    <Choice label="Permission mode" id="ns-mode" value={options.permission_mode} values={withCurrent(PERMISSION_MODES, options.permission_mode)}
+                    <Choice label="Permission mode" id="ns-mode" value={mode} values={modeChoices(entry, mode)}
+                      word={modeLabel}
                       icon={<Shield aria-hidden="true" strokeWidth={1.75} className="size-3.5" />}
                       onChange={(permission_mode) => setOptions({ ...options, permission_mode })} />
-                    <Choice label="Model" id="ns-model" value={options.model} values={withCurrent(MODELS, options.model)}
-                      onChange={(model) => setOptions({ ...options, model })} />
-                    <Choice label="Effort" id="ns-effort" value={options.effort} values={withCurrent(EFFORTS, options.effort)}
-                      onChange={(effort) => setOptions({ ...options, effort })} />
+                    {model !== null && (
+                      <Choice label="Model" id="ns-model" value={model} values={models.map((m) => m.value)}
+                        word={(v) => models.find((m) => m.value === v)?.label || v}
+                        onChange={(next) => setOptions({ ...options, model: next })} />
+                    )}
+                    {efforts.length > 0 && (
+                      <Choice label="Effort" id="ns-effort" value={effort} values={efforts}
+                        onChange={(next) => setOptions({ ...options, effort: next })} />
+                    )}
                     <Button type="submit" variant="pill" size="icon" className="ml-auto"
-                      disabled={busy || !machine || !cwd}>
+                      disabled={busy || !machine || !cwd || agent === null || model === null}>
                       {busy
                         ? <LoaderCircle aria-hidden="true" strokeWidth={1.75} className="animate-spin" />
                         : <ArrowUp aria-hidden="true" strokeWidth={2} />}
@@ -416,18 +474,19 @@ export function NewSession() {
   )
 }
 
-/** The account row. `AccountSelect` draws its own visible "Account" label and
- *  the switch warning; this only seats it in the card. */
-function AccountRow({ machine, account, setAccount }: {
+/** The account row, of the picked agent's accounts. `AccountSelect` draws its own visible
+ *  "Account" label and the line a pinned session gets; this only seats it in the card. */
+function AccountRow({ machine, agent, account, setAccount }: {
   machine: Machine
+  agent: string
   account: number | null
-  setAccount: (n: number) => void
+  setAccount: (n: number | null) => void
 }) {
-  if (!machine.accounts || machine.accounts.active === null) return null
+  if (!activeAccount(machine, agent)) return null
   return (
     <Row tile={<UserRound aria-hidden="true" strokeWidth={1.75} />} className="py-2.5">
       <div className="min-w-0 flex-1">
-        <AccountSelect machine={machine} value={account} onChange={setAccount} />
+        <AccountSelect machine={machine} agent={agent} value={account} onChange={setAccount} />
       </div>
     </Row>
   )

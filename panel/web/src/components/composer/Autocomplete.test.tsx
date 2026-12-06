@@ -30,7 +30,7 @@ function detail(id: number): SessionDetail {
     session: {
       id, machine_id: 2, machine_name: 'studio', online: true, account: 1, origin: 'platform',
       title: 'Fix it', cwd: '/Users/me/app', model: 'opus', effort: 'high', permission_mode: 'auto',
-      state: 'idle', display_state: 'idle', needs_input_kind: null, markers: [],
+      state: 'idle', display_state: 'idle', needs_input_kind: null, markers: [], agent: 'claude',
       generation: 3, meta: {}, created_at: '2026-11-20T10:00:00Z', last_activity_at: null,
       ended_at: null, end_reason: null, tmux_name: `cs-${id}`, report: null, report_status: null,
       report_attachments: null,
@@ -45,9 +45,15 @@ let commandsReply: Reply
 let filesReply: (q: string) => Reply
 let fetchMock: ReturnType<typeof vi.fn>
 
+// The live session's commands as Claude reported them: nothing else is offered.
 const COMMANDS = [
-  { name: 'deploy', kind: 'command', source: 'project', plugin: null, description: 'Build and deploy' },
-  { name: 'code-review:code-review', kind: 'skill', source: 'plugin', plugin: 'code-review', description: null },
+  { name: 'clear', description: 'Clear the conversation history', argument_hint: null },
+  { name: 'code-review', description: 'Review the current diff or a PR for bugs', argument_hint: '[pr]' },
+  { name: 'code-review:code-review', description: '', argument_hint: null },
+  { name: 'deploy', description: 'Build and deploy', argument_hint: null },
+  { name: 'help', description: 'Show help', argument_hint: null },
+  { name: 'model', description: 'Set the model', argument_hint: '[model]' },
+  { name: 'review', description: 'Same as /code-review', argument_hint: null },
 ]
 
 beforeEach(() => {
@@ -71,11 +77,10 @@ afterEach(() => {
 
 function setup({ features = true } = {}) {
   const id = nextId++
-  const socket = openSessionSocket(String(id), { terminal: true, chat: false })
+  const socket = openSessionSocket(String(id), { chat: false })
   const ws = FakeWebSocket.instances[0]
   ws.open()
   render(<ControlStrip socket={socket} detail={detail(id)} onAnswered={() => {}} features={features} />)
-  ws.push({ t: 'claim', writer: true })
   const box = screen.getByLabelText('Message') as HTMLTextAreaElement
   act(() => box.focus())
   return { id, ws, box }
@@ -93,7 +98,7 @@ function type(box: HTMLTextAreaElement, value: string, caret = value.length) {
 const key = (box: HTMLTextAreaElement, k: string, init: KeyboardEventInit = {}) =>
   fireEvent.keyDown(box, { key: k, ...init })
 
-const keysSent = (ws: FakeWebSocket) => ws.sent.filter((f) => (f as { t: string }).t === 'keys')
+const promptsSent = (ws: FakeWebSocket) => ws.sent.filter((f) => (f as { t: string }).t === 'prompt')
 const filesCalls = () => fetchMock.mock.calls.map(([u]) => u as string).filter((u) => u.includes('/files'))
 
 describe('ComposerAutocomplete', () => {
@@ -110,13 +115,16 @@ describe('ComposerAutocomplete', () => {
     const list = await screen.findByRole('listbox', { name: 'Commands' })
     expect(box).toHaveAttribute('aria-expanded', 'true')
     expect(box).toHaveAttribute('aria-controls', list.id)
-    // Built-ins at once, the Mac's commands once they answer.
-    expect(within(list).getByText('/clear')).toBeInTheDocument()
+    // Only the session's own commands, once the Mac answers: no list of the panel's own.
     expect(await within(list).findByText('/deploy')).toBeInTheDocument()
-    expect(within(list).getByText('skill from the code-review plugin')).toBeInTheDocument()
-    // A command that opens a menu says where to answer it.
-    expect(within(list).getByText('/mcp').nextSibling).toHaveTextContent('opens a menu - answer it in the Terminal tab')
-    // Never offered: typed, they save the owner's default model.
+    expect(within(list).getAllByRole('option').map((o) => o.firstChild?.textContent)).toEqual([
+      '/clear', '/code-review', '/code-review:code-review', '/deploy', '/help', '/review',
+    ])
+    expect(within(list).queryByText('/mcp')).toBeNull()
+    expect(within(list).queryByText(/opens a menu/)).toBeNull()
+    // The argument hint leads the description.
+    expect(within(list).getByText('/code-review').nextSibling).toHaveTextContent('[pr] - Review the current diff or a PR for bugs')
+    // Never offered, even when Claude lists them: typed, they save the owner's default model.
     expect(within(list).queryByText('/model')).toBeNull()
     expect(within(list).queryByText('/effort')).toBeNull()
 
@@ -150,13 +158,13 @@ describe('ComposerAutocomplete', () => {
     expect(box).toHaveValue('/review ')
     expect(box.selectionStart).toBe(8)
     expect(screen.queryByRole('listbox')).toBeNull()
-    expect(keysSent(ws)).toEqual([])
+    expect(promptsSent(ws)).toEqual([])
     // Tab accepts too, Cmd+Enter is the composer's and sends.
     type(box, '/cle')
     key(box, 'Tab')
     expect(box).toHaveValue('/clear ')
     key(box, 'Enter', { metaKey: true })
-    expect(keysSent(ws)).toEqual([expect.objectContaining({ text: '/clear ', enter: true })])
+    expect(promptsSent(ws)).toEqual([expect.objectContaining({ text: '/clear ' })])
   })
 
   it('@src/A queries files?q=src/A once after the debounce', async () => {
@@ -232,13 +240,13 @@ describe('ComposerAutocomplete', () => {
     expect(box).toHaveValue('/')
   })
 
-  it('offline state: a Mac that cannot be reached says so, the built-ins stay', async () => {
+  it('offline state: a Mac that cannot be reached says so, and nothing is listed', async () => {
     const { box } = setup()
     commandsReply = { status: 503, body: { detail: 'machine offline' } }
     filesReply = () => ({ status: 503, body: { detail: 'machine offline' } })
     type(box, '/')
     expect(await screen.findByText('Mac offline')).toBeInTheDocument()
-    expect(within(screen.getByRole('listbox')).getByText('/clear')).toBeInTheDocument()
+    expect(within(screen.getByRole('listbox')).queryAllByRole('option')).toEqual([])
     type(box, '@')
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Mac offline'))
     filesReply = () => ({ status: 504, body: { detail: 'machine did not answer' } })
@@ -258,12 +266,11 @@ describe('ComposerAutocomplete', () => {
     expect(await screen.findByText('No matches')).toBeInTheDocument()
   })
 
-  it('below agent 0.4.0 the / built-ins still show; @ shows nothing and nothing is asked', async () => {
+  it('below agent 0.4.0 neither / nor @ shows a list, and nothing is asked', async () => {
     const { box } = setup({ features: false })
     type(box, '/')
-    const list = await screen.findByRole('listbox')
-    expect(within(list).getByText('/clear')).toBeInTheDocument()
-    expect(within(list).queryByText('/deploy')).toBeNull()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.queryByRole('listbox')).toBeNull()
     type(box, '@src')
     await new Promise((r) => setTimeout(r, 200))
     expect(screen.queryByRole('listbox')).toBeNull()
@@ -293,7 +300,7 @@ describe('ComposerAutocomplete', () => {
     expect(key(box, 'Escape')).toBe(false)
     // Closed, the keys are the box's own again.
     expect(key(box, 'Enter')).toBe(true)
-    expect(keysSent(ws)).toEqual([])
+    expect(promptsSent(ws)).toEqual([])
   })
 
   it('a key the list takes never reaches the page', async () => {
@@ -321,10 +328,10 @@ describe('ComposerAutocomplete', () => {
     // The list leaves the key alone: the composer's send asks the list, which
     // puts its highlighted command in the box instead.
     key(box, 'Enter', { metaKey: true })
-    expect(keysSent(ws)).toEqual([])
+    expect(promptsSent(ws)).toEqual([])
     expect(box).toHaveValue('/review ')
     key(box, 'Enter', { metaKey: true })
-    expect(keysSent(ws)).toEqual([expect.objectContaining({ text: '/review ', enter: true })])
+    expect(promptsSent(ws)).toEqual([expect.objectContaining({ text: '/review ' })])
   })
 
   it('/hel + Send sends nothing: the tap completes it to /help', async () => {
@@ -335,7 +342,7 @@ describe('ComposerAutocomplete', () => {
     act(() => box.blur())
     expect(screen.queryByRole('listbox')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(keysSent(ws)).toEqual([])
+    expect(promptsSent(ws)).toEqual([])
     expect(box).toHaveValue('/help ')
     expect(document.activeElement).toBe(box)
   })
@@ -346,7 +353,7 @@ describe('ComposerAutocomplete', () => {
     type(box, '/zzzq')
     await screen.findByText('No matches')
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(keysSent(ws)).toEqual([])
+    expect(promptsSent(ws)).toEqual([])
     expect(box).toHaveValue('/zzzq')
     expect(screen.getByText('Pick a command from the list - /zzzq is not one')).toBeInTheDocument()
     // The list closed with Esc: nothing is highlighted.
@@ -354,7 +361,7 @@ describe('ComposerAutocomplete', () => {
     await screen.findByText('/help')
     key(box, 'Escape')
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(keysSent(ws)).toEqual([])
+    expect(promptsSent(ws)).toEqual([])
     expect(box).toHaveValue('/hel')
     expect(screen.getByText('Pick a command from the list - /hel is not one')).toBeInTheDocument()
   })
@@ -370,13 +377,13 @@ describe('ComposerAutocomplete', () => {
     type(box, '/deploy')
     key(box, 'Escape')
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(keysSent(ws)).toEqual([])
+    expect(promptsSent(ws)).toEqual([])
     expect(screen.getByText(note)).toBeInTheDocument()
     expect(screen.queryByText(/is not one/)).toBeNull()
     // It arrives: the same send now goes through.
     await act(async () => { answer(new Response(JSON.stringify({ items: COMMANDS }), { status: 200 })) })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(keysSent(ws)).toEqual([expect.objectContaining({ text: '/deploy', enter: true })])
+    expect(promptsSent(ws)).toEqual([expect.objectContaining({ text: '/deploy' })])
   })
 
   it('a failed command list says the same, and a second send asks again', async () => {
@@ -386,12 +393,12 @@ describe('ComposerAutocomplete', () => {
     await screen.findByText('No answer from the Mac')
     commandsReply = { status: 200, body: { items: COMMANDS } }
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(keysSent(ws)).toEqual([])
+    expect(promptsSent(ws)).toEqual([])
     expect(screen.getByText('The command list is still loading - try again in a moment')).toBeInTheDocument()
     await waitFor(() => expect(fetchMock.mock.calls.filter(([u]) => (u as string).includes('/commands'))).toHaveLength(2))
     await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(keysSent(ws)).toEqual([expect.objectContaining({ text: '/deploy', enter: true })])
+    expect(promptsSent(ws)).toEqual([expect.objectContaining({ text: '/deploy' })])
   })
 
   it('a lone path with a dot is sent as text', async () => {
@@ -399,7 +406,7 @@ describe('ComposerAutocomplete', () => {
     type(box, '/notes.md')
     key(box, 'Escape')
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(keysSent(ws)).toEqual([expect.objectContaining({ text: '/notes.md', enter: true })])
+    expect(promptsSent(ws)).toEqual([expect.objectContaining({ text: '/notes.md' })])
   })
 
   it('an exact name, a command with words after it and a path are sent as typed', async () => {
@@ -410,7 +417,7 @@ describe('ComposerAutocomplete', () => {
     for (const typed of ['/deploy', '/help', '/review the diff', '/Users/me/shot.png']) {
       type(box, typed)
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-      const frame = keysSent(ws).at(-1) as { text: string; ack: string } | undefined
+      const frame = promptsSent(ws).at(-1) as { text: string; ack: string } | undefined
       expect(frame?.text).toBe(typed)
       sent.push(frame!.text)
       ws.push({ t: 'ack', ack: frame!.ack, ok: false, reason: 'offline' })
@@ -426,22 +433,17 @@ describe('ComposerAutocomplete', () => {
       type(box, typed)
       key(box, 'Escape')
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-      expect(keysSent(ws)).toEqual([])
+      expect(promptsSent(ws)).toEqual([])
       expect(box).toHaveValue(typed)
-      expect(screen.getByText('Change the model with the model chip - it restarts the session safely')).toBeInTheDocument()
+      expect(screen.getByText("Use the model chip - it changes this session's model, not the Mac's default")).toBeInTheDocument()
     }
   })
 
-  it('below agent 0.4.0 only a built-in name is a command', async () => {
+  it('below agent 0.4.0 a lone /word is sent as typed: there is no list to check it against', async () => {
     const { ws, box } = setup({ features: false })
     type(box, '/deploy')
-    key(box, 'Escape')
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(keysSent(ws)).toEqual([])
-    expect(screen.getByText('Pick a command from the list - /deploy is not one')).toBeInTheDocument()
-    type(box, '/clear')
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(keysSent(ws)).toEqual([expect.objectContaining({ text: '/clear', enter: true })])
+    expect(promptsSent(ws)).toEqual([expect.objectContaining({ text: '/deploy' })])
   })
 
   it('Enter during IME composition changes nothing', async () => {
@@ -454,7 +456,7 @@ describe('ComposerAutocomplete', () => {
     key(box, 'Tab', { keyCode: 229 })
     expect(box).toHaveValue('/revi')
     expect(screen.getByRole('listbox')).toBeInTheDocument()
-    expect(keysSent(ws)).toEqual([])
+    expect(promptsSent(ws)).toEqual([])
   })
 
   it('a stale @ answer is never shown or accepted', async () => {

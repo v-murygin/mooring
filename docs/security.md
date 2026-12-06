@@ -39,7 +39,7 @@ The panel's browser API is bounded by the shim, not by the UI: each `/_api` rout
 1. Machines > Add machine makes a single-use code: 8 symbols from a 32-symbol alphabet with no look-alike characters, valid 10 minutes, stored only as sha256.
 2. `tether pair <code> --server <url>` trades it for the machine token. The server must be `https://`, or `http://` on `127.0.0.1` or `localhost` with a port.
 3. Core stores only the token's sha256 and shows the token once, to that one call. On the Mac it lives in `~/.config/workflow-murygin/credentials.json`, file 0600 in a 0700 folder. HTTP calls send it as `Authorization: Bearer`; the websocket sends it as `X-WM-Machine-Token`.
-4. Remove machine revokes the token at once: the row becomes `removed` and its token hash is cleared. Once core confirms, the panel closes the Mac's open `/ws/agent` socket, so its terminal and chat stop at once. The agent reconnects as after any close, and every handshake is refused.
+4. Remove machine revokes the token at once: the row becomes `removed` and its token hash is cleared. Once core confirms, the panel closes the Mac's open `/ws/agent` socket, so its chat and input stop at once. The agent reconnects as after any close, and every handshake is refused.
 
 The Mac app's pairing link (`tether://pair?server=<url>&code=<code>`; the older `wm-murygin://` scheme works too) is accepted only for the built-in host `https://agents.murygin.app` and an 8-symbol code. A web page can open such a link, and a pairing to another server would hand that server this Mac's commands. The link only fills the Pair sheet; the owner's click pairs.
 
@@ -63,13 +63,14 @@ Why this is safe:
 
 ## Sessions and the key file
 
-Every `claude` on a Mac runs as the owner, so without a guard a session could read `credentials.json` and act as the Mac towards core, or write the spool and forge hook events. `tether install` adds three rules to `permissions.deny` in `~/.claude/settings.json`: no `Read` or `Edit` of `~/.config/workflow-murygin/credentials.json`, and no `Edit` under `~/.local/state/workflow-murygin/spool/`. They cover every session on the Mac, panel-started or not, in every permission mode including bypass.
+Every `claude` on a Mac runs as the owner, so without a guard a session could read `credentials.json` and act as the Mac towards core, or write the spool and forge hook events. `tether install` adds three rules to `permissions.deny` in `~/.claude/settings.json`: no `Read` or `Edit` of `~/.config/workflow-murygin/credentials.json`, and no `Edit` under `~/.local/state/workflow-murygin/spool/`. They cover every Claude Code session on the Mac, panel-started or not, in every permission mode including bypass.
 
 What they stop and what they do not:
 
 - They stop Claude Code's file tools and the simple shell commands it recognises as file reads or writes, such as `cat`, so an accident or a prompt injection that names the file is refused.
 - They do not stop a script that opens the file itself (a Python one-liner, for example). They are a guard, not a wall; only Claude Code's sandbox enforces paths at the OS level.
 - Tether's own hooks run outside the permission system, so they keep writing the spool, and every `tether` command keeps working.
+- They are rules of Claude Code. A Codex or ACP agent's session runs as the owner with its own tools, and no rule of Tether's limits what those read: the file's mode (0600, in a 0700 folder) keeps out other users only, not a session that runs as the owner.
 
 `tether doctor` reports the hooks check as failed while a rule is missing, and Repair Install puts it back.
 
@@ -79,9 +80,9 @@ The panel sits behind Cloudflare Access and Telegram has two-step login, but som
 
 - a session is started or resumed from the panel or Telegram (a scheduled run is not);
 - a Mac's account is switched from either;
-- keys reach a session from either, the first time after 30 minutes with no typing from the panel or Telegram. The bot reports each send, and the panel at most once a minute per session, with `POST /api/sessions/<id>/typed`, since the keys themselves never pass through core; core keeps only the time and which side reported it in `session_events`.
+- a machine shell is opened from the panel.
 
-The notice says what happened, where and from which side ("Started from the panel · build", "cs-42 on Mac Studio."), never what was typed. It arrives silent out of the box. Set to normal in Settings it makes a sound and also goes out by web push, so an action taken in Telegram shows on the panel's devices too; off turns it off.
+The notice says what happened, where and from which side ("Started from the panel · build", "cs-42 on Mac Studio."), never the prompt. A shell notice reads "Shell opened from the panel · Mac Studio" and "On Mac Studio.", one per browser socket, so a reload leaves a new one. It arrives silent out of the box. Set to normal in Settings it makes a sound and also goes out by web push, so an action taken in Telegram shows on the panel's devices too; off turns it off.
 
 ## The Telegram bot token
 
@@ -95,8 +96,8 @@ The owner pastes the bot token in the panel (Settings > Telegram). The panel che
 
 ## Never stored, never logged
 
-- **Session content stays on the Mac.** Pane bytes, transcript text, file contents, diffs and uploaded files travel from the agent through the panel's relay to the browser (or back), live, held in memory only for one frame or one request. They never reach core, Postgres or a log line. The panel logs a frame's op, size, duration and outcome code, never its contents. The session text that does reach core is what the [hook allowlist](#the-hook-allowlist) keeps and what a session sends on purpose with `tether report`, `tether ask` and `tether meta`.
-- **On the Mac** these live only where they already belong: the pane capture `panes/cs-<id>.log` (capped at 8 MiB) and the uploads in `attachments/cs-<id>/` (folder 0700, files 0600, deleted after 7 days) in the agent's state folder `~/.local/state/workflow-murygin`, and Claude Code's own transcripts. History reads only an id, a folder, a title and a time from each transcript.
+- **Session content stays on the Mac.** Prompts, Claude's protocol lines, transcript text, file contents, diffs and uploaded files travel from the agent through the panel's relay to the browser (or back), live, held in memory only for one frame or one request. The conversation travels as [chat items](reference/chat-items.md), only in `chat` frames to the one viewer that attached; the agent holds a viewer's items not yet sent in memory, never on disk, and an adapter's items never reach the runtime's spool records. They never reach core, Postgres, Telegram or a log line. The panel logs a frame's op, size, duration and outcome code, never its contents. The session text that does reach core is what the [hook allowlist](#the-hook-allowlist) and the adapter's [event allowlist](#the-event-allowlist) keep and what a session sends on purpose with `tether report`, `tether ask` and `tether meta`.
+- **On the Mac** these live only where they already belong: the uploads in `attachments/cs-<id>/` (folder 0700, files 0600, deleted after 7 days) in the agent's state folder `~/.local/state/workflow-murygin`, and Claude Code's own transcripts. The handoff records beside them hold ids, a folder and a time only ([below](#the-handoff-between-the-panel-and-the-mac)). History reads only an id, a folder, a title and a time from each transcript.
 - **No secret** enters the repo, a log line, a test fixture or a Postgres row, other than the sha256 columns and the one encrypted bot token. Session text can still quote one, so core hides it first.
 - **Secret-like text is hidden.** Before core stores or sends session text, it replaces token- and password-like parts with `[secret hidden]`: private key blocks; GitHub, GitLab, Anthropic, OpenAI, Stripe, Slack, AWS, Telegram bot and Google key shapes; Slack webhook URLs; `Bearer` and `Basic` credentials and the value of an `Authorization` header; JWTs; the password in `scheme://user:password@host`; the value of a `--password` or `--token` style flag; and the value of a `key=value` or `"key": "value"` pair whose key names a secret (password, secret, token, api_key, access_key, private_key, auth and the like). A `key: value` in prose or code is hidden only when the value looks like a credential (six or more characters with a letter and a digit or symbol), so `password: str` or `auth: AuthConfig` stays. A `tether meta` value whose key names a secret is hidden whole. This covers notification and elicitation messages, question text, `tether ask` text, a report's summary and attachments, `tether meta` values, a failed command's detail, and the title, text and quote of every notice. Option labels, form values, call keys, ids and paths stay exact, because an answer is matched against them on the screen. Long random-looking text with no known shape is kept, so paths and commit hashes stay readable. A match is never logged, and every rule runs in linear time, so a large report cannot stall core. The rules live in `core/wm_core/redact.py`.
 - **Topics.** A topic's name is the session title with secrets hidden, and `telegram_topics` holds ids only. The topic routes take the telegram token's `bot` scope, so the panel cannot call them.
@@ -105,7 +106,7 @@ The owner pastes the bot token in the panel (Settings > Telegram). The panel che
 
 ## The hook allowlist
 
-The global hook runs inside every `claude` on the Mac. It always exits 0, never writes to stdout or stderr (Claude Code feeds some hooks' stdout into the model's context), and keeps only these fields of an event:
+The global hook runs inside every `claude` on the Mac and writes nothing for a platform session's, which runs with `WM_BRIDGED=1`. It always exits 0, never writes to stdout or stderr (Claude Code feeds some hooks' stdout into the model's context), and keeps only these fields of an event:
 
 | Event | Fields kept |
 |---|---|
@@ -123,16 +124,55 @@ The global hook runs inside every `claude` on the Mac. It always exits 0, never 
 
 No prompt, no tool input beyond its hash, no tool response and no assistant message ever leaves the hook.
 
+## The event allowlist
+
+A platform session's agent (`claude -p`, `codex app-server` or `<agent> acp`) writes its whole conversation to the bridge. The agent's adapter reads each line in memory and keeps only the fields of its [agent events](reference/protocol.md#agent-events), the same for every agent: ids, the model, the effort, the mode, a turn's status and error class, a tool's name and a sha256 of its input (`call_key`), the decisions an approval offers, and a question's text with its option labels. No prompt, no tool input beyond its hash, no tool output and no assistant text reaches the spool, core or Telegram; the bridge's replay window holds the lines in memory only.
+
 ## Owner text and commands
 
-- Every machine command is an argv template on the agent. Owner text (a prompt, a resume message, a title) becomes one argv item, or keys typed with `send-keys`. It never reaches a shell.
-- tmux sees only the socket, `cs-<id>`, format strings, digits and the path of a 0600 launch spec. The text and the environment travel in that spec, which the pane's first process reads, deletes and execs.
-- A session never inherits another Claude Code session's identity (its id, messaging socket and token): the launcher drops those names, listed in [Sessions](sessions.md#tmux), even from a tmux server started inside a Claude Code shell.
-- A prompt that starts with `-` or names a `claude` subcommand is refused, because `claude`'s own parser would read it as an option or run the subcommand.
-- Owner text is capped at 256 KiB and may not hold a NUL.
+- Every machine command is an argv template on the agent. Owner text never enters an argv: a prompt, a resume message or a decision reaches the agent as one JSON field of its protocol (a stream-json line for Claude, a JSON-RPC parameter for Codex and the ACP agents), written through the bridge socket. The socket is 0600 in a 0700 folder of the agent's state and serves one client. Owner text never reaches a shell.
+- tmux sees only the socket, `cs-<id>`, format strings, digits and the path of a 0600 launch spec. The argv and the environment travel in that spec, which the pane's first process, the bridge, reads and deletes before it starts the agent.
+- A session never inherits another Claude Code session's identity (its id, messaging socket and token): the bridge drops those names, listed in [Sessions](sessions.md#tmux), even from a tmux server started inside a Claude Code shell.
+- Owner text is capped at 256 KiB.
+- `ANTHROPIC_API_KEY` reaches `claude -p`, where a key bills the API instead of the subscription, only when the Mac's `claude_api_key` is on; the key comes from the environment of the agent's tmux server, which took it from the agent's environment when it started, and is never written to the config or the launch spec.
+- The model probe that fills the heartbeat's `agents` runs `claude -p` with no prompt and without `ANTHROPIC_API_KEY` (unless `claude_api_key` is on), and ends it within 20 s. Of Claude's answer it keeps only the version, each model's value, label and effort levels, the default model and whether an account is signed in; the account's email and organization are dropped before anything is cached or sent.
+- **The Codex environment.** Every Codex process Tether starts (a session's `codex app-server`, the model probe, each one-shot) and the `codex resume` that `tether continue` execs runs without `OPENAI_API_KEY`, `CODEX_API_KEY` and `ANTHROPIC_API_KEY`, so a folder that is not signed in never bills an API key. It runs with `CODEX_HOME` set to one folder of `codex_homes`: a session's account folder, the first for a session without one, so two accounts never share a sign-in. Tether never reads a Codex auth file: an account's email comes from Codex's `account/read` and reaches core only as the account's label; the plan and every other field stay on the Mac.
+- **The one-shot helper** (`oneshot`) runs a short-lived JSON-RPC child for the probes, the Codex accounts and Codex history: one at a time per Mac, at most 20 s, then SIGTERM and SIGKILL. It answers every request of the child with an error, so nothing waits on the owner, and logs an operation, a duration and an outcome code, never a line.
+- A mode, a model and an account number reach argv or an agent only after a check against fixed lists or the Mac's model list: the modes the session's agent keeps (from Tether's six names) minus `forbidden_modes`, the models that agent reported, an account number from 1 that the agent has on the Mac. A conversation id is a UUID for an agent whose ids Tether picks and otherwise an id that never starts with a dash.
 - Every `tether` subcommand refuses to run as root.
 
-A session started from the panel, Telegram or a schedule runs full Claude Code on the Mac, as the owner. It sees every MCP server in `~/.claude.json` and every skill, and works in the permission mode it was started in or switched to, `bypassPermissions` included. Tether is not a sandbox and filters no tools: the owner chooses the mode of each session and the MCP servers of each Mac.
+A session started from the panel, Telegram or a schedule runs its agent in full on the Mac, as the owner. A Claude session sees every MCP server in `~/.claude.json` and every skill; each agent works in the permission mode it was started in or switched to, Full access included unless the Mac forbids it, and Codex's `full` runs with no sandbox. Tether is not a sandbox and filters no tools: the owner chooses the mode of each session and the MCP servers of each Mac.
+
+## ACP agents
+
+Hermes, agy and OpenCode run through the Agent Client Protocol ([sessions](sessions.md#acp-agent-sessions)).
+
+- **No client file system and no terminal.** The agent's `initialize` says Tether lends neither, so the agent reads, writes and runs with its own tools. A request for `fs/*` or `terminal/*` gets a JSON-RPC error: Tether reads and writes no file and runs no command for an ACP agent, and no owner text or path goes through such a request.
+- **Stripped variables.** Every ACP process (a session, the probe, a history read, `tether continue`) runs without `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_HOME`, plus any names its profile adds. A session, the probe and a history read also get `WM_BRIDGED=1`; `tether continue` removes every `WM_*` variable. Each agent reads its provider login from its own config, so a key in the agent's environment never reaches it.
+- **The gates warning.** An agent whose capabilities say `gates_commands: false` runs shell commands without asking, whatever the mode: an `ask` session asks before an edit, not before a command. Hermes is one. New session, the session's info, the composer's mode menu and the Telegram start warn "Hermes runs shell commands without asking, in every mode"; the warning follows the flag, so any such agent gets it.
+- **What leaves the Mac.** An approval carries the tool call's kind and its title cut to 64 characters; a command's title is the command, so a command's approval names the ACP kind instead, and so does a title that is one of the call's input strings. Prompts, replies, tool input and output and diffs are chat items only.
+- **OpenCode's permission file.** The launch writes the session mode's permissions (`{"permission": {"edit": ..., "bash": ...}}`, no secrets) to `<state>/opencode/permission-<mode>.json` (file 0600, folder 0700), whole, and names it in `OPENCODE_CONFIG`.
+
+## The handoff between the panel and the Mac
+
+A conversation moves between the panel and its Mac ([sessions](sessions.md#continue-on-the-mac-and-continue-in-panel)). Two parts of that reach past a session's own pane.
+
+- **Stopping a hand-started `claude`.** Continue in panel is the one case where the agent signals a process it did not start. Core sends it only for an `external` row that is `idle` with no markers, as a `resume` carrying that process's pid and start time. Before each signal (SIGINT, SIGTERM at 5 s, SIGKILL at 15 s, giving up at 17 s) the agent checks that the pid is alive, started at that time and runs a `claude`; a pid that is gone or reused counts as stopped and is never signalled. It signals nothing while the hook's spool markers show a dialog for that pid. A prompt typed in the terminal between core's check and the signal is lost with the turn it starts.
+- **The handoff record.** After Continue on the Mac the agent writes `handoffs/<session id>.json` in its state folder (file 0600, folder 0700): the session id, the agent, the conversation's id, the folder, the account number and a time. `status.json` lists only the session id and the time. Neither holds prompt, message or transcript text. The record goes once the next run attaches, when a start or resume of the session opens its pane, or after 7 days.
+- **Ids only in commands.** `tether continue` checks the conversation id (a uuid for Claude, an id that never starts with a dash for any other agent) and the account as a number, removes the `WM_*` variables from its environment and execs an argv list (`claude --resume <uuid>`, or behind `cswap run <n> --share-history --`, or `codex resume <id>` with the account's `CODEX_HOME`, or an ACP agent's profile's template, whose one placeholder entry becomes the checked id); no shell runs. Core builds the command it shows to copy (`continue_command`) from the same checked values, and the panel shows the folder beside the commands, never inside one. Tether.app's `wm-continue-<n>.command` (0700) holds only `exec '<tether>' continue <n>`, and the app refuses an id that is not a positive number.
+- **A Mac asks only for its own sessions.** `tether continue` asks for a handoff through `POST /api/machine/sessions/<id>/handoff` with the machine token, and reads whether it still goes with `GET` on the same path; core answers 404 for a session of another Mac. A hand-started run attaches only to a row of the same Mac with the same `agent_session_id` that ended `handed_off`.
+
+## The machine shell
+
+The machine shell is the owner's login shell on a Mac, typed into from the panel ([how it works](guides/panel.md#machine-shell)).
+
+- **Who opens it.** Only the owner, from the panel. The browser socket `/ws/shell/<machine_id>` needs the Access assertion and the panel's Origin. The panel then calls core's `POST /api/machines/<id>/shell` with the panel token; the route is panel-only, so the telegram token gets 403, and an unknown or removed machine gets 404. The socket closes before anything reaches the agent, and the agent takes shell frames only from its own authenticated channel. The bot has no shell.
+- **A notice for every open.** Core writes a `remote_action` notice, "Shell opened from the panel", for each socket it admits, a refused or reattaching one included, so an open the owner did not make shows.
+- **One tab.** A machine's shell has one browser tab. A new open takes it over: the old tab is told so and closed, and the panel and the agent drop every frame of a viewer that is not the current one.
+- **A shell nobody watches dies.** When the page leaves without Close, the shell lives 5 minutes more; with no key typed for 15 minutes it ends, whatever it prints. The agent kills a leftover shell at start and the live one when it stops.
+- **Bytes stay in memory.** Output and keys exist on the agent, the panel and the browser for one frame only. They are never logged, stored, written to a file, sent to core or Telegram, or put in a URL; a log line carries an op, the machine id, a reason code and a duration. Keys reach the shell only as bytes on its pty, never as a tmux argument or an argv item. The scrollback is tmux's own, in tmux's memory, and it ends with the shell's session.
+- **The launcher's grants.** The shell runs under the agent like every session, so it holds the launcher's privacy grants ([below](#the-launcher-and-privacy)).
+- **A Mac can refuse it.** `machine_shell = false` in a Mac's `config.toml` refuses every open on that Mac without a tmux call ([configuration](reference/configuration.md#configtoml)).
 
 ## The Mac app
 

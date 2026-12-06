@@ -139,9 +139,10 @@ def test_topic_sender_sends_rich_into_its_topic_and_falls_back_when_it_is_gone()
     assert [s.get("message_thread_id") for s in sends] == [77, None]
 
 
-def test_rich_refused_is_a_4xx_other_than_429():
+def test_rich_refused_is_a_4xx_other_than_401_and_429():
     assert tgapi.rich_refused(tg_error(400, "Bad Request: can't parse rich message"))
     assert tgapi.rich_refused(tg_error(404, "Not Found"))
+    assert not tgapi.rich_refused(tg_error(401, "Unauthorized"))  # the bot's token: plain meets it
     assert not tgapi.rich_refused(tg_error(429, "Too Many Requests"))
     assert not tgapi.rich_refused(tg_error(502, "Bad Gateway"))
     assert not tgapi.rich_refused(OSError("down"))

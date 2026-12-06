@@ -19,8 +19,8 @@ Object.defineProperty(window, 'localStorage', {
   } as Storage,
 })
 
-// test-setup.ts installs a fixed `matches: false` matchMedia so xterm can be
-// constructed. That one cannot be driven, and half of what this file has to
+// test-setup.ts installs a fixed `matches: false` matchMedia for components
+// that read it. That one cannot be driven, and half of what this file has to
 // prove is that `system` follows the OS. So: the same shape, cast the same way,
 // but with a flag the tests can flip and a listener set they can fire.
 //

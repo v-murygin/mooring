@@ -8,10 +8,12 @@ import type { SessionDetail } from '@/api/sessions'
 // account choice is a native select here, with the same props.
 vi.mock('@/components/AccountSwitch', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/components/AccountSwitch')>()),
-  AccountSelect: ({ value, onChange }: { value: number | null; onChange: (n: number) => void }) => (
-    <select aria-label="Account" value={value ?? 1} onChange={(e) => onChange(Number(e.target.value))}>
-      <option value="1">Keep #1</option>
-      <option value="2">#2</option>
+  AccountSelect: ({ value, onChange }: { value: number | null; onChange: (n: number | null) => void }) => (
+    <select aria-label="Account" value={value ?? ''}
+      onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}>
+      <option value="">The Mac's active account (#1)</option>
+      <option value="1">Pin to #1</option>
+      <option value="2">Pin to #2</option>
     </select>
   ),
 }))
@@ -41,7 +43,7 @@ function detail(over: Partial<SessionDetail['session']> = {}): SessionDetail {
     session: {
       id: 42, machine_id: 2, machine_name: 'studio', online: true, account: 1, origin: 'platform',
       title: 'Fix it', cwd: '/Users/me/app', model: 'opus', effort: 'high', permission_mode: 'auto',
-      state: 'running', display_state: 'running', needs_input_kind: null, markers: [],
+      state: 'running', display_state: 'running', needs_input_kind: null, markers: [], agent: 'claude',
       generation: 3, meta: {}, created_at: '2026-11-20T10:00:00Z', last_activity_at: null,
       ended_at: null, end_reason: null, tmux_name: 'cs-42', report: null, report_status: null,
       report_attachments: null, ...over,
@@ -53,15 +55,21 @@ function detail(over: Partial<SessionDetail['session']> = {}): SessionDetail {
 
 const MACHINE = {
   id: 2, name: 'studio', online: true, last_seen_at: null, agent_version: null,
-  cswap_version: null, cswap_auto: false, roots: null, recent_folders: null, has_watchdog: false,
+  cswap_version: null, roots: null, recent_folders: null, has_watchdog: false,
   non_ended_sessions: 1,
-  accounts: {
-    active: 1, auto_running: false,
-    accounts: [
-      { number: 1, email: 'a@x', alias: null, active: true, usage: null, login_expires_at: null },
-      { number: 2, email: 'b@x', alias: null, active: false, usage: null, login_expires_at: null },
+  accounts: [
+    { agent: 'claude', id: 1, label: 'a@x', active: true, signed_in: true, usage: null },
+    { agent: 'claude', id: 2, label: 'b@x', active: false, signed_in: true, usage: null },
+  ],
+  agents: [{
+    agent: 'claude', version: '2.1.0', signed_in: true, default_model: 'opus',
+    models: [
+      { value: 'opus', label: 'Opus', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { value: 'sonnet', label: 'Sonnet', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
     ],
-  },
+    modes: ['ask', 'auto_edit', 'plan', 'auto', 'allowed_only', 'full'],
+    capabilities: { live_effort: false, plan_mode: true, fork_at: true, gates_commands: true, continue_on_mac: true },
+  }],
 }
 
 let current: SessionDetail
@@ -83,8 +91,7 @@ beforeEach(() => {
   vi.stubGlobal('WebSocket', FakeWebSocket)
 })
 
-/** `matches` for the phone-width query the Session screen asks; xterm reads the
- *  same function for its pixel ratio, so the whole shape is there. */
+/** `matches` for the phone-width query the Session screen asks. */
 function stubWidth(phone: boolean) {
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: phone && query === '(max-width: 767px)',
@@ -205,24 +212,25 @@ describe('Session', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Fix it' })).toBeInTheDocument()
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
     await waitFor(() => expect(FakeWebSocket.instances[0].sent[0])
-      .toEqual({ t: 'streams', terminal: false, chat: true }))
+      .toEqual({ t: 'streams', chat: true }))
     expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByRole('tab', { name: 'Terminal' })).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Controls' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Claim keyboard' })).toBeNull()
+    expect(screen.queryByLabelText('Message')).toBeNull()
     expect(screen.getAllByText(/Started outside the platform - read-only/)).toHaveLength(1)
   })
 
-  it('opens one socket with the terminal for a platform session', async () => {
+  it('opens one socket for a platform session, which has no Terminal tab', async () => {
     current = detail()
     renderSession()
-    expect(await screen.findByRole('tab', { name: 'Terminal' })).toBeInTheDocument()
+    expect(await screen.findByRole('tab', { name: 'Chat' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Terminal' })).toBeNull()
+    expect(screen.queryByText('Terminal')).toBeNull()
     await waitFor(() => expect(FakeWebSocket.instances[0].sent[0])
-      .toEqual({ t: 'streams', terminal: true, chat: true }))
+      .toEqual({ t: 'streams', chat: true }))
     // The chat view asks for its stream on the same socket.
     await waitFor(() => expect(FakeWebSocket.instances[0].sent)
       .toContainEqual({ t: 'chat-resume', since: {} }))
-    expect(screen.getByRole('tab', { name: 'Chat' })).toBeInTheDocument()
     expect(FakeWebSocket.instances).toHaveLength(1)
   })
 
@@ -258,7 +266,7 @@ describe('Session', () => {
     expect(screen.getByText('studio is unreachable - not done')).toBeInTheDocument()
   })
 
-  it('resume with another account sends switch_to', async () => {
+  it('resume pinned to an account sends account, never switch_to', async () => {
     current = detail({ state: 'ended', display_state: 'ended' })
     renderSession()
     fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
@@ -268,44 +276,132 @@ describe('Session', () => {
     await waitFor(() => expect(posts('/resume')).toHaveLength(1))
     expect(posts('/resume')[0][0]).toBe('/_api/sessions/42/resume')
     expect(JSON.parse(posts('/resume')[0][1].body)).toEqual({
-      model: 'opus', effort: 'high', permission_mode: 'auto', message: 'carry on', switch_to: 2,
+      model: 'opus', effort: 'high', permission_mode: 'auto', message: 'carry on', account: 2,
     })
   })
 
-  it('default tab by width and remembered choice', async () => {
+  it("the Resume dialog starts at the session's pin and keeps it", async () => {
+    current = detail({ state: 'ended', display_state: 'ended', account: 1 })
+    renderSession()
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
+    expect(await screen.findByLabelText('Account')).toHaveValue('1')
+    fireEvent.click(screen.getByRole('button', { name: 'Resume session' }))
+    await waitFor(() => expect(posts('/resume')).toHaveLength(1))
+    expect(JSON.parse(posts('/resume')[0][1].body)).toHaveProperty('account', 1)
+  })
+
+  it("the Mac's active account in the Resume dialog unpins with an explicit null", async () => {
+    current = detail({ state: 'ended', display_state: 'ended', account: 1 })
+    renderSession()
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
+    fireEvent.change(await screen.findByLabelText('Account'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Resume session' }))
+    await waitFor(() => expect(posts('/resume')).toHaveLength(1))
+    expect(JSON.parse(posts('/resume')[0][1].body)).toHaveProperty('account', null)
+  })
+
+  it("an unpinned session's Resume dialog starts at the Mac's active account", async () => {
+    current = detail({ state: 'ended', display_state: 'ended', account: null })
+    renderSession()
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
+    expect(await screen.findByLabelText('Account')).toHaveValue('')
+    fireEvent.click(screen.getByRole('button', { name: 'Resume session' }))
+    await waitFor(() => expect(posts('/resume')).toHaveLength(1))
+    expect(JSON.parse(posts('/resume')[0][1].body)).toHaveProperty('account', null)
+  })
+
+  describe('the usage limit', () => {
+    const paused = (over: Partial<SessionDetail['session']> = {}) =>
+      detail({ state: 'idle', display_state: 'idle', last_error: 'usage_limit', ...over })
+
+    it("an unpinned session offers the Mac's other accounts, and a pick switches the Mac", async () => {
+      current = paused({ account: null })
+      renderSession()
+      const notice = await screen.findByRole('region', { name: 'Usage limit reached' })
+      expect(within(notice).queryByRole('button', { name: /#1/ })).toBeNull()
+      fireEvent.click(within(notice).getByRole('button', { name: 'Continue as #2 - b@x' }))
+      const dialog = screen.getByRole('dialog', { name: 'Switch studio to #2?' })
+      expect(dialog).toHaveTextContent('Switching studio to #2 also switches its 1 other running sessions')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Switch' }))
+      await waitFor(() => expect(posts('/switch-account')).toHaveLength(1))
+      expect(posts('/switch-account')[0][0]).toBe('/_api/machines/2/switch-account')
+      expect(JSON.parse(posts('/switch-account')[0][1].body)).toEqual({ account: 2 })
+      expect(await within(notice).findByText('studio is on #2 now - send a message to go on')).toBeInTheDocument()
+      expect(posts('/stop')).toEqual([])
+      expect(posts('/resume')).toEqual([])
+    })
+
+    it('a pinned session offers the other accounts, and a pick restarts it with that account', async () => {
+      current = paused({ account: 2 })
+      const answer = fetchMock.getMockImplementation()!
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        // The stop ends the row, so the restart resumes at once.
+        if (init?.method === 'POST' && url.endsWith('/stop')) current = paused({ account: 2, state: 'ended', display_state: 'ended' })
+        return answer(url, init)
+      })
+      renderSession()
+      const notice = await screen.findByRole('region', { name: 'Usage limit reached' })
+      expect(within(notice).queryByRole('button', { name: /#2/ })).toBeNull()
+      fireEvent.click(within(notice).getByRole('button', { name: 'Continue as #1 - a@x' }))
+      const dialog = screen.getByRole('dialog', { name: 'Restart cs-42 as #1?' })
+      expect(posts('/stop')).toEqual([])
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Restart' }))
+      await waitFor(() => expect(posts('/resume')).toHaveLength(1))
+      expect(JSON.parse(posts('/resume')[0][1].body)).toEqual({
+        model: 'opus', effort: 'high', permission_mode: 'auto', account: 1,
+      })
+      expect(posts('/switch-account')).toEqual([])
+    })
+
+    it('a signed-out account is not offered to continue on', async () => {
+      current = paused({ account: 2 })
+      const answer = fetchMock.getMockImplementation()!
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => url === '/_api/machines'
+        ? new Response(JSON.stringify({ machines: [{ ...MACHINE, accounts: [
+          ...MACHINE.accounts,
+          { agent: 'claude', id: 3, label: 'old', active: false, signed_in: false, usage: null },
+        ] }] }))
+        : answer(url, init))
+      renderSession()
+      const notice = await screen.findByRole('region', { name: 'Usage limit reached' })
+      expect(within(notice).getByRole('button', { name: 'Continue as #1 - a@x' })).toBeInTheDocument()
+      expect(within(notice).queryByRole('button', { name: /#3/ })).toBeNull()
+    })
+
+    it('a session with no usage limit shows no such notice', async () => {
+      current = detail({ state: 'idle', display_state: 'idle', last_error: 'unknown' })
+      renderSession()
+      expect(await screen.findByRole('heading', { level: 1, name: 'Fix it' })).toBeInTheDocument()
+      expect(screen.queryByRole('region', { name: 'Usage limit reached' })).toBeNull()
+    })
+  })
+
+  it('opens on Chat at any width, and remembers the choice', async () => {
     current = detail()
     const store = stubStorage()
+    agentAt('0.4.0')
     const selected = async (name: string) =>
       expect(await screen.findByRole('tab', { name })).toHaveAttribute('aria-selected', 'true')
 
-    stubWidth(true)
+    for (const narrow of [true, false]) {
+      stubWidth(narrow)
+      renderSession()
+      await selected('Chat')
+      cleanup()
+    }
+    expect(store.has('wm.session.tab')).toBe(false)
+
+    // A Terminal choice stored by an older panel is no tab: Chat opens.
+    store.set('wm.session.tab', 'terminal')
     renderSession()
     await selected('Chat')
     cleanup()
 
-    stubWidth(false)
-    renderSession()
-    await selected('Terminal')
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Chat' }), { button: 0 })
-    await selected('Chat')
-    expect(store.get('wm.session.tab')).toBe('chat')
-    cleanup()
-
-    renderSession()
-    await selected('Chat')
-    cleanup()
-
-    // Storage that throws: the width still decides.
+    // Storage that throws: Chat still opens.
     vi.stubGlobal('localStorage', {
       getItem: () => { throw new Error('denied') },
       setItem: () => { throw new Error('denied') },
     })
-    renderSession()
-    await selected('Terminal')
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Chat' }), { button: 0 })
-    await selected('Chat')
-    cleanup()
-    stubWidth(true)
     renderSession()
     await selected('Chat')
   })
@@ -317,19 +413,14 @@ describe('Session', () => {
     const chat = await screen.findByRole('tabpanel', { name: 'Chat' })
     const controls = screen.getByRole('heading', { name: 'Controls' })
     expect(chat.contains(controls)).toBe(false)
-    expect(screen.getByRole('tabpanel', { name: 'Terminal', hidden: true }).contains(controls)).toBe(false)
     expect(chat.compareDocumentPosition(controls) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it('has one keyboard claim: the dock carries it and the terminal pane does not repeat it', async () => {
-    // Two "Claim keyboard" buttons for one act read as two different claims.
+  it('has no keyboard claim: the box is there at once', async () => {
     current = detail()
-    stubWidth(false)
     renderSession()
-    expect(await screen.findByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true')
-    const claims = await screen.findAllByRole('button', { name: 'Claim keyboard' })
-    expect(claims).toHaveLength(1)
-    expect(screen.getByRole('tabpanel', { name: 'Terminal' }).contains(claims[0])).toBe(false)
+    expect(await screen.findByLabelText('Message')).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /keyboard/i })).toBeNull()
   })
 
   it('an untitled session takes its title from the chat', async () => {
@@ -337,10 +428,9 @@ describe('Session', () => {
     renderSession()
     expect(await screen.findByRole('heading', { level: 1, name: 'cs-42' })).toBeInTheDocument()
     await waitFor(() => expect(FakeWebSocket.instances[0]?.onmessage).toBeTruthy())
-    const line = JSON.stringify({ type: 'ai-title', aiTitle: 'Fix the flaky build', sessionId: 's1' })
     act(() => {
       FakeWebSocket.instances[0].onmessage!({ data: JSON.stringify({
-        t: 'chat', file: { main: 's1' }, entries: [{ start: 0, end: line.length + 1, line }],
+        t: 'chat', items: [], facts: { title: 'Fix the flaky build' }, replay_done: true,
       }) })
     })
     expect(await screen.findByRole('heading', { level: 1, name: 'Fix the flaky build' })).toBeInTheDocument()
@@ -370,14 +460,13 @@ describe('Session', () => {
         </MemoryRouter>,
       )
       await waitFor(() => expect(FakeWebSocket.instances[0]?.onmessage).toBeTruthy())
-      const line = JSON.stringify({
-        type: 'assistant', uuid: 'u1', sessionId: 's1', timestamp: new Date(Date.now() - 5000).toISOString(),
-        message: { id: 'm1', role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'make test' } }] },
-      })
+      const item = {
+        op: 'started', id: 't1', kind: 'tool', name: 'Bash', tool_kind: 'command', title: 'make test',
+        input: { command: 'make test' }, detail: { command: 'make test' }, status: 'running',
+        started_at: new Date(Date.now() - 5000).toISOString(),
+      }
       act(() => {
-        FakeWebSocket.instances[0].onmessage!({ data: JSON.stringify({
-          t: 'chat', file: { main: 's1' }, entries: [{ start: 0, end: line.length + 1, line }],
-        }) })
+        FakeWebSocket.instances[0].onmessage!({ data: JSON.stringify({ t: 'chat', items: [item], replay_done: true }) })
       })
       const chat = await screen.findByRole('tabpanel', { name: 'Chat' })
       const row = await waitFor(() => {
@@ -391,10 +480,10 @@ describe('Session', () => {
     },
   )
 
-  it.each([['0.8.0', true], ['0.7.0', false], [null, false]] as const)(
-    "Fork from here on a prompt (agent %s: %s) opens the Fork dialog, and core gets the prompt's uuid, never its text",
-    async (version, offered) => {
-      current = detail({ claude_session_id: 's1' })
+  it.each([['0.8.0', true, true], ['0.8.0', false, false], ['0.7.0', true, false], [null, true, false]] as const)(
+    "Fork from here on a prompt (agent %s, fork_at %s: %s) opens the Fork dialog, and core gets the prompt's uuid, never its text",
+    async (version, forkAt, offered) => {
+      current = detail({ agent_session_id: 's1', capabilities: { fork_at: forkAt } })
       agentAt(version)
       const Screen = await sessionWith({
         '@tanstack/react-virtual': async (orig) => ({
@@ -416,13 +505,9 @@ describe('Session', () => {
       )
       await waitFor(() => expect(FakeWebSocket.instances[0]?.onmessage).toBeTruthy())
       const uuid = '1b4e28ba-2fa1-41d2-883f-0016d3cca427'
-      const line = JSON.stringify({
-        type: 'user', uuid, sessionId: 's1', message: { role: 'user', content: 'the secret plan' },
-      })
+      const item = { op: 'started', id: uuid, kind: 'user', text: 'the secret plan', fork_at: uuid }
       act(() => {
-        FakeWebSocket.instances[0].onmessage!({ data: JSON.stringify({
-          t: 'chat', file: { main: 's1' }, entries: [{ start: 0, end: line.length + 1, line }],
-        }) })
+        FakeWebSocket.instances[0].onmessage!({ data: JSON.stringify({ t: 'chat', items: [item], replay_done: true }) })
       })
       const chat = await screen.findByRole('tabpanel', { name: 'Chat' })
       if (!offered) {
@@ -447,10 +532,9 @@ describe('Session', () => {
     renderSession()
     expect(await screen.findByRole('heading', { level: 1, name: 'Fix it' })).toBeInTheDocument()
     await waitFor(() => expect(FakeWebSocket.instances[0]?.onmessage).toBeTruthy())
-    const line = JSON.stringify({ type: 'ai-title', aiTitle: 'Something else', sessionId: 's1' })
     act(() => {
       FakeWebSocket.instances[0].onmessage!({ data: JSON.stringify({
-        t: 'chat', file: { main: 's1' }, entries: [{ start: 0, end: line.length + 1, line }],
+        t: 'chat', items: [], facts: { title: 'Something else' }, replay_done: true,
       }) })
     })
     expect(screen.getByRole('heading', { level: 1, name: 'Fix it' })).toBeInTheDocument()
@@ -508,15 +592,156 @@ describe('Session', () => {
     expect(screen.queryByRole('heading', { name: 'Controls' })).toBeNull()
   })
 
-  it('offers Resume in platform for an ended external session, and Session info has no Stop', async () => {
+  it('offers Continue in panel for an ended external session, and Session info has no Stop', async () => {
     current = detail({ origin: 'external', state: 'ended', display_state: 'ended' })
     renderSession()
-    expect(await screen.findByRole('button', { name: 'Resume in platform' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Continue in panel' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Session info' }))
     const sheet = await screen.findByRole('dialog', { name: 'Session info' })
     expect(within(sheet).queryByRole('button', { name: 'Stop session' })).toBeNull()
-    expect(within(sheet).queryAllByRole('button', { name: /Resume/ })).toHaveLength(0)
+    expect(within(sheet).queryAllByRole('button', { name: /Resume|Continue in panel/ })).toHaveLength(0)
+  })
+
+  it('an ended external session continues in the panel through the Resume dialog', async () => {
+    current = detail({ origin: 'external', state: 'ended', display_state: 'ended', account: null })
+    renderSession()
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue in panel' }))
+    const dialog = await screen.findByRole('dialog', { name: /^Continue in panel/ })
+    expect(within(dialog).queryByText(/^Stops it in/)).toBeNull()
+    expect(await within(dialog).findByLabelText('Account')).toHaveValue('')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Continue in panel' }))
+    await waitFor(() => expect(posts('/resume')).toHaveLength(1))
+    expect(JSON.parse(posts('/resume')[0][1].body)).toEqual({
+      model: 'opus', effort: 'high', permission_mode: 'auto', account: null,
+    })
+  })
+
+  describe('Continue in panel on a live external session', () => {
+    const live = (over: Partial<SessionDetail['session']> = {}) =>
+      detail({ origin: 'external', tmux_name: null, state: 'idle', display_state: 'idle', ...over })
+
+    it('on an idle one warns and resumes', async () => {
+      current = live({ runs_in: 'terminal' })
+      renderSession()
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue in panel' }))
+      const dialog = await screen.findByRole('dialog', { name: /^Continue in panel/ })
+      expect(dialog).toHaveTextContent('Stops it in your terminal on studio')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Continue in panel' }))
+      await waitFor(() => expect(posts('/resume')).toHaveLength(1))
+      expect(posts('/resume')[0][0]).toBe('/_api/sessions/42/resume')
+      expect(JSON.parse(posts('/resume')[0][1].body)).toEqual({
+        model: 'opus', effort: 'high', permission_mode: 'auto', account: 1,
+      })
+    })
+
+    it('keeps a failure said once the row is no longer external', async () => {
+      current = live()
+      const base = fetchMock.getMockImplementation()!
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+        if (url.includes('/commands/')) {
+          return json({ command: { id: 'c', type: 'resume', status: 'failed', detail: 'could not stop it' } })
+        }
+        if (init?.method === 'POST' && url.endsWith('/resume')) {
+          // core makes the row a platform one as the resume is posted
+          current = detail({ state: 'starting', display_state: 'starting' })
+          return json({ command_id: 'c' }, 201)
+        }
+        return base(url, init)
+      })
+      renderSession()
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue in panel' }))
+      const dialog = await screen.findByRole('dialog', { name: /^Continue in panel/ })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Continue in panel' }))
+      expect(await screen.findByText('Failed: could not stop it')).toBeInTheDocument()
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Continue in panel' })).toBeNull())
+      expect(screen.getByText('Failed: could not stop it')).toBeInTheDocument()
+    })
+
+    it('is disabled in a turn and says when it is ready', async () => {
+      current = live({ state: 'running', display_state: 'running' })
+      renderSession()
+      const button = await screen.findByRole('button', { name: 'Continue in panel' })
+      expect(button).toBeDisabled()
+      expect(screen.getByText('Once this turn ends')).toBeInTheDocument()
+      fireEvent.click(button)
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('is disabled while a dialog is open in the terminal', async () => {
+      // an open dialog settles the session as needs_input with its marker
+      current = live({
+        state: 'needs_input', display_state: 'needs_input', needs_input_kind: 'permission',
+        markers: [{ id: 5, kind: 'permission', request_id: null }],
+      })
+      renderSession()
+      expect(await screen.findByRole('button', { name: 'Continue in panel' })).toBeDisabled()
+      expect(screen.getByText('A dialog is open in the terminal on studio')).toBeInTheDocument()
+    })
+
+    it.each([
+      ['desktop', 'Stops it in Claude Code Desktop on studio'],
+      ['ide', 'Stops it in your IDE on studio'],
+      [null, 'Stops it in your terminal on studio'],
+    ] as const)('the wording follows runs_in %s', async (runsIn, line) => {
+      current = live({ runs_in: runsIn })
+      renderSession()
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue in panel' }))
+      expect(await screen.findByRole('dialog', { name: /^Continue in panel/ })).toHaveTextContent(line)
+    })
+  })
+
+  it('a handed-off row shows both commands beside Resume', async () => {
+    const id = '3f1c2b7e-8a4d-4c55-9b0e-6d2f1a7c9e10'
+    current = detail({
+      state: 'ended', display_state: 'ended', end_reason: 'handed_off',
+      ended_at: '2026-11-20T12:00:00Z', continue_command: `claude --resume ${id}`,
+    })
+    renderSession()
+    const dock = await screen.findByRole('region', { name: /^Ended/ })
+    expect(within(dock).getByText('Continued on studio')).toBeInTheDocument()
+    expect(within(dock).getByText('/Users/me/app')).toBeInTheDocument()
+    expect(within(dock).getByText('tether continue 42')).toBeInTheDocument()
+    expect(within(dock).getByText(`claude --resume ${id}`)).toBeInTheDocument()
+    expect(within(dock).getByRole('button', { name: 'copy tether continue' })).toBeInTheDocument()
+    expect(within(dock).getByRole('button', { name: 'copy continue command' })).toBeInTheDocument()
+    expect(within(dock).getByRole('button', { name: 'Resume' })).toBeInTheDocument()
+    // The folder is shown beside the commands, never inside one.
+    expect(dock.textContent).not.toMatch(/cd |&&/)
+  })
+
+  it('a handed-off row with no command shows only the tether one', async () => {
+    current = detail({
+      state: 'ended', display_state: 'ended', end_reason: 'handed_off', continue_command: null,
+    })
+    renderSession()
+    const dock = await screen.findByRole('region', { name: /^Ended/ })
+    expect(within(dock).getByText('tether continue 42')).toBeInTheDocument()
+    expect(within(dock).queryByRole('button', { name: 'copy continue command' })).toBeNull()
+  })
+
+  it('other ended rows show no commands', async () => {
+    current = detail({ state: 'ended', display_state: 'ended', end_reason: 'stopped' })
+    renderSession()
+    const dock = await screen.findByRole('region', { name: /^Ended/ })
+    expect(within(dock).queryByText(/Continued on/)).toBeNull()
+    expect(within(dock).queryByText(/tether continue/)).toBeNull()
+  })
+
+  it('a pending handoff shows the banner', async () => {
+    current = detail({ handoff_pending: true })
+    renderSession()
+    expect(await screen.findByText('Continues on studio once this turn ends')).toBeInTheDocument()
+  })
+
+  it('no banner without a pending handoff, and no Resume in platform text anywhere', async () => {
+    current = detail({ origin: 'external', tmux_name: null, state: 'idle', display_state: 'idle' })
+    renderSession()
+    await screen.findByRole('button', { name: 'Continue in panel' })
+    expect(screen.queryByText(/once this turn ends/)).toBeNull()
+    expect(document.body.textContent).not.toMatch(/Resume in platform/)
+    expect(screen.getByText(/Use Continue in panel to type here/)).toBeInTheDocument()
   })
 
   it('Stop session is rendered once', async () => {
@@ -581,7 +806,6 @@ describe('Session', () => {
     current = detail({ state: 'ended', display_state: 'ended', ended_at: '2026-11-20T12:00:00Z' })
     renderSession()
     await selected('Changes')
-    expect(screen.queryByRole('tab', { name: 'Terminal' })).toBeNull()
     cleanup()
 
     // An agent below 0.4.0 has no Changes tab: the remembered one falls back,
@@ -629,12 +853,12 @@ describe('Session', () => {
         </MemoryRouter>
       </>,
     )
-    expect(await screen.findByText('palette terminal:chat,terminal,changes')).toBeInTheDocument()
+    expect(await screen.findByText('palette chat:chat,changes')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Session info' }))
     fireEvent.click(await screen.findByRole('button', { name: 'info changes' }))
     // The sheet is modal: what is under it is hidden from the reader meanwhile.
     expect(await screen.findByRole('tab', { name: 'Changes', hidden: true })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByText('palette changes:chat,terminal,changes')).toBeInTheDocument()
+    expect(screen.getByText('palette changes:chat,changes')).toBeInTheDocument()
     expect(store.get('wm.session.tab')).toBe('changes')
     fireEvent.click(screen.getByRole('button', { name: 'palette chat', hidden: true }))
     expect(await screen.findByRole('tab', { name: 'Chat', hidden: true })).toHaveAttribute('aria-selected', 'true')
@@ -776,7 +1000,7 @@ describe('Session', () => {
     expect(screen.getByRole('button', { name: /src\/a\.ts/ })).toBeInTheDocument()
   })
 
-  it('a model restart outlives the dock swap: its progress and a refused resume show under the header', async () => {
+  it('an effort restart outlives the dock swap: its progress and a refused resume show under the header', async () => {
     current = detail({ state: 'idle', display_state: 'idle' })
     agentAt('0.4.0')
     const base = fetchMock.getMockImplementation()!
@@ -793,23 +1017,22 @@ describe('Session', () => {
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
     const ws = FakeWebSocket.instances[0]
     await waitFor(() => expect(ws.readyState).toBe(1))
-    act(() => ws.onmessage?.({ data: JSON.stringify({ t: 'claim', writer: true }) }))
     const chip = await screen.findByRole('button', { name: /^Model:/ })
     fireEvent.keyDown(chip, { key: 'Enter' })
-    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: 'sonnet' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: 'max' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restart' }))
     // The row ended: the composer is gone, the ended dock is up, and the
     // restart is still said - with no second Resume on offer meanwhile.
     await waitFor(() => expect(posts('/resume')).toHaveLength(1))
     await waitFor(() => expect(screen.queryByLabelText('Message')).toBeNull())
-    expect(screen.getByText('Restarting on sonnet...')).toBeInTheDocument()
+    expect(screen.getByText('Restarting at max effort...')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled()
-    expect(JSON.parse(posts('/resume')[0][1].body)).toEqual({ model: 'sonnet', effort: 'high', permission_mode: 'auto' })
+    expect(JSON.parse(posts('/resume')[0][1].body)).toEqual({ model: 'opus', effort: 'max', permission_mode: 'auto' })
     await act(async () => {
       refuse(new Response(JSON.stringify({ detail: 'Its worktree was removed - Duplicate it instead' }), { status: 409 }))
     })
     expect(await screen.findByText('Its worktree was removed - Duplicate it instead')).toBeInTheDocument()
-    expect(screen.queryByText('Restarting on sonnet...')).toBeNull()
+    expect(screen.queryByText('Restarting at max effort...')).toBeNull()
     expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled()
   })
 
@@ -836,9 +1059,8 @@ describe('Session', () => {
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1))
     const ws = FakeWebSocket.instances[0]
     await waitFor(() => expect(ws.readyState).toBe(1))
-    act(() => ws.onmessage?.({ data: JSON.stringify({ t: 'claim', writer: true }) }))
     fireEvent.keyDown(await screen.findByRole('button', { name: /^Model:/ }), { key: 'Enter' })
-    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: 'sonnet' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: 'max' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restart' }))
     const note = 'Its worktree is being removed - try again in a minute'
     expect(await screen.findByText(note)).toBeInTheDocument()

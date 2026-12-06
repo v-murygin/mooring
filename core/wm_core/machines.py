@@ -4,11 +4,11 @@ import hashlib
 import logging
 import re
 import secrets
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from psycopg.types.json import Jsonb
 
-from . import http, prs, sessions
+from . import auth, http, prs, remote, sessions, states
 
 log = logging.getLogger("wm-core")
 
@@ -22,18 +22,27 @@ AGENT_FEATURES_VERSION = "0.4.0"
 FORK_AT_VERSION = "0.8.0"
 
 NAME_MAX = 100
-# The only account keys a heartbeat may store; anything else cswap prints
-# (unclaimedCredentials included) is dropped.
-ACCOUNT_KEYS = ("number", "email", "alias", "active", "usage", "login_expires_at")
+ID_MAX = 2**31 - 1
+LABEL_MAX = 200
+# The usage windows an account keeps, each `{pct, resetsAt}`.
+_USAGE_KEYS = ("fiveHour", "sevenDay")
+# The capability flags an `agents` entry may carry; each is a boolean, and a flag an entry leaves
+# out reads as false.
+CAPABILITY_FLAGS = (
+    "live_mode", "live_model", "live_effort", "questions", "plan_mode", "resume", "fork",
+    "fork_at", "chosen_session_id", "gates_commands", "usage_windows", "slash_commands",
+    "continue_on_mac",
+)
 _SERIALIZED = (
     "id", "name", "state", "hostname", "has_watchdog", "agent_version", "cswap_version",
     "boot_time", "roots", "recent_folders", "accounts", "created_at", "pair_expires_at",
-    "last_seen_at", "power",
+    "last_seen_at", "power", "agents",
 )
 # The only power keys a heartbeat may store, and the values each takes.
 POWER_KEYS = {"lid": ("open", "closed", None), "sleep_disabled": (True, False, None),
               "dark_wake": (True, False, None)}
 _PAIR_REFUSED = "Pair code not valid"
+_VIEWER = re.compile(r"[0-9a-f]{32}")
 
 
 def _sha256(value: str) -> str:
@@ -81,7 +90,8 @@ def arm(conn, name: str, now: datetime, *, pair_code_sha256: str | None,
             "UPDATE machines SET state = 'pairing', pair_code_sha256 = %s, pair_expires_at = %s, "
             "token_sha256 = NULL, has_watchdog = false, last_seen_at = NULL, boot_time = NULL, "
             "hostname = NULL, agent_version = NULL, cswap_version = NULL, roots = DEFAULT, "
-            "accounts = DEFAULT, recent_folders = DEFAULT WHERE id = %s RETURNING id",
+            "accounts = DEFAULT, agents = NULL, recent_folders = DEFAULT WHERE id = %s "
+            "RETURNING id",
             (pair_code_sha256, pair_expires_at, existing["id"]),
         ).fetchone()
     return {"machine_id": created["id"]}
@@ -167,25 +177,182 @@ def _string_list(value, key: str) -> list[str]:
     return value
 
 
-def _accounts(value) -> dict:
-    """The heartbeat's `{active, accounts, auto_running}` as stored and served; each account
-    keeps only ACCOUNT_KEYS."""
-    if not isinstance(value, dict):
-        raise http.HttpError(400, "accounts must be an object")
-    active = value.get("active")
-    if active is not None and (isinstance(active, bool) or not isinstance(active, int)):
-        raise http.HttpError(400, "accounts.active must be an integer or null")
-    listed = value.get("accounts")
-    if not isinstance(listed, list) or not all(isinstance(a, dict) for a in listed):
-        raise http.HttpError(400, "accounts.accounts must be a list of objects")
-    auto = value.get("auto_running")
-    if auto is not None and not isinstance(auto, bool):
-        raise http.HttpError(400, "accounts.auto_running must be a boolean")
-    return {
-        "active": active,
-        "accounts": [{k: a.get(k) for k in ACCOUNT_KEYS} for a in listed],
-        "auto_running": auto,
+def _accounts(value) -> list[dict]:
+    """The heartbeat's `accounts` as stored and served: one list for every agent, each entry
+    `{agent, id, label, active, signed_in, usage}` and nothing else. An `id` is an integer from
+    1 and names one account of its agent; at most one account of an agent is `active`."""
+    if not isinstance(value, list) or not all(isinstance(a, dict) for a in value):
+        raise http.HttpError(400, "accounts must be a list of objects")
+    out, seen, active = [], set(), set()
+    for entry in value:
+        found = _account(entry)
+        key = (found["agent"], found["id"])
+        if key in seen:
+            raise http.HttpError(400, f"accounts lists {key[0]} account {key[1]} twice")
+        seen.add(key)
+        if found["active"]:
+            if found["agent"] in active:
+                raise http.HttpError(400, f"accounts has two active {found['agent']} accounts")
+            active.add(found["agent"])
+        out.append(found)
+    return out
+
+
+def _account(entry: dict) -> dict:
+    name = entry.get("agent")
+    if not isinstance(name, str) or not states.AGENT_RX.fullmatch(name):
+        raise http.HttpError(400, "accounts[].agent must be an agent name")
+    number = entry.get("id")
+    if not sessions.is_int(number) or not 1 <= number <= ID_MAX:
+        raise http.HttpError(400, "accounts[].id must be an integer >= 1")
+    label = entry.get("label")
+    if not isinstance(label, str) or len(label) > LABEL_MAX:
+        raise http.HttpError(400, f"accounts[].label must be a string of at most {LABEL_MAX}")
+    for key in ("active", "signed_in"):
+        if not isinstance(entry.get(key), bool):
+            raise http.HttpError(400, f"accounts[].{key} must be a boolean")
+    return {"agent": name, "id": number, "label": label, "active": entry["active"],
+            "signed_in": entry["signed_in"], "usage": _usage(entry.get("usage"))}
+
+
+def _usage(value) -> dict | None:
+    """An account's usage: null, or `fiveHour` and `sevenDay`, each null or `{pct, resetsAt}`
+    (`pct` a number or null, `resetsAt` a string or null); any other key is refused."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or not set(value) <= set(_USAGE_KEYS):
+        raise http.HttpError(400, "accounts[].usage must be null or hold fiveHour and sevenDay")
+    for window in value.values():
+        if window is None:
+            continue
+        pct = window.get("pct") if isinstance(window, dict) else None
+        if (not isinstance(window, dict) or set(window) != {"pct", "resetsAt"}
+                or isinstance(pct, bool) or not (pct is None or isinstance(pct, int | float))
+                or not (window["resetsAt"] is None or isinstance(window["resetsAt"], str))):
+            raise http.HttpError(400, "accounts[].usage windows must be null or {pct, resetsAt}")
+    return value
+
+
+def _agents(value) -> list[dict]:
+    """The heartbeat's `agents` as stored and served: each entry keeps `agent`, `version`,
+    `signed_in`, `models` (`value`, `label`, `efforts`), `default_model`, `modes` (Tether mode
+    names), `capabilities` (known flags to booleans), `min_version` (the first version Tether
+    runs, or null) and `below_min` (whether the installed version is older), and nothing else."""
+    if not isinstance(value, list) or not all(isinstance(a, dict) for a in value):
+        raise http.HttpError(400, "agents must be a list of objects")
+    out = [_agent(a) for a in value]
+    names = [a["agent"] for a in out]
+    if len(set(names)) != len(names):
+        raise http.HttpError(400, "agents lists an agent twice")
+    return out
+
+
+def _agent(entry: dict) -> dict:
+    name = entry.get("agent")
+    if not isinstance(name, str) or not states.AGENT_RX.fullmatch(name):
+        raise http.HttpError(400, "agents[].agent must be an agent name")
+    for key, kind in (("version", str), ("signed_in", bool), ("default_model", str),
+                      ("min_version", str), ("below_min", bool)):
+        if entry.get(key) is not None and not isinstance(entry[key], kind):
+            raise http.HttpError(400, f"agents[].{key} must be a {kind.__name__} or null")
+    models = entry.get("models")
+    if not isinstance(models, list) or not all(isinstance(m, dict) for m in models):
+        raise http.HttpError(400, "agents[].models must be a list of objects")
+    out = {
+        "agent": name, "version": entry.get("version"), "signed_in": entry.get("signed_in"),
+        "models": [_model(m) for m in models], "default_model": entry.get("default_model"),
+        "modes": _modes(entry.get("modes")),
+        "capabilities": _capabilities(entry.get("capabilities")),
+        "min_version": entry.get("min_version"),
+        "below_min": entry.get("below_min") is True and entry.get("min_version") is not None,
     }
+    if "auto_switch" in entry:
+        out["auto_switch"] = _auto_switch(entry["auto_switch"])
+    return out
+
+
+def _auto_switch(value) -> dict:
+    """Claude's automatic account switch on the Mac (cswap's auto mode): `{running}`, whether the
+    engine is on and alive. An agent without such a switch leaves the key out."""
+    if not isinstance(value, dict) or set(value) != {"running"} \
+            or not isinstance(value["running"], bool):
+        raise http.HttpError(400, "agents[].auto_switch must be {running: boolean}")
+    return {"running": value["running"]}
+
+
+def _modes(value) -> list[str]:
+    if (not isinstance(value, list) or not all(m in states.PERMISSION_MODES for m in value)
+            or len(set(value)) != len(value)):
+        raise http.HttpError(
+            400, f"agents[].modes must list each of {', '.join(states.PERMISSION_MODES)} once")
+    return value
+
+
+def _capabilities(value) -> dict:
+    if not isinstance(value, dict):
+        raise http.HttpError(400, "agents[].capabilities must be an object")
+    for flag, on in value.items():
+        if flag not in CAPABILITY_FLAGS or not isinstance(on, bool):
+            raise http.HttpError(
+                400, f"agents[].capabilities holds booleans for {', '.join(CAPABILITY_FLAGS)}")
+    return dict(value)
+
+
+def _model(model: dict) -> dict:
+    value, label = model.get("value"), model.get("label")
+    if not isinstance(value, str) or not value:
+        raise http.HttpError(400, "agents[].models[].value must be a non-empty string")
+    if not isinstance(label, str):
+        raise http.HttpError(400, "agents[].models[].label must be a string")
+    efforts = model.get("efforts")
+    if not isinstance(efforts, list) or not all(isinstance(e, str) for e in efforts):
+        raise http.HttpError(400, "agents[].models[].efforts must be a list of strings")
+    return {"value": value, "label": label, "efforts": efforts}
+
+
+def agent_entry(agents: list | None, agent: str) -> dict | None:
+    """The entry the Mac reported for `agent`, or None."""
+    return next((a for a in agents or [] if a["agent"] == agent), None)
+
+
+def can(entry: dict, flag: str) -> bool:
+    """Whether the reported agent has the capability `flag`; a flag it leaves out is false."""
+    return (entry.get("capabilities") or {}).get(flag) is True
+
+
+def check_catalog(agents: list | None, machine_name: str, agent: str, model: str,
+                  effort: str, mode: str) -> dict:
+    """Refuse a start the Mac's own report does not allow, and return the agent's entry: 409
+    `agent_not_reported` when it lists no entry for `agent`, 400 `unknown_model` for a model
+    outside that entry, 400 `bad_effort` for an effort outside the model's (Tether's levels when
+    the model names none), 400 `bad_mode` for a mode outside the entry's `modes`."""
+    entry = agent_entry(agents, agent)
+    if entry is None:
+        raise http.HttpError(409, f"agent_not_reported: {machine_name} has not reported {agent}")
+    found = next((m for m in entry["models"] if m["value"] == model), None)
+    if found is None:
+        raise http.HttpError(400, f"unknown_model: {machine_name} does not offer {model} "
+                                  f"for {agent}")
+    if effort not in (found["efforts"] or states.EFFORTS):
+        raise http.HttpError(400, f"bad_effort: {model} on {machine_name} does not take {effort}")
+    if mode not in entry.get("modes", ()):
+        raise http.HttpError(400, f"bad_mode: {agent} on {machine_name} does not offer {mode}")
+    return entry
+
+
+def account_list(stored) -> list:
+    """The stored `accounts` as a list: anything else (null, an object) is empty."""
+    return stored if isinstance(stored, list) else []
+
+
+def check_account(accounts: list | None, machine_name: str, agent: str, account) -> None:
+    """400 `unknown_account` unless `account` is null or an account of `agent` that the Mac
+    reported."""
+    if account is None:
+        return
+    if not any(a["agent"] == agent and a["id"] == account for a in account_list(accounts)):
+        raise http.HttpError(
+            400, f"unknown_account: {machine_name} has no {agent} account {account}")
 
 
 def _power(value) -> dict | None:
@@ -230,6 +397,9 @@ def record_heartbeat(conn, machine_id: int, body: dict, now: datetime) -> str:
     if "accounts" in body:
         sets.append("accounts = %(accounts)s")
         params["accounts"] = Jsonb(_accounts(body["accounts"]))
+    if "agents" in body:
+        sets.append("agents = %(agents)s")
+        params["agents"] = Jsonb(_agents(body["agents"]))
     if "power" in body:
         sets.append("power = %(power)s")
         power = _power(body["power"])
@@ -245,6 +415,43 @@ def record_heartbeat(conn, machine_id: int, body: dict, now: datetime) -> str:
     if "prs" in body:
         prs.apply(conn, machine_id, body["prs"], now)
     return row["name"]
+
+
+_USAGE_WINDOWS = {"five_hour": "fiveHour", "seven_day": "sevenDay"}
+
+
+def apply_usage(conn, machine_id: int, agent: str, account: int | None,
+                windows: list[dict]) -> bool:
+    """Write an `agent.usage` reading into account `account` of `agent` in the machine's
+    accounts, or into that agent's active account when `account` is None (a session not pinned
+    to an account), in the shape a heartbeat stores: `usage.fiveHour` and `usage.sevenDay` as
+    `{pct, resetsAt}` (UTC ISO time) from the windows of that kind; the account's other keys and
+    the other window stay, and no other agent's account is touched. False when the machine has no
+    such account or no active one for the agent, or when a heartbeat holds the machine row: a
+    heartbeat takes that row before the sessions' rows and an event batch holds those first, so
+    waiting here could deadlock; the next reading or heartbeat replaces what is dropped. The lock
+    is `FOR NO KEY UPDATE`: it conflicts with the heartbeat's UPDATE, but not with the `FOR KEY
+    SHARE` an insert that references the machine (a session, a command) takes."""
+    row = conn.execute(
+        "SELECT accounts FROM machines WHERE id = %s FOR NO KEY UPDATE SKIP LOCKED", (machine_id,)
+    ).fetchone()
+    stored = account_list(row["accounts"]) if row else []
+    entry = next((a for a in stored
+                  if a["agent"] == agent and (a["active"] if account is None
+                                              else a["id"] == account)), None)
+    if entry is None:
+        return False
+    usage = dict(entry.get("usage") or {})
+    for window in windows:
+        resets = window["resets_at"]
+        usage[_USAGE_WINDOWS[window["kind"]]] = {
+            "pct": window["used_percent"],
+            "resetsAt": None if resets is None else
+            datetime.fromtimestamp(resets, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+    entry["usage"] = usage
+    conn.execute("UPDATE machines SET accounts = %s WHERE id = %s", (Jsonb(stored), machine_id))
+    return True
 
 
 def is_online(last_seen_at: datetime | None, now: datetime) -> bool:
@@ -277,8 +484,6 @@ def supports_features(agent_version: str | None, minimum: str = AGENT_FEATURES_V
 def serialize_machine(row: dict, now: datetime) -> dict:
     """The public view of a row; never a hash column."""
     out = {k: row[k] for k in _SERIALIZED}
-    # One source: the accounts object the agent sent (NULL until its first report).
-    out["cswap_auto"] = row["accounts"]["auto_running"] if row["accounts"] else None
     seen = row["last_seen_at"]
     out["online"] = is_online(seen, now)
     out["asleep"] = is_asleep(row["power"], out["online"])
@@ -325,6 +530,20 @@ def _rename_route(ctx):
         raise http.HttpError(404, "not found")
     row = ctx.conn.execute("SELECT * FROM machines WHERE id = %s", (machine_id,)).fetchone()
     return 200, {"machine": serialize_machine(row, ctx.now)}
+
+
+def _shell_route(ctx):
+    auth.require_panel(ctx.principal)
+    viewer = ctx.body.get("viewer")
+    if not isinstance(viewer, str) or not _VIEWER.fullmatch(viewer):
+        raise http.HttpError(400, "viewer must be 32 lowercase hex characters")
+    machine_id = http.path_id(ctx.params["id"])
+    row = ctx.conn.execute("SELECT name FROM machines WHERE id = %s AND state = 'active'",
+                           (machine_id,)).fetchone()
+    if row is None:
+        raise http.HttpError(404, "not found")
+    remote.shell_opened(ctx.conn, row["name"], viewer)
+    return 200, {"machine_id": machine_id, "name": row["name"]}
 
 
 def _remove_route(ctx):
@@ -379,6 +598,7 @@ ROUTES = [
     http.Route("GET", re.compile(r"/api/machines"), "read", _list_route),
     http.Route("PATCH", re.compile(r"/api/machines/(?P<id>\d+)"), "owner", _rename_route),
     http.Route("DELETE", re.compile(r"/api/machines/(?P<id>\d+)"), "owner", _remove_route),
+    http.Route("POST", re.compile(r"/api/machines/(?P<id>\d+)/shell"), "owner", _shell_route),
     http.Route("POST", re.compile(r"/api/machine/heartbeat"), "machine", _heartbeat_route),
     http.Route("GET", re.compile(r"/api/machine/whoami"), "machine", _whoami_route),
     http.Route("PATCH", re.compile(r"/api/machine/name"), "machine", _own_name_route),

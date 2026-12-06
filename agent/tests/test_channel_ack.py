@@ -58,29 +58,29 @@ def no_backoff(monkeypatch):
 
 
 def test_frames_dispatch_by_kind_and_unknown_kinds_are_dropped(no_backoff):
-    keys, attaches = [], []
-    sock = _FakeSocket(inbox=[json.dumps({"t": "keys", "session": "7", "text": "a"}),
+    queries, uploads = [], []
+    sock = _FakeSocket(inbox=[json.dumps({"t": "query", "session": "7", "text": "a"}),
                               json.dumps({"t": "chat-attach", "session": "7"}),
-                              json.dumps({"t": "attach", "session": "7", "viewer": "v"}),
-                              json.dumps({"t": "keys", "session": "7", "text": "b"})])
+                              json.dumps({"t": "upload-end", "session": "7", "id": "u"}),
+                              json.dumps({"t": "query", "session": "7", "text": "b"})])
     ch = channel.Channel("wss://x/ws", "tok", connect=lambda url, token: sock, interval=0.01)
-    ch.handle("keys", keys.append)
-    ch.handle("attach", attaches.append)
+    ch.handle("query", queries.append)
+    ch.handle("upload-end", uploads.append)
     try:
         ch.start()
-        assert _until(lambda: len(keys) == 2)
+        assert _until(lambda: len(queries) == 2)
     finally:
         ch.stop()
-    assert [f["text"] for f in keys] == ["a", "b"]
-    assert attaches == [{"t": "attach", "session": "7", "viewer": "v"}]
+    assert [f["text"] for f in queries] == ["a", "b"]
+    assert uploads == [{"t": "upload-end", "session": "7", "id": "u"}]
 
 
 def test_a_later_handle_for_the_same_kind_replaces_the_first(no_backoff):
     first, second = [], []
-    sock = _FakeSocket(inbox=[json.dumps({"t": "keys", "session": "7"})])
+    sock = _FakeSocket(inbox=[json.dumps({"t": "query", "session": "7"})])
     ch = channel.Channel("wss://x/ws", "tok", connect=lambda url, token: sock, interval=0.01)
-    ch.handle("keys", first.append)
-    ch.handle("keys", second.append)
+    ch.handle("query", first.append)
+    ch.handle("query", second.append)
     try:
         ch.start()
         assert _until(lambda: second)
@@ -89,18 +89,17 @@ def test_a_later_handle_for_the_same_kind_replaces_the_first(no_backoff):
     assert first == []
 
 
-def test_control_frames_are_sent_before_the_next_out_batch(no_backoff):
+def test_control_frames_are_sent_in_the_order_they_were_queued(no_backoff):
     sock = _FakeSocket()
     ch = channel.Channel("wss://x/ws", "tok", connect=lambda url, token: sock, interval=0.01)
-    ch.send_frame("7", b"output")
     ch.send_control({"t": "ack", "ack": "a1", "ok": True})
+    ch.send_control({"t": "ack", "ack": "a2", "ok": False, "reason": "busy"})
     try:
         ch.start()
         assert _until(lambda: len(sock.sent) == 2)
     finally:
         ch.stop()
-    assert json.loads(sock.sent[0]) == {"t": "ack", "ack": "a1", "ok": True}
-    assert json.loads(sock.sent[1])["t"] == "out"
+    assert [json.loads(frame)["ack"] for frame in sock.sent] == ["a1", "a2"]
 
 
 def test_send_control_never_raises_without_a_url():
@@ -194,7 +193,7 @@ def test_a_progress_callback_that_raises_does_not_end_the_loop(no_backoff):
     try:
         ch.start()
         assert _until(lambda: ch.is_open())
-        ch.send_frame("7", b"still")
+        ch.send_control({"t": "ack", "ack": "still", "ok": True})
         assert _until(lambda: sock.sent)
     finally:
         ch.stop()

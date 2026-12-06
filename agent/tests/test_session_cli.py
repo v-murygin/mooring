@@ -100,7 +100,7 @@ def test_ask_and_meta_write_one_line_each(monkeypatch):
     assert (ask["type"], ask["fields"]) == ("wm.ask", {"text": "Deploy now?"})
     assert (meta["type"], meta["fields"]) == ("wm.meta", {"meta": {"label": "api", "repo": "api"}})
     assert ask["wm_session_id"] is None and meta5["wm_session_id"] == 5
-    assert ask["claude_pid"] == 4242
+    assert ask["agent_pid"] == 4242
     assert session_cli.meta_main(["Label=x"]) == 2
     assert session_cli.meta_main(["k=" + "v" * 201]) == 2
     assert session_cli.meta_main([]) == 2

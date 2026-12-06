@@ -1,0 +1,15 @@
+# Records turn-edit-denied.jsonl: a file edit denied (mode_ask: the value of the mode option that asks before an edit)
+# Set: cwd, mode_id, mode_ask, deny.
+# mode_id: the id of the agent's config option for the mode (category mode) in its session/new answer (mode for opencode 2.4.5).
+# deny: the optionId of the reject option in the permission request (reject for opencode 2.4.5).
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"tether","version":"0.12.0"}}}
+{"$wait":{"id":1}}
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"${cwd}","mcpServers":[]}}
+{"$wait":{"id":2},"$save":{"session":"result.sessionId"}}
+{"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{"sessionId":"${session}","configId":"${mode_id}","value":"${mode_ask}"}}
+{"$wait":{"id":3}}
+{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"${session}","prompt":[{"type":"text","text":"Create notes.txt containing the line hello. Use your file editing tool, not a shell command. If the change is declined, do not retry it; say so and stop."}]}}
+{"$wait":{"method":"session/request_permission"},"$save":{"r1":"id"}}
+{"jsonrpc":"2.0","id":"${r1}","result":{"outcome":{"outcome":"selected","optionId":"${deny}"}}}
+{"$wait":{"id":4},"$timeout":300}
+{"$sleep":1}

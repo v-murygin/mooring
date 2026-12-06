@@ -16,14 +16,28 @@ beforeEach(() => {
 
 const row = (id: number, title: string, state = 'idle', extra: object = {}) => ({
   id, machine_id: 1, machine_name: 'studio', online: true, title, cwd: '/work/a', state, display_state: state,
-  markers: [], meta: {}, ...extra,
+  markers: [], meta: {}, agent: 'claude', ...extra,
 })
 const list = [row(1, 'Fix login'), row(2, 'Write docs', 'ended')]
+// The fork dialog offers this Mac's models.
+const MACHINE = {
+  id: 1, name: 'studio', online: true, accounts: null, recent_folders: [], non_ended_sessions: 1,
+  agents: [{
+    agent: 'claude', version: '2.1.0', signed_in: true, default_model: 'opus',
+    models: [
+      { value: 'opus', label: 'Opus', efforts: ['low', 'high'] },
+      { value: 'sonnet', label: 'Sonnet', efforts: ['low', 'high'] },
+    ],
+    modes: ['ask', 'auto_edit', 'plan', 'auto', 'allowed_only', 'full'],
+    capabilities: {},
+  }],
+}
 
 function stub(detail: object | null = null) {
   const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
     const ok = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s })
     if (url.startsWith('/_api/sessions?')) return ok({ sessions: list })
+    if (url === '/_api/machines') return ok({ machines: [MACHINE] })
     if (/^\/_api\/sessions\/\d+$/.test(url) && detail) return ok({ session: detail, events: [], answer: { buttons: [] } })
     if (url === '/_api/sessions' && init?.method === 'POST') return ok({ session_id: 77, command_id: 'c-1' }, 201)
     if (init?.method === 'POST') return ok({ session: {} })
@@ -107,7 +121,7 @@ describe('CommandPalette', () => {
   })
 
   it('on an ended session: Archive, Duplicate and Changes; Archive posts', async () => {
-    const fetchMock = stub(row(2, 'Write docs', 'ended', { claude_session_id: 'abc' }))
+    const fetchMock = stub(row(2, 'Write docs', 'ended', { agent_session_id: 'abc' }))
     mount('/sessions/2')
     publishSessionTabs({ tab: 'chat', available: ['chat', 'changes'], openTab: vi.fn() })
     await openIt()
@@ -120,7 +134,7 @@ describe('CommandPalette', () => {
 
   it("Fork opens Session info's fork dialog on the session read, and it goes once the fork opens", async () => {
     const fetchMock = stub(row(2, 'Write docs', 'ended', {
-      claude_session_id: 'abc', model: 'sonnet', effort: 'low', permission_mode: 'plan',
+      agent_session_id: 'abc', model: 'sonnet', effort: 'low', permission_mode: 'plan',
     }))
     mount('/sessions/2')
     await openIt()
@@ -128,7 +142,8 @@ describe('CommandPalette', () => {
     // The palette shuts; the one fork dialog opens, preset from the source.
     const dialog = await screen.findByRole('dialog', { name: 'Fork cs-2' })
     expect(screen.queryByRole('combobox', { name: 'Search sessions and actions' })).toBeNull()
-    expect(screen.getByLabelText('Model')).toHaveValue('sonnet')
+    // Once the Mac's models are read.
+    await waitFor(() => expect(screen.getByLabelText('Model')).toHaveValue('sonnet'))
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'try the other way' } })
     fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('/sessions/77'))
@@ -150,7 +165,7 @@ describe('CommandPalette', () => {
   })
 
   it('Cancel in the fork dialog starts nothing', async () => {
-    const fetchMock = stub(row(2, 'Write docs', 'ended', { claude_session_id: 'abc' }))
+    const fetchMock = stub(row(2, 'Write docs', 'ended', { agent_session_id: 'abc' }))
     mount('/sessions/2')
     const before = document.body.appendChild(document.createElement('button'))
     before.focus()

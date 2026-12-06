@@ -43,6 +43,23 @@ def test_command_not_done_for_stop_and_switch_only(monkeypatch):
     timed_out = command("stop", "failed", session_id=7, detail="no result within 90 s")
     assert notify.command_not_done("studio", timed_out).text == (
         "studio did not answer in time.")
+    continued = command("resume", "expired", session_id=7,
+                        args={"stop_external": {"agent_pid": 1}})
+    n = notify.command_not_done("studio", continued, "build")
+    assert (n.title, n.text) == (
+        "❌ Not continued in panel · build",
+        "studio is offline, so the request never reached it.")
+    handed = command("stop", "expired", session_id=7,
+                     args={"session_id": 7, "handoff": {"agent": "claude"}})
+    n = notify.command_not_done("studio", handed, "build")
+    assert (n.title, n.text) == (
+        "❌ Not continued on the Mac · build",
+        "studio is offline, so the request never reached it.")
+    handed_failed = command("stop", "failed", session_id=7, args=handed["args"],
+                            detail="no result within 90 s")
+    n = notify.command_not_done("studio", handed_failed, "build")
+    assert (n.title, n.text) == (
+        "❌ Not continued on the Mac · build", "studio did not answer in time.")
     for row in (command("list_dir", "expired"), command("start", "failed", detail="x"),
                 command("resume", "expired"), command("stop", "done")):
         assert notify.command_not_done("studio", row) is None
@@ -90,7 +107,7 @@ def test_failed_and_ended_texts():
     assert (n.title, n.text, n.kind, n.silent) == ("❌ Did not start · Session 7", detail, "failed", False)
     for reason in ("stopped", "exited", "rebooted"):
         assert notify.ended(v, reason) is None
-    assert notify.ended(view(origin="local"), "vanished").dedupe_key == "platform:7:g2:end"
+    assert notify.ended(v, "vanished").dedupe_key == "platform:7:g2:end"
     assert notify.ended(view(origin="external"), "crashed", 1) is None
     n = notify.failed(v, "stop_failure", "overloaded", "e-9")
     assert (n.text, n.dedupe_key) == ("Claude stopped with an error.", "platform:7:e:e-9")

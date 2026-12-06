@@ -10,6 +10,7 @@ import http.client
 import json
 import logging
 import os
+import platform
 import queue
 import re
 import signal
@@ -68,25 +69,35 @@ class Tool:
     required: bool
     vendor: str
     site: str
+    # What the tool is for: `agent` (an agent Tether runs), `accounts`, `helper` or `system`.
+    group: str
 
 
 TOOLS = (
-    Tool("claude", "Claude Code", True, "Anthropic", "https://code.claude.com/docs/en/setup"),
+    Tool("claude", "Claude Code", True, "Anthropic", "https://code.claude.com/docs/en/setup",
+         "agent"),
+    Tool("codex", "Codex", False, "OpenAI", "https://developers.openai.com/codex/cli", "agent"),
+    Tool("hermes", "Hermes Agent", False, "Nous Research",
+         "https://hermes-agent.nousresearch.com/docs/getting-started/installation", "agent"),
+    Tool("agy", "Antigravity CLI", False, "Google", "https://antigravity.google/docs/getting-started",
+         "agent"),
+    Tool("opencode", "OpenCode", False, "Anomaly", "https://opencode.ai/docs/", "agent"),
     Tool("cswap", "cswap (claude-swap)", False, "claude-swap",
-         "https://pypi.org/project/claude-swap/"),
-    Tool("tmux", "tmux", True, "tmux", "https://github.com/tmux/tmux"),
-    Tool("uv", "uv", True, "Astral", "https://docs.astral.sh/uv/"),
+         "https://pypi.org/project/claude-swap/", "accounts"),
+    Tool("tmux", "tmux", True, "tmux", "https://github.com/tmux/tmux", "system"),
+    Tool("uv", "uv", True, "Astral", "https://docs.astral.sh/uv/", "helper"),
     Tool("git", "git", True, "Apple",
-         "https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/"),
-    Tool("gh", "GitHub CLI", False, "GitHub", "https://cli.github.com"),
-    Tool("brew", "Homebrew", False, "Homebrew", "https://brew.sh"),
+         "https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/",
+         "system"),
+    Tool("gh", "GitHub CLI", False, "GitHub", "https://cli.github.com", "helper"),
+    Tool("brew", "Homebrew", False, "Homebrew", "https://brew.sh", "helper"),
 )
 _BY_ID = {tool.id: tool for tool in TOOLS}
 
 
 @dataclass(frozen=True)
 class Entry:
-    """One catalog command. `<claude>`, `<uv>` and `<brew>` in argv are those tools' found
+    """One catalog command. `<claude>`, `<uv>`, `<brew>` and the like in argv are those tools' found
     paths; `found` and `managed_by` say when the action is offered, `needs` names a tool that
     must be found for it to run."""
     tool: str
@@ -103,6 +114,14 @@ class Entry:
 _CLAUDE_INSTALL = "curl -fsSL https://claude.ai/install.sh | bash"
 _UV_INSTALL = "curl -LsSf https://astral.sh/uv/install.sh | sh"
 _BREW_SCRIPT = "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
+_CODEX_SCRIPT = "https://chatgpt.com/codex/install.sh"
+_CODEX_INSTALL = f"curl -fsSL {_CODEX_SCRIPT} | sh"
+_HERMES_SCRIPT = "https://hermes-agent.nousresearch.com/install.sh"
+_HERMES_INSTALL = f"curl -fsSL {_HERMES_SCRIPT} | bash"
+_AGY_SCRIPT = "https://antigravity.google/cli/install.sh"
+_AGY_INSTALL = f"curl -fsSL {_AGY_SCRIPT} | bash"
+_OPENCODE_SCRIPT = "https://opencode.ai/v2/install"
+_OPENCODE_INSTALL = f"curl -fsSL {_OPENCODE_SCRIPT} | bash"
 
 # The order of the entries is the order of a tool's actions; for one action the first entry
 # whose conditions hold wins.
@@ -112,6 +131,28 @@ CATALOG = (
     Entry("claude", "update", "run", ("<claude>", "update"), "claude update", found=True,
           managed_by="native"),
     Entry("claude", "signin", "copy", (), "claude, then /login"),
+    # Codex's page gives one command for a first install and for an update.
+    Entry("codex", "install", "run", ("/bin/sh", "-c", _CODEX_INSTALL), _CODEX_INSTALL,
+          _CODEX_SCRIPT, found=False),
+    Entry("codex", "update", "run", ("/bin/sh", "-c", _CODEX_INSTALL), _CODEX_INSTALL,
+          _CODEX_SCRIPT, found=True, managed_by="native"),
+    Entry("codex", "signin", "copy", (), "codex login", found=True),
+    Entry("hermes", "install", "run", ("/bin/bash", "-c", _HERMES_INSTALL), _HERMES_INSTALL,
+          _HERMES_SCRIPT, found=False),
+    Entry("hermes", "update", "run", ("<hermes>", "update"), "hermes update", found=True,
+          managed_by="native"),
+    Entry("hermes", "signin", "copy", (), "hermes model", found=True),
+    Entry("agy", "install", "run", ("/bin/bash", "-c", _AGY_INSTALL), _AGY_INSTALL, _AGY_SCRIPT,
+          found=False),
+    Entry("agy", "update", "run", ("<agy>", "update"), "agy update", found=True,
+          managed_by="script"),
+    Entry("agy", "signin", "copy", (), "agy acp --login", found=True),
+    # Running OpenCode's installer again installs the newest version.
+    Entry("opencode", "install", "run", ("/bin/bash", "-c", _OPENCODE_INSTALL),
+          _OPENCODE_INSTALL, _OPENCODE_SCRIPT, found=False),
+    Entry("opencode", "update", "run", ("/bin/bash", "-c", _OPENCODE_INSTALL),
+          _OPENCODE_INSTALL, _OPENCODE_SCRIPT, found=True, managed_by="native"),
+    Entry("opencode", "signin", "copy", (), "opencode auth login", found=True),
     Entry("cswap", "install", "run", ("<uv>", "tool", "install", "claude-swap[menubar]"),
           "uv tool install 'claude-swap[menubar]'", found=False, needs="uv"),
     Entry("cswap", "update", "run", ("<uv>", "tool", "upgrade", "claude-swap"),
@@ -142,8 +183,13 @@ CATALOG = (
 
 LABELS = {"install": "Install", "update": "Update", "signin": "Sign In",
           "check": "Check cswap Access"}
-_INSTALLED_BY = {"native": "the Claude Code installer", "uv": "uv", "brew": "Homebrew",
-                 "script": "the uv installer"}
+_INSTALLED_BY = {"uv": "uv", "brew": "Homebrew"}
+
+
+def _installer(manager: str, name: str) -> str:
+    """Who installed a tool, as a sentence part: `native` and `script` are the tool's own
+    installer."""
+    return _INSTALLED_BY.get(manager) or f"the {name} installer"
 
 
 def _executable(path: str) -> bool:
@@ -165,6 +211,13 @@ def _known(tool_id: str, home: Path) -> list[str]:
     local = home / ".local" / "bin"
     brew_bins = [os.path.join(directory, tool_id) for directory in HOMEBREW_BINS]
     return {"claude": [str(local / "claude"), str(home / ".claude" / "local" / "claude")],
+            "codex": [str(local / "codex"), *brew_bins],
+            # The installer's `~/.local/bin/hermes` is a script that execs this binary.
+            "hermes": [str(home / ".hermes" / "hermes-agent" / ".hermes" / "bin" / "hermes"),
+                       str(local / "hermes")],
+            "agy": [str(local / "agy")],
+            "opencode": [str(home / ".opencode" / "bin" / "opencode"),
+                         str(local / "opencode"), *brew_bins],
             "cswap": [str(local / "cswap")],
             "tmux": brew_bins,
             "uv": [str(local / "uv"), *brew_bins],
@@ -188,6 +241,9 @@ def managed_by(path: str, home: Path) -> str:
     """Who installed the program at `path`, read from where its real path lives."""
     real, home_dir = os.path.realpath(path), os.path.realpath(home)
     if real.startswith(f"{home_dir}/.local/share/claude/versions/"):
+        return "native"
+    if real.startswith((f"{home_dir}/.codex/packages/standalone/", f"{home_dir}/.hermes/",
+                      f"{home_dir}/.opencode/")):
         return "native"
     if real.startswith(f"{home_dir}/.local/share/uv/tools/"):
         return "uv"
@@ -215,7 +271,7 @@ def _version(tool_id: str, path: str, home: Path, run) -> str | None:
 
 def _row(tool: Tool, home: Path, path_env: str, run) -> dict:
     path = _locate(tool.id, home, path_env, run)
-    return {"id": tool.id, "name": tool.name, "required": tool.required,
+    return {"id": tool.id, "name": tool.name, "required": tool.required, "group": tool.group,
             "found": path is not None, "path": path,
             "version": _version(tool.id, path, home, run) if path else None,
             "managed_by": managed_by(path, home) if path else None,
@@ -234,7 +290,7 @@ def _why_not_offered(entries: list[Entry], row: dict) -> str:
         return "it is already installed"
     if first.found is True and not row["found"]:
         return "it is not installed"
-    methods = [_INSTALLED_BY[e.managed_by] for e in entries if e.managed_by]
+    methods = [_installer(e.managed_by, row["name"]) for e in entries if e.managed_by]
     return "it was not installed by " + " or ".join(methods)
 
 
@@ -301,9 +357,13 @@ def discover(*, home: Path | None = None, path_env: str | None = None,
 class Source:
     url: str
     field: tuple[str, ...] | None  # None: the answer is plain text, the version itself
+    prefix: str = ""  # one leading part of the value that is not the version, such as `v`
 
 
 _BREW_API = "https://formulae.brew.sh/api/formula/{}.json"
+# Google builds agy per CPU: `arm64` or `amd64`.
+_AGY_ARCH = "arm64" if platform.machine() == "arm64" else "amd64"
+
 LATEST_SOURCES: dict[tuple[str, str], Source] = {
     ("claude", "*"): Source("https://downloads.claude.ai/claude-code-releases/latest", None),
     ("cswap", "uv"): Source("https://pypi.org/pypi/claude-swap/json", ("info", "version")),
@@ -312,6 +372,17 @@ LATEST_SOURCES: dict[tuple[str, str], Source] = {
     ("uv", "script"): Source("https://api.github.com/repos/astral-sh/uv/releases/latest",
                              ("tag_name",)),
     ("gh", "brew"): Source(_BREW_API.format("gh"), ("versions", "stable")),
+    # Codex's own npm package; its GitHub tags (`rust-v0.174.0`) are not bare versions.
+    ("codex", "*"): Source("https://registry.npmjs.org/@openai/codex/latest", ("version",)),
+    # Hermes publishes stable releases on GitHub; its PyPI package is not kept current.
+    ("hermes", "*"): Source("https://api.github.com/repos/NousResearch/hermes-agent/releases/latest",
+                            ("tag_name",), "v"),
+    # OpenCode's own npm package; its installer asks opencode.ai for the package name first,
+    # which is this one.
+    ("opencode", "*"): Source("https://registry.npmjs.org/@opencode/cli/latest", ("version",)),
+    # The manifest Google's own installer reads for this Mac's build.
+    ("agy", "*"): Source("https://antigravity-cli-auto-updater-974169037036.us-central1.run.app"
+                         f"/manifests/darwin_{_AGY_ARCH}.json", ("version",)),
 }
 
 
@@ -368,9 +439,11 @@ def _version_from(source: Source, body: bytes) -> str:
         value = json.loads(value)
         for key in source.field:
             value = value[key]
-    if not isinstance(value, str) or not _LATEST_VALUE.fullmatch(value.strip()):
+    if isinstance(value, str):
+        value = value.strip().removeprefix(source.prefix)
+    if not isinstance(value, str) or not _LATEST_VALUE.fullmatch(value):
         raise ValueError("not a version")
-    return value.strip()
+    return value
 
 
 def _failed_entry(row: dict, detail: str) -> dict:
@@ -652,8 +725,13 @@ def _failure(code: str, **fields) -> dict:
     return {"v": 1, "ok": False, "error": {"code": code, "message": cliout.message(code, **fields)}}
 
 
+def locate(tool_id: str) -> str | None:
+    """Where discovery finds the tool on this Mac, or None."""
+    return _locate(tool_id, Path.home(), launchd_path_env(), watchdog.run)
+
+
 def find_cswap() -> str | None:
-    return _locate("cswap", Path.home(), launchd_path_env(), watchdog.run)
+    return locate("cswap")
 
 
 def prepare_cswap(*, managername: Callable[[], str] = _managername,

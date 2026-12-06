@@ -1,15 +1,21 @@
-"""The machine's past conversations, newest first, from Claude Code's transcripts.
+"""The machine's past conversations, newest first: Claude Code's transcripts and the rows of
+the other agents (Codex's threads, `codex_history.Threads`).
 
-Only the id, the folder, a title and the time leave this module; no other
-transcript text is kept or logged.
+Only the agent, the id, the folder, a title, the time and the account leave this module; no
+other transcript text is kept or logged.
 """
 import json
+import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
 from wm_agent.claude_paths import config_dir
 from wm_agent.folders import CWD_TAIL_BYTES, last_cwd, read_tail
 
+log = logging.getLogger("wm.history")
+
+_OLDEST = datetime.min.replace(tzinfo=UTC)
 TITLE_BYTES = 256 * 1024
 TITLE_MAX = 80
 _SKIPPED_PROMPTS = ("<task-notification>",)
@@ -52,14 +58,36 @@ def _item(path: Path, mtime: float) -> dict:
     entries = list(_entries(tail))
     title = (_last(entries, "custom-title", "customTitle") or _last(entries, "ai-title", "aiTitle")
              or _first_prompt(head))
-    return {"claude_session_id": path.stem, "cwd": last_cwd(tail[-CWD_TAIL_BYTES:]),
-            "title": title, "last_at": datetime.fromtimestamp(mtime, UTC).isoformat()}
+    return {"agent": "claude", "agent_session_id": path.stem,
+            "cwd": last_cwd(tail[-CWD_TAIL_BYTES:]), "title": title,
+            "last_at": datetime.fromtimestamp(mtime, UTC).isoformat(), "account": None}
 
 
-def scan(limit: int = 50) -> list[dict]:
-    """`[{claude_session_id, cwd, title, last_at}]` for the newest `limit` transcripts.
-    Title: the last `custom-title` (`-n`), else the last `ai-title`, else the first
-    real prompt cut to 80 characters."""
+def scan(limit: int = 50, *, others: Callable[[], list[dict]] = list) -> list[dict]:
+    """`[{agent, agent_session_id, cwd, title, last_at, account}]`, the newest `limit` of
+    Claude's transcripts and the rows `others` gives (Codex's threads), newest first."""
+    rows = claude(limit)
+    try:
+        rows += others()
+    except Exception as error:  # noqa: BLE001 - Claude's rows still go
+        log.warning("history rows failed: %s", type(error).__name__)
+    rows.sort(key=lambda row: _when(row.get("last_at")), reverse=True)
+    return rows[:limit]
+
+
+def _when(value: object) -> datetime:
+    try:
+        when = datetime.fromisoformat(value) if isinstance(value, str) else _OLDEST
+    except ValueError:
+        return _OLDEST
+    return when if when.tzinfo is not None else when.replace(tzinfo=UTC)
+
+
+def claude(limit: int = 50) -> list[dict]:
+    """`[{agent, agent_session_id, cwd, title, last_at, account}]` for the newest `limit`
+    transcripts; `account` is null, as a transcript does not say. Title: the last
+    `custom-title` (`-n`), else the last `ai-title`, else the first real prompt cut to 80
+    characters."""
     files = []
     for path in (config_dir() / "projects").glob("*/*.jsonl"):
         try:

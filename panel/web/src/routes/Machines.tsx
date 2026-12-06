@@ -22,6 +22,7 @@ import { Notice } from '@/components/Notice'
 import { OfflineHelp } from '@/components/OfflineHelp'
 import { AppBar, PageHeader, PageShell } from '@/components/PageShell'
 import { WatchdogSection } from '@/components/WatchdogSection'
+import { CLAUDE, agentEntry, agentLabel, agentsOf } from '@/lib/agents'
 import { toneText } from '@/lib/tone'
 import { cn } from '@/lib/utils'
 import { usePoll } from '@/usePoll'
@@ -174,12 +175,16 @@ function PastConversations({ machineId }: { machineId: number }) {
 }
 
 /** One machine, Happy's machine screen: the status at the top, then grouped
- *  lists - Accounts, Sessions, Past conversations, Watchdog, Details. */
+ *  lists - Agents, each agent's accounts, Sessions, Shell, Past conversations, Watchdog,
+ *  Details. Claude's accounts carry cswap's version and whether its automatic switch runs. */
 function MachineDetail({ machine, refresh }: { machine: Machine; refresh: () => void }) {
+  const autoSwitch = agentEntry(machine, CLAUDE)?.auto_switch
   const cswap = [
     machine.cswap_version && `cswap ${machine.cswap_version}`,
-    machine.cswap_auto !== null && (machine.cswap_auto ? 'auto running' : 'auto not running'),
+    autoSwitch && (autoSwitch.running ? 'auto running' : 'auto not running'),
   ].filter(Boolean).join(' · ')
+  const agents = agentsOf(machine)
+  const withAccounts = [...new Set((machine.accounts ?? []).map((a) => a.agent))]
   return (
     <>
       <div className="flex items-center gap-4 px-4">
@@ -197,9 +202,20 @@ function MachineDetail({ machine, refresh }: { machine: Machine; refresh: () => 
 
       {!reachable(machine) && <OfflineHelp machine={machine} variant="inline" />}
 
-      {machine.accounts ? (
-        <AccountSwitch machine={machine} onSwitched={refresh} rows footer={cswap || undefined} />
-      ) : (
+      <ItemGroup title="Agents">
+        {agents.length > 0 ? agents.map((a) => (
+          <Item key={a.agent} title={agentLabel(a.agent)}
+            detail={[a.version, a.signed_in === false && 'signed out'].filter(Boolean).join(' · ') || undefined} />
+        )) : (
+          <li className="px-4 py-3 text-body text-muted-foreground">No agent report yet</li>
+        )}
+      </ItemGroup>
+
+      {withAccounts.length > 0 ? withAccounts.map((agent) => (
+        <AccountSwitch key={agent} machine={machine} agent={agent} onSwitched={refresh} rows
+          title={`${agentLabel(agent)} accounts`}
+          footer={agent === CLAUDE && cswap ? cswap : undefined} />
+      )) : (
         <ItemGroup title="Accounts" footer={cswap || undefined}>
           <li className="px-4 py-3 text-body text-muted-foreground">No account report yet</li>
         </ItemGroup>
@@ -208,6 +224,12 @@ function MachineDetail({ machine, refresh }: { machine: Machine; refresh: () => 
       <ItemGroup title="Sessions">
         <Item title="Running sessions" detail={String(machine.non_ended_sessions)} />
       </ItemGroup>
+
+      {reachable(machine) && (
+        <ItemGroup title="Shell">
+          <Item title="Open shell" to={`/machines/${machine.id}/shell`} chevron />
+        </ItemGroup>
+      )}
 
       <PastConversations machineId={machine.id} />
 

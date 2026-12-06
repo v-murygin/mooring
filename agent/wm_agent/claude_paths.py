@@ -32,12 +32,24 @@ def project_dir_for(cwd: str) -> Path:
     return config_dir() / "projects" / encode_project(cwd)
 
 
-def transcript_for(cwd: str, claude_session_id: str) -> Path:
+def transcript_for(cwd: str, agent_session_id: str) -> Path:
     """The computed path when it exists, else the first `projects/*/<id>.jsonl`, else
     the computed path."""
-    computed = project_dir_for(cwd) / f"{claude_session_id}.jsonl"
+    computed = project_dir_for(cwd) / f"{agent_session_id}.jsonl"
     if computed.exists():
         return computed
-    pattern = str(config_dir() / "projects" / "*" / glob.escape(f"{claude_session_id}.jsonl"))
+    pattern = str(config_dir() / "projects" / "*" / glob.escape(f"{agent_session_id}.jsonl"))
     found = sorted(glob.glob(pattern))
     return Path(found[0]) if found else computed
+
+
+def find_transcript(agent_session_id: str) -> Path | None:
+    """The first `projects/*/<id>.jsonl` that is, after `realpath`, a regular file under the
+    projects folder; None when there is none."""
+    root = os.path.realpath(config_dir() / "projects")
+    pattern = os.path.join(glob.escape(root), "*", glob.escape(f"{agent_session_id}.jsonl"))
+    for found in sorted(glob.glob(pattern)):
+        real = os.path.realpath(found)
+        if os.path.commonpath([root, real]) == root and os.path.isfile(real):
+            return Path(real)
+    return None

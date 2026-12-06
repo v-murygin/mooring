@@ -1,8 +1,8 @@
 # Install the agent on a Mac
 
-The agent is the `tether` program that runs on each Mac. It keeps the Mac's Claude Code sessions in tmux and talks to the server. This page installs it, pairs it, updates it and removes it, and lists where its files live. The server side (apps, domain, environment variables) is in [deploy.md](../deploy.md). The menu bar app is in [mac-app.md](mac-app.md). When something fails, see [troubleshooting.md](troubleshooting.md).
+The agent is the `tether` program that runs on each Mac. It runs the Mac's platform sessions headless in tmux, watches the Claude Code sessions you start by hand, and talks to the server. This page installs it, pairs it, updates it and removes it, and lists where its files live. The server side (apps, domain, environment variables) is in [deploy.md](../deploy.md). The menu bar app is in [mac-app.md](mac-app.md). When something fails, see [troubleshooting.md](troubleshooting.md).
 
-Prerequisites: macOS, [uv](https://docs.astral.sh/uv/), tmux, git and Claude Code. The Mac app's Settings > Tools (or `tether tools`) checks and installs them.
+Prerequisites: macOS, [uv](https://docs.astral.sh/uv/), tmux, git and Claude Code. The Mac app's Settings > Tools (or `tether tools`) checks and installs them, and also Codex, Hermes Agent, Antigravity CLI and OpenCode, which are optional: `tether tools run <agent> install` or Install in Settings > Tools runs the vendor's own installer line, shown in full first. `tether doctor` (Settings > Diagnostics) then checks each installed agent for its version and its sign-in.
 
 ## Install
 
@@ -37,7 +37,7 @@ Prerequisites: macOS, [uv](https://docs.astral.sh/uv/), tmux, git and Claude Cod
 4. Install the hooks and the LaunchAgents:
 
    ```bash
-   tether install [--watchdog] [--alias]
+   tether install [--watchdog]
    ```
 
    `tether install` needs `tether` on PATH and a paired machine. Run from the agent built into Tether.app, it first links `~/.local/bin/tether` and `wm` to it. It writes:
@@ -45,8 +45,7 @@ Prerequisites: macOS, [uv](https://docs.astral.sh/uv/), tmux, git and Claude Cod
    - the hook entries in `~/.claude/settings.json` (thirteen: `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `PermissionDenied`, `PostToolUse`, `PostToolUseFailure`, `Elicitation`, `ElicitationResult`, `Notification`, `Stop`, `StopFailure`, `SessionEnd`, and `PreToolUse` for `AskUserQuestion`), merged without touching any hook of yours;
    - three guard rules added to `permissions.deny` in the same file, so sessions cannot read or overwrite the agent's key file or write its spool ([why](../security.md#sessions-and-the-key-file)); every rule of yours and every other key stays as it was; before each write it saves the existing file as `settings.json.wm-backup-<UTC time>` next to it, never over an earlier backup;
    - the agent LaunchAgent `com.murygin.workflow-murygin.agent` in `~/Library/LaunchAgents/`, loaded in the `gui/<uid>` domain;
-   - with `--watchdog`, a second LaunchAgent `com.murygin.workflow-murygin.watchdog`, and a note to core that this machine has a watchdog (the panel then shows the Watchdog section for it);
-   - with `--alias`, the line `alias claude='tether run'` in `~/.zshrc`.
+   - with `--watchdog`, a second LaunchAgent `com.murygin.workflow-murygin.watchdog`, and a note to core that this machine has a watchdog (the panel then shows the Watchdog section for it).
 
    Re-running `tether install` is safe: our hook entries are replaced in place, and a job you stopped from the panel stays stopped.
 
@@ -63,7 +62,37 @@ cswap list --json
 cswap switch <number>
 ```
 
-Run `cswap list --json` from a Terminal started from the login session, answer the prompt with Always Allow, then run one `cswap switch` by hand to the account that is already active (or back and forth once). After that the agent's own calls (each limited to 30 s) pass without a prompt; run the check again. A cswap switch changes the account of every claude on the Mac.
+Run `cswap list --json` from a Terminal started from the login session, answer the prompt with Always Allow, then run one `cswap switch` by hand to the account that is already active (or back and forth once). After that the agent's own calls (each limited to 30 s) pass without a prompt; run the check again.
+
+A session runs on the Mac's active account by default and follows it: a `cswap switch` (by hand, from the Mac app, the panel or Telegram) moves every such session to the new account, also one that is running. A session pinned to an account, when you start or resume it in the panel or Telegram, runs `cswap run <number> --share-history -- claude -p ...` in its own pane instead: it stays on that account whatever the Mac switches to, and its transcripts stay in `~/.claude/projects` like any other.
+
+## Codex
+
+To run Codex sessions, install the Codex CLI on the Mac so `codex` is on the agent's PATH, then sign it in once: `codex login` in the machine shell (or a Terminal at the Mac). Tether finds it within a minute while no Codex entry is listed, or at once after an agent restart (once listed, the version is checked hourly); its models then appear in the panel's agent picker, and whether it is signed in follows the account read every 5 minutes. Tether never reads Codex's sign-in file: it asks `codex app-server` for the account and its limits every 5 minutes.
+
+Each Codex account is a `CODEX_HOME` folder listed in `codex_homes` in `config.toml` ([configuration](../reference/configuration.md)); the default is `~/.codex` alone. For a second account, create the folder (Codex refuses a `CODEX_HOME` that does not exist, so `mkdir ~/.codex-work` first), sign it in with `CODEX_HOME=~/.codex-work codex login`, add it with `codex_homes = ["~/.codex", "~/.codex-work"]` (or `tether config set codex_homes '["~/.codex", "~/.codex-work"]'`, or Add Folder... in the Mac app's Settings > Accounts), and restart the agent. `tether accounts signin codex 2` (or Sign In... in the app) runs `codex login` for the second folder. A session started without an account runs in the first folder; one started on account 2 runs in the second.
+
+## Hermes, agy and OpenCode
+
+Tether runs these agents over the Agent Client Protocol (ACP): it starts `hermes acp`, `agy acp` or `opencode acp` and speaks JSON-RPC with it over stdio. Install each on the Mac so its command is on the agent's PATH, then sign it in once in the machine shell (or a Terminal at the Mac):
+
+| Agent | Install | Sign in | Version |
+|---|---|---|---|
+| Hermes | Hermes Agent | `hermes model` | 0.23.4 or later |
+| agy | Antigravity CLI | `agy` once, or `agy acp --login` | 1.5.0 or later, the first with `agy acp` |
+| OpenCode | OpenCode | `opencode auth login` | any with `opencode acp` |
+
+Each agent keeps its own provider login in its own config; Tether never reads it, and every ACP agent it starts runs without `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_HOME`. Tether finds an agent at the next hourly check, or at once after an agent restart: a probe starts `<agent> acp`, opens one empty session in `~/.local/state/workflow-murygin/probe/<agent>/` and reads its models, effort levels and modes, then ends it within 20 s. It sends no prompt, so no tokens are spent; an agent that lists its sessions may show that empty one. An agent that answers it must sign in first is reported signed out, and is probed again every 5 minutes, so a sign-in shows without an agent restart; one older than the version above is reported signed out with no models, and needs an update.
+
+Each agent runs in the Tether modes its own settings can match:
+
+| Agent | Modes | Asks before a shell command |
+|---|---|---|
+| Hermes | `ask`, `auto_edit`, `full` | never, in any mode |
+| agy | `ask` (agy's `default`), `auto_edit` (`accept-edits`), `plan` (`plan`), `auto` (`auto`: approves edits and safe commands, asks before irreversible ones) | yes, in `ask`; agy has no mode that never asks, so no `full` |
+| OpenCode | `ask`, `auto_edit`, `plan`, `full` | in `ask`, `auto_edit` and `plan` |
+
+A mode change in a running Hermes or agy session takes effect at once. OpenCode asks only through its permission config, which it reads when it starts: Tether starts it with a file of its own for the session's mode, `~/.local/state/workflow-murygin/opencode/permission-<mode>.json`, named in `OPENCODE_CONFIG` (`ask` and `plan` ask before an edit and a shell command, `auto_edit` before a shell command only, `full` before neither). OpenCode merges that file over its own config, so your models and providers stay as they are. A running OpenCode session keeps its mode: the mode chip says so, and a new session takes another mode.
 
 ## Update
 
@@ -100,9 +129,10 @@ The hook entries in `~/.claude/settings.json` do nothing without a paired agent,
 | `~/.config/workflow-murygin/` | the config directory: `credentials.json` (the machine token), `config.toml` |
 | `~/.local/state/workflow-murygin/` | the state directory |
 | `~/.local/state/workflow-murygin/agent.alive` | touched by the agent only while every one of its loops makes progress |
-| `~/.local/state/workflow-murygin/spool/` | hook records and report files waiting for the forwarder |
+| `~/.local/state/workflow-murygin/spool/` | hook records, agent events and report files waiting for the forwarder |
+| `~/.local/state/workflow-murygin/b/` | each platform session's bridge socket (folder 0700) |
 | `~/.local/state/workflow-murygin/offsets.json` | the forwarder's read offsets |
-| `~/.local/state/workflow-murygin/agent.log` | the agent log (rotating); never holds prompts, pane bytes or transcript text |
+| `~/.local/state/workflow-murygin/agent.log` | the agent log (rotating); never holds prompts, Claude's protocol lines or transcript text |
 | `~/.local/state/workflow-murygin/attachments/cs-<id>/` | files sent from the panel to one session (see [panel.md](panel.md#attachments)) |
 | `~/.local/state/workflow-murygin/agent.crashloop` | present when the crash-loop fuse stopped the agent |
 | `~/.local/state/workflow-murygin/status.json` | the agent's own state, rewritten every few seconds; read by `tether status` and the Mac app |
@@ -115,4 +145,4 @@ The hook entries in `~/.claude/settings.json` do nothing without a paired agent,
 | `~/Library/Logs/workflow-murygin-watchdog.out.log` and `workflow-murygin-watchdog.err.log` | the same for the watchdog LaunchAgent |
 | `~/Library/LaunchAgents/com.murygin.workflow-murygin.agent.plist` and `...watchdog.plist` | the two LaunchAgents, labels `com.murygin.workflow-murygin.agent` and `com.murygin.workflow-murygin.watchdog` |
 
-The tmux server of the platform sessions runs on its own socket `wm`. When claude exits the pane stays until core has the end: a session you stopped is closed then, one that exited or crashed 10 minutes later, so its last screen can still be read with `tmux -L wm attach -t cs-<id>`.
+The tmux server of the platform sessions runs on its own socket `wm`. Each pane runs the session's bridge, which owns `claude -p`; there is nothing to type into. When Claude exits the pane stays until core has the end: a session you stopped is closed then, one that exited or crashed 10 minutes later, with Claude's error output still on it.

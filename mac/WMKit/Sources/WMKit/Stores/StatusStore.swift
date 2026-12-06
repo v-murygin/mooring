@@ -225,6 +225,11 @@ public final class StatusStore {
         BuiltInAgent.use(located: wmClient()?.wm, appBundle: appBundle, isExecutable: ToolLocator.isExecutableFile)
     }
 
+    /// The `tether` this app runs, looked for again while there is none.
+    public func tetherCLI() -> URL? {
+        wmClient()?.wm
+    }
+
     /// The client, looked for again while there is none.
     func wmClient() -> WmClient? {
         if client == nil {

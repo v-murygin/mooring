@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import WMKit
+@testable import WMKit
 
 struct NoticeLimiterTests {
     static let start = utc("2026-11-22T05:00:00Z")
@@ -217,5 +217,66 @@ struct NoticeLimiterTests {
         var notices = Self.run(&limiter, [.watchdogGaveUp, .watchdogDown], from: 0, to: Self.minutes(3))
         notices += Self.run(&limiter, [], from: Self.minutes(3.5), to: Self.minutes(10))
         #expect(Self.ids(notices) == ["watchdog_gave_up", "watchdog_down"])
+    }
+}
+
+/// Terminal: keeps the files it is asked to open.
+@MainActor
+final class RecordingTerminal: TerminalOpening {
+    private(set) var opened: [URL] = []
+
+    func open(_ file: URL) {
+        opened.append(file)
+    }
+}
+
+@MainActor
+struct NoticeResponderRoutingTests {
+    private let folder = TempFolder()
+    private let cli = URL(fileURLWithPath: "/Users/owner/.local/bin/tether")
+
+    @Test func clickOnHandoffNoticeOpensTerminalFile() async throws {
+        let terminal = RecordingTerminal()
+        let folderURL = folder.url
+        let tether = cli
+        var settings: [SettingsTab] = []
+        let responder = NotificationResponder(
+            onOpen: { settings.append($0) },
+            onContinue: { id in
+                _ = HandoffTerminalFile.open(sessionID: id, cli: tether, in: folderURL, with: terminal)
+            }
+        )
+        let userInfo = NotificationCenterPoster.request(for: HandoffNotices.notice(for: 40)).content.userInfo
+
+        await responder.handle(userInfo: userInfo)
+
+        #expect(terminal.opened.count == 1)
+        let file = try #require(terminal.opened.first)
+        #expect(file == folderURL.appending(path: "wm-continue-40.command"))
+        #expect(try String(contentsOf: file, encoding: .utf8) == "#!/bin/zsh\nexec '/Users/owner/.local/bin/tether' continue 40\n")
+        #expect(settings.isEmpty)
+    }
+
+    @Test func aHealthNoticeStillOpensItsTab() async {
+        let terminal = RecordingTerminal()
+        var settings: [SettingsTab] = []
+        let responder = NotificationResponder(
+            onOpen: { settings.append($0) }, onContinue: { _ in terminal.open(URL(fileURLWithPath: "/x")) }
+        )
+        let notice = HealthNotice.problem(.tokenRefused, facts: HealthFacts(), now: Date())
+
+        await responder.handle(userInfo: NotificationCenterPoster.request(for: notice).content.userInfo)
+
+        #expect(settings == [.connection])
+        #expect(terminal.opened.isEmpty)
+    }
+
+    @Test func aFailedWriteOpensNothingAndSaysWhy() {
+        let terminal = RecordingTerminal()
+
+        let failure = HandoffTerminalFile.open(sessionID: 0, cli: cli, in: folder.url, with: terminal)
+
+        #expect(failure == "Open in Terminal failed: the command could not be written")
+        #expect(terminal.opened.isEmpty)
     }
 }

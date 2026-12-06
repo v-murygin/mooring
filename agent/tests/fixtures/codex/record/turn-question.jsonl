@@ -1,0 +1,15 @@
+# Records turn-question.jsonl: a question answered (item/tool/requestUserInput) in plan mode, the only
+# collaboration mode with the tool; the wait fails if the CLI never raises one
+# Set: cwd, model.
+{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tether","version":"0.12.0"},"capabilities":{"experimentalApi":true}}}
+{"$wait":{"id":1}}
+{"method":"initialized"}
+{"$auto":{"item/commandExecution/requestApproval":{"decision":"decline"},"item/fileChange/requestApproval":{"decision":"decline"}}}
+{"id":2,"method":"thread/start","params":{"cwd":"${cwd}","approvalPolicy":"on-request","sandbox":"workspace-write","model":"${model}"}}
+{"$wait":{"id":2},"$save":{"thread":"result.thread.id"}}
+{"id":3,"method":"turn/start","params":{"threadId":"${thread}","collaborationMode":{"mode":"plan","settings":{"model":"${model}","developer_instructions":null}},"input":[{"type":"text","text":"Before you do anything, use your request_user_input tool to ask me one question: which color I prefer, with the options Red and Blue. Then write my answer to color.txt."}]}}
+{"$wait":{"method":"turn/started"},"$save":{"turn":"params.turn.id"}}
+{"$wait":{"method":"item/tool/requestUserInput"},"$save":{"r1":"id","q1":"params.questions.0.id"}}
+{"id":"${r1}","result":{"answers":{"${q1}":{"answers":["Red"]}}}}
+{"$wait":{"method":"turn/completed"},"$timeout":300}
+{"$sleep":1}

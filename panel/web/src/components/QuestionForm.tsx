@@ -4,11 +4,10 @@ import { answerQuestions, type AnswerQuestion, type QuestionAnswer, type Session
 import { Notice } from '@/components/Notice'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { deliverAnswer, type Note } from '@/lib/deliverAnswer'
-import type { ClaimState, SessionSocket } from '@/lib/sessionSocket'
+import { decideAnswer, type Note } from '@/lib/decideAnswer'
+import type { SessionSocket } from '@/lib/sessionSocket'
 import { cn } from '@/lib/utils'
 
-const OTHER_TAB = 'Another tab is typing'
 /** Core's cap on the free text. */
 const MAX_OTHER = 1000
 
@@ -56,9 +55,9 @@ function summary(q: AnswerQuestion, d: Draft): string {
 }
 
 /** The answer to a dialog with several questions or a multi-select one, one question at
- *  a time as Claude's own dialog asks it, then a review. Submitting consumes the question
- *  in core and types core's keys through the same flow as the buttons; the free text is
- *  already inside those keys. */
+ *  a time as the agent asks it, then a review. Submitting consumes the question
+ *  in core and decides the agent's request with what core returns, through the same flow as
+ *  the buttons. */
 export function QuestionForm({ socket, detail, onAnswered }: {
   socket: SessionSocket
   detail: SessionDetail
@@ -76,7 +75,6 @@ export function QuestionForm({ socket, detail, onAnswered }: {
   const [note, setNote] = useState<Note | null>(null)
   const [sent, setSent] = useState(false)
   const [online, setOnline] = useState(true)
-  const [claim, setClaim] = useState<ClaimState>({ writer: false, taken: false })
   const stepRef = useRef<HTMLDivElement>(null)
   const otherRef = useRef<HTMLInputElement>(null)
   const name = useId()
@@ -93,8 +91,7 @@ export function QuestionForm({ socket, detail, onAnswered }: {
   }
 
   useEffect(() => {
-    const offs = [socket.onAgent(setOnline), socket.onClaim(setClaim)]
-    return () => { for (const off of offs) off() }
+    return socket.onAgent(setOnline)
   }, [socket])
 
   // A step change moves focus onto the step, so a screen reader reads it.
@@ -128,13 +125,13 @@ export function QuestionForm({ socket, detail, onAnswered }: {
     const markerId = marker.id
     const answers = questions.map((q, i) => toAnswer(q, draftOf(i)))
     try {
-      const out = await deliverAnswer(socket, session, markerId, () => answerQuestions(id, {
+      const out = await decideAnswer(socket, session, markerId, () => answerQuestions(id, {
         marker_id: markerId, generation, answers,
       }))
       if (out.sent) {
         setSent(true)
         setNote({ tone: 'idle', text: 'Answered - sent' })
-      } else if (out.note) {
+      } else {
         setNote(out.note)
       }
     } finally {
@@ -265,7 +262,6 @@ export function QuestionForm({ socket, detail, onAnswered }: {
   return (
     <div className="flex flex-col gap-3">
       {body}
-      {claim.taken && <p className="text-meta text-muted-foreground">{OTHER_TAB}</p>}
       {note && <Notice tone={note.tone}>{note.text}</Notice>}
     </div>
   )

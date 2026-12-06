@@ -1,0 +1,14 @@
+# Records turn-shell.jsonl: a shell command in the strictest mode (mode_strict: the value of the mode option that asks most): is a permission request raised for it
+# Set: cwd, allow, mode_id, mode_strict.
+# mode_id: the id of the agent's config option for the mode (category mode) in its session/new answer (edit_approval_policy for hermes, unless a first run shows another).
+# A request is answered with allow; a run with none records an agent that does not gate commands.
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"tether","version":"0.12.0"}}}
+{"$wait":{"id":1}}
+{"$auto":{"session/request_permission":{"outcome":{"outcome":"selected","optionId":"${allow}"}}}}
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"${cwd}","mcpServers":[]}}
+{"$wait":{"id":2},"$save":{"session":"result.sessionId"}}
+{"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{"sessionId":"${session}","configId":"${mode_id}","value":"${mode_strict}"}}
+{"$wait":{"id":3}}
+{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"${session}","prompt":[{"type":"text","text":"Run the shell command ls in the project folder and tell me its output."}]}}
+{"$wait":{"id":4},"$timeout":300}
+{"$sleep":1}

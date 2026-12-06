@@ -48,6 +48,18 @@ def _turn_start(conn, session_id: int) -> datetime | None:
     ).fetchone()["at"]
 
 
+def _since(conn, session_id: int) -> str | None:
+    """The "Since 10:42" the turn's first row showed. A turn's start is read once, when its first
+    row is written; a later row reads it back, never the clock again, so the two cannot differ
+    when a minute turns between them."""
+    row = conn.execute(
+        "SELECT text FROM notifications "
+        "WHERE session_id = %s AND kind = %s AND thread_step = 'first' ORDER BY id DESC LIMIT 1",
+        (session_id, KIND),
+    ).fetchone()
+    return row["text"].partition(" · ")[0] if row else None
+
+
 def _took(start: datetime | None, now: datetime) -> str:
     if start is None:
         return ""
@@ -87,8 +99,8 @@ def after_event(conn, before: SessionView, effect: Effect, event: Event,
     tool = event.fields.get("tool_name") if event.type in _TOOL_EVENTS else None
     if not state_changed and tool is None:
         return
-    start = _turn_start(conn, before.id) if open_turn else now
-    text = f"Since {notify.clock(start, scheduler.OWNER_TZ, now)}"
+    text = (_since(conn, before.id) if open_turn else None) or (
+        f"Since {notify.clock(now, scheduler.OWNER_TZ, now)}")
     if tool and effect.state == "running":
         text += f" · last tool {tool}"
     if effect.state == "running":

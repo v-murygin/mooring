@@ -1,11 +1,14 @@
 """answer_buttons.py - answer buttons on a waiting session's message.
 
-`callback_data` is `ans:<session>:<marker id>:<choice>`, as core's `callbacks_for` writes it. A
-press asks core to consume the marker (409 for a double tap, a stale button or a press that lost
-to the panel), takes the keyboard off, then types core's keys through the panel and ends the
-message with what was chosen and when ("✔️ Yes · 10:42"). After the
-consume every Telegram call is guarded, so nothing stops the keys or the reopen; an answer the
-panel could not deliver is reopened in core.
+`callback_data` is `ans:<session>:<marker id>:<choice>`: the choice is a decision core offers
+(`allow`, `allow_always`, `deny`), the index of an option of a single single-select question, or
+`other`. A press asks core to consume the marker (409 for a double tap, a stale button or a press
+that lost to the panel), takes the keyboard off, then sends core's answer to the agent through
+the panel and ends the message with what was chosen and when ("✔️ Allow · 10:42"). After the
+consume every Telegram call is guarded, so nothing stops the decision or the reopen; an answer
+the panel could not deliver is reopened in core.
+
+"Other..." on an approval is a deny: the owner's reply is sent as the agent's next prompt.
 """
 
 import http.client
@@ -14,7 +17,7 @@ import re
 import time
 from datetime import UTC, datetime
 
-from . import actions, replies, rich, sessions_view, ui
+from . import replies, rich, sessions_view, ui
 from .core import CoreDown, CoreRefused
 from .delivery import MESSAGE_LIMIT
 from .tgapi import esc
@@ -26,12 +29,11 @@ TYPE_YOUR_ANSWER = "Type your answer"
 PROMPT_NOT_RECORDED = "This prompt was not recorded - press Other... again"
 # Both texts an "Other..." prompt can carry: a reply to either is never a new-session draft.
 PROMPT_TEXTS = frozenset({TYPE_YOUR_ANSWER, PROMPT_NOT_RECORDED})
-ANSWER_BOX_OPEN = "Not sent: the answer box is open - finish in the panel"
 OTHER = "other"
 ANSWERED = "✔️"
 
 # Results after which the dialog still waits for this answer: the owner may press again.
-_RETRYABLE = frozenset({"panel_typing", "offline", "unreachable", "core_unreachable"})
+_RETRYABLE = frozenset({"busy", "rejected", "offline", "unreachable", "core_unreachable"})
 _NOT_SENT_SUFFIX = " - not sent"
 _CUT = " ... (cut)"
 # What a Telegram call raises (tgapi): HTTPError and URLError are OSErrors, a garbled answer
@@ -56,6 +58,18 @@ def _read_session(ctx, session_id: int) -> dict:
     return ctx.core.call("GET", f"/api/sessions/{session_id}")
 
 
+def _choices(offer: dict) -> list[str]:
+    """The choices a press may carry: an approval's decisions and, when it can be denied,
+    `other`; for one single-select question the option indexes; nothing for any other dialog."""
+    decisions = [b.get("decision") for b in offer.get("buttons") or []]
+    if decisions:
+        return decisions + ([OTHER] if "deny" in decisions else [])
+    questions = offer.get("questions") or []
+    if len(questions) == 1 and not questions[0].get("multi"):
+        return [str(i) for i in range(len(questions[0].get("options") or []))]
+    return []
+
+
 def refusal_text(err: CoreRefused) -> str:
     """What the owner reads for a core refusal (plain text): only 404 and 409 mean the
     question is closed, a 5xx is core failing, anything else is core's own reason."""
@@ -67,7 +81,8 @@ def refusal_text(err: CoreRefused) -> str:
 
 
 def _consume(ctx, session_id: int, body: dict) -> dict | None:
-    """`{keys, expect}`, or None when the question is no longer open (409, 404).
+    """`{request_id, decision}` or `{request_id, answers}`, or None when the question is no
+    longer open (409, 404).
     CoreDown passes through, and a 5xx is raised as CoreDown: then nobody knows whether the
     marker was consumed. Any other refusal passes through as CoreRefused: nothing was consumed."""
     try:
@@ -78,6 +93,13 @@ def _consume(ctx, session_id: int, body: dict) -> dict | None:
         if err.status >= 500:
             raise CoreDown(f"answers: core answered {err.status}") from err
         raise
+
+
+def send_answer(ctx, session_id: int, answer: dict) -> str:
+    """Hand core's answer to the agent through the panel: one `PanelInput` result word."""
+    if "decision" in answer:
+        return ctx.panel.decide(session_id, answer["request_id"], decision=answer["decision"])
+    return ctx.panel.decide(session_id, answer["request_id"], answers=answer["answers"])
 
 
 def _reopen(ctx, session_id: int, marker_id: int, generation: int) -> bool:
@@ -141,6 +163,16 @@ def _pressed_label(message: dict, data: str) -> str:
     return ""
 
 
+def _label(message: dict, data: str, choice: str, session: dict) -> str:
+    """What the answered line says was chosen: a plan approval's own words for allow and deny,
+    else the pressed button's text."""
+    markers = session.get("markers") or []
+    tool = markers[0].get("tool_name") if len(markers) == 1 else None
+    if tool == ui.PLAN_TOOL and choice in ui.PLAN_LABELS:
+        return ui.PLAN_LABELS[choice]
+    return _pressed_label(message, data)
+
+
 def answered_line(label: str, now: float | None = None) -> str:
     """`✔️ <label> · <time>` (HTML): the line an answered notice ends with. The time is a
     `<tg-time>`, which the reader's client shows in the reader's zone; its text, read where
@@ -182,8 +214,7 @@ def handle_answer_callback(ctx, callback: dict) -> None:
         refuse(offer.get("reason") or NOT_OPEN)
         return
     marker_ids = [m.get("id") for m in session.get("markers") or []]
-    choices = [b.get("choice") for b in offer.get("buttons") or []]
-    if marker_ids != [marker_id] or choice not in choices:
+    if marker_ids != [marker_id] or choice not in _choices(offer):
         refuse(NOT_OPEN)
         return
     generation = session["generation"]
@@ -203,9 +234,13 @@ def handle_answer_callback(ctx, callback: dict) -> None:
         ctx.tg.answer_callback(callback_id)
         return
 
+    body = {"marker_id": marker_id, "generation": generation}
+    if choice.isdigit():  # an option of the one single-select question
+        body["answers"] = [{"picks": [int(choice)], "other": None}]
+    else:
+        body["decision"] = choice
     try:
-        answer = _consume(ctx, session_id, {"marker_id": marker_id, "choice": choice,
-                                            "generation": generation})
+        answer = _consume(ctx, session_id, body)
     except CoreDown:
         # The consume may have landed: put the marker back, so the question stays open.
         _reopen(ctx, session_id, marker_id, generation)
@@ -219,15 +254,14 @@ def handle_answer_callback(ctx, callback: dict) -> None:
         return
 
     # The marker is consumed. The callback is answered before the panel call, which can block
-    # for 10-15 s, and no Telegram failure from here on may skip the keys or the reopen.
+    # for 10-15 s, and no Telegram failure from here on may skip the decision or the reopen.
     _tg_safe(ctx.tg.answer_callback, callback_id)
     _tg_safe(ctx.tg.edit_reply_markup, ctx.chat_id, card_id, None)
-    result = ctx.panel.send_keys(session_id, answer["keys"], answer.get("expect"))
+    result = send_answer(ctx, session_id, answer)
     if result == "sent":
-        actions.typed(ctx, session_id)
         _tg_safe(ui.edit, ctx, message,
                  _result_text(message, read,
-                              f"\n\n{answered_line(_pressed_label(message, data))}"))
+                              f"\n\n{answered_line(_label(message, data, choice, session))}"))
         return
     reopened = _reopen(ctx, session_id, marker_id, generation)
     _tg_safe(ui.edit, ctx, message,
@@ -238,7 +272,8 @@ def handle_answer_callback(ctx, callback: dict) -> None:
 
 
 def handle_other_reply(ctx, message: dict, target: dict) -> None:
-    """The owner's text for an "Other..." prompt: select the free-text row, then type it."""
+    """The owner's text for an "Other..." prompt on an approval: deny it, then send the text as
+    the agent's next prompt."""
     text = message.get("text") or ""
     session_id = target["session_id"]
     marker_id = target["other_prompt"]["marker_id"]
@@ -255,33 +290,27 @@ def handle_other_reply(ctx, message: dict, target: dict) -> None:
         answer(CORE_DOWN)
         return
     generation = session.get("generation")
-    body = {"marker_id": marker_id, "choice": OTHER, "generation": generation, "text": text}
+    body = {"marker_id": marker_id, "generation": generation, "decision": "deny"}
     try:
-        selection = _consume(ctx, session_id, body)
+        denial = _consume(ctx, session_id, body)
     except CoreDown:
         _reopen(ctx, session_id, marker_id, generation)
         answer(CORE_DOWN)
         return
-    except CoreRefused as err:  # e.g. a blank text: nothing was consumed
+    except CoreRefused as err:  # nothing was consumed
         answer(esc(refusal_text(err)))
         return
-    if selection is None:
+    if denial is None:
         answer(NOT_OPEN)
         return
 
     machine = _machine(session)
-    result = ctx.panel.send_keys(session_id, selection["keys"], selection.get("expect"))
+    result = send_answer(ctx, session_id, denial)
     if result != "sent":
         _reopen(ctx, session_id, marker_id, generation)
         answer(replies.outcome_text(result, session_id, machine))
         return
-    actions.typed(ctx, session_id)
-    # One acked frame with no dialog guard: the question's marker on the Mac stays open until
-    # this text is submitted, so a guarded route text would always be refused here.
-    result = ctx.panel.send_keys(session_id, text, enter=True)
-    if result != "sent":
-        # The selection landed, so the free-text box waits on the Mac and core reads the
-        # question as answered: a second reply would only be refused.
-        answer(ANSWER_BOX_OPEN)
-        return
-    answer(replies.outcome_text(result, session_id, machine))
+    result = ctx.panel.prompt(session_id, text)
+    outcome = replies.outcome_text(result, session_id, machine)
+    # The denial landed and cannot be taken back: say so when only the text did not.
+    answer(outcome if result == "sent" else f"Denied. {outcome}")

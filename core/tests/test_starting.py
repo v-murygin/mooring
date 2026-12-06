@@ -3,7 +3,7 @@
 from datetime import timedelta
 
 import pytest
-from helpers import PANEL_TOKEN, call
+from helpers import PANEL_TOKEN, account, call
 from test_sessions import (  # noqa: F401 - fresh_absences is an autouse fixture
     add_session,
     answer,
@@ -146,6 +146,51 @@ def test_a_failed_start_result_ends_start_failed_with_its_detail(conn):
     assert failed["text"] == "cwd is outside every root"
 
 
+def test_a_failed_start_result_ends_a_session_a_heartbeat_already_made_running(conn):
+    mid, token = machine(conn)
+    sid, cid = start(conn, mid)
+    claim(conn, mid)
+    reconcile(conn, mid, [alive(sid)], http.utcnow())
+    row = session_row(conn, sid)
+    assert (row["state"], row["start_result_at"] is not None) == ("running", True)
+    assert answer(conn, token, cid, "failed", detail="no first line within 20 s")[0] == 200
+    row = session_row(conn, sid)
+    assert (row["state"], row["end_reason"]) == ("ended", "start_failed")
+    [failed] = failed_rows(conn)
+    assert failed["text"] == "no first line within 20 s"
+
+
+def test_a_failed_start_result_ends_a_running_session_whose_start_never_answered(conn):
+    mid, token = machine(conn)
+    sid, cid = start(conn, mid)
+    claim(conn, mid)
+    conn.execute("UPDATE sessions SET state = 'running' WHERE id = %s", (sid,))
+    conn.commit()
+    assert session_row(conn, sid)["start_result_at"] is None
+    assert answer(conn, token, cid, "failed", detail="timed out")[0] == 200
+    assert session_row(conn, sid)["end_reason"] == "start_failed"
+
+
+def test_a_later_or_duplicate_start_result_cannot_end_a_session(conn):
+    mid, token = machine(conn)
+    sid, cid = start(conn, mid)
+    claim(conn, mid)
+    assert answer(conn, token, cid, data={"pane_pid": 9})[0] == 200
+    assert answer(conn, token, cid, "failed", detail="again") == (200, {"outcome": "late"})
+    row = session_row(conn, sid)
+    assert (row["state"], row["end_reason"]) == ("running", None)
+    assert failed_rows(conn) == []
+    # a failed result for a generation that was resumed since ends nothing either
+    other, other_token = machine(conn, "book")
+    old, old_cid = start(conn, other)
+    claim(conn, other)
+    assert answer(conn, other_token, old_cid, "failed", detail="first")[0] == 200
+    assert call(conn, "POST", f"/api/sessions/{old}/resume", PANEL_TOKEN, {})[0] == 201
+    claim(conn, other)
+    assert answer(conn, other_token, old_cid, "failed", detail="dup") == (200, {"outcome": "late"})
+    assert session_row(conn, old)["state"] == "starting"
+
+
 def test_a_stop_ends_stopped_with_no_failed_message(conn):
     mid, token = machine(conn)
     sid, cid = start(conn, mid)
@@ -178,7 +223,7 @@ def test_an_expired_stop_does_not_hide_a_later_crash(conn):
 
 
 def test_an_expired_or_failed_stop_and_switch_are_reported(conn):
-    mid, token = machine(conn)
+    mid, token = machine(conn, accounts=[account("claude", 2, label="work", active=True)])
     sid = add_session(conn, mid)
 
     def stop() -> str:

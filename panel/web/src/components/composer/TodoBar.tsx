@@ -20,7 +20,7 @@ export function TodoBar({ todos }: { todos: Todo[] | null }) {
   if (todos === null || !hasOpenTodos(todos)) return null
   const done = todos.filter((t) => t.status === 'completed').length
   const doing = todos.find((t) => t.status === 'in_progress')
-  const now = doing ? (doing.activeForm ?? doing.content) : todos.find((t) => t.status === 'pending')?.content
+  const now = doing ? (doing.active ?? doing.text) : todos.find((t) => t.status === 'pending')?.text
   return (
     <div className="flex min-w-0 flex-col rounded-lg border border-border bg-raised">
       <button
@@ -56,7 +56,7 @@ export function TodoBar({ todos }: { todos: Todo[] | null }) {
                 <Glyph aria-hidden="true" strokeWidth={1.75} className="mt-0.5 size-4 shrink-0" />
                 <span className="sr-only">{WORD[t.status]}: </span>
                 <span className={cn('min-w-0 break-words', t.status === 'completed' && 'line-through')}>
-                  {t.content}
+                  {t.text}
                 </span>
               </li>
             )

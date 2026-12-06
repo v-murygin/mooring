@@ -7,7 +7,7 @@ Schedules list; its count is the enabled schedules. That read is optional: when 
 the row stays in place without a count and Home still shows.
 """
 
-from . import nav, ui
+from . import actions, nav, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
@@ -34,9 +34,9 @@ def _count_line(rows) -> str:
 def _machine_lines(machine: dict, rows) -> list[str]:
     head = f"<b>{esc(ui.short(machine.get('name'), 60))}</b> · "
     head += ui.machine_state(machine)
-    active = (machine.get("accounts") or {}).get("active")
+    active = actions.active_account(machine, actions.CLAUDE)
     if active is not None:
-        head += f" · #{active}"
+        head += f" · #{active['id']}"
     if not rows:
         return [head, "No sessions"]
     if not ui.reachable(machine):

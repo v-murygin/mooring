@@ -25,21 +25,27 @@ REASON_CHARS = 160
 STOCK_WAITING = "claude is waiting for your input"
 
 # StopFailure's `error` values (Claude Code hooks reference, "StopFailure input") in the
-# owner's words.
+# owner's words; `{agent}` is the session's agent as `agent_label` names it.
 STOP_FAILURE_TEXTS = {
-    "rate_limit": "Claude hit the usage limit.",
-    "authentication_failed": "Claude could not sign in.",
+    "rate_limit": "{agent} hit the usage limit.",
+    "authentication_failed": "{agent} could not sign in.",
     "oauth_org_not_allowed": "This account's organization does not allow Claude Code.",
     "account_on_hold": "The account is on hold.",
     "billing_error": "The account has a billing problem.",
-    "invalid_request": "Claude sent a request the API refused.",
+    "invalid_request": "{agent} sent a request the API refused.",
     "model_not_found": "The model is not available to this account.",
     "server_error": "Anthropic's servers had a problem.",
-    "max_output_tokens": "Claude ran out of room for its answer.",
-    "cloud_credential_error": "Claude could not load its cloud credentials.",
-    "unknown": "Claude stopped with an error.",
+    "max_output_tokens": "{agent} ran out of room for its answer.",
+    "cloud_credential_error": "{agent} could not load its cloud credentials.",
+    "unknown": "{agent} stopped with an error.",
 }
-STOP_FAILURE_FALLBACK = "Claude stopped with an error."
+STOP_FAILURE_FALLBACK = "{agent} stopped with an error."
+AGENT_LABELS = {"claude": "Claude", "codex": "Codex"}
+
+
+def agent_label(agent: str) -> str:
+    """The agent as the owner reads it in a notice: `Claude`, `Codex`, or the name itself."""
+    return AGENT_LABELS.get(agent, agent)
 
 # The one emoji that starts a headline, by status; the words after it say the status again.
 WAITING = "\u23f8\ufe0f"
@@ -160,14 +166,13 @@ def clock(at: datetime, zone, now: datetime) -> str:
     return f"{local:%H:%M}" if local.date() == today.date() else f"{local:%a %H:%M}"
 
 
-def account_name(accounts: Sequence[dict] | None, number) -> str:
-    """An account as the owner calls it: its alias, else the email's local part, else
-    `account 2`."""
-    for account in accounts or ():
-        if account.get("number") == number:
-            alias = (account.get("alias") or "").strip()
-            local = (account.get("email") or "").partition("@")[0].strip()
-            return alias or local or f"account {number}"
+def account_name(accounts: Sequence[dict] | None, number, agent: str = "claude") -> str:
+    """The account `number` of `agent` (a switch is Claude's) as the owner calls it: its label,
+    cut at an `@` so an email shows its local part only, else `account 2`."""
+    for account in accounts if isinstance(accounts, list) else ():
+        if account.get("agent") == agent and account.get("id") == number:
+            label = account.get("label", "").partition("@")[0].strip()
+            return label or f"account {number}"
     return f"account {number}"
 
 
@@ -198,7 +203,8 @@ def needs_input(
     name, text, quote = name_of(view), "", ""
     if kind == "permission":
         title = headline(WAITING, "Needs your OK", name)
-        text = f"Claude wants to use {detail}." if detail else "Claude wants to use a tool."
+        who = agent_label(view.agent)
+        text = f"{who} wants to use {detail}." if detail else f"{who} wants to use a tool."
     elif kind == "question":
         title, quote = headline(WAITING, "Has a question", name), quote_of(detail)
     elif kind == "elicitation":
@@ -210,7 +216,8 @@ def needs_input(
         text = "Choose to wait for the reset or switch accounts."
     elif kind == "startup":
         title = headline(WAITING, "Waiting to start", name)
-        text = "Claude wants an answer in its terminal first. Open it in the panel."
+        text = (f"{agent_label(view.agent)} did not start on {view.machine_name or 'the Mac'}. "
+                "Check that it is signed in there.")
     else:
         title = headline(WAITING, "Needs input", name)
         message = plain_line(detail, MEANING_CHARS)
@@ -235,18 +242,18 @@ def report(view: SessionView, status: str, summary: str, generation: int) -> Not
 
 def _failed_texts(view: SessionView, reason: str, detail: str | int | None) -> tuple[str, str]:
     """The headline and the meaning line of a session that stopped."""
-    name = name_of(view)
+    name, who = name_of(view), agent_label(view.agent)
     if reason == "crashed":
         return (headline(FAILED, "Crashed", name),
-                "Claude quit unexpectedly. Resume it from the panel.")
+                f"{who} quit unexpectedly. Resume it from the panel.")
     if reason == "vanished":
         return headline(FAILED, "Stopped", name), "Its terminal closed unexpectedly."
     if reason == "stop_failure":
         return (headline(FAILED, "Stopped on an error", name),
-                STOP_FAILURE_TEXTS.get(str(detail), STOP_FAILURE_FALLBACK))
+                STOP_FAILURE_TEXTS.get(str(detail), STOP_FAILURE_FALLBACK).format(agent=who))
     return (headline(FAILED, "Did not start", name),
             plain_line(detail) if isinstance(detail, str) and plain_line(detail)
-            else "Claude did not start.")
+            else f"{who} did not start.")
 
 
 def failed(
@@ -267,10 +274,23 @@ def failed(
     )
 
 
-def paused(view: SessionView, event_id: str) -> Notice:
+def paused(
+    view: SessionView, event_id: str, resets_at: int | None = None, now: datetime | None = None
+) -> Notice:
+    """`resets_at` is the limit's reset in Unix seconds, when the agent knows it; `now` is the
+    time of the event, which decides whether the clock shows the day."""
+    text = "It can go on after the limit resets, or on another account."
+    if resets_at is not None:
+        # scheduler imports this module: it is read at call time
+        from wm_core import scheduler
+
+        reset = datetime.fromtimestamp(resets_at, UTC)
+        text = (f"It can go on after the limit resets at "
+                f"{clock(reset, scheduler.OWNER_TZ, now or datetime.now(UTC))}, "
+                "or on another account.")
     return Notice(
         kind="paused", title=headline(PAUSED, "Paused at the usage limit", name_of(view)),
-        text="It can go on after the limit resets, or on another account.",
+        text=text,
         dedupe_key=key_event(view.id, event_id), silent=True, facts=_machine(view),
         marker_id=None,
     )
@@ -280,7 +300,7 @@ _FAILED_ENDS = ("crashed", "vanished", "start_failed")
 
 
 def ended(view: SessionView, reason: str, detail: str | int | None = None) -> Notice | None:
-    """The one end message of a generation: platform and local sessions that ended badly only.
+    """The one end message of a generation: platform sessions that ended badly only.
     `detail` is the exit status for `crashed` and the text for `start_failed`."""
     if view.origin == "external" or reason not in _FAILED_ENDS:
         return None
@@ -316,28 +336,38 @@ def machine_back(name: str, down_for: str, dedupe_key: str) -> Notice:
     )
 
 
-_NOT_DONE_NOUNS = {"stop": "stop", "worktree_remove": "removal", "switch_account": "switch"}
+_NOT_DONE_NOUNS = {
+    "stop": "stop", "worktree_remove": "removal", "switch_account": "switch", "resume": "request",
+}
 
 
 def command_not_done(
     machine_name: str, command: dict, session_title: str | None = None,
     account: str | None = None,
 ) -> Notice | None:
-    """A `stop`, `switch_account` or `worktree_remove` that never ran: expired unclaimed,
-    claimed with no answer (marked `failed` with no `result`), or answered `failed` by the
-    agent. `session_title` is the session's title (else `Session 42`), `account` the switched
-    account as the owner calls it."""
+    """A `stop` (a Continue on the Mac's included), `switch_account`, `worktree_remove` or a
+    Continue in panel's `resume` that never ran: expired unclaimed, claimed with no answer
+    (marked `failed` with no `result`), or answered `failed` by the agent. `session_title` is
+    the session's title (else `Session 42`), `account` the switched account as the owner calls
+    it."""
     status, kind = command["status"], command["type"]
     if kind not in _NOT_DONE_NOUNS:
         return None
+    if kind == "resume" and "stop_external" not in (command.get("args") or {}):
+        return None  # any other resume that never ran ends its session, and the end tells
     name = first_line(session_title, 100) or f"Session {command.get('session_id')}"
-    if kind == "stop":
+    handoff = kind == "stop" and "handoff" in (command.get("args") or {})
+    if handoff:
+        title = headline(FAILED, "Not continued on the Mac", name)
+    elif kind == "stop":
         title = headline(FAILED, "Not stopped", name)
     elif kind == "worktree_remove":
         title = headline(FAILED, "Worktree not removed", name)
+    elif kind == "resume":
+        title = headline(FAILED, "Not continued in panel", name)
     else:
         title = headline(FAILED, f"Not switched to {account or 'that account'}", machine_name)
-    noun = _NOT_DONE_NOUNS[kind]
+    noun = "request" if handoff else _NOT_DONE_NOUNS[kind]
     if status == "expired":
         text = f"{machine_name} is offline, so the {noun} never reached it."
     elif status == "failed" and command.get("result") is None:

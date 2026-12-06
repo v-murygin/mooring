@@ -28,7 +28,7 @@ public final class AccountSwitcher {
     public var headerLine: String? {
         if let switching { return AccountSwitchText.header(name: switching) }
         guard let settling, now().timeIntervalSince(settling.at) < Self.settleFor,
-              status.agent?.accounts?.accounts.first(where: { $0.number == settling.number })?.active != true
+              status.agent?.cswap?.accounts.first(where: { $0.number == settling.number })?.active != true
         else { return nil }
         return AccountSwitchText.header(name: settling.name)
     }
@@ -41,7 +41,7 @@ public final class AccountSwitcher {
 
     /// Switches to account `number`. The active account and a switch already on its way do nothing.
     public func switchTo(number: Int, name: String) async {
-        let accounts = status.agent?.accounts?.accounts ?? []
+        let accounts = status.agent?.cswap?.accounts ?? []
         guard switching == nil, accounts.first(where: { $0.number == number })?.active != true else { return }
         failure = nil
         settling = nil

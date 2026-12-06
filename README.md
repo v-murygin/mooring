@@ -1,11 +1,12 @@
 # Tether
 
-Tether runs and watches Claude Code sessions on your Macs from a web panel and a Telegram bot. Each Mac runs an agent that keeps its sessions in tmux and reports to a small self-hosted server. From a browser or a phone you start, watch, chat with, answer and stop those sessions, and you are told when one needs input, ends or is lost.
+Tether runs and watches Claude Code, Codex and ACP agent (Hermes, agy, OpenCode) sessions on your Macs from a web panel and a Telegram bot. Each Mac runs an agent that runs its sessions headless in tmux, speaks each agent's own protocol with them (Claude Code's stream-json, `codex app-server`'s JSON-RPC, the Agent Client Protocol of `<agent> acp`) and reports to a small self-hosted server. From a browser or a phone you start, watch, chat with, answer and stop those sessions, and you are told when one needs input, ends or is lost.
 
 What it does:
 
-- Starts, resumes, stops and forks sessions on any paired Mac and account, also in their own git worktree, and archives finished ones.
-- Shows each session as a chat and as a live terminal, with its git changes, context gauge and todo bar; takes images and files from the phone.
+- Starts, resumes, stops and forks sessions on any paired Mac and account, also in their own git worktree, and archives finished ones; New session picks the agent the Mac reports (Claude Code, Codex, Hermes, agy or OpenCode) and, for Codex, one of its accounts, each a `CODEX_HOME` folder.
+- Shows each session as a chat you prompt, answer and interrupt, with its git changes, context gauge and todo bar; takes images and files from the phone.
+- Moves a conversation between the panel and the Mac as one session: Continue in panel takes over a `claude` started in a terminal, and Continue on the Mac hands a panel session to its Mac, opened from a Tether.app notice or `tether continue`.
 - Tells you in Telegram, and optionally by web push, when a session needs input, ends or is lost; questions are answered from either place.
 - Runs scheduled sessions on a recurrence, with catch-up for a Mac that was asleep.
 - Ships Tether for Mac, a menu bar app that shows the agent's health and controls it without the panel.
@@ -29,7 +30,7 @@ flowchart LR
   subgraph mac["Each Mac"]
     app["Tether.app<br/>menu bar app"]
     agent["agent<br/>tether CLI, daemon, watchdog"]
-    tmux["tmux sessions<br/>running Claude Code"]
+    tmux["tmux sessions<br/>running claude -p, codex app-server or an agent's acp"]
   end
 
   owner --> access --> panel

@@ -43,7 +43,7 @@ NEEDS_INPUT_ROWS = [
     ("ask", "Ship it?", ("⏸️ Asks you · Fix login bug", "", "Ship it?", MAC)),
     ("startup", "",
      ("⏸️ Waiting to start · Fix login bug",
-      "Claude wants an answer in its terminal first. Open it in the panel.", "", MAC)),
+      "Claude did not start on MacBook. Check that it is signed in there.", "", MAC)),
 ]
 
 
@@ -55,10 +55,12 @@ def test_needs_input_texts():
 
 def test_needs_input_keeps_its_marker_and_buttons():
     marker = Marker(id=3, kind="permission", call_key="k", agent_id=None, tool_name="Bash",
-                    options=(), multi=False, notified=True, text=None)
+                    options=("allow", "deny"), multi=False, notified=True, text=None,
+                    request_id="r1")
     v = view(state="needs_input", needs_input_kind="permission", markers=(marker,))
     n = notify.needs_input(v, "permission", "Bash", "e-1")
-    assert n.marker_id == 3 and n.callbacks
+    assert n.marker_id == 3 and [c["data"] for c in n.callbacks] == ["ans:42:3:allow",
+                                                                      "ans:42:3:deny"]
     assert n.dedupe_key == "platform:42:e:e-1"
     assert notify.needs_input(v, "startup", "", "e-2").dedupe_key == "platform:42:g2:startup"
 
@@ -278,17 +280,21 @@ def test_untitled_session_is_session_42():
     assert note.title == "❌ Not stopped · Session 42"
 
 
-def test_switch_names_alias_then_local_part_then_account_n():
+def test_switch_names_label_then_local_part_then_account_n():
     accounts = [
-        {"number": 1, "email": "me@example.com", "alias": "work"},
-        {"number": 2, "email": "second@example.com", "alias": None},
-        {"number": 3, "email": None, "alias": ""},
+        {"agent": "claude", "id": 1, "label": "work"},
+        {"agent": "claude", "id": 2, "label": "second@example.com"},
+        {"agent": "claude", "id": 3, "label": ""},
+        {"agent": "codex", "id": 4, "label": "codex four"},
     ]
     assert notify.account_name(accounts, 1) == "work"
     assert notify.account_name(accounts, 2) == "second"
     assert notify.account_name(accounts, 3) == "account 3"
     assert notify.account_name(accounts, 9) == "account 9"
     assert notify.account_name(None, 2) == "account 2"
+    # an account is named within its agent: a switch is Claude's
+    assert notify.account_name(accounts, 4) == "account 4"
+    assert notify.account_name(accounts, 4, "codex") == "codex four"
 
 
 def test_weekday_added_only_when_not_today_in_the_owner_zone():
@@ -315,16 +321,36 @@ def test_times_use_the_owner_zone_not_utc():
 
 
 def test_stop_failure_table_and_unknown_value():
-    assert notify.STOP_FAILURE_TEXTS["authentication_failed"] == "Claude could not sign in."
+    assert notify.STOP_FAILURE_TEXTS["authentication_failed"].format(agent="Claude") == (
+        "Claude could not sign in.")
     assert notify.STOP_FAILURE_TEXTS["billing_error"] == "The account has a billing problem."
     assert notify.STOP_FAILURE_TEXTS["server_error"] == "Anthropic's servers had a problem."
     for error in notify.STOP_FAILURE_TEXTS:
         n = notify.failed(view(), "stop_failure", error, "e-1")
-        assert n.text == notify.STOP_FAILURE_TEXTS[error]
+        assert n.text == notify.STOP_FAILURE_TEXTS[error].format(agent="Claude")
         assert len(n.text) <= notify.MEANING_CHARS
     for unknown in ("overloaded", "", None, 7):
         assert notify.failed(view(), "stop_failure", unknown, "e-1").text == (
             "Claude stopped with an error.")
+
+
+def test_notices_name_the_sessions_agent():
+    codex = view(agent="codex")
+    assert notify.needs_input(codex, "permission", "Bash", "e-1").text == "Codex wants to use Bash."
+    assert notify.needs_input(codex, "startup", "", "e-1").text == (
+        "Codex did not start on MacBook. Check that it is signed in there.")
+    assert notify.failed(codex, "crashed", 1, "e-1").text == (
+        "Codex quit unexpectedly. Resume it from the panel.")
+    assert notify.failed(codex, "start_failed", "", "e-1").text == "Codex did not start."
+    assert notify.failed(codex, "stop_failure", "authentication_failed", "e-1").text == (
+        "Codex could not sign in.")
+    assert notify.failed(codex, "stop_failure", "weird", "e-1").text == (
+        "Codex stopped with an error.")
+    # an agent without a display label is named as the Mac reports it
+    other = view(agent="open-code")
+    assert notify.needs_input(other, "permission", "Bash", "e-1").text == (
+        "open-code wants to use Bash.")
+    assert notify.agent_label("claude") == "Claude"
 
 
 def test_quote_cut_at_600():

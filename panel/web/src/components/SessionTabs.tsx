@@ -5,9 +5,8 @@ import { useSyncExternalStore } from 'react'
  *  which is mounted beside the routes and not inside the frame. The open
  *  Session frame registers here; with no session on screen the hook answers
  *  null. `openTab` switches and remembers the tab as a click on it does; a
- *  tab not in `available` (Changes below agent 0.4.0, Terminal for an ended
- *  or external session) is ignored. */
-export type SessionTab = 'chat' | 'terminal' | 'changes'
+ *  tab not in `available` (Changes below agent 0.4.0) is ignored. */
+export type SessionTab = 'chat' | 'changes'
 
 export type SessionTabs = {
   tab: SessionTab

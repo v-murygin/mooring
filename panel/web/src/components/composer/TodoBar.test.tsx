@@ -8,13 +8,13 @@ import { TodoBar } from './TodoBar'
 afterEach(cleanup)
 
 const SEVEN: Todo[] = [
-  { content: 'Read the spec', status: 'completed' },
-  { content: 'Write the tests', status: 'completed' },
-  { content: 'Build it', status: 'completed' },
-  { content: 'Run tests', status: 'in_progress', activeForm: 'Running tests' },
-  { content: 'Fix lint', status: 'pending' },
-  { content: 'Screenshots', status: 'pending' },
-  { content: 'Commit', status: 'pending' },
+  { text: 'Read the spec', status: 'completed', active: null },
+  { text: 'Write the tests', status: 'completed', active: null },
+  { text: 'Build it', status: 'completed', active: null },
+  { text: 'Run tests', status: 'in_progress', active: 'Running tests' },
+  { text: 'Fix lint', status: 'pending', active: null },
+  { text: 'Screenshots', status: 'pending', active: null },
+  { text: 'Commit', status: 'pending', active: null },
 ]
 
 describe('TodoBar', () => {
@@ -27,7 +27,7 @@ describe('TodoBar', () => {
   })
 
   it("falls back to the item's text without an active form", () => {
-    const todos = SEVEN.map((t) => (t.status === 'in_progress' ? { content: t.content, status: t.status } : t))
+    const todos = SEVEN.map((t) => (t.status === 'in_progress' ? { ...t, active: null } : t))
     render(<TodoBar todos={todos} />)
     expect(within(screen.getByRole('button')).getByText('Run tests')).toBeInTheDocument()
   })

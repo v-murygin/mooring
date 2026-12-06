@@ -3,13 +3,13 @@ import { CircleCheck, CircleX } from "lucide-react";
 import type { FC } from "react";
 import { toneText } from "@/lib/tone";
 import { cn } from "@/lib/utils";
+import type { ToolOutput } from "../../items";
 import { Fold } from "../RawJson";
-import { extractOutputInfo } from "./outputInfo";
 
 const ERROR_COLLAPSE_THRESHOLD = 200;
 
 type ToolResultStatusBannerProps = {
-  output: unknown;
+  output: ToolOutput | undefined;
   showSuccess?: boolean;
 };
 
@@ -24,16 +24,12 @@ export const ToolResultStatusBanner: FC<ToolResultStatusBannerProps> = ({
   output,
   showSuccess = false,
 }) => {
-  if (output === undefined || output === null) return null;
+  if (output === undefined) return null;
 
-  const { text, isError } = extractOutputInfo(output);
+  const { text, is_error: isError } = output;
 
-  if (!isError && !showSuccess) return null;
-
-  if (isError && text !== null) {
-    const isLong = text.length > ERROR_COLLAPSE_THRESHOLD;
-
-    if (isLong) {
+  if (isError && text !== "") {
+    if (text.length > ERROR_COLLAPSE_THRESHOLD) {
       return (
         <Fold summary={<ErrorWord />}>
           {() => (
@@ -61,7 +57,7 @@ export const ToolResultStatusBanner: FC<ToolResultStatusBannerProps> = ({
     return (
       <div className="flex items-start gap-1">
         <CircleCheck aria-hidden="true" strokeWidth={1.75} className={cn("mt-0.5 size-3.5 shrink-0", toneText.good)} />
-        {text !== null ? (
+        {text !== "" ? (
           <pre className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words font-mono text-meta text-muted-foreground">
             {text}
           </pre>

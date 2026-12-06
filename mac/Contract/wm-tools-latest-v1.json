@@ -8,6 +8,7 @@
       "id": "claude",
       "name": "Claude Code",
       "required": true,
+      "group": "agent",
       "found": true,
       "path": "/Users/owner/.local/bin/claude",
       "version": "2.1.330",
@@ -44,9 +45,125 @@
       ]
     },
     {
+      "id": "codex",
+      "name": "Codex",
+      "required": false,
+      "group": "agent",
+      "found": true,
+      "path": "/Users/owner/.local/bin/codex",
+      "version": "0.173.0",
+      "managed_by": "native",
+      "latest": {
+        "version": "0.174.0",
+        "checked_at": "2026-11-22T05:12:00Z",
+        "error": null
+      },
+      "update": "available",
+      "actions": [
+        {
+          "id": "update",
+          "label": "Update",
+          "kind": "run",
+          "runnable": true,
+          "display": "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+          "downloads": "https://chatgpt.com/codex/install.sh",
+          "vendor": "OpenAI",
+          "site": "https://developers.openai.com/codex/cli",
+          "unavailable": null
+        },
+        {
+          "id": "signin",
+          "label": "Sign In",
+          "kind": "copy",
+          "runnable": true,
+          "display": "codex login",
+          "downloads": null,
+          "vendor": "OpenAI",
+          "site": "https://developers.openai.com/codex/cli",
+          "unavailable": null
+        }
+      ]
+    },
+    {
+      "id": "hermes",
+      "name": "Hermes Agent",
+      "required": false,
+      "group": "agent",
+      "found": false,
+      "path": null,
+      "version": null,
+      "managed_by": null,
+      "latest": null,
+      "update": null,
+      "actions": [
+        {
+          "id": "install",
+          "label": "Install",
+          "kind": "run",
+          "runnable": true,
+          "display": "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash",
+          "downloads": "https://hermes-agent.nousresearch.com/install.sh",
+          "vendor": "Nous Research",
+          "site": "https://hermes-agent.nousresearch.com/docs/getting-started/installation",
+          "unavailable": null
+        }
+      ]
+    },
+    {
+      "id": "agy",
+      "name": "Antigravity CLI",
+      "required": false,
+      "group": "agent",
+      "found": false,
+      "path": null,
+      "version": null,
+      "managed_by": null,
+      "latest": null,
+      "update": null,
+      "actions": [
+        {
+          "id": "install",
+          "label": "Install",
+          "kind": "run",
+          "runnable": true,
+          "display": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+          "downloads": "https://antigravity.google/cli/install.sh",
+          "vendor": "Google",
+          "site": "https://antigravity.google/docs/getting-started",
+          "unavailable": null
+        }
+      ]
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "required": false,
+      "group": "agent",
+      "found": false,
+      "path": null,
+      "version": null,
+      "managed_by": null,
+      "latest": null,
+      "update": null,
+      "actions": [
+        {
+          "id": "install",
+          "label": "Install",
+          "kind": "run",
+          "runnable": true,
+          "display": "curl -fsSL https://opencode.ai/v2/install | bash",
+          "downloads": "https://opencode.ai/v2/install",
+          "vendor": "Anomaly",
+          "site": "https://opencode.ai/docs/",
+          "unavailable": null
+        }
+      ]
+    },
+    {
       "id": "cswap",
       "name": "cswap (claude-swap)",
       "required": false,
+      "group": "accounts",
       "found": true,
       "path": "/Users/owner/.local/bin/cswap",
       "version": "0.29.0",
@@ -86,6 +203,7 @@
       "id": "tmux",
       "name": "tmux",
       "required": true,
+      "group": "system",
       "found": true,
       "path": "/opt/homebrew/bin/tmux",
       "version": "3.8",
@@ -114,6 +232,7 @@
       "id": "uv",
       "name": "uv",
       "required": true,
+      "group": "helper",
       "found": true,
       "path": "/opt/homebrew/bin/uv",
       "version": "0.13.9",
@@ -142,6 +261,7 @@
       "id": "git",
       "name": "git",
       "required": true,
+      "group": "system",
       "found": true,
       "path": "/usr/bin/git",
       "version": "2.54.0",
@@ -154,6 +274,7 @@
       "id": "gh",
       "name": "GitHub CLI",
       "required": false,
+      "group": "helper",
       "found": true,
       "path": "/opt/homebrew/bin/gh",
       "version": "2.102.0",
@@ -193,6 +314,7 @@
       "id": "brew",
       "name": "Homebrew",
       "required": false,
+      "group": "helper",
       "found": true,
       "path": "/opt/homebrew/bin/brew",
       "version": "7.0.15",

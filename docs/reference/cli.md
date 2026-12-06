@@ -24,7 +24,6 @@ The commands, in the order of a Mac's life:
 | [`agent`](#tether-agent-and-tether-watchdog) | The agent daemon (launchd runs it) |
 | [`watchdog`](#tether-agent-and-tether-watchdog) | The watchdog daemon (launchd runs it) |
 | [`hook`](#tether-hook) | Claude Code's hook entry point (not run by hand) |
-| [`run`](#tether-run) | Start `claude` as a tracked session of this Mac |
 | [`ask`](#tether-ask) | Inside a session: ask the owner a question |
 | [`report`](#tether-report) | Inside a session: send a final report |
 | [`meta`](#tether-meta) | Inside a session: label it |
@@ -33,8 +32,10 @@ The commands, in the order of a Mac's life:
 | [`ctl`](#tether-ctl) | Start, stop, restart or update the agent's launchd job |
 | [`config`](#tether-config) | Read or change `config.toml` |
 | [`tools`](#tether-tools) | The programs the agent uses |
-| [`accounts`](#tether-accounts) | Switch the active cswap account |
+| [`accounts`](#tether-accounts) | Switch the active cswap account, or sign an agent's account in |
 | [`machine`](#tether-machine) | Rename this Mac on the platform |
+| [`continue`](#tether-continue) | Open a session handed over to this Mac in this terminal |
+| [`dev`](#tether-dev) | For development: record an agent CLI's protocol as a test fixture |
 
 ## `--json`
 
@@ -89,7 +90,7 @@ Errors: `bad_server` (exit 2), `unreachable`, `refused`, `bad_answer`, `bad_name
 ## `tether install`
 
 ```
-tether install [--watchdog] [--alias] [--launcher <path> | --no-launcher]
+tether install [--watchdog] [--launcher <path> | --no-launcher]
 ```
 
 Run after `pair` or `join`. It:
@@ -101,7 +102,6 @@ Run after `pair` or `join`. It:
 | Flag | Meaning |
 |---|---|
 | `--watchdog` | Also install the watchdog's LaunchAgent, and tell the platform the watchdog is installed |
-| `--alias` | Add `alias claude='tether run'` to `~/.zshrc` (a missing line is added, an older spelling of it is replaced) |
 | `--launcher <path>` | Start both jobs through this Tether app's launcher (`agent-launcher`); the path is checked and a path that is not a Tether launcher is refused with `bad_launcher` |
 | `--no-launcher` | Start both jobs as `tether` directly |
 
@@ -125,19 +125,6 @@ tether hook <event>
 ```
 
 Claude Code runs it for every hook event `install` registered. It reads the event payload on stdin, keeps only an allowlist of fields (no prompt text, no tool output), and appends one line to the spool. It always exits 0 and prints nothing, even when the install is broken. Do not run it by hand.
-
-## `tether run`
-
-```
-tether run [claude arguments...]
-```
-
-Starts `claude` as a tracked session of this Mac, from the folder it is run in. Every argument goes to `claude` unchanged, and none is checked against `forbidden_modes` ([configuration.md](configuration.md)), so a forbidden mode passed here starts a session the panel and Telegram can type into. With the alias from `install --alias`, typing `claude` runs this.
-
-- When the agent is up and the Mac is paired, the platform registers a `local` session and `tether run` attaches to its tmux session, so the session is watchable and answerable from the panel.
-- When the agent is not running, the Mac is not paired or the platform cannot be reached, it starts `claude` directly and says why on stderr.
-- When the platform may have received the request but did not answer in time, it does not start a second `claude`; it prints how to look for the session and exits 1.
-- `tether run --help` prints the usage. For Claude Code's own help use `command claude --help`.
 
 ## `tether ask`
 
@@ -179,9 +166,9 @@ Inside a session: labels it. A key matches `[a-z][a-z0-9_]{0,31}`; a value is at
 tether status [--json]
 ```
 
-What this Mac knows without asking the platform: the version, whether it is paired, the agent's and the watchdog's launchd jobs, the crash-loop fuse, how long ago the agent and the watchdog were alive, the agent's own status file (core and panel link, sessions, accounts, roots, keep awake and remote access), whether a restart is needed, power, and whether another action is running.
+What this Mac knows without asking the platform: the version, whether it is paired, the agent's and the watchdog's launchd jobs, the crash-loop fuse, how long ago the agent and the watchdog were alive, the agent's own status file (core and panel link, sessions, the agents and their accounts, cswap's read, roots, keep awake and remote access), whether a restart is needed, power, and whether another action is running.
 
-With `--json` the answer is the object in [`mac/Contract/wm-status-v1.json`](../../mac/Contract/wm-status-v1.json). Its `commands` list names the optional commands this version has (`accounts switch`, `install --launcher`, `join`, `machine rename`, `tools latest`); the app turns a feature on only when its entry is there.
+With `--json` the answer is the object in [`mac/Contract/wm-status-v1.json`](../../mac/Contract/wm-status-v1.json). Its `commands` list names the optional commands this version has (`accounts signin`, `accounts switch`, `continue`, `install --launcher`, `join`, `machine rename`, `tools latest`); the app turns a feature on only when its entry is there.
 
 ## `tether doctor`
 
@@ -189,7 +176,17 @@ With `--json` the answer is the object in [`mac/Contract/wm-status-v1.json`](../
 tether doctor [--json]
 ```
 
-Runs about 28 checks of the install and the agent: the executable launchd runs, pairing, the LaunchAgents, the launcher, whether the agent is loaded, running and alive, the fuse, the version, the watchdog, whether core answers and accepts the token, the panel link, the hooks, the fast hook, the tools, roots, the console session and keep awake. Each has an `id`, a severity (`error`, `warn` or `info`), a `title`, a `detail` and a `fix` (an action the app offers, a line of text, or none).
+Runs about 44 checks of the install and the agent: the executable launchd runs, pairing, the LaunchAgents, the launcher, whether the agent is loaded, running and alive, the fuse, the version, the watchdog, whether core answers and accepts the token, the panel link, the hooks, the fast hook, the agents, the tools, roots, the console session and keep awake. Each has an `id`, a severity (`error`, `warn` or `info`), a `title`, a `detail` and a `fix` (an action the app offers, a line of text, or none).
+
+The agents' checks come three per agent of the registry, in its order (`claude`, `codex`, `hermes`, `agy`, `opencode`), then two for the Codex folders:
+
+| Check | Severity | Fails when | Fix |
+|---|---|---|---|
+| `tool_<agent>` | `error` for Claude, `info` for the others | Claude Code is not found, or the running agent offers an agent tether cannot find. Any other agent not installed passes: its sessions are not offered | `tool:<agent>`, Install |
+| `agent_version_<agent>` | `warn` | The installed version is older than the agent's minimum (Hermes 0.23.4, agy 1.5.0); an agent with no minimum passes | `tool:<agent>:update`, Update |
+| `signed_in_<agent>` | `warn` | The agent's catalog entry in `status.json` says it is signed out. Unknown while the agent is not running or has not asked it yet. Codex passes with a note while its folders are listed in `accounts`: `codex_signed_in` judges them, so one signed-out folder gives one warning | `signin:<agent>:<id>`, Sign In (Claude's id is cswap's active account) |
+| `codex_homes` | `error` | A folder of `codex_homes` is not an absolute, readable folder (passes when Codex is not installed) | `open_settings:accounts` |
+| `codex_signed_in` | `warn` | A Codex folder is signed out; the detail names each one and its folder | `signin:codex:<id>`, Sign In for the first |
 
 The exit code is 0 when no check of severity `error` fails, and 1 otherwise. `--json` prints `{"v": 1, "ok": <bool>, "checks": [...]}` in both cases (see [`wm-doctor-v1.json`](../../mac/Contract/wm-doctor-v1.json)).
 
@@ -221,13 +218,14 @@ tether config set <key> <json value> [--json]
 
 Reads or changes `config.toml` one key at a time. A write keeps every key the file holds, refuses a file with a key `tether` does not manage, and keeps a backup of a file whose text it would not have written itself. The file's location and keys are in [configuration](configuration.md).
 
-`get` prints the path, whether the file exists, and the effective settings: `roots`, `roots_effective`, `models`, `forbidden_modes` and `keep_awake`.
-
+`get` prints the path, whether the file exists, and the effective settings: `roots`, `roots_effective`, `forbidden_modes`, `claude_api_key`, `codex_homes` (each folder with `~` expanded; `["~/.codex"]` expanded when the file names none) and `keep_awake`.
 `set` takes a key and a JSON value:
 
 | Key | Value | Takes effect |
 |---|---|---|
 | `roots` | A JSON list of at most 20 folders | After an agent restart |
+| `codex_homes` | A JSON list of at least one absolute folder (`~` expands); none twice, a symlink to a listed folder counts as the same one; a folder need not exist yet | After an agent restart |
+| `claude_api_key` | `true` or `false` | After an agent restart |
 | `keep_awake.when` | `"off"`, `"sessions"` or `"always"` | Within 5 seconds |
 | `keep_awake.power` | `"ac"` or `"any"` | Within 5 seconds |
 | `keep_awake.display` | `"allow"` or `"on"` | Within 5 seconds |
@@ -252,7 +250,9 @@ tether tools run <tool> <action> [--json]
 tether tools prepare cswap [--json]
 ```
 
-The programs the agent uses: `claude`, `cswap`, `tmux`, `uv`, `git`, `gh` and `brew`.
+The programs the agent uses: the agents `claude`, `codex`, `hermes`, `agy` and `opencode`, then `cswap`, `tmux`, `uv`, `git`, `gh` and `brew`. Each row carries a `group`: `agent` (the five agents), `accounts` (`cswap`), `system` (`tmux`, `git`) or `helper` (`uv`, `gh`, `brew`). Only Claude Code is required; the other agents are optional.
+
+Each agent has `install`, `update` and `signin`. Install is the vendor's installer line from its site (`curl ... | sh` or `| bash`), shown in full before it runs. Update is the agent's own command (`claude update`, `hermes update`, `agy update`) or, for Codex and OpenCode, the installer run again; it is offered only for an install the vendor's installer made. Sign in is a copy line to run in Terminal: `codex login`, `hermes model`, `agy acp --login`, `opencode auth login`.
 
 | Form | Does |
 |---|---|
@@ -271,11 +271,22 @@ Errors: `unknown_tool`, `no_action`, `sessions_live`, `timeout`, `cancelled`, `b
 
 ```
 tether accounts switch <number> [--json]
+tether accounts signin <agent> <id>
 ```
 
-Makes cswap account `<number>` the active one, then tells the agent to read the accounts again. The answer is `{"v": 1, "ok": true, "account", "changed"}`; `changed` is `false` when the account was already active.
+`switch` makes cswap account `<number>` the active one, then tells the agent to read the accounts again. The answer is `{"v": 1, "ok": true, "account", "changed"}`; `changed` is `false` when the account was already active.
 
 Errors: `cswap_missing`, `bad_account`, `switch_failed`.
+
+`signin` signs account `<id>` (from 1) of `<agent>` in, in the terminal it runs in; the Mac app's Sign In opens it in Terminal. It replaces itself with the agent's own sign-in, never through a shell, with every `WM_*` variable removed from the environment and nothing else changed:
+
+| Agent | What runs |
+|---|---|
+| `codex` | `codex login` with `CODEX_HOME` set to the `<id>`-th folder of `codex_homes` |
+| `claude` | `cswap run <id> --share-history -- claude` (only `claude` for account 1 without cswap); type `/login` in it |
+| `hermes`, `agy`, `opencode` | `hermes model`, `agy acp --login`, `opencode auth login`; each has one account, 1 |
+
+It exits 2 with one line on stderr, and runs nothing, for an agent outside the registry, an id that is not a positive integer or is past the agent's accounts (cswap's list, `codex_homes`), and an agent that is not installed. A `claude` sign-in whose cswap cannot list its accounts (it cannot be run, or fails) is refused the same way. It exits 1, with one line, when the exec itself fails.
 
 ## `tether machine`
 
@@ -286,6 +297,39 @@ tether machine rename <name> [--json]
 Renames this Mac on the platform. The answer is `{"v": 1, "ok": true, "machine_id", "name"}`.
 
 Errors: `not_paired`, `bad_name`, `name_taken`, `unreachable`, `refused`, `bad_answer`.
+
+## `tether continue`
+
+```
+tether continue <session>
+```
+
+Opens a session of this Mac in this terminal: the conversation the panel ran headless goes on in an interactive `claude`, or `codex` for a Codex session, as the same session in the panel ([Continue on the Mac](../sessions.md)).
+
+- **A handed-over session opens at once.** After Continue on the Mac the agent keeps a handoff record for the session ([files](configuration.md#files-on-a-mac)). The command changes into the session's folder, removes the `WM_*` variables from its environment and removes the handoff record (it is put back when the exec fails) and runs `claude --resume <conversation id>` in place of itself; for a session pinned to a cswap account, `cswap run <n> --share-history -- claude --resume <conversation id>`; for a Codex session, `codex resume <thread id>` with `CODEX_HOME` set to the session's account folder (the first of `codex_homes` for a session without one); for an ACP agent's session (Hermes, agy, OpenCode), the command its profile names with the conversation id in it (`hermes --resume <id>`, `agy --conversation <id>`, `opencode --session <id>`), without the variables its launch removes; for an agent whose profile names none, the command says that the agent cannot continue a session in a terminal and exits 1. It refuses when that folder is gone, when the session is pinned and cswap is not installed, or when a Codex session's account is past `codex_homes`, and when `claude`, `codex`, `cswap` or an ACP agent cannot be run it prints "could not run <command>: <reason>" and exits 1. No shell runs: the command is a list of ids.
+- **A running platform session is handed over first.** With no record, the command asks the platform for Continue on the Mac with this Mac's token, prints "Waiting for session <n> to finish its turn" (or "to stop" for an idle session) and checks for the record every second, with no time limit; then it opens the session as above. Every 5 s it also asks the platform whether the handoff still goes: when the stop expired, gave up or a Stop cancelled it, it prints "Session <n> was not stopped and still runs in the panel: run tether continue <n> to ask again" or "Session <n> ended (<reason>) and does not continue on this Mac" and exits 1. When the platform reads the session ended on this Mac 3 times (about 15 s) and still no record came, it prints "Session <n> ended on this Mac; the command to continue it is shown in the panel" and exits 1. A platform it cannot reach during the wait changes nothing. Ctrl-C, also while the request is on its way, stops the command and exits 130; the handoff stays asked for, and the session still moves to this Mac once its turn ends. The record works with the platform unreachable, the request does not: the command then says so and does nothing. When the request went out and no answer came back (a timeout), it says the request may have reached the platform and to run `tether continue <session>` again to check. A refusal prints the platform's reason (the session ended, is still starting, or was started by hand), and exits 1.
+- `<session>` is the session number, digits only; anything else is a usage error (exit 2).
+
+## `tether dev`
+
+```
+tether dev record --out <file> [--script <file> [--set <name>=<value>]...] [--agent <name>]
+                  [--cli-version <v>] [--ignore-key <key>]... [--redact <regex>]... -- <command...>
+tether dev redact <file> [--redact <regex>]...
+```
+
+For development: records what an agent CLI (such as `codex app-server`) sends and accepts on its stdio, as a fixture for the agent's tests ([Recording an agent's protocol](../development.md#recording-an-agents-protocol)). It touches nothing of the agent's own: no config, state or LaunchAgents.
+
+- **`record` runs `<command>` as a child** and sits between it and the terminal. Each line read from stdin goes to the child, each line the child prints goes to stdout, and both are written to `--out` as they happen, one JSON record per line: `{"t": <seconds since start>, "dir": "in" | "out", "line": "..."}`, then `{"dir": "in", "eof": true}` when the child's stdin closes and `{"exit": <code or null>}` last; nothing is written after it. The first line is a header: `agent` (`--agent`, else the command's name), `cli_version`, `recorded_at`, `argv`, `ignore_keys` (the keys a replay leaves out when it compares what a client sends) and `redacted_sha256`, the SHA-256 of each word the redactor replaced as a name, so the fixture tests can check none is left without the fixture holding them. The file is created readable by its owner only (0600). The child's stderr passes through and is not recorded; output that is not UTF-8 is recorded with replacement characters.
+- **`--script <file>` drives the child** instead of the terminal: one JSON object per line, `#` lines skipped. An object with `method` or `id` is sent. `{"$wait": {"<dotted path>": <value>, ...}, "$save": {"<name>": "<dotted path>"}, "$timeout": <seconds>}` waits for the earliest output line not taken by an earlier wait whose paths hold those values (default 120 s) and saves values from it; a wait on `id` without `method` takes only an answer, never a request of the child's with the same id. `{"$auto": {"<method>": <result>}}` answers, from then on, any request of the child's with that method that no wait takes, while a later wait runs; the Codex scripts decline every approval they do not expect, so a model that asks again never hangs a recording. `{"$sleep": <seconds>}` pauses. `"${name}"` in a later line or key is replaced by a saved value, or by a `--set <name>=<value>`; alone in a string it keeps the value's type. A wait that times out stops the script and the command exits 1. The scripts for the Codex fixtures are in `agent/tests/fixtures/codex/record/`, those for the ACP agents in `agent/tests/fixtures/acp/record/<agent>/`; an ACP script answers a `session/request_permission` by the `optionId` it is given with `--set`.
+- **When the script or stdin ends,** the child's stdin is closed; a child still running after 10 s gets SIGTERM, and SIGKILL 5 s later. The exit code is the child's, or 1 when the script failed or a signal ended the child. Ctrl-C stops the child the same way, still writes the exit record and exits 130.
+- **What is written is redacted, what passes through is not.** Every line is redacted before it reaches the file:
+  - The value of a key whose name holds `token`, `secret`, `key`, `passw`, `auth`, `cookie`, `session` or `credential`, in any case, becomes `[REDACTED]`, whatever its type, apart from a flag or `null` and the Codex and ACP keys that hold counts, flags or capability objects (such as `inputTokens`, `requiresOpenaiAuth`, `sessionUpdate` or `sessionCapabilities`). Tokens and keys in the common vendor formats, `Bearer ...`, `Basic ...` and `Authorization: ...` become `[REDACTED]` anywhere.
+  - Emails become `user-<n>@redacted`; the home folder and any `/Users/<name>` or `/home/<name>` become `/home/user`; the login name and the git author's name, in any case, become `user`; the Mac's host name, with or without `.local`, becomes `host`. The git author is read from `git config` in the folder `--set cwd=` names, else in the current folder.
+  - UUIDs become `00000000-0000-4000-8000-<n>`; account ids (`accountId`, `userId` and the like) become `account-<n>`, and thread or session ids that are not UUIDs `thread-<n>`. One value gets the same placeholder throughout a recording, so ids still pair up.
+  - `--redact <regex>` adds patterns whose matches become `[REDACTED]`. A JSON line is written back compact.
+- **`redact` redacts a fixture again,** in place, with the same rules, the git author of the current folder and its own `--redact` patterns. A placeholder is never replaced, and a new one is numbered past the highest the file holds. It exits 1 when the file is missing or is not a fixture.
+- A missing `--out`, command or `--`, or a `--set` without `=`, is a usage error (exit 2).
 
 ## Error codes
 

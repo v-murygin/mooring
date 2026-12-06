@@ -32,14 +32,14 @@ def _wm_session_id() -> int | None:
         return None
 
 
-def _record(event_type: str, claude_pid: int, fields: dict) -> dict:
-    return base_record(event_type, claude_pid=claude_pid,
-                       claude_pid_start=procs.start_time(claude_pid), cwd=os.getcwd(),
-                       claude_session_id=None, wm_session_id=_wm_session_id(),
+def _record(event_type: str, agent_pid: int, fields: dict) -> dict:
+    return base_record(event_type, agent_pid=agent_pid,
+                       agent_pid_start=procs.start_time(agent_pid), cwd=os.getcwd(),
+                       agent_session_id=None, wm_session_id=_wm_session_id(),
                        fields=fields, now=datetime.now(UTC))
 
 
-def _claude_pid(command: str) -> int | None:
+def _agent_pid(command: str) -> int | None:
     pid = procs.claude_ancestor()
     if pid is None:
         _say(f"tether {command} must run inside a claude session")
@@ -59,7 +59,7 @@ def ask_main(argv: list[str]) -> int:
     if "\x00" in text:
         _say("tether ask: the text must not contain NUL")
         return 2
-    pid = _claude_pid("ask")
+    pid = _agent_pid("ask")
     if pid is None:
         return 1
     spool.append(_record("wm.ask", pid, {"text": text}), spool.default_dir())
@@ -114,7 +114,7 @@ def report_main(argv: list[str]) -> int:
     if size > MAX_REPORT_BYTES:
         _say(f"tether report: the report is {size} bytes; the limit is {MAX_REPORT_BYTES}")
         return 2
-    pid = _claude_pid("report")
+    pid = _agent_pid("report")
     if pid is None:
         return 1
     record = _record("wm.report", pid, {})
@@ -142,7 +142,7 @@ def meta_main(argv: list[str]) -> int:
                  "or contains NUL")
             return 2
         meta[key] = value
-    pid = _claude_pid("meta")
+    pid = _agent_pid("meta")
     if pid is None:
         return 1
     spool.append(_record("wm.meta", pid, {"meta": meta}), spool.default_dir())

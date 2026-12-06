@@ -67,7 +67,7 @@ def fake_bin_on_path(monkeypatch, tmp_path: Path) -> Path:
 
 _FAKE_CLAUDE = '''#!/usr/bin/env python3
 import json, os, sys, time
-record = {{"argv": sys.argv, "cwd": os.getcwd(), "pid": os.getpid(),
+record = {{"argv": sys.argv, "cwd": os.getcwd(), "pid": os.getpid(), "ppid": os.getppid(),
           "env": {{k: os.environ.get(k) for k in ("WM_SESSION_ID", "WM_SPOOL")}}}}
 with open({log!r}, "a") as log:
     log.write(json.dumps(record) + "\\n")

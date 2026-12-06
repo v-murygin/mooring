@@ -17,9 +17,8 @@ CREATE TABLE IF NOT EXISTS machines (
   boot_time        timestamptz,
   roots            jsonb NOT NULL DEFAULT '[]',
   recent_folders   jsonb NOT NULL DEFAULT '[]',
-  -- The heartbeat's accounts object as the agent sent it, `{active, accounts, auto_running}`,
-  -- and NULL until its first report. The served `cswap_auto` is read from its `auto_running`,
-  -- so no column holds a second copy.
+  -- The heartbeat's accounts as the agent sent them: one list for every agent, each entry
+  -- `{agent, id, label, active, signed_in, usage}`, and NULL until its first report.
   accounts         jsonb,
   created_at       timestamptz NOT NULL DEFAULT now(),
   last_seen_at     timestamptz
@@ -65,8 +64,6 @@ CREATE TABLE IF NOT EXISTS sessions (
   prompted          boolean NOT NULL DEFAULT false
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_sessions_external_pid
-  ON sessions (machine_id, claude_pid, claude_pid_start) WHERE origin = 'external';
 CREATE INDEX IF NOT EXISTS idx_sessions_live
   ON sessions (machine_id) WHERE state <> 'ended';
 
@@ -405,3 +402,53 @@ ALTER TABLE machines ADD COLUMN IF NOT EXISTS power jsonb;
 -- `{number, url, state, checks, conflict, review}`, NULL when its branch has none or none was
 -- read yet; an ended session keeps its last value.
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS pr jsonb;
+-- Names that say what a field is for, for every agent: the session id, pid and pid start of the
+-- agent's process; no `local` origin; Tether's own mode names (ask, auto_edit, plan, auto,
+-- allowed_only, full) in place of Claude's. One DO block, so each step runs once and a second
+-- apply changes nothing.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_name = 'sessions' AND column_name = 'claude_session_id') THEN
+    ALTER TABLE sessions RENAME COLUMN claude_session_id TO agent_session_id;
+    ALTER TABLE sessions RENAME COLUMN claude_pid TO agent_pid;
+    ALTER TABLE sessions RENAME COLUMN claude_pid_start TO agent_pid_start;
+  END IF;
+  UPDATE sessions SET origin = 'external' WHERE origin = 'local';
+  -- Replacing the constraint rescans the table, so only when it is missing or still names `local`.
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                 WHERE conrelid = 'sessions'::regclass AND conname = 'sessions_origin_check'
+                   AND pg_get_constraintdef(oid) NOT LIKE '%''local''%') THEN
+    ALTER TABLE sessions DROP CONSTRAINT IF EXISTS sessions_origin_check;
+    ALTER TABLE sessions ADD CONSTRAINT sessions_origin_check
+      CHECK (origin IN ('platform','external'));
+  END IF;
+  UPDATE sessions SET permission_mode = CASE permission_mode
+    WHEN 'manual' THEN 'ask' WHEN 'acceptEdits' THEN 'auto_edit'
+    WHEN 'dontAsk' THEN 'allowed_only' WHEN 'bypassPermissions' THEN 'full'
+    ELSE permission_mode END
+    WHERE permission_mode IN ('manual', 'acceptEdits', 'dontAsk', 'bypassPermissions');
+  UPDATE schedules SET permission_mode = CASE permission_mode
+    WHEN 'manual' THEN 'ask' WHEN 'acceptEdits' THEN 'auto_edit'
+    WHEN 'dontAsk' THEN 'allowed_only' WHEN 'bypassPermissions' THEN 'full'
+    ELSE permission_mode END
+    WHERE permission_mode IN ('manual', 'acceptEdits', 'dontAsk', 'bypassPermissions');
+END $$;
+-- After the rename: a CREATE INDEX that names a column fails once the column is renamed, even
+-- when the index exists. An old database carries its index over the rename.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sessions_external_pid
+  ON sessions (machine_id, agent_pid, agent_pid_start) WHERE origin = 'external';
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS agent text NOT NULL DEFAULT 'claude';
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS capabilities jsonb;
+ALTER TABLE schedules ADD COLUMN IF NOT EXISTS agent text NOT NULL DEFAULT 'claude';
+-- A schedule names the account its runs start on, as a session does: `account` replaces
+-- `switch_to`. `machines.agents` is what the Mac's agents reported (name, version, sign-in, models
+-- and their efforts); `sessions.account` is the cswap account number a session runs on.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'schedules'
+               AND column_name = 'switch_to') THEN
+    ALTER TABLE schedules RENAME COLUMN switch_to TO account;
+  END IF;
+END $$;
+ALTER TABLE machines ADD COLUMN IF NOT EXISTS agents jsonb;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS account int;

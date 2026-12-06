@@ -1,4 +1,4 @@
-"""`wm install [--watchdog] [--alias] [--launcher <path> | --no-launcher]`: the global hook and
+"""`wm install [--watchdog] [--launcher <path> | --no-launcher]`: the global hook and
 the guard rules in `~/.claude/settings.json`, the fast-path hook script, and the LaunchAgents
 in the GUI domain."""
 import argparse
@@ -46,8 +46,6 @@ HOOK_EVENTS: tuple[tuple[str, str | None], ...] = (
 FAST_EVENTS = ("PostToolUse", "PostToolUseFailure")
 HOOK_TIMEOUT_SECONDS = 10
 
-ALIAS_LINE = "alias claude='tether run'"
-LEGACY_ALIAS_LINE = "alias claude='wm run'"
 GONE_POLL_SECONDS = 0.2
 GONE_WAIT_SECONDS = 10.0
 
@@ -324,37 +322,10 @@ def _load(label: str, wm: str, launcher: Path | None) -> bool:
     return True
 
 
-def _add_alias() -> None:
-    zshrc = Path.home() / ".zshrc"
-    try:
-        text = zshrc.read_text()
-    except FileNotFoundError:
-        text = ""
-    lines = text.splitlines(keepends=True)
-    ours = [i for i, line in enumerate(lines)
-            if line.rstrip("\n") in (ALIAS_LINE, LEGACY_ALIAS_LINE)]
-    legacy = [i for i in ours if lines[i].rstrip("\n") == LEGACY_ALIAS_LINE]
-    if not ours:
-        with zshrc.open("a") as handle:
-            handle.write(("\n" if text and not text.endswith("\n") else "") + ALIAS_LINE + "\n")
-        print(f"{zshrc}: added {ALIAS_LINE}")
-        return
-    if not legacy:
-        print(f"{zshrc}: alias already present")
-        return
-    first = ours[0]
-    lines[first] = ALIAS_LINE + lines[first][len(lines[first].rstrip("\n")):]
-    zshrc.write_text("".join(line for i, line in enumerate(lines)
-                             if i == first or i not in legacy))
-    print(f"{zshrc}: replaced {LEGACY_ALIAS_LINE} with {ALIAS_LINE}")
-
-
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="tether install")
     parser.add_argument("--watchdog", action="store_true",
                         help="also install the watchdog LaunchAgent")
-    parser.add_argument("--alias", action="store_true",
-                        help=f"add {ALIAS_LINE} to ~/.zshrc")
     shape = parser.add_mutually_exclusive_group()
     shape.add_argument("--launcher", metavar="<path>",
                        help="start both jobs through this Tether's launcher")
@@ -443,7 +414,4 @@ def _install(args: argparse.Namespace) -> int:
                   f"{answer.get('detail', '')}; re-run tether install --watchdog", file=sys.stderr)
             return 1
         print(f"Watchdog recorded with {creds.server}")
-
-    if args.alias:
-        _add_alias()
     return 0

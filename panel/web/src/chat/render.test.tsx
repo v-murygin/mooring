@@ -1,61 +1,375 @@
-/// <reference types="node" />
-import { describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import { buildConversation, type ChatFrameEntry, type ConversationItem, type FileDescriptor } from './model'
-import { entriesFromJsonl } from './__fixtures__/load'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { useState } from 'react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+
+import { CUT_OUTPUT, subagentRun, TURN_UPDATES } from './__fixtures__/items'
 import { SessionRunningContext } from './clock'
+import { ForkAtContext } from './forkAt'
+import { ItemStore, type ChatItem, type ItemUpdate, type ToolItem } from './items'
 import { ConversationItemView } from './render/ConversationItemView'
 import { Markdown } from './render/Markdown'
+import { RunSheet } from './render/RunSheet'
+import { findRun, ItemsContext, RunContext } from './runs'
 
 const mermaid = vi.hoisted(() => ({ initialize: vi.fn(), render: vi.fn() }))
 vi.mock('mermaid', () => ({ default: mermaid }))
+// jsdom has no layout, so the real virtualizer would draw no row of the run sheet: this one
+// draws all.
+vi.mock('@tanstack/react-virtual', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-virtual')>()),
+  useVirtualizer: (opts: { count: number; getItemKey?: (i: number) => unknown }) => ({
+    getVirtualItems: () => Array.from({ length: opts.count }, (_, index) => ({
+      index, key: opts.getItemKey?.(index) ?? index, start: index * 40, end: index * 40 + 40, size: 40, lane: 0,
+    })),
+    getTotalSize: () => opts.count * 40,
+    measureElement: () => {},
+  }),
+}))
+afterEach(cleanup)
 
-// jsdom replaces the global `URL`, and node:fs refuses its objects: read through a path.
-const here = (relative: string) => fileURLToPath(new URL(relative, import.meta.url).href)
-const MAIN = { main: 's1' } as const
-const fixture = (name: string) =>
-  entriesFromJsonl(readFileSync(here(`./__fixtures__/${name}`), 'utf8'), MAIN)
+const storeOf = (updates: ItemUpdate[]) => {
+  const store = new ItemStore()
+  store.apply(updates)
+  return store
+}
+const turn = storeOf(TURN_UPDATES)
+const item = (id: string, store = turn): ChatItem => store.get(id)!
 
-const renderItems = (items: ConversationItem[]) =>
-  render(<div>{items.map((item) => <ConversationItemView key={item.key} item={item} />)}</div>)
+const renderItems = (items: ChatItem[], store?: ItemStore) =>
+  render(
+    <ItemsContext.Provider value={store ?? null}>
+      <div>{items.map((i) => <ConversationItemView key={i.id} item={i} />)}</div>
+    </ItemsContext.Provider>,
+  )
 
-describe('ConversationItemView', () => {
-  it('renders Happy fixtures without an error row', () => {
-    const prompts: Record<string, RegExp> = {
-      'task_sdk.jsonl': /^Show me a sample of using Task tool/,
-      '1-continue-run-ls-tool.jsonl': /^say lol$/,
-      'duplicate-assistant-response.jsonl': /^Say lol$/,
-    }
-    for (const [name, prompt] of Object.entries(prompts)) {
-      const { container, unmount } = renderItems(buildConversation(fixture(name), { debug: true }))
-      expect(container.textContent).not.toMatch(/x-error|failed to parse/i)
-      expect(screen.getAllByText(prompt)).toHaveLength(1)
-      unmount()
-    }
+/** A fold opened the way a browser does it: the element's state, then its event. */
+function open(details: HTMLDetailsElement) {
+  act(() => {
+    details.open = true
+    fireEvent(details, new Event('toggle'))
+  })
+}
+
+const tool = (id: string, name: string, kind: ToolItem['tool_kind'], extra: Partial<ToolItem> = {}): ToolItem => ({
+  id, kind: 'tool', name, tool_kind: kind, title: '', status: 'done', ...extra,
+})
+
+describe('ConversationItemView, one per kind', () => {
+  it('user: a right bubble with Copy', () => {
+    const { container } = renderItems([item('u-1')])
+    const text = container.querySelector('p')!
+    expect(text.textContent).toBe('You: run the tests')
+    expect(within(text).getByText('You:', { exact: false })).toHaveClass('sr-only')
+    const bubble = text.parentElement!
+    expect(bubble).toHaveClass('bg-bubble', 'text-bubble-foreground', 'rounded-xl', 'max-w-[85%]')
+    expect(bubble.parentElement).toHaveClass('justify-end')
+    expect(screen.getByRole('button', { name: 'Copy message' })).toBeInTheDocument()
   })
 
-  it('a raw item is a closed details element', () => {
-    const { container } = renderItems([{ kind: 'raw', key: 'r', reason: 'unknown', raw: { type: 'brand-new', n: 1 } }])
-    const details = container.querySelector('details')
-    expect(details).not.toBeNull()
-    expect(details!.hasAttribute('open')).toBe(false)
-    expect(within(details!.querySelector('summary')!).getByText(/brand-new/)).toBeInTheDocument()
+  it('user: an image is a word, never data', () => {
+    renderItems([{ id: 'u', kind: 'user', text: 'look', images: [{ mime: 'image/png' }, { mime: 'image/jpeg' }] }])
+    expect(screen.getByText('2 images')).toBeInTheDocument()
   })
 
-  it('a tool call is a one-liner with its key argument', () => {
-    const items = buildConversation(fixture('1-continue-run-ls-tool.jsonl'), { debug: false })
-    const withCall = items.find((i) => i.kind === 'assistant' && i.blocks.some((b) => b.type === 'tool'))!
-    const { container } = renderItems([withCall])
+  it('message: Markdown with Copy', () => {
+    const { container } = renderItems([item('m-1/1')])
+    expect(container.querySelector('strong')?.textContent).toBe('the suite')
+    expect(screen.getByRole('button', { name: 'Copy message' })).toBeInTheDocument()
+  })
+
+  it('thinking: folded shut, and an empty one draws nothing', () => {
+    const { container, unmount } = renderItems([item('m-1/0')])
+    const details = container.querySelector('details')!
+    expect(details.open).toBe(false)
+    expect(within(details.querySelector('summary')!).getByText('Thinking')).toBeInTheDocument()
+    open(details)
+    expect(screen.getByText('The suite is in panel/web.')).toBeInTheDocument()
+    unmount()
+    expect(renderItems([{ id: 't', kind: 'thinking', text: '' }]).container.textContent).toBe('')
+  })
+
+  it('tool: a one-liner with its name and title', () => {
+    const { container } = renderItems([item('toolu_grep')])
     const card = container.querySelector('details')!
-    expect(card.hasAttribute('open')).toBe(false)
+    expect(card.open).toBe(false)
     const summary = within(card.querySelector('summary')!)
-    expect(summary.getByText('LS')).toBeInTheDocument()
-    expect(summary.getByText('/Users/kirilldubovitskiy/projects/happy/handy-cli/notes/test-project')).toBeInTheDocument()
+    expect(summary.getByText('Grep')).toBeInTheDocument()
+    expect(summary.getByText('TODO')).toBeInTheDocument()
   })
 
-  it('Markdown renders a GFM table and a highlighted code block', () => {
+  it('tool: one with no title shows its input on one line', () => {
+    renderItems([tool('t1', 'Skill', 'other', { input: { skill: 'review', args: 2 } })])
+    expect(screen.getByText('skill=')).toBeInTheDocument()
+    expect(screen.getByText('review')).toBeInTheDocument()
+  })
+
+  it('plan: its Markdown in the card', () => {
+    const { container } = renderItems([item('toolu_plan')])
+    const details = container.querySelector('details')!
+    expect(within(details.querySelector('summary')!).getByText('Plan')).toBeInTheDocument()
+    open(details)
+    expect(container.querySelectorAll('ol li')).toHaveLength(2)
+  })
+
+  it('todo: done of all on the row, the list in the card', () => {
+    const { container } = renderItems([item('toolu_todo')])
+    const details = container.querySelector('details')!
+    expect(within(details.querySelector('summary')!).getByText('1/2')).toBeInTheDocument()
+    open(details)
+    expect(within(details).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'done: Fix the test', 'in progress: Ship it',
+    ])
+  })
+
+  it('subagent: its type and title, its steps, and its last steps under it', () => {
+    const store = storeOf(subagentRun(5))
+    const { container } = renderItems([item('toolu_task', store)], store)
+    const row = container.querySelector('summary')!
+    expect(within(row).getByText('Explore')).toBeInTheDocument()
+    expect(within(row).getByText('Explore the repo')).toBeInTheDocument()
+    expect(within(row).getByText('5 steps')).toBeInTheDocument()
+    const summary = container.querySelector<HTMLElement>('[data-slot="run-summary"]')!
+    expect(within(summary).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Read /repo/file3.tsdone', 'Read /repo/file4.tsdone', 'Read /repo/file5.tsrunning',
+    ])
+    expect(within(summary).getByText('+2 more steps')).toBeInTheDocument()
+    expect(container.textContent).not.toContain('/repo/file1.ts')
+  })
+
+  it('notice: a divider, an error and a summary', () => {
+    const { container } = renderItems([item('n-1'), item('n-3'), item('n-2')])
+    expect(screen.getByRole('separator', { name: 'Conversation compacted' })).toBeInTheDocument()
+    expect(screen.getByRole('separator', { name: 'API error, retry 1 of 3' })).toBeInTheDocument()
+    const summary = container.querySelector('details')!
+    expect(within(summary).getByText('Summarized')).toBeInTheDocument()
+    renderItems([{ id: 'n-5', kind: 'notice', notice_kind: 'other', text: 'Turn took 4.2s' }])
+    expect(screen.getByRole('separator', { name: 'Turn took 4.2s' })).toBeInTheDocument()
+    open(summary)
+    expect(screen.getByText('The owner asked for green tests.')).toBeInTheDocument()
+  })
+})
+
+describe('tool views', () => {
+  it('command shows its command and output', () => {
+    const { container } = renderItems([item('toolu_bash')])
+    open(container.querySelector('details')!)
+    const card = container.querySelector<HTMLElement>('[data-slot="tool-card"]')!
+    expect(within(card).getByText('npm test', { selector: 'span.whitespace-pre-wrap' })).toBeInTheDocument()
+    expect(within(card).getByText('all green')).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: 'Copy command' })).toBeInTheDocument()
+  })
+
+  it('a failed command shows its error under the command', () => {
+    const failed = tool('t1', 'Bash', 'command', {
+      status: 'error', detail: { command: 'false' }, output: { text: 'exit 1', truncated: false, is_error: true },
+    })
+    const { container } = renderItems([failed])
+    expect(within(container.querySelector('summary')!).getByText('error')).toBeInTheDocument()
+    open(container.querySelector('details')!)
+    expect(screen.getByText('Error')).toBeInTheDocument()
+    expect(screen.getByText('exit 1')).toBeInTheDocument()
+  })
+
+  it('edit shows changes and a unified diff', () => {
+    const { container, unmount } = renderItems([item('toolu_edit')])
+    open(container.querySelector('details')!)
+    const card = container.querySelector<HTMLElement>('[data-slot="tool-card"]')!
+    expect(within(card).getByText('+1')).toBeInTheDocument()
+    expect(within(card).getByText('-1')).toBeInTheDocument()
+    expect(within(card).getByText('const a = 1')).toBeInTheDocument()
+    expect(within(card).getByText('const a = 2')).toBeInTheDocument()
+    unmount()
+
+    const diff = '--- a/src/b.ts\n+++ b/src/b.ts\n@@ -10,3 +10,3 @@\n keep\n-old line\n+new line\n\\ No newline at end of file\n'
+    const patched = renderItems([tool('t2', 'apply_patch', 'edit', { detail: { path: 'src/b.ts', diff } })])
+    open(patched.container.querySelector('details')!)
+    const lines = [...patched.container.querySelectorAll('[data-slot="tool-card"] .whitespace-pre')]
+    expect(lines.map((line) => line.textContent)).toEqual([
+      '1010 keep', '11-removed: old line', '11+added: new line',
+    ])
+  })
+
+  it('read shows the file from its first line', () => {
+    const { container } = renderItems([item('toolu_read')])
+    open(container.querySelector('details')!)
+    expect(screen.getByText('lines 1-2')).toBeInTheDocument()
+  })
+
+  it('an MCP tool is named server/tool with the full name in title', () => {
+    renderItems([item('toolu_mcp')])
+    const name = screen.getByText('github/create_issue')
+    expect(name).toHaveAttribute('title', 'mcp__github__create_issue')
+    expect(screen.queryByText('mcp__github__create_issue')).toBeNull()
+  })
+
+  it('a tool with no view of its own shows its input and output', () => {
+    const { container } = renderItems([item('toolu_grep')])
+    open(container.querySelector('details')!)
+    const card = container.querySelector<HTMLElement>('[data-slot="tool-card"]')!
+    expect(within(card).getByText('Input')).toBeInTheDocument()
+    expect(within(card).getByText('Output')).toBeInTheDocument()
+    expect(within(card).getByText('src/app.ts:3')).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: 'Raw' })).toBeNull()
+  })
+
+  it('each tool kind gets its icon', () => {
+    const expected = {
+      command: 'square-terminal', read: 'file-text', edit: 'file-pen', search: 'search', fetch: 'globe',
+      mcp: 'plug', other: 'wrench',
+    } as const
+    const kinds = Object.keys(expected) as (keyof typeof expected)[]
+    const { container } = renderItems(kinds.map((kind, i) => tool(`t${i}`, 'X', kind)))
+    const icons = [...container.querySelectorAll('summary [data-slot="row-icon"] svg')]
+    expect(icons).toHaveLength(kinds.length)
+    kinds.forEach((kind, i) => {
+      expect(icons[i].classList.contains(`lucide-${expected[kind]}`), kind).toBe(true)
+    })
+  })
+
+  it('a cut output says so', () => {
+    const store = storeOf([CUT_OUTPUT])
+    const { container } = renderItems([item('toolu_cat', store)])
+    expect(within(container.querySelector('summary')!).getByText('truncated')).toBeInTheDocument()
+    open(container.querySelector('details')!)
+    expect(screen.getByText('The agent cut this at its size limit')).toBeInTheDocument()
+    container.remove()
+
+    const message = renderItems([{ id: 'm', kind: 'message', text: 'long', truncated: true }])
+    expect(within(message.container).getByText('The agent cut this at its size limit')).toBeInTheDocument()
+  })
+
+  it('an expanded tool shows its card, with Raw for the input and output', () => {
+    const { container } = renderItems([item('toolu_bash')])
+    expect(container.querySelector('[data-slot="tool-card"]')).toBeNull()
+    open(container.querySelector('details')!)
+    const card = container.querySelector<HTMLElement>('[data-slot="tool-card"]')!
+    expect(card).toHaveClass('rounded-lg', 'overflow-hidden')
+    const header = card.firstElementChild as HTMLElement
+    expect(header).toHaveClass('bg-well')
+    expect(within(header).getByText('toolu_bash')).toBeInTheDocument()
+    const raw = within(header).getByRole('button', { name: 'Raw' })
+    expect(raw).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(raw)
+    expect(raw).toHaveAttribute('aria-pressed', 'true')
+    expect(within(card).getByText('Input')).toBeInTheDocument()
+    expect(within(card).getByText('all green')).toBeInTheDocument()
+  })
+
+  it('a running tool row shows a spinner and says running; done says nothing', () => {
+    const running = tool('t1', 'Bash', 'command', { title: 'npm test', status: 'running' })
+    const { container } = renderItems([running])
+    const summary = container.querySelector('summary')!
+    expect(summary.querySelector('.animate-spin')).not.toBeNull()
+    expect(within(summary).getByText('running')).toHaveClass('sr-only')
+    container.remove()
+    const done = renderItems([item('toolu_bash')]).container.querySelector('summary')!
+    expect(done.querySelector('.animate-spin')).toBeNull()
+    expect(within(done).queryByText('running')).toBeNull()
+  })
+
+  it('a done tool row shows its time from a second up, and a running one counts only while the session runs', () => {
+    const at = (status: 'running' | 'done', started_at: string, ended_at?: string) =>
+      tool('t1', 'Bash', 'command', { title: 'npm test', status, started_at, ended_at })
+    const timeIn = (summary: Element) => summary.querySelector('.num')?.textContent ?? null
+    const done = renderItems([at('done', '2026-11-24T10:00:00.000Z', '2026-11-24T10:00:01.200Z')])
+    expect(timeIn(done.container.querySelector('summary')!)).toBe('1.2s')
+    done.unmount()
+    const quick = renderItems([at('done', '2026-11-24T10:00:00.000Z', '2026-11-24T10:00:00.400Z')])
+    expect(timeIn(quick.container.querySelector('summary')!)).toBeNull()
+    quick.unmount()
+
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-11-24T10:00:04.500Z'))
+      const row = at('running', '2026-11-24T10:00:00.000Z')
+      const tree = (running: boolean) => (
+        <SessionRunningContext.Provider value={running}><ConversationItemView item={row} /></SessionRunningContext.Provider>
+      )
+      const { container, rerender } = render(tree(true))
+      const summary = container.querySelector('summary')!
+      expect(timeIn(summary)).toBe('4s')
+      act(() => { vi.advanceTimersByTime(66_000) })
+      expect(timeIn(summary)).toBe('1m 10s')
+      // Idle or ended: a call with no result is not counted up for ever.
+      rerender(tree(false))
+      expect(timeIn(summary)).toBeNull()
+      expect(within(summary).getByText('running')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('runs and forks', () => {
+  it('a subagent opens its children in the run sheet', () => {
+    const store = storeOf(subagentRun(12))
+    function Chat() {
+      const [runId, setRunId] = useState<string | null>(null)
+      return (
+        <ItemsContext.Provider value={store}>
+          <RunContext.Provider value={setRunId}>
+            <ConversationItemView item={store.get('toolu_task')!} />
+            <RunSheet run={runId === null ? null : findRun(store, runId)} onClose={() => setRunId(null)} />
+          </RunContext.Provider>
+        </ItemsContext.Provider>
+      )
+    }
+    const { container } = render(<Chat />)
+    const summary = container.querySelector<HTMLElement>('[data-slot="run-summary"]')!
+    fireEvent.click(within(summary).getByRole('button', { name: 'Show full run' }))
+    const sheet = screen.getByRole('dialog')
+    expect(within(sheet).getByRole('heading')).toHaveTextContent('Explore Explore the repo')
+    expect(within(sheet).getByText('Explore - 12 steps')).toBeInTheDocument()
+    const list = within(sheet).getByRole('region', { name: 'Subagent run' })
+    expect(within(list).getByText('/repo/file1.ts')).toBeInTheDocument()
+    expect(within(list).getByText('/repo/file12.ts')).toBeInTheDocument()
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('an attachment notice inside a run shows only in debug', () => {
+    const store = storeOf([...subagentRun(1),
+      { op: 'started', id: 'n-in', kind: 'notice', notice_kind: 'attachment', parent: 'toolu_task', text: 'file inner.md' },
+      { op: 'started', id: 't-in', kind: 'thinking', parent: 'toolu_task', text: '' }])
+    const sheet = (debug: boolean) => (
+      <ItemsContext.Provider value={store}>
+        <RunSheet run={findRun(store, 'toolu_task')} debug={debug} onClose={() => {}} />
+      </ItemsContext.Provider>
+    )
+    const { rerender } = render(sheet(false))
+    expect(screen.queryByText('file inner.md')).toBeNull()
+    expect(screen.getByRole('region', { name: 'Subagent run' }).querySelectorAll('[data-index]')).toHaveLength(1)
+    rerender(sheet(true))
+    expect(screen.getByText('file inner.md')).toBeInTheDocument()
+    expect([...screen.getByRole('region', { name: 'Subagent run' }).querySelectorAll('summary')].map((s) => s.textContent)).toContain('notice - n-in')
+    // The empty thinking item is no row, in debug too.
+    expect(screen.getByRole('region', { name: 'Subagent run' }).querySelectorAll('[data-index]')).toHaveLength(2)
+  })
+
+  it("Fork from here hands over the prompt's fork_at", () => {
+    const fork = vi.fn()
+    render(<ForkAtContext.Provider value={{ fork }}><ConversationItemView item={item('u-1')} /></ForkAtContext.Provider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Fork from here' }))
+    expect(fork).toHaveBeenCalledWith('u-1')
+  })
+
+  it('no fork key without fork_at', () => {
+    const { unmount } = render(
+      <ForkAtContext.Provider value={{ fork: vi.fn() }}>
+        <ConversationItemView item={{ id: 'u-2', kind: 'user', text: 'a task notification' }} />
+      </ForkAtContext.Provider>,
+    )
+    expect(screen.queryByRole('button', { name: 'Fork from here' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Copy message' })).toBeInTheDocument()
+    unmount()
+    // Nor in a chat that cannot fork.
+    render(<ConversationItemView item={item('u-1')} />)
+    expect(screen.queryByRole('button', { name: 'Fork from here' })).toBeNull()
+  })
+})
+
+describe('Markdown', () => {
+  it('renders a GFM table and a highlighted code block', () => {
     const text = '| a | b |\n|---|---|\n| 1 | 2 |\n\n```ts\nconst x: number = 1\n```\n\n[site](https://example.com)'
     const { container } = render(<Markdown text={text} />)
     expect(container.querySelector('table')).not.toBeNull()
@@ -94,189 +408,9 @@ describe('ConversationItemView', () => {
     expect(container.querySelector('code.language-mermaid')?.textContent).toBe('graph TD; Start-->End')
   })
 
-  it('Markdown renders no raw HTML', () => {
+  it('renders no raw HTML', () => {
     const { container } = render(<Markdown text={'<b>bold</b> <img src="x" onerror="alert(1)">'} />)
     expect(container.querySelector('b')).toBeNull()
     expect(container.querySelector('img')).toBeNull()
-  })
-
-  it('a running tool call says running', () => {
-    const all = fixture('1-continue-run-ls-tool.jsonl')
-    const resultAt = all.findIndex((e) => e.line.includes('"tool_result"'))
-    const items = buildConversation(all.slice(0, resultAt), { debug: false })
-    renderItems(items)
-    expect(screen.getByText('running')).toBeInTheDocument()
-  })
-
-  it('a truncated result says truncated with its size', () => {
-    const item: ConversationItem = {
-      kind: 'assistant', key: 'a', blocks: [{ type: 'tool', call: {
-        id: 't1', name: 'Bash', summary: 'cat big', input: { command: 'cat big' }, status: 'done', truncated: true,
-        result: { output: { type: 'tool_result', tool_use_id: 't1', content: 'x', truncated: true, length: 51200 } },
-        children: [],
-      } }],
-    }
-    renderItems([item])
-    expect(screen.getByText('truncated (51200 characters)')).toBeInTheDocument()
-  })
-
-  const call = (id: string, name: string): ConversationItem => ({
-    kind: 'assistant', key: `a-${id}`, blocks: [{ type: 'tool', call: {
-      id, name, summary: '', input: {}, status: 'done', truncated: false, result: null, children: [],
-    } }],
-  })
-
-  it('each known tool gets its icon and unknown tools get the wrench', () => {
-    const expected: Record<string, string> = {
-      Bash: 'square-terminal', Read: 'file-text', Edit: 'file-pen', Write: 'file-pen', MultiEdit: 'file-pen',
-      Grep: 'search', Glob: 'search', Task: 'bot', Agent: 'bot', TodoWrite: 'list-checks', WebFetch: 'globe',
-      WebSearch: 'globe', mcp__github__create_issue: 'plug', AskUserQuestion: 'message-circle-question-mark',
-      SomethingNew: 'wrench',
-    }
-    const names = Object.keys(expected)
-    const { container } = renderItems(names.map((name, i) => call(`t${i}`, name)))
-    const icons = [...container.querySelectorAll('summary [data-slot="row-icon"] svg')]
-    expect(icons).toHaveLength(names.length)
-    names.forEach((name, i) => {
-      expect(icons[i].classList.contains(`lucide-${expected[name]}`), name).toBe(true)
-    })
-  })
-
-  it('an MCP tool name is shortened with the full name in title', () => {
-    renderItems([call('t1', 'mcp__claude_ai_Claude_Docs__batch')])
-    const name = screen.getByText('claude_ai_Claude_Docs/batch')
-    expect(name).toHaveAttribute('title', 'mcp__claude_ai_Claude_Docs__batch')
-    expect(screen.queryByText('mcp__claude_ai_Claude_Docs__batch')).toBeNull()
-  })
-
-  it('a user prompt is a right bubble', () => {
-    const { container } = renderItems([{ kind: 'user', key: 'u', text: 'ship it' }])
-    const text = container.querySelector('p')!
-    expect(text.textContent).toBe('You: ship it')
-    expect(within(text).getByText('You:', { exact: false })).toHaveClass('sr-only')
-    const bubble = text.parentElement!
-    expect(bubble).toHaveClass('bg-bubble', 'text-bubble-foreground', 'rounded-xl', 'max-w-[85%]')
-    expect(bubble.parentElement).toHaveClass('justify-end')
-  })
-
-  const bash = (status: 'running' | 'done'): ConversationItem => ({
-    kind: 'assistant', key: `a-${status}`, blocks: [{ type: 'tool', call: {
-      id: 'toolu_1', name: 'Bash', summary: 'npm test', input: { command: 'npm test' }, status, truncated: false,
-      result: status === 'done'
-        ? { output: { type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok' }, toolUseResult: { stdout: 'all green' } }
-        : null,
-      children: [],
-    } }],
-  })
-
-  it('a running tool row shows a spinner and says running', () => {
-    const { container } = renderItems([bash('running')])
-    const summary = container.querySelector('summary')!
-    expect(summary.querySelector('.animate-spin')).not.toBeNull()
-    expect(within(summary).getByText('running')).toHaveClass('sr-only')
-    expect(within(summary).getByText('Bash')).toBeInTheDocument()
-    expect(within(summary).getByText('npm test')).toBeInTheDocument()
-
-    // Done says nothing at all.
-    const done = renderItems([bash('done')]).container.querySelector('summary')!
-    expect(done.querySelector('.animate-spin')).toBeNull()
-    expect(within(done).queryByText('running')).toBeNull()
-  })
-
-  const timed = (status: 'running' | 'done', startedAt: string, endedAt?: string): ConversationItem => {
-    const item = bash(status)
-    if (item.kind !== 'assistant' || item.blocks[0].type !== 'tool') throw new Error('not a tool row')
-    return { ...item, blocks: [{ type: 'tool', call: { ...item.blocks[0].call, startedAt, endedAt } }] }
-  }
-  const timeIn = (summary: Element) => summary.querySelector('.num')?.textContent ?? null
-
-  it("a done tool row shows its time from a second up, and a running one counts only while the session runs", () => {
-    const done = renderItems([timed('done', '2026-11-24T10:00:00.000Z', '2026-11-24T10:00:01.200Z')])
-    expect(timeIn(done.container.querySelector('summary')!)).toBe('1.2s')
-    done.unmount()
-    const quick = renderItems([timed('done', '2026-11-24T10:00:00.000Z', '2026-11-24T10:00:00.400Z')])
-    expect(timeIn(quick.container.querySelector('summary')!)).toBeNull()
-    quick.unmount()
-
-    vi.useFakeTimers()
-    try {
-      vi.setSystemTime(new Date('2026-11-24T10:00:04.500Z'))
-      const row = timed('running', '2026-11-24T10:00:00.000Z')
-      const tree = (running: boolean) => (
-        <SessionRunningContext.Provider value={running}><ConversationItemView item={row} /></SessionRunningContext.Provider>
-      )
-      const { container, rerender } = render(tree(true))
-      const summary = container.querySelector('summary')!
-      expect(timeIn(summary)).toBe('4s')
-      act(() => { vi.advanceTimersByTime(66_000) })
-      expect(timeIn(summary)).toBe('1m 10s')
-      // Idle or ended: a call with no result is not counted up for ever.
-      rerender(tree(false))
-      expect(timeIn(summary)).toBeNull()
-      expect(within(summary).getByText('running')).toBeInTheDocument()
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('an expanded tool shows its card', () => {
-    const { container } = renderItems([bash('done')])
-    expect(container.querySelector('[data-slot="tool-card"]')).toBeNull()
-    const details = container.querySelector('details')!
-    details.open = true
-    fireEvent(details, new Event('toggle'))
-    const card = container.querySelector<HTMLElement>('[data-slot="tool-card"]')!
-    expect(card).toHaveClass('rounded-lg', 'overflow-hidden')
-    const header = card.firstElementChild as HTMLElement
-    expect(header).toHaveClass('bg-well')
-    expect(within(header).getByText('toolu_1')).toBeInTheDocument()
-    const raw = within(header).getByRole('button', { name: 'Raw' })
-    expect(raw).toHaveAttribute('aria-pressed', 'false')
-    expect(within(card).getByText('all green')).toBeInTheDocument()
-    fireEvent.click(raw)
-    expect(raw).toHaveAttribute('aria-pressed', 'true')
-    expect(within(card).getByText('Input')).toBeInTheDocument()
-  })
-
-  it('a Task row shows its last 3 steps with their status and +N more, never the run itself', () => {
-    let start = 0
-    const at = (file: FileDescriptor, objects: unknown[]): ChatFrameEntry[] => objects.map((o) => {
-      const line = JSON.stringify(o)
-      const entry = { file, start, end: start + line.length + 1, line }
-      start = entry.end
-      return entry
-    })
-    const use = (uuid: string, id: string, name: string, input: unknown) => ({
-      type: 'assistant', uuid, message: { id: `m-${uuid}`, role: 'assistant', content: [{ type: 'tool_use', id, name, input }] },
-    })
-    const result = (uuid: string, id: string, isError: boolean) => ({
-      type: 'user', uuid, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'x', is_error: isError }] },
-    })
-    const sub: unknown[] = [{ type: 'user', uuid: 's0', message: { role: 'user', content: 'Read the files' } }]
-    for (let n = 1; n <= 5; n++) {
-      sub.push(use(`s${n}`, `toolu_r${n}`, 'Read', { file_path: `/repo/file${n}.ts` }))
-      if (n < 5) sub.push(result(`s${n}r`, `toolu_r${n}`, n === 4))
-    }
-    const items = buildConversation([
-      ...at(MAIN, [use('t0', 'toolu_task', 'Task', { description: 'Explore the repo', prompt: 'Read the files' })]),
-      ...at({ subagent: 'a1', tool_use_id: 'toolu_task', agent_type: 'Explore' }, sub),
-    ], { debug: false })
-    expect(items).toHaveLength(1)
-    const { container } = renderItems(items)
-    const row = container.querySelector('summary')!
-    expect(within(row).getByText('5 steps')).toBeInTheDocument()
-    const summary = container.querySelector<HTMLElement>('[data-slot="run-summary"]')!
-    const steps = within(summary).getAllByRole('listitem')
-    expect(steps.map((li) => li.textContent)).toEqual([
-      'Read /repo/file3.tsdone', 'Read /repo/file4.tserror', 'Read /repo/file5.tsrunning',
-    ])
-    expect(within(summary).getByText('+2 more steps')).toBeInTheDocument()
-    expect(container.textContent).not.toContain('/repo/file1.ts')
-    // Opening the Task card shows the call, not the run.
-    const details = container.querySelector('details')!
-    details.open = true
-    fireEvent(details, new Event('toggle'))
-    expect(container.querySelector('[data-slot="tool-card"]')).not.toBeNull()
-    expect(container.textContent).not.toContain('/repo/file1.ts')
   })
 })

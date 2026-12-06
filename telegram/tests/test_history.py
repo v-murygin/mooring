@@ -15,14 +15,14 @@ CARD = 9  # the message id every press is on
 
 
 def item(n, title=None, cwd="default", last_at=None):
-    return {"claude_session_id": f"{n:08d}-1111-4000-8000-000000000000",
+    return {"agent_session_id": f"{n:08d}-1111-4000-8000-000000000000",
             "cwd": f"/Users/me/dev/proj{n}" if cwd == "default" else cwd,
             "title": title if title is not None else f"conversation {n}",
             "last_at": last_at or worlds.iso_ago(3600 * n)}
 
 
 def h(it):
-    return nav.history_hash(it["claude_session_id"])
+    return nav.history_hash(it["agent_session_id"])
 
 
 @pytest.fixture
@@ -175,7 +175,7 @@ def test_an_empty_history_says_so(ctx, tg, panel):
 
 def test_an_item_running_as_a_session_offers_details(ctx, tg, panel, world):
     first = panel.items[1][0]
-    world.sessions.append(worlds.session(42, 1, claude_session_id=first["claude_session_id"]))
+    world.sessions.append(worlds.session(42, 1, agent_session_id=first["agent_session_id"]))
     press(ctx, "hm:1:0")
     assert "proj1 · 1h ago · running as cs-42" in worlds.untag(screen(tg)["text"])
     press(ctx, f"hi:1:{h(first)}:0")
@@ -190,7 +190,7 @@ def test_an_item_running_as_a_session_offers_details(ctx, tg, panel, world):
 def test_an_item_of_an_ended_session_offers_resume(ctx, tg, panel, world):
     first = panel.items[1][0]
     world.sessions.append(worlds.session(43, 1, state="ended",
-                                         claude_session_id=first["claude_session_id"]))
+                                         agent_session_id=first["agent_session_id"]))
     press(ctx, f"hi:1:{h(first)}:3")
     card = screen(tg)
     assert card["text"].split("\n")[-1] == "Ended as cs-43 - Resume brings it back there."
@@ -218,7 +218,7 @@ def test_continue_starts_with_resume_from_once(ctx, tg, panel, world):
     assert card["text"].split("\n")[-1] == (
         "Continue starts it as a new platform session: Opus · high · auto, account #2.")
     url = ("https://panel.example/new?machine=1&cwd=%2FUsers%2Fme%2Fdev%2Fproj1"
-           f"&resume_from={first['claude_session_id']}")
+           f"&resume_from={first['agent_session_id']}")
     assert rows(card["reply_markup"]) == [
         [("Continue", f"hg:1:{h(first)}")], [("More options in the panel", url)],
         [("Back", "hm:1:0"), ("Home", "h")]]
@@ -226,9 +226,10 @@ def test_continue_starts_with_resume_from_once(ctx, tg, panel, world):
     before = len(tg.calls)
     press(ctx, f"hg:1:{h(first)}", cb_id="first")
     press(ctx, f"hg:1:{h(first)}", cb_id="second")
-    assert world.posts == [{"machine_id": 1, "cwd": "/Users/me/dev/proj1", "model": "opus",
+    assert world.posts == [{"machine_id": 1, "agent": "claude", "cwd": "/Users/me/dev/proj1",
+                            "model": "opus",
                             "effort": "high", "permission_mode": "auto", "prompt": None,
-                            "title": None, "resume_from": first["claude_session_id"]}]
+                            "title": None, "resume_from": first["agent_session_id"]}]
     calls = tg.calls[before:]
     assert calls[0] == ("answer_callback", {"callback_id": "first", "text": None})
     assert calls[1][1]["text"] == "Starting..." and calls[1][1]["reply_markup"] is None
@@ -241,7 +242,7 @@ def test_continue_starts_with_resume_from_once(ctx, tg, panel, world):
 
 def test_continue_re_checks_and_does_not_start_a_running_conversation(ctx, tg, panel, world):
     first = panel.items[1][0]
-    world.sessions.append(worlds.session(42, 1, claude_session_id=first["claude_session_id"]))
+    world.sessions.append(worlds.session(42, 1, agent_session_id=first["agent_session_id"]))
     press(ctx, f"hg:1:{h(first)}")
     assert world.posts == []
     assert screen(tg)["text"].endswith("Running as cs-42")
@@ -257,7 +258,7 @@ def test_continue_when_the_item_vanished_says_so(ctx, tg, panel, world):
     assert rows(screen(tg)["reply_markup"])[0] == [("refactor auth", f"hi:1:{h(kept)}:0")]
     # nothing was posted, so the same message can still continue another conversation
     press(ctx, f"hg:1:{h(kept)}")
-    assert [p["resume_from"] for p in world.posts] == [kept["claude_session_id"]]
+    assert [p["resume_from"] for p in world.posts] == [kept["agent_session_id"]]
 
 
 @pytest.mark.parametrize("answer, text", [
@@ -337,3 +338,111 @@ def test_an_unknown_machine_says_so(ctx, tg, panel):
     press(ctx, "hm:7:0")
     assert screen(tg)["text"] == "That machine is not paired"
     assert panel.calls == []
+
+
+def test_resume_uses_agent_session_id(ctx, tg, panel, world):
+    first = panel.items[1][0]
+    # the old key names nothing now; only `agent_session_id` ties a row to its conversation
+    old = worlds.session(42, 1, state="ended")
+    old.pop("agent_session_id")
+    old["claude_session_id"] = first["agent_session_id"]
+    world.sessions.append(old)
+    press(ctx, f"hi:1:{h(first)}:0")
+    assert screen(tg)["text"].split("\n")[-1].startswith("Continue starts it")
+    world.sessions.clear()
+    world.sessions.append(worlds.session(43, 1, state="ended", origin="local",
+                                         agent_session_id=first["agent_session_id"]))
+    press(ctx, f"hi:1:{h(first)}:0", cb_id="two")
+    assert screen(tg)["text"].split("\n")[-1].startswith("Continue starts it")  # no local origin
+    world.sessions.clear()
+    world.sessions.append(worlds.session(44, 1, state="ended",
+                                         agent_session_id=first["agent_session_id"]))
+    press(ctx, f"hi:1:{h(first)}:0", cb_id="three")
+    assert screen(tg)["text"].split("\n")[-1] == (
+        "Ended as cs-44 - Resume brings it back there.")
+
+
+def _studio(world, **fields):
+    """The Mac Studio row `world` serves, changed."""
+    world.machines[0].update(fields)
+
+
+def test_continue_uses_the_machines_default_model_and_its_effort(ctx, tg, panel, world):
+    agents = worlds.claude_agents(default="sonnet")
+    agents[0]["models"][2]["efforts"] = ["low", "medium"]
+    _studio(world, agents=agents)
+    first = panel.items[1][0]
+    press(ctx, f"hi:1:{h(first)}:0")
+    assert screen(tg)["text"].split("\n")[-1] == (
+        "Continue starts it as a new platform session: Sonnet · medium · auto, account #2.")
+    press(ctx, f"hg:1:{h(first)}")
+    assert world.posts == [{"machine_id": 1, "agent": "claude", "cwd": "/Users/me/dev/proj1",
+                            "model": "sonnet",
+                            "effort": "medium", "permission_mode": "auto", "prompt": None,
+                            "title": None, "resume_from": first["agent_session_id"]}]
+
+
+def test_continue_on_a_machine_with_no_models_offers_nothing_to_start(ctx, tg, panel, world):
+    _studio(world, agents=None)
+    first = panel.items[1][0]
+    press(ctx, f"hi:1:{h(first)}:0")
+    card = screen(tg)
+    assert card["text"].split("\n")[-1] == (
+        "Mac Studio has not reported its models yet - try again in a minute")
+    assert rows(card["reply_markup"]) == [[("Back", "hm:1:0"), ("Home", "h")]]
+    press(ctx, f"hg:1:{h(first)}", cb_id="late")  # an older card's Continue
+    assert world.posts == []
+    assert screen(tg)["text"] == "Mac Studio has not reported its models yet - try again in a minute"
+    press(ctx, f"hg:1:{h(first)}", cb_id="again")  # nothing was sent: Continue may be pressed again
+    assert world.posts == [] and answers(tg)[-1] is None
+
+
+def _codex_studio(world, signed_in=True):
+    studio = world.machines[0]
+    studio["agents"] = [*worlds.claude_agents(), worlds.codex_agent(signed_in)]
+    studio["accounts"] += [worlds.account(1, active=True, alias="work", agent="codex"),
+                           worlds.account(2, alias="spare", agent="codex")]
+
+
+def test_a_codex_item_shows_and_posts_the_same_mode_and_account(ctx, tg, panel, world):
+    _codex_studio(world)
+    codex = item(5, "port the parser")
+    codex.update(agent="codex", account=2)
+    panel.items[1] = [codex]
+    press(ctx, "hm:1:0")
+    assert "Codex · proj5 · " in worlds.untag(screen(tg)["text"]).split("\n")[3]
+    press(ctx, f"hi:1:{h(codex)}:0")
+    card = screen(tg)
+    assert card["text"].split("\n")[-1] == (
+        "Continue starts it as a new platform session: GPT-5.5 Codex · high · auto_edit, "
+        "account #2.")
+    # the panel's form takes no other agent yet: no link for a Codex conversation
+    assert rows(card["reply_markup"]) == [[("Continue", f"hg:1:{h(codex)}")],
+                                          [("Back", "hm:1:0"), ("Home", "h")]]
+    press(ctx, f"hg:1:{h(codex)}")
+    assert world.posts == [{"machine_id": 1, "agent": "codex", "cwd": "/Users/me/dev/proj5",
+                            "model": "gpt-5.5-codex", "effort": "high",
+                            "permission_mode": "auto_edit", "prompt": None, "title": None,
+                            "resume_from": codex["agent_session_id"], "account": 2}]
+
+
+def test_a_codex_item_without_an_account_runs_on_the_agents_active_one(ctx, tg, panel, world):
+    _codex_studio(world)
+    codex = {**item(5), "agent": "codex"}
+    panel.items[1] = [codex]
+    press(ctx, f"hi:1:{h(codex)}:0")
+    assert screen(tg)["text"].endswith("auto_edit, account #1.")
+    press(ctx, f"hg:1:{h(codex)}")
+    assert "account" not in world.posts[0]
+
+
+def test_an_item_of_a_signed_out_agent_says_so(ctx, tg, panel, world):
+    _codex_studio(world, signed_in=False)
+    codex = {**item(5), "agent": "codex"}
+    panel.items[1] = [codex]
+    press(ctx, f"hi:1:{h(codex)}:0")
+    assert screen(tg)["text"].split("\n")[-1] == "Codex is not signed in on Mac Studio"
+    assert rows(screen(tg)["reply_markup"]) == [[("Back", "hm:1:0"), ("Home", "h")]]
+    press(ctx, f"hg:1:{h(codex)}")
+    assert world.posts == []
+    assert screen(tg)["text"] == "Codex is not signed in on Mac Studio"

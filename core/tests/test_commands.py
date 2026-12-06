@@ -6,7 +6,7 @@ import urllib.request
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from helpers import PANEL_TOKEN, call, make_machine
+from helpers import PANEL_TOKEN, account, call, make_machine
 
 from wm_core import api, commands, db, http, sessions
 
@@ -370,7 +370,7 @@ def test_folders_returns_the_entries_or_502_on_a_failed_listing(conn, monkeypatc
 
 
 def test_switch_account_inserts_one_command(conn):
-    mid, _ = make_machine(conn, "A")
+    mid, _ = make_machine(conn, "A", accounts=[account("claude", 3), account("codex", 4)])
     status, body = call(conn, "POST", f"/api/machines/{mid}/switch-account", PANEL_TOKEN,
                         {"account": 3})
     assert status == 201
@@ -384,6 +384,11 @@ def test_switch_account_inserts_one_command(conn):
     for bad in ({"account": 0}, {"account": "2"}, {"account": True}, {}):
         assert call(conn, "POST", f"/api/machines/{mid}/switch-account", PANEL_TOKEN,
                     bad)[0] == 400
+    # a switch is cswap's: an account the Mac lists only for Codex, or not at all, is refused
+    for unknown in (4, 5):
+        status, out = call(conn, "POST", f"/api/machines/{mid}/switch-account", PANEL_TOKEN,
+                           {"account": unknown})
+        assert status == 400 and out["detail"].startswith("unknown_account"), unknown
     assert call(conn, "POST", "/api/machines/9999/switch-account", PANEL_TOKEN,
                 {"account": 2})[0] == 404
     assert conn.execute("SELECT count(*) AS n FROM machine_commands").fetchone()["n"] == 1

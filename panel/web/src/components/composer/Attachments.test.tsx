@@ -56,7 +56,7 @@ function detail(id: number, over: Partial<SessionDetail['session']> = {}): Sessi
     session: {
       id, machine_id: 2, machine_name: 'studio', online: true, account: 1, origin: 'platform',
       title: 'Fix it', cwd: '/Users/me/app', model: 'opus', effort: 'high', permission_mode: 'auto',
-      state: 'idle', display_state: 'idle', needs_input_kind: null, markers: [],
+      state: 'idle', display_state: 'idle', needs_input_kind: null, markers: [], agent: 'claude',
       generation: 3, meta: {}, created_at: '2026-11-20T10:00:00Z', last_activity_at: null,
       ended_at: null, end_reason: null, tmux_name: `cs-${id}`, report: null, report_status: null,
       report_attachments: null, ...over,
@@ -98,12 +98,11 @@ afterEach(() => {
 })
 
 function setup({ features = true, over = {} as Partial<SessionDetail['session']>, strict = false, id = nextId++ } = {}) {
-  const socket = openSessionSocket(String(id), { terminal: true, chat: false })
+  const socket = openSessionSocket(String(id), { chat: false })
   const ws = FakeWebSocket.instances.at(-1)!
   ws.open()
   const strip = <ControlStrip socket={socket} detail={detail(id, over)} onAnswered={() => {}} features={features} />
   render(strict ? <StrictMode>{strip}</StrictMode> : strip)
-  ws.push({ t: 'claim', writer: true })
   const box = screen.getByLabelText('Message') as HTMLTextAreaElement
   return { id, ws, box }
 }
@@ -270,7 +269,7 @@ describe('ComposerAttachments', () => {
     ;(await upload()).respond(201, { path: PATH, name: 'notes.txt', size: 20 })
     await waitFor(() => expect(box).toHaveValue(`${PATH} `))
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    const frame = ws.sent.find((f) => (f as { t: string }).t === 'keys') as { ack: string; text: string }
+    const frame = ws.sent.find((f) => (f as { t: string }).t === 'prompt') as { ack: string; text: string }
     expect(frame.text).toBe(`${PATH} `)
     ws.push({ t: 'ack', ack: frame.ack, ok: true })
     await waitFor(() => expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull())
@@ -323,7 +322,7 @@ describe('ComposerAttachments', () => {
     // The owner deletes b's path and sends the rest.
     fireEvent.change(box, { target: { value: 'look at /p/a.txt' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    const frame = ws.sent.find((f) => (f as { t: string }).t === 'keys') as { ack: string }
+    const frame = ws.sent.find((f) => (f as { t: string }).t === 'prompt') as { ack: string }
     ws.push({ t: 'ack', ack: frame.ack, ok: true })
     await waitFor(() => expect(screen.queryByText('a.txt')).toBeNull())
     expect(screen.getByText('b.txt')).toBeInTheDocument()

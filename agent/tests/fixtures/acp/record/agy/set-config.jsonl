@@ -1,0 +1,15 @@
+# Records set-config.jsonl: session/set_config_option for mode, model and an invalid value
+# Set: cwd, mode_id, mode_other, model_id, model.
+# mode_id: the id of the agent's config option for the mode (category mode) in its session/new answer (mode for agy 1.5.25).
+# model_id: the id of the agent's config option for the model (category model) in its session/new answer (model for agy 1.5.25).
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"tether","version":"0.12.0"}}}
+{"$wait":{"id":1}}
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"${cwd}","mcpServers":[]}}
+{"$wait":{"id":2},"$save":{"session":"result.sessionId"}}
+{"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{"sessionId":"${session}","configId":"${mode_id}","value":"${mode_other}"}}
+{"$wait":{"id":3}}
+{"jsonrpc":"2.0","id":4,"method":"session/set_config_option","params":{"sessionId":"${session}","configId":"${model_id}","value":"${model}"}}
+{"$wait":{"id":4}}
+{"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{"sessionId":"${session}","configId":"${model_id}","value":"no-such-model"}}
+{"$wait":{"id":5}}
+{"$sleep":1}

@@ -35,6 +35,14 @@ def is_claude(proc: psutil.Process) -> bool:
     return len(argv) > 1 and _is_interpreter(first) and os.path.basename(argv[1]) == "claude"
 
 
+def runs_claude(pid: int) -> bool:
+    """True when `pid` exists and `is_claude`."""
+    try:
+        return is_claude(psutil.Process(pid))
+    except (psutil.Error, OSError):
+        return False
+
+
 def claude_ancestor(start_pid: int | None = None, max_depth: int = 16) -> int | None:
     """The pid of the first `claude` process from `start_pid` (default: this
     process's parent) upward, or None when there is none within `max_depth` levels."""
@@ -50,6 +58,14 @@ def claude_ancestor(start_pid: int | None = None, max_depth: int = 16) -> int | 
         except (psutil.Error, OSError):
             return None
     return None
+
+
+def parent(pid: int) -> int | None:
+    """The parent pid of `pid`; None when it does not exist or cannot be read."""
+    try:
+        return psutil.Process(pid).ppid()
+    except (psutil.Error, OSError):
+        return None
 
 
 def start_time(pid: int) -> datetime | None:

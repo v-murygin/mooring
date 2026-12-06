@@ -7,8 +7,9 @@ import uuid
 
 import psycopg
 from conftest import TEST_DSN
-from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, call
+from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, account, call
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from test_sessions import (  # noqa: F401 - fresh_absences is an autouse fixture
     add_session,
     count,
@@ -22,7 +23,7 @@ from test_sessions import (  # noqa: F401 - fresh_absences is an autouse fixture
     session_row,
 )
 
-from wm_core import commands, events, http, notify, sessions, states
+from wm_core import commands, events, http, machines, notify, sessions, states
 from wm_core.redact import MARK
 
 # Fake secrets, built by concatenation so no fixture reads as a real key.
@@ -176,18 +177,18 @@ def test_a_database_error_fails_the_batch_instead_of_rejecting_the_item(conn, mo
 def test_external_rekey_on_session_start_from_a_known_pid(conn):
     _, token = machine(conn)
     status, out = call(conn, "POST", "/api/machine/sessions", token, {
-        "origin": "external", "cwd": "/w", "claude_pid": 4242,
-        "claude_pid_start": "2026-11-20T09:00:00+00:00", "claude_session_id": "first-id",
+        "origin": "external", "cwd": "/w", "agent_pid": 4242,
+        "agent_pid_start": "2026-11-20T09:00:00+00:00", "agent_session_id": "first-id",
     })
     assert status == 201
     sid = out["session_id"]
     new_id = str(uuid.uuid4())
-    post_events(conn, token, item(sid, "SessionStart", claude_session_id=new_id, source="clear"))
+    post_events(conn, token, item(sid, "SessionStart", agent_session_id=new_id, source="clear"))
     row = session_row(conn, sid)
-    assert (row["claude_session_id"], row["state"]) == (new_id, "idle")
+    assert (row["agent_session_id"], row["state"]) == (new_id, "idle")
     assert count(conn, "sessions") == 1
     post_events(conn, token, item(sid, "Stop", background_tasks=0))
-    assert session_row(conn, sid)["claude_session_id"] == new_id
+    assert session_row(conn, sid)["agent_session_id"] == new_id
 
 
 def test_external_session_end_with_reason_other_ends_without_a_message(conn):
@@ -317,7 +318,7 @@ def test_a_startup_timeout_after_a_hook_event_adds_no_marker(conn):
     row = session_row(conn, silent)
     assert [m["kind"] for m in row["markers"]] == ["startup"]
     [note] = notifications(conn)
-    assert note["text"] == "Claude wants an answer in its terminal first. Open it in the panel."
+    assert note["text"] == "Claude did not start on studio. Check that it is signed in there."
     assert failed_rows(conn) == []
 
 
@@ -329,7 +330,7 @@ def test_a_report_event_row_keeps_only_its_status(conn):
                                   attachments=[{"name": "a.json", "content": "y" * 1000}]))
     [event] = [e for e in events_of(conn, sid) if e["type"] == "wm.report"]
     assert event["payload"] == {"generation": 0, "fields": {"status": "done"},
-                                "claude_session_id": None}
+                                "agent_session_id": None}
     post_events(conn, token, item(sid, "wm.report", status=7, summary="again"))
     assert [e["payload"]["fields"] for e in events_of(conn, sid)
             if e["type"] == "wm.report"] == [{"status": "done"}, {"status": None}]
@@ -425,20 +426,20 @@ def test_needs_input_text_is_hidden_and_the_call_key_kept(conn):
 
 
 def test_a_secret_looking_option_label_still_answers(conn):
-    # labels are the text the agent expects on the screen and the button labels: never redacted
+    # labels are the text the agent's answer carries back and the form's labels: never redacted
     mid, token = machine(conn)
     sid = add_session(conn, mid)
     label = "password=hunter2"
     post_events(conn, token, item(
-        sid, "PreToolUse", call_key="q1", tool_name="AskUserQuestion",
-        questions=[{"question": "Which one?", "options": ["Keep", label], "multi_select": False}]))
+        sid, "agent.question", request_id="q1",
+        questions=[{"question": "Which one?", "options": ["Keep", label], "multi": False}]))
     row = session_row(conn, sid)
     [marker] = row["markers"]
-    assert marker["options"] == ["Keep", label]
+    assert [q["options"] for q in marker["questions"]] == [["Keep", label]]
     status, out = call(conn, "POST", f"/api/sessions/{sid}/answers", TELEGRAM_TOKEN,
-                       {"marker_id": marker["id"], "choice": "1",
+                       {"marker_id": marker["id"], "answers": [{"picks": [1]}],
                         "generation": row["generation"]})
-    assert (status, out) == (200, {"keys": "2", "expect": label})
+    assert (status, out) == (200, {"request_id": "q1", "answers": {"Which one?": label}})
 
 
 def test_a_failed_start_detail_is_stored_with_its_secrets_hidden(conn):
@@ -467,3 +468,238 @@ def test_a_meta_value_is_hidden_whole_when_its_key_names_a_secret(conn):
         "max_tokens": "1200"}))
     assert session_row(conn, sid)["meta"] == {
         "GITHUB_TOKEN": MARK, "db password": MARK, "note": f"uses {MARK}", "max_tokens": "1200"}
+
+
+AGENT_NS = uuid.UUID("6f1c1c0e-2b1d-4f5e-9a55-3f0c1f3d5a10")
+
+
+def agent_item(sid, type_, n, **fields):
+    return {**item(sid, type_, **fields), "event_id": str(uuid.uuid5(AGENT_NS, f"{sid}-{n}"))}
+
+
+def test_agent_event_replay_is_duplicate(conn):
+    mid, token = machine(conn)
+    sid = add_session(conn, mid, state="starting", generation=0)
+    # Claude reports the id its start gave the row
+    known = session_row(conn, sid)["agent_session_id"]
+    batch = [
+        agent_item(sid, "agent.identified", 1, agent="claude", agent_session_id=known,
+                   model="opus", effort="high", mode="auto_edit", capabilities={"chat": True},
+                   agent_version="2.1.0"),
+        agent_item(sid, "agent.approval", 2, request_id="r1", kind="command", tool_name="Bash",
+                   call_key="ck", options=["allow", "deny"]),
+    ]
+    assert post_events(conn, token, *batch) == (
+        200, {"accepted": 2, "duplicates": 0, "rejected": 0})
+    assert post_events(conn, token, *batch) == (
+        200, {"accepted": 0, "duplicates": 2, "rejected": 0})
+    row = session_row(conn, sid)
+    assert (row["state"], row["agent"], row["model"], row["effort"], row["permission_mode"],
+            row["agent_session_id"], row["capabilities"]) == (
+        "needs_input", "claude", "opus", "high", "auto_edit", known, {"chat": True})
+    [marker] = row["markers"]
+    assert (marker["kind"], marker["request_id"], marker["options"]) == (
+        "permission", "r1", ["allow", "deny"])
+    assert len(events_of(conn, sid)) == 2
+    assert [n["title"] for n in notifications(conn)] == [f"⏸️ Needs your OK · Session {sid}"]
+
+
+def test_an_identified_with_a_bad_agent_name_or_mode_is_rejected_and_writes_nothing(conn):
+    mid, token = machine(conn)
+    sid = add_session(conn, mid, state="starting", generation=0)
+    before = session_row(conn, sid)
+    for over in ({"agent": "Codex"}, {"agent": "co dex"}, {"mode": "bypassPermissions"}):
+        fields = {"agent": "claude", "agent_session_id": "sess-1", "model": "opus",
+                  "effort": "high", "mode": "plan", **over}
+        assert post_events(conn, token, agent_item(sid, "agent.identified", 1, **fields)) == (
+            200, {"accepted": 0, "duplicates": 0, "rejected": 1})
+    after = session_row(conn, sid)
+    assert after == before
+    assert (after["state"], after["agent"]) == ("starting", "claude")
+    assert events_of(conn, sid) == []
+
+
+def test_a_startup_timeout_after_identified_adds_no_marker(conn):
+    mid, token = machine(conn)
+    sid = add_session(conn, mid, state="starting", generation=0)
+    post_events(conn, token, agent_item(sid, "agent.identified", 1, agent="claude",
+                                        agent_session_id=str(uuid.uuid4()), model="opus",
+                                        mode="plan"))
+    post_events(conn, token, item(sid, "wm.startup_timeout"))
+    row = session_row(conn, sid)
+    assert (row["state"], row["markers"]) == ("running", [])  # add_session is prompted
+    assert notifications(conn) == []
+
+
+def test_agent_events_do_not_end_the_startup_check(conn):
+    mid, token = machine(conn)
+    sid = add_session(conn, mid, state="starting", generation=0)
+    post_events(conn, token, agent_item(sid, "agent.turn_started", 1, turn_id="t1"))
+    post_events(conn, token, item(sid, "wm.startup_timeout"))
+    row = session_row(conn, sid)
+    assert [m["kind"] for m in row["markers"]] == ["startup"]
+
+
+def set_accounts(conn, mid, accounts: list) -> None:
+    conn.execute("UPDATE machines SET accounts = %s WHERE id = %s", (Jsonb(accounts), mid))
+    conn.commit()
+
+
+def accounts_of(conn, mid) -> list | None:
+    row = conn.execute("SELECT accounts FROM machines WHERE id = %s", (mid,)).fetchone()
+    conn.commit()
+    return row["accounts"]
+
+
+def two_accounts(agent: str = "claude", active: int | None = 1) -> list:
+    return [
+        account(agent, n, label=f"a{n}", active=n == active, usage={
+            "fiveHour": {"pct": 10 * n, "resetsAt": "2026-12-01T00:00:00Z"},
+            "sevenDay": {"pct": 20 * n, "resetsAt": "2026-12-05T00:00:00Z"}})
+        for n in (1, 2)]
+
+
+def test_usage_updates_the_session_account_only(conn):
+    mid, token = machine(conn, "studio")
+    other, _ = machine(conn, "laptop")
+    set_accounts(conn, mid, two_accounts())
+    set_accounts(conn, other, two_accounts())
+    sid = add_session(conn, mid, state="running")
+    conn.execute("UPDATE sessions SET account = 2 WHERE id = %s", (sid,))
+    conn.commit()
+    before = session_row(conn, sid)
+    untouched = two_accounts()
+    windows = [{"kind": "five_hour", "used_percent": 63, "resets_at": 1_796_000_000},
+               {"kind": "seven_day", "used_percent": 31, "resets_at": 1_796_400_000}]
+    assert post_events(conn, token, agent_item(sid, "agent.usage", 1, windows=windows)) == (
+        200, {"accepted": 1, "duplicates": 0, "rejected": 0})
+    first, second = accounts_of(conn, mid)
+    assert first == untouched[0]
+    assert second["usage"] == {
+        "fiveHour": {"pct": 63, "resetsAt": "2026-11-30T00:53:20Z"},
+        "sevenDay": {"pct": 31, "resetsAt": "2026-12-04T16:00:00Z"}}
+    assert {k: v for k, v in second.items() if k != "usage"} == {
+        k: v for k, v in untouched[1].items() if k != "usage"}
+    assert accounts_of(conn, other) == two_accounts()
+    after = session_row(conn, sid)
+    assert (after["state"], after["markers"], after["last_activity_at"]) == (
+        before["state"], before["markers"], before["last_activity_at"])
+    assert notifications(conn) == []
+    # a window the event leaves out keeps its stored value
+    five_only = [{"kind": "five_hour", "used_percent": 70, "resets_at": None}]
+    post_events(conn, token, agent_item(sid, "agent.usage", 2, windows=five_only))
+    usage = accounts_of(conn, mid)[1]["usage"]
+    assert usage["fiveHour"] == {"pct": 70, "resetsAt": None}
+    assert usage["sevenDay"] == {"pct": 31, "resetsAt": "2026-12-04T16:00:00Z"}
+
+
+def test_usage_lands_on_the_agent_and_account(conn):
+    # Claude account 1 and Codex account 1 share an id on one Mac: a reading is the session's
+    # agent's, never the other's
+    mid, token = machine(conn)
+    both = [*two_accounts("claude"), *two_accounts("codex", active=2)]
+    set_accounts(conn, mid, both)
+    codex = add_session(conn, mid, state="running")
+    conn.execute("UPDATE sessions SET agent = 'codex', account = 1 WHERE id = %s", (codex,))
+    conn.commit()
+    windows = [{"kind": "five_hour", "used_percent": 77, "resets_at": 1_796_000_000}]
+    assert post_events(conn, token, agent_item(codex, "agent.usage", 1,
+                                               windows=windows))[1]["accepted"] == 1
+    expected = two_accounts("claude") + two_accounts("codex", active=2)
+    expected[2]["usage"]["fiveHour"] = {"pct": 77, "resetsAt": "2026-11-30T00:53:20Z"}
+    assert accounts_of(conn, mid) == expected
+    # a Claude session on its account 1 changes only Claude's
+    claude = add_session(conn, mid, state="running")
+    conn.execute("UPDATE sessions SET account = 1 WHERE id = %s", (claude,))
+    conn.commit()
+    post_events(conn, token, agent_item(claude, "agent.usage", 2, windows=[
+        {"kind": "seven_day", "used_percent": 5, "resets_at": None}]))
+    expected[0]["usage"]["sevenDay"] = {"pct": 5, "resetsAt": None}
+    assert accounts_of(conn, mid) == expected
+    # an unpinned Codex session goes to Codex's active account (2), not Claude's
+    unpinned = add_session(conn, mid, state="running")
+    conn.execute("UPDATE sessions SET agent = 'codex' WHERE id = %s", (unpinned,))
+    conn.commit()
+    post_events(conn, token, agent_item(unpinned, "agent.usage", 3, windows=[
+        {"kind": "five_hour", "used_percent": 12, "resets_at": None}]))
+    expected[3]["usage"]["fiveHour"] = {"pct": 12, "resetsAt": None}
+    assert accounts_of(conn, mid) == expected
+    # an agent with no account of its own on the Mac changes nothing
+    stray = add_session(conn, mid, state="running")
+    conn.execute("UPDATE sessions SET agent = 'hermes' WHERE id = %s", (stray,))
+    conn.commit()
+    post_events(conn, token, agent_item(stray, "agent.usage", 4, windows=windows))
+    assert accounts_of(conn, mid) == expected
+
+
+def test_usage_without_account_goes_to_active(conn):
+    # a session that is not pinned runs on the Mac's active account
+    mid, token = machine(conn)
+    set_accounts(conn, mid, two_accounts())
+    sid = add_session(conn, mid, state="running")
+    windows = [{"kind": "five_hour", "used_percent": 99, "resets_at": 1_796_000_000}]
+    assert post_events(conn, token, agent_item(sid, "agent.usage", 1,
+                                               windows=windows))[1]["accepted"] == 1
+    expected = two_accounts()
+    expected[0]["usage"]["fiveHour"] = {"pct": 99, "resetsAt": "2026-11-30T00:53:20Z"}
+    assert accounts_of(conn, mid) == expected
+    # with no active account a reading of an unpinned session changes nothing
+    idle = two_accounts(active=None)
+    set_accounts(conn, mid, idle)
+    post_events(conn, token, agent_item(sid, "agent.usage", 2, windows=windows))
+    assert accounts_of(conn, mid) == idle
+
+
+def test_usage_of_an_unlisted_account_changes_nothing(conn):
+    mid, token = machine(conn)
+    set_accounts(conn, mid, two_accounts())
+    unlisted = add_session(conn, mid, state="running")
+    conn.execute("UPDATE sessions SET account = 9 WHERE id = %s", (unlisted,))
+    conn.commit()
+    windows = [{"kind": "five_hour", "used_percent": 99, "resets_at": 1_796_000_000}]
+    assert post_events(conn, token, agent_item(unlisted, "agent.usage", 1,
+                                               windows=windows))[1]["accepted"] == 1
+    assert accounts_of(conn, mid) == two_accounts()
+    # a machine that never sent its accounts stays without them
+    bare, bare_token = machine(conn, "bare")
+    on_bare = add_session(conn, bare, state="running")
+    conn.execute("UPDATE sessions SET account = 1 WHERE id = %s", (on_bare,))
+    conn.commit()
+    post_events(conn, bare_token, agent_item(on_bare, "agent.usage", 1, windows=windows))
+    assert accounts_of(conn, bare) is None
+
+
+def test_usage_on_a_machine_a_heartbeat_holds_is_dropped_not_waited_for(conn):
+    # a heartbeat locks the machine row before the sessions; a batch holds the sessions first
+    mid, _ = machine(conn)
+    set_accounts(conn, mid, two_accounts())
+    sid = add_session(conn, mid, state="running")
+    conn.execute("UPDATE sessions SET account = 2 WHERE id = %s", (sid,))
+    conn.commit()
+    windows = [{"kind": "five_hour", "used_percent": 99, "resets_at": 1_796_000_000}]
+    with psycopg.connect(TEST_DSN, row_factory=dict_row) as holder:
+        holder.execute("SELECT id FROM machines WHERE id = %s FOR UPDATE", (mid,))
+        assert machines.apply_usage(conn, mid, "claude", 2, windows) is False
+        conn.rollback()
+        holder.rollback()
+    assert accounts_of(conn, mid) == two_accounts()
+    assert machines.apply_usage(conn, mid, "claude", 2, windows) is True
+    conn.commit()
+
+
+def test_usage_is_applied_while_another_transaction_inserts_a_session_on_the_machine(conn):
+    # an insert that references the machine holds FOR KEY SHARE on its row, which a reading
+    # must not mistake for a heartbeat
+    mid, token = machine(conn)
+    set_accounts(conn, mid, two_accounts())
+    sid = add_session(conn, mid, state="running")
+    conn.execute("UPDATE sessions SET account = 2 WHERE id = %s", (sid,))
+    conn.commit()
+    windows = [{"kind": "five_hour", "used_percent": 88, "resets_at": None}]
+    with psycopg.connect(TEST_DSN, row_factory=dict_row) as other:
+        other.execute("INSERT INTO sessions (machine_id, origin, cwd, state, created_by) "
+                      "VALUES (%s, 'platform', '/x', 'starting', 'test')", (mid,))
+        out = post_events(conn, token, agent_item(sid, "agent.usage", 1, windows=windows))
+        other.rollback()
+    assert out[1]["accepted"] == 1
+    assert accounts_of(conn, mid)[1]["usage"]["fiveHour"] == {"pct": 88, "resetsAt": None}

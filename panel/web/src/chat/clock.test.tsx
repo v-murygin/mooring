@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render } from '@testing-library/react'
 
-import { useNow } from './clock'
+import { formatDuration, useNow } from './clock'
 
 afterEach(() => {
   cleanup()
@@ -24,5 +24,12 @@ describe('useNow', () => {
     seen.length = 0
     render(<Probe />)
     expect(seen[0]).toBe(Date.parse('2026-11-24T10:01:00.000Z'))
+  })
+})
+
+describe('formatDuration', () => {
+  it('rounds before it splits, so no unit reads 60', () => {
+    expect([999, 1200, 59_949, 59_960, 61_000, 119_600, 3_599_700].map(formatDuration))
+      .toEqual(['999ms', '1.2s', '59.9s', '1m 0s', '1m 1s', '2m 0s', '60m 0s'])
   })
 })

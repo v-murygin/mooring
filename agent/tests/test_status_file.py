@@ -23,7 +23,7 @@ from tests.test_daemon import (
     make_daemon,
     wait_until,
 )
-from wm_agent import assemble, channel, localstatus, paths, spool, statefile
+from wm_agent import assemble, channel, localstatus, paths, statefile
 from wm_agent.config import AgentConfig, Credentials
 from wm_agent.daemon import ExtraThread, Timings
 from wm_agent.session_map import Entry, SessionMap
@@ -31,8 +31,7 @@ from wm_agent.tmux import PaneInfo
 
 WHOAMI = "/api/machine/whoami"
 CREDS = Credentials("https://agents.murygin.app", 3, "the-machine-token")
-CONFIG = AgentConfig(roots=(Path("/Users/owner/Development"),), models=("opus",),
-                     forbidden_modes=())
+CONFIG = AgentConfig(roots=(Path("/Users/owner/Development"),), forbidden_modes=())
 ACCOUNTS = {"active": 2, "auto_running": False, "accounts": [
     {"number": 1, "email": "a@example.com", "alias": "work", "active": False,
      "usage": {"fiveHour": {"pct": 40, "resetsAt": "2026-11-22T07:00:00Z"},
@@ -107,8 +106,8 @@ def test_status_matches_the_contract():
     status = make_status(wall)
     status.note_beat(True)
     status.note_panel(True)
-    status.note_panes([pane(42, generation=1), pane(41, dead=True)], lambda pid: pid == 4200)
-    status.note_accounts(ACCOUNTS, "0.29.0")
+    status.note_panes([pane(42, generation=1), pane(41, dead=True)], lambda session_id: session_id == 42)
+    status.note_cswap(ACCOUNTS, "0.29.0")
     status.note_machine_name("MacBook")
     status.note_keep_awake(KEEP_AWAKE)
     wall.t += 30
@@ -134,7 +133,8 @@ def test_status_matches_the_contract():
 def test_a_fresh_status_has_every_key_with_nulls():
     snap = make_status().snapshot([])
     assert set(snap) == set(contract.load("status-v1.json"))
-    assert snap["machine_name"] is None and snap["accounts"] is None
+    assert snap["machine_name"] is None and snap["cswap"] is None
+    assert snap["agents"] == [] and snap["accounts"] == []
     assert snap["keep_awake"] is None and snap["sessions"] == []
     assert snap["core"] == {"last_ok_at": None, "failing_since": None, "reason": None,
                             "detail": None}
@@ -144,21 +144,43 @@ def test_a_fresh_status_has_every_key_with_nulls():
 def test_status_holds_no_title_prompt_folder_or_origin(agent_env):
     smap = SessionMap()
     smap.put(Entry(session_id=7, generation=0, pane_pid=700, origin="telegram-origin-x",
-                   started_at=NOW, prompted=True, saw_hook=True,
-                   claude_session_id="claude-session-x",
-                   transcript_path="/Users/owner/secret-folder/t.jsonl"))
-    spool.set_marker(700, "question", "k1", {"tool_name": "AskUserQuestion-x"})
+                   started_at=NOW, prompted=True, identified=True,
+                   agent_session_id="claude-session-x",
+                   transcript_path="/Users/owner/secret-folder/t.jsonl", agent="claude"))
     status = make_status()
-    d = make_daemon(session_map=smap, panes=lambda: [pane(7, pid=700)], status=status)
+    d = make_daemon(session_map=smap, panes=lambda: [pane(7, pid=700)], status=status,
+                    waiting=lambda session_id: session_id == 7)
     d.monitor_panes_once()
     status.write([])
     text = paths.status_path().read_text()
     for secret in ("telegram-origin-x", "claude-session-x", "secret-folder",
-                   "AskUserQuestion-x", "the-machine-token"):
+                   "the-machine-token"):
         assert secret not in text
     row = read_status()["sessions"][0]
     assert set(row) == {"id", "generation", "alive", "waiting", "created_at"}
     assert row["waiting"] is True
+
+
+def test_handoffs_listed(agent_env, tmp_path):
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from wm_agent import handoff
+    at = datetime.fromtimestamp(1_795_000_000, UTC)
+    conversation = str(uuid4())
+    handoff.write(12, "claude", conversation, str(tmp_path / "secret-folder"), 2, at)
+    handoff.write(7, "claude", str(uuid4()), str(tmp_path), None, at)
+    status = make_status()
+    status.write([])
+    written = read_status()
+    # session ids and times only: neither the folder nor the conversation's id
+    assert written["handoffs"] == [{"session_id": 7, "at": statefile.utc(1_795_000_000)},
+                                   {"session_id": 12, "at": statefile.utc(1_795_000_000)}]
+    text = paths.status_path().read_text()
+    assert "secret-folder" not in text and conversation not in text
+    contract.assert_shape(written, contract.load("status-v1.json"))
+    handoff.remove(12)
+    assert [row["session_id"] for row in make_status().snapshot([])["handoffs"]] == [7]
 
 
 def test_dead_pane_listed_not_alive_and_not_counted():
@@ -171,17 +193,19 @@ def test_dead_pane_listed_not_alive_and_not_counted():
     assert status.sessions_live() == 1
 
 
-def test_waiting_from_spool_markers(agent_env):
+def test_waiting_from_the_runtime(agent_env):
+    open_requests: set[int] = set()
     status = make_status()
-    d = make_daemon(panes=lambda: [pane(9, pid=901), pane(8, pid=801)], status=status)
+    d = make_daemon(panes=lambda: [pane(9, pid=901), pane(8, pid=801)], status=status,
+                    waiting=open_requests.__contains__)
     d.monitor_panes_once()
     assert status.snapshot([])["sessions_waiting"] == 0
-    spool.set_marker(901, "permission", "tool-1")
+    open_requests.add(9)
     d.monitor_panes_once()
     snap = status.snapshot([])
     assert [(r["id"], r["waiting"]) for r in snap["sessions"]] == [(9, True), (8, False)]
     assert snap["sessions_waiting"] == 1
-    spool.clear_marker(901, "permission", None)
+    open_requests.clear()
     d.monitor_panes_once()
     assert status.snapshot([])["sessions_waiting"] == 0
 
@@ -195,15 +219,15 @@ def test_an_unreadable_tmux_keeps_the_last_pane_snapshot():
     assert [r["id"] for r in status.snapshot([])["sessions"]] == [3]
 
 
-def test_accounts_keep_the_last_good_read_with_read_at():
+def test_cswap_keeps_the_last_good_read_with_read_at():
     wall = Wall()
     status = make_status(wall)
-    status.note_accounts(ACCOUNTS, "0.29.0")
+    status.note_cswap(ACCOUNTS, "0.29.0")
     read_at = statefile.utc(wall.t)
     wall.t += 120
-    status.note_accounts(None, None)
+    status.note_cswap(None, None)
     snap = status.snapshot([])
-    assert snap["accounts"] == {"read_at": read_at, **ACCOUNTS}
+    assert snap["cswap"] == {"read_at": read_at, **ACCOUNTS}
     assert snap["cswap_version"] == "0.29.0"
 
 
@@ -218,9 +242,9 @@ def test_usage_and_times_keep_every_key_in_the_contract_form():
         {"number": 3, "email": None, "alias": None, "active": False, "usage": None,
          "login_expires_at": "2026-11-25T00:00:00"}]}
     status = make_status()
-    status.note_accounts(raw, "0.29.0")
-    accounts = status.snapshot([])["accounts"]
-    fixture = contract.load("status-v1.json")["accounts"]
+    status.note_cswap(raw, "0.29.0")
+    accounts = status.snapshot([])["cswap"]
+    fixture = contract.load("status-v1.json")["cswap"]
     contract.assert_shape(accounts, fixture)
     first, second, third = accounts["accounts"]
     assert first["usage"] == {"fiveHour": {"pct": 12, "resetsAt": None}, "sevenDay": None}
@@ -237,15 +261,65 @@ def test_usage_and_times_keep_every_key_in_the_contract_form():
     assert raw["accounts"][0]["usage"] == {"fiveHour": {"pct": 12}}  # the heartbeat's copy
 
 
-def test_the_accounts_reader_notes_each_good_read():
+def test_accounts_usage_times_are_cleaned_like_the_cswap_blocks():
+    rows = [{"agent": "claude", "id": 1, "label": "work", "active": True, "signed_in": True,
+             "usage": {"fiveHour": {"pct": 12, "resetsAt": "2026-11-25T00:00Z"},
+                       "sevenDay": {"pct": None, "resetsAt": "not a time"}}},
+            {"agent": "codex", "id": 1, "label": "Codex 1", "active": True,
+             "signed_in": False, "usage": None}]
+    status = make_status()
+    status.note_accounts(rows)
+    first, second = status.snapshot([])["accounts"]
+    assert first["usage"] == {"fiveHour": {"pct": 12, "resetsAt": "2026-11-25T00:00:00Z"},
+                              "sevenDay": {"pct": None, "resetsAt": None}}
+    assert second["usage"] is None
+    assert rows[0]["usage"]["fiveHour"]["resetsAt"] == "2026-11-25T00:00Z"  # the heartbeat's copy
+
+
+def test_the_cswap_reader_notes_each_good_read():
     reads = [ACCOUNTS, None]
     status = make_status()
     d = make_daemon(accounts=lambda: reads.pop(0), cswap_version=lambda: "0.29.0",
                     status=status, timings=Timings(accounts=0.0))
     d.heartbeat_once()
-    assert status.snapshot([])["accounts"]["active"] == 2
+    assert status.snapshot([])["cswap"]["active"] == 2
     d.heartbeat_once()
-    assert status.snapshot([])["accounts"]["active"] == 2
+    assert status.snapshot([])["cswap"]["active"] == 2
+
+
+def test_agents_and_accounts_written(agent_env):
+    catalog = [
+        {"agent": "claude", "version": "2.1.337", "signed_in": True, "default_model": "opus",
+         "models": [{"value": "opus", "label": "Opus", "efforts": []},
+                    {"value": "sonnet", "label": "Sonnet", "efforts": []}]},
+        {"agent": "codex", "version": "0.151.0", "signed_in": True, "models": [],
+         "default_model": None},
+        {"agent": "agy", "version": "1.4.9", "signed_in": False, "models": [],
+         "default_model": None}]
+    codex = [{"agent": "codex", "id": 1, "label": "Codex 1", "active": True,
+              "signed_in": False, "usage": None},
+             {"agent": "codex", "id": 2, "label": "b@example.com", "active": False,
+              "signed_in": True, "usage": None}]
+    status = make_status()
+    d = make_daemon(status=status, accounts=lambda: ACCOUNTS, cswap_version=lambda: "0.29.0",
+                    agents=lambda: catalog, codex_accounts=lambda: codex,
+                    timings=Timings(accounts=0.0))
+    d.heartbeat_once()
+    status.write([])
+    written = json.loads(paths.status_path().read_text())
+    contract.assert_shape(written, contract.load("status-v1.json"))
+    assert written["agents"] == [
+        {"agent": "claude", "version": "2.1.337", "signed_in": True, "models": 2,
+         "min_version": None, "below_min": False},
+        # the first Codex folder's read wins over the probe's `signed_in`
+        {"agent": "codex", "version": "0.151.0", "signed_in": False, "models": 0,
+         "min_version": None, "below_min": False},
+        {"agent": "agy", "version": "1.4.9", "signed_in": False, "models": 0,
+         "min_version": "1.5.0", "below_min": True}]
+    assert [(a["agent"], a["id"], a["signed_in"]) for a in written["accounts"]] == [
+        ("claude", 1, True), ("codex", 1, False), ("codex", 2, True)]
+    assert written["accounts"][0]["label"] == "work"
+    assert written["cswap"]["active"] == 2 and written["cswap_version"] == "0.29.0"
 
 
 # --- core ---------------------------------------------------------------------------------
@@ -637,14 +711,14 @@ def test_a_non_finite_pct_is_written_as_null(agent_env):
         raise ValueError(f"not JSON: {token}")
 
     status = make_status()
-    status.note_accounts({"active": 1, "auto_running": False, "accounts": [
+    status.note_cswap({"active": 1, "auto_running": False, "accounts": [
         {"number": 1, "email": None, "alias": None, "active": True,
          "usage": {"fiveHour": {"pct": float("nan"), "resetsAt": None},
                    "sevenDay": {"pct": float("inf"), "resetsAt": None}},
          "login_expires_at": None}]}, None)
     status.write([])
     data = json.loads(paths.status_path().read_text(), parse_constant=strict)
-    usage = data["accounts"]["accounts"][0]["usage"]
+    usage = data["cswap"]["accounts"][0]["usage"]
     assert usage == {"fiveHour": {"pct": None, "resetsAt": None},
                      "sevenDay": {"pct": None, "resetsAt": None}}
 

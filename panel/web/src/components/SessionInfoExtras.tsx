@@ -98,7 +98,7 @@ export function SessionInfoExtras({ session, machine: _machine, onChanged, onTab
         />
       )}
       <Item icon={<CopyPlus />} title="Duplicate" to={`/new?duplicate=${s.id}`} chevron />
-      {s.claude_session_id && <Item icon={<GitFork />} title="Fork" onClick={() => setForking(true)} />}
+      {s.agent_session_id && <Item icon={<GitFork />} title="Fork" onClick={() => setForking(true)} />}
       {s.origin !== 'external' && s.start_prompt && (
         <Item icon={<CalendarClock />} title="Repeat on a schedule" to={`/schedules/new?from=${s.id}`} chevron />
       )}

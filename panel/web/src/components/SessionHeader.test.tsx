@@ -11,7 +11,7 @@ function detail(over: Partial<SessionDetail['session']> = {}): SessionDetail {
     session: {
       id: 42, machine_id: 2, machine_name: 'studio', online: true, account: 1, origin: 'platform',
       title: 'Fix it', cwd: '/Users/me/app', model: 'opus', effort: 'high', permission_mode: 'auto',
-      state: 'running', display_state: 'running', needs_input_kind: null, markers: [],
+      state: 'running', display_state: 'running', needs_input_kind: null, markers: [], agent: 'claude',
       generation: 3, meta: {}, created_at: '2026-11-20T10:00:00Z', last_activity_at: null,
       ended_at: null, end_reason: null, tmux_name: 'cs-42', report: null, report_status: null,
       report_attachments: null, ...over,

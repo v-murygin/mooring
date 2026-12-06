@@ -1,9 +1,12 @@
 """Tails a session's Claude Code transcript and its subagent transcripts for the chat view.
 
 Per file: a byte-offset cursor and a partial-line buffer, so only complete lines leave and none
-twice; a file shorter than its cursor starts again at 0. Lines are shrunk (oversized tool results
-cut, base64 images replaced) while `start` and `end` stay true file offsets. Transcript text is
-never logged.
+twice; a file shorter than its cursor starts again at 0. Lines leave as written, with their true
+file offsets; the chat's converter cuts their text. Transcript text is never logged.
+
+A replay that starts inside a file starts at the first line of the assistant message its start
+falls in: the chat's ids count a message's blocks from its first line. The reads that find it
+count towards the replay's pass budget.
 
 A replay sends only the subagent files that belong to the lines it sends: the ones whose Task
 or Agent call is among them (in the main file or in a subagent file it sends), or, when no call
@@ -25,14 +28,16 @@ from pathlib import Path
 
 log = logging.getLogger("wm.transcript")
 
-MAX_TOOL_RESULT = 32 * 1024
-UNPARSED_PREFIX = 64 * 1024
 REPLAY_ENTRIES = 200
 REPLAY_MAX_BYTES = 1024 * 1024
 # The most bytes one `replay` or `poll` reads across every file of a session: a session
 # with hundreds of subagent files would otherwise queue tens of MB in one pass.
 PASS_MAX_BYTES = 4 * 1024 * 1024
 TAIL_BLOCK = 64 * 1024
+# The first backward read of `message_start`; each next one doubles, up to TAIL_BLOCK.
+BACK_BLOCK = 4 * 1024
+# How far back a replay's start looks for the first line of the message it falls in.
+MESSAGE_BACK_MAX_BYTES = 1024 * 1024
 META_MAX_BYTES = 64 * 1024
 # How much of a teammate's file is read for the time of its first line.
 START_MAX_BYTES = 256 * 1024
@@ -180,6 +185,8 @@ class FileCursor:
         self.path = path
         self.offset = offset
         self._pending = b""
+        # The file was found shorter than the cursor and is read again from 0.
+        self.restarted = False
 
     @property
     def position(self) -> int:
@@ -193,6 +200,7 @@ class FileCursor:
         if size < self.position:
             self.offset = 0
             self._pending = b""
+            self.restarted = True
         want = min(max_bytes, size - self.position)
         if want <= 0:
             return []
@@ -226,68 +234,100 @@ def _last_lines_start(path: Path, n: int) -> int:
     return 0
 
 
-def _dumps(value) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+def _lines_before(path: Path, offset: int, limit: int, used: list[int]):
+    """The complete lines that end at or before `offset`, a line start, latest first, as
+    `(start, bytes)`; read backwards from BACK_BLOCK bytes, doubling up to TAIL_BLOCK, at
+    most `limit` bytes in all. Each read's size is appended to `used`."""
+    floor = max(0, offset - limit)
+    pos = offset
+    step = BACK_BLOCK
+    buf = b""                                   # the bytes [pos, end of the last line left)
+    while True:
+        while buf:
+            i = buf.rfind(b"\n", 0, len(buf) - 1)
+            if i < 0:
+                if pos == 0:
+                    yield 0, buf[:-1]
+                break
+            yield pos + i + 1, buf[i + 1:-1]
+            buf = buf[:i + 1]
+        if pos <= floor:
+            return
+        size = min(step, pos - floor)
+        pos -= size
+        used.append(size)
+        buf = _read_at(path, pos, size) + buf
+        step = min(step * 2, TAIL_BLOCK)
 
 
-def _decoded_size(data) -> int:
-    if not isinstance(data, str):
-        return 0
-    return len("".join(data.split()).rstrip("=")) * 3 // 4
+def _line_at(path: Path, offset: int, used: list[int]) -> dict:
+    """The entry of the line at `offset`, read from BACK_BLOCK bytes, doubling up to
+    TAIL_BLOCK; empty when it is longer or not whole. Each read's size goes to `used`."""
+    step = BACK_BLOCK
+    while True:
+        head = _read_at(path, offset, step)
+        used.append(len(head))
+        cut = head.find(b"\n")
+        if cut >= 0:
+            return _parsed(head[:cut].decode("utf-8", errors="replace"))
+        if len(head) < step or step >= TAIL_BLOCK:
+            return {}
+        step = min(step * 2, TAIL_BLOCK)
 
 
-def _text(content) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "\n".join(b["text"] for b in content
-                         if isinstance(b, dict) and isinstance(b.get("text"), str))
-    return "" if content is None else _dumps(content)
+def _message_id(entry: dict) -> str | None:
+    m = entry.get("message")
+    msg_id = m.get("id") if isinstance(m, dict) else None
+    return msg_id if isinstance(msg_id, str) else None
 
 
-def _shrink_blocks(blocks: list) -> bool:
-    """Shrinks `blocks` in place; True when anything was cut."""
-    changed = False
-    for i, block in enumerate(blocks):
-        if not isinstance(block, dict):
-            continue
-        source = block.get("source")
-        if (block.get("type") == "image" and isinstance(source, dict)
-                and source.get("type") == "base64"):
-            blocks[i] = {"type": "image", "placeholder": True,
-                         "media_type": source.get("media_type"),
-                         "size": _decoded_size(source.get("data"))}
-            changed = True
-            continue
-        if isinstance(block.get("content"), list) and _shrink_blocks(block["content"]):
-            changed = True
-        if block.get("type") == "tool_result" and len(_dumps(block)) > MAX_TOOL_RESULT:
-            text = _text(block.get("content"))
-            block["content"] = text[:MAX_TOOL_RESULT]
-            block["truncated"] = True
-            block["length"] = len(text)
-            changed = True
-    return changed
+def _ends_turn(entry: dict) -> bool:
+    """A user line, or the `system` line Claude writes when a turn ends: no message of the
+    turn goes on past it."""
+    kind = entry.get("type")
+    return kind == "user" or (kind == "system" and entry.get("subtype") == "turn_duration")
 
 
-def shrink(line: str) -> str:
+def message_start(path: Path, offset: int,
+                  limit: int = MESSAGE_BACK_MAX_BYTES) -> tuple[int, int]:
+    """Where a read that would start at `offset` starts instead, and the bytes read to find
+    it. The start is the first line of the assistant message the lines before `offset` end
+    in, past any line that is neither a user nor an assistant line. It is `offset` itself
+    when a user line or the end of a turn comes first, when `offset` is no line start, when
+    the line at `offset` shows that message ended (a user line or another message), or when
+    the message's first line lies more than `limit` bytes before `offset`."""
+    used: list[int] = []
+    if offset <= 0:
+        return 0, 0
     try:
-        entry = json.loads(line)
-    except (ValueError, RecursionError):
-        prefix = line.encode("utf-8", errors="replace")[:UNPARSED_PREFIX]
-        return _dumps({"unparsed": prefix.decode("utf-8", errors="replace")})
-    if not isinstance(entry, dict):
-        return line
-    changed = False
-    message = entry.get("message")
-    if isinstance(message, dict) and isinstance(message.get("content"), list):
-        changed = _shrink_blocks(message["content"])
-    if "toolUseResult" in entry:
-        length = len(_dumps(entry["toolUseResult"]))
-        if length > MAX_TOOL_RESULT:
-            entry["toolUseResult"] = {"truncated": True, "length": length}
-            changed = True
-    return _dumps(entry) if changed else line
+        used.append(1)
+        if _read_at(path, offset - 1, 1) != b"\n":
+            return offset, sum(used)
+        message, start, bounded = None, offset, False
+        for line_start, raw in _lines_before(path, offset, limit, used):
+            entry = _parsed(raw.decode("utf-8", errors="replace"))
+            if _ends_turn(entry):
+                bounded = True
+                break
+            if entry.get("type") != "assistant":
+                if line_start == 0:
+                    bounded = True
+                continue
+            msg_id = _message_id(entry)
+            if msg_id is None or (message is not None and msg_id != message):
+                bounded = True
+                break
+            message, start = msg_id, line_start
+            bounded = line_start == 0
+        if message is None or not bounded:
+            return offset, sum(used)
+        after = _line_at(path, offset, used)
+        if after.get("type") == "user" or (
+                after.get("type") == "assistant" and _message_id(after) != message):
+            return offset, sum(used)
+        return start, sum(used)
+    except OSError:
+        return offset, sum(used)
 
 
 def _parsed(line: str) -> dict:
@@ -340,6 +380,40 @@ def subagent_calls(entries: list[Entry], answers: bool = False,
             if isinstance(call, str):
                 ids.add(call)
     return ids
+
+
+_TASK_TOOLS = (b'"TaskCreate"', b'"TaskUpdate"')
+
+
+def task_lines(path: Path, end: int, limit: int) -> list[str] | None:
+    """The lines before `end` that build a session's Task list: its TaskCreate and TaskUpdate
+    calls and the results that answer them. A line not whole by `end` is left out. None when
+    `end` lies beyond `limit` or those bytes cannot all be read. One read of `end` bytes, and
+    only the call lines and the results that name a call are parsed."""
+    if end <= 0:
+        return []
+    if end > limit:
+        return None
+    try:
+        data = _read_at(path, 0, end)
+    except OSError:
+        return None
+    if len(data) < end:
+        return None
+    out: list[str] = []
+    calls: set[str] = set()
+    for raw in data[:data.rfind(b"\n") + 1].split(b"\n")[:-1]:
+        if any(name in raw for name in _TASK_TOOLS):
+            line = raw.decode("utf-8", errors="replace")
+            out.append(line)
+            calls |= {b["id"] for b in _blocks(_parsed(line)) if isinstance(b, dict)
+                      and b.get("type") == "tool_use" and isinstance(b.get("id"), str)}
+        elif calls and b'"tool_result"' in raw and any(c.encode() in raw for c in calls):
+            line = raw.decode("utf-8", errors="replace")
+            out.append(line)
+            calls -= {b.get("tool_use_id") for b in _blocks(_parsed(line))
+                      if isinstance(b, dict)}
+    return out
 
 
 def first_time(entries: list[Entry]) -> float | None:
@@ -531,9 +605,11 @@ class Tailer:
         for older in self._older_mains(main, since):
             for key, path in self._discover(older).items():
                 if key in since and key not in current:
-                    cursor = FileCursor(path, _start_offset(path, since[key]))
-                    entries, used = self._read(cursor, min(REPLAY_MAX_BYTES, budget))
-                    budget -= used
+                    start, used = message_start(path, _start_offset(path, since[key]),
+                                                min(MESSAGE_BACK_MAX_BYTES, max(budget, 0)))
+                    cursor = FileCursor(path, start)
+                    entries, read = self._read(cursor, min(REPLAY_MAX_BYTES, budget - used))
+                    budget -= used + read
                     out.append((path, entries))
                     self._drain_later(cursor)
         main_key = _key_of(main)
@@ -563,20 +639,28 @@ class Tailer:
             waiting = left
         for key, path in waiting:
             self._dormant[key] = (path, _stamp(path))
-        return self._shrunk(out)
+        return self._described(out)
 
     def _replay_file(self, key: str, path: Path, since: dict, budget: int,
                      out: list[tuple[Path, list[Entry]]]) -> tuple[list[Entry], int]:
         """Reads one file for `replay` into `out`; its entries and the budget left. A file
         absent from `since` starts at its last REPLAY_ENTRIES lines."""
         offset = _start_offset(path, since[key]) if key in since else self._tail_start(path)
-        cursor = FileCursor(path, offset)
-        entries, used = self._read(cursor, min(REPLAY_MAX_BYTES, budget))
+        start, used = message_start(path, offset, min(MESSAGE_BACK_MAX_BYTES, max(budget, 0)))
+        cursor = FileCursor(path, start)
+        entries, read = self._read(cursor, min(REPLAY_MAX_BYTES, budget - used))
         self._cursors[key] = cursor
         out.append((path, entries))
-        return entries, budget - used
+        return entries, budget - used - read
 
-    def poll(self, max_bytes: int) -> Batch:
+    def poll(self, max_bytes: int, until: dict[str, int] | None = None) -> Batch:
+        """The new lines of every followed file, at most `max_bytes` of each. With `until`, a
+        file is read only up to its position there, and a file it does not name not at all."""
+        def limit(cursor: FileCursor, most: int) -> int:
+            if until is None:
+                return most
+            return max(0, min(most, until.get(_key_of(cursor.path), 0) - cursor.position))
+
         main = self._resolve_main()
         if main is not None and main != self._main:
             if self._main is not None:
@@ -596,7 +680,8 @@ class Tailer:
         out: list[tuple[Path, list[Entry]]] = []
         still = []
         for cursor, target in self._draining:
-            entries, used = self._read(cursor, min(max_bytes, budget, target - cursor.position))
+            entries, used = self._read(cursor, limit(cursor, min(max_bytes, budget,
+                                                                 target - cursor.position)))
             budget -= used
             out.append((cursor.path, entries))
             if cursor.position < target:
@@ -605,7 +690,7 @@ class Tailer:
         main_key = _key_of(self._main) if self._main is not None else None
         if main_key in self._cursors:
             cursor = self._cursors[main_key]
-            entries, used = self._read(cursor, min(max_bytes, budget))
+            entries, used = self._read(cursor, limit(cursor, min(max_bytes, budget)))
             budget -= used
             out.append((cursor.path, entries))
             self._wake(subagent_calls(entries, names=self._names), stamps)
@@ -620,14 +705,45 @@ class Tailer:
                     # The next poll starts with the first file this one did not reach.
                     self._turn = first + i
                     break
-                entries, used = self._read(cursor, min(max_bytes, budget))
+                entries, used = self._read(cursor, limit(cursor, min(max_bytes, budget)))
                 budget -= used
                 out.append((cursor.path, entries))
                 found |= subagent_calls(entries, names=self._names)
         # A call in a subagent file wakes its subagent for the next poll.
         if self._dormant:
             self._wake(found, False)
-        return self._shrunk(out)
+        return self._described(out)
+
+    def positions(self) -> dict[str, int]:
+        """The file key of every followed file and the end of its last complete line read:
+        the `since` a later `replay` continues from."""
+        out = {_key_of(cursor.path): cursor.offset for cursor, _ in self._draining}
+        out.update((key, cursor.offset) for key, cursor in self._cursors.items())
+        return out
+
+    def take_restarts(self) -> set[str]:
+        """The keys of the followed files read again from 0 since the last call."""
+        out = set()
+        for cursor in self._followed():
+            if cursor.restarted:
+                cursor.restarted = False
+                out.add(_key_of(cursor.path))
+        return out
+
+    def _followed(self) -> list[FileCursor]:
+        return [cursor for cursor, _ in self._draining] + list(self._cursors.values())
+
+    def sizes(self) -> dict[str, int]:
+        """The file key and the size now of every followed file: the `until` that reads what
+        they hold now and nothing written later."""
+        return {_key_of(cursor.path): _size(cursor.path) or 0 for cursor in self._followed()}
+
+    def behind(self, until: dict[str, int]) -> bool:
+        """Whether a followed file `until` names is not yet read up to its position there
+        (or up to its size, when it shrank or went)."""
+        return any(cursor.position < min(until[key], _size(cursor.path) or 0)
+                   for cursor in self._followed()
+                   if (key := _key_of(cursor.path)) in until)
 
     def _follow_new_files(self) -> None:
         """A cursor from 0 for every file of the followed main found since; never for a
@@ -637,6 +753,5 @@ class Tailer:
             if key not in self._dormant:
                 self._cursors.setdefault(key, FileCursor(path))
 
-    def _shrunk(self, batch: list[tuple[Path, list[Entry]]]) -> Batch:
-        return [(self._describe(path), [Entry(e.start, e.end, shrink(e.line)) for e in entries])
-                for path, entries in batch if entries]
+    def _described(self, batch: list[tuple[Path, list[Entry]]]) -> Batch:
+        return [(self._describe(path), entries) for path, entries in batch if entries]

@@ -21,8 +21,6 @@ KINDS = {"n": "needs_input", "f": "failed", "r": "report", "p": "paused", "d": "
          "g": "pr"}
 # Agent watchdog command codes.
 WATCHDOG = {"r": "restart", "s": "start", "t": "stop"}
-# Resume model codes: the model step of a session that has none of its own.
-MODELS = {"o": "opus", "s": "sonnet"}
 # Schedule preset codes of a session's [Schedule] screen.
 PRESETS = "dwmh"
 NOP = "nop"
@@ -44,9 +42,14 @@ _GRAMMAR = {prefix: re.compile(pattern, re.ASCII) for prefix, pattern in {
     "sc": rf"sc:(?P<s>{_ID})",
     "sx": rf"sx:(?P<s>{_ID}):(?P<b>{_BACK})",
     "sxc": rf"sxc:(?P<s>{_ID}):(?P<b>{_BACK})",
-    "rn": rf"rn:(?P<s>{_ID}):(?P<b>{_BACK})(?::(?P<model>[{''.join(MODELS)}]))?",
+    "rn": rf"rn:(?P<s>{_ID}):(?P<b>{_BACK})",
     "sa": rf"sa:(?P<s>{_ID}):(?P<b>{_BACK})",
     "su": rf"su:(?P<s>{_ID}):(?P<b>{_BACK})",
+    "cp": rf"cp:(?P<s>{_ID}):(?P<b>{_BACK})",
+    "cpc": rf"cpc:(?P<s>{_ID}):(?P<b>{_BACK})",
+    "mc": rf"mc:(?P<s>{_ID}):(?P<b>{_BACK})",
+    "mca": rf"mca:(?P<s>{_ID}):(?P<b>{_BACK})",
+    "mci": rf"mci:(?P<s>{_ID}):(?P<b>{_BACK})",
     "rp": rf"rp:(?P<s>{_ID})",
     "tp": rf"tp:(?P<s>{_ID})",
     "rr": rf"rr:(?P<s>{_ID})",
@@ -75,6 +78,9 @@ _GRAMMAR = {prefix: re.compile(pattern, re.ASCII) for prefix, pattern in {
     "ts": rf"ts:(?P<s>{_ID}):(?P<b>{_BACK})",
     "tsp": rf"tsp:(?P<s>{_ID}):(?P<k>[{PRESETS}])",
     "tt": rf"tt:(?P<s>{_ID})",
+    "pa": rf"pa:(?P<s>{_ID}):(?P<a>[1-9]\d{{0,3}})",
+    "pac": rf"pac:(?P<s>{_ID}):(?P<a>[1-9]\d{{0,3}})",
+    "pax": rf"pax:(?P<s>{_ID})",
 }.items()}
 _BACK_RE = re.compile(rf"(?:h|l(?P<f>[{FILTERS}])\.(?P<m>{_ID})\.(?P<p>{_PAGE})"
                       rf"|m(?P<mid>{_ID}))", re.ASCII)
@@ -86,9 +92,9 @@ def _out(data: str) -> str:
     return data
 
 
-def history_hash(claude_session_id: str) -> str:
+def history_hash(agent_session_id: str) -> str:
     """The 10-hex token a History button carries for one conversation."""
-    return hashlib.sha256(claude_session_id.encode("utf-8")).hexdigest()[:10]
+    return hashlib.sha256(agent_session_id.encode("utf-8")).hexdigest()[:10]
 
 
 # --- back tokens -------------------------------------------------------------------------------
@@ -145,9 +151,28 @@ def stop(s: int, b: str, confirm: bool = False) -> str:
     return _out(f"{'sxc' if confirm else 'sx'}:{s}:{b}")
 
 
-def resume_now(s: int, b: str, model: str | None = None) -> str:
-    """`model` is a code of MODELS, for a session with no model of its own."""
-    return _out(f"rn:{s}:{b}" + (f":{model}" if model else ""))
+def resume_now(s: int, b: str) -> str:
+    return _out(f"rn:{s}:{b}")
+
+
+def continue_in_panel(s: int, b: str, confirm: bool = False) -> str:
+    """A live hand-started session's Continue in panel (`cp`), and its confirm (`cpc`)."""
+    return _out(f"{'cpc' if confirm else 'cp'}:{s}:{b}")
+
+
+def continue_on_mac(s: int, b: str) -> str:
+    """A platform session's Continue on the Mac (`mc`)."""
+    return _out(f"mc:{s}:{b}")
+
+
+def continue_on_mac_after(s: int, b: str) -> str:
+    """Its choice in a turn: after the turn (`mca`)."""
+    return _out(f"mca:{s}:{b}")
+
+
+def continue_on_mac_now(s: int, b: str) -> str:
+    """Its choice in a turn: interrupt, then continue (`mci`)."""
+    return _out(f"mci:{s}:{b}")
 
 
 def archive(s: int, b: str) -> str:
@@ -274,6 +299,21 @@ def live_cancel(s: int) -> str:
     return _out(f"lxn:{s}")
 
 
+def continue_as(s: int, account: int) -> str:
+    """The paused notice's `Continue as #<account>` (`pa`)."""
+    return _out(f"pa:{s}:{account}")
+
+
+def continue_as_confirm(s: int, account: int) -> str:
+    """The Switch under the paused notice's Mac-switch warning (`pac`)."""
+    return _out(f"pac:{s}:{account}")
+
+
+def continue_as_cancel(s: int) -> str:
+    """The Cancel under that warning (`pax`): the notice's own buttons come back."""
+    return _out(f"pax:{s}")
+
+
 def topic(s: int) -> str:
     """The card's Topic button: open (making it when needed) the session's Telegram topic."""
     return _out(f"tt:{s}")
@@ -292,9 +332,9 @@ def _id(text: str, zero: bool = False) -> int:
 def parse(data: str) -> Route:
     """The route `data` names. `prefix` is the literal first field ("sxc", not "sx"); `args`
     holds the typed fields: ints `s`, `m`, `p`, `mid`, `n`, `t` (a schedule id), `id` (a watchdog
-    command or event); strs `b`, `f`, `h`, `c`, `k`, `w`, `model` (the model's word, only when the
-    data names one); bool `enabled` for `te`; `confirm` for the stop, watchdog, run-now and
-    delete pairs. ValueError on anything outside the grammar."""
+    command or event), `a` (an account number); strs `b`, `f`, `h`, `c`, `k`, `w`; bool `enabled`
+    for `te`; `confirm` for the stop, watchdog, run-now and delete pairs. ValueError on anything
+    outside the grammar."""
     if not isinstance(data, str) or len(data.encode("utf-8")) >= MAX_BYTES:
         raise ValueError("not a screen button")
     prefix = data.split(":", 1)[0]
@@ -312,10 +352,8 @@ def parse(data: str) -> Route:
             args["enabled"] = value == "1"
         elif name in ("m", "mid0"):
             args["m" if name == "m" else "mid"] = _id(value, zero=True)
-        elif name in ("p", "n"):
+        elif name in ("p", "n", "a"):
             args[name] = int(value)
-        elif name == "model":
-            args[name] = MODELS[value]
         elif name == "b":
             back_target(value)  # range-checks the ids inside the token
             args[name] = value

@@ -5,8 +5,9 @@ A dialog of several questions, or with a multi-select one, gets core's one Answe
 edits the same message: a single-select option picks and moves on, a multi-select option ticks
 itself and Next moves on, Other... asks for the text with a force reply, Back goes one step
 back. The last step reviews every answer above Submit and Start over. Submit sends the whole
-answer to core, which consumes the marker once and answers the keys; they are typed through
-the panel as an answer button's are, and the message ends with the answers and the time.
+answer to core, which consumes the marker once and returns the answers; they go to the agent
+through the panel as an answer button's decision does, and the message ends with the answers and
+the time.
 
 callback_data: `aq:<session>:<marker>:<op>`, `op` one of `go`, `p<q>.<i>` (pick), `t<q>.<i>`
 (tick), `n<q>` (next), `o<q>` (other), `b<q>` (back; `q` is the step it leaves, the review
@@ -22,7 +23,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 
-from . import actions, answer_buttons, ui
+from . import answer_buttons, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
@@ -285,7 +286,7 @@ def handles_reply(ctx, message: dict, target: dict) -> bool:
 
 
 def _submit(ctx, callback: dict, key, draft: Draft) -> None:
-    """Send the whole answer: consume in core, type the keys, end the message with the
+    """Send the whole answer: consume in core, hand it to the agent, end the message with the
     answers; a send that did not land reopens the dialog and keeps the review for a retry."""
     form_id = callback["message"]["message_id"]
     try:
@@ -320,13 +321,12 @@ def _submit(ctx, callback: dict, key, draft: Draft) -> None:
         _closed(ctx, callback, key, answer_buttons.NOT_OPEN)
         return
 
-    # Consumed: as with an answer button, no Telegram failure may skip the keys or the reopen.
+    # Consumed: as with an answer button, no Telegram failure may skip the send or the reopen.
     answer_buttons._tg_safe(ctx.tg.answer_callback, callback["id"])
     answer_buttons._tg_safe(ctx.tg.edit_reply_markup, ctx.chat_id, form_id, None)
-    result = ctx.panel.send_keys(draft.session_id, answer["keys"], answer.get("expect"))
+    result = answer_buttons.send_answer(ctx, draft.session_id, answer)
     if result == "sent":
         _drafts.pop(key, None)
-        actions.typed(ctx, draft.session_id)
         text = "\n".join([*_summary(draft), "", answer_buttons.answered_line(ANSWERED)])
         answer_buttons._tg_safe(ui.put, ctx, form_id, text)
         return

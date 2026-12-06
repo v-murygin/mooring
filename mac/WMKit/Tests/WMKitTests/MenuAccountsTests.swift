@@ -6,78 +6,101 @@ struct MenuAccountsTests {
     private let now = utc("2026-11-22T15:43:00Z")
     private let newYork = TimeZone(identifier: "America/New_York")!
 
-    private func snapshot(autoRunning: Bool = false, active: Int = 2) throws -> AccountsSnapshot {
-        func account(_ number: Int, _ alias: String, _ five: Double, _ seven: Double) -> [String: Any] {
-            [
-                "number": number, "email": "\(alias)@example.com", "alias": alias, "active": number == active,
-                "usage": [
-                    "fiveHour": ["pct": five, "resetsAt": "2026-11-22T19:00:00Z"],
-                    "sevenDay": ["pct": seven, "resetsAt": "2026-11-25T05:00:00Z"],
-                ],
-                "login_expires_at": NSNull(),
-            ]
-        }
-        let object: [String: Any] = [
-            "read_at": "2026-11-22T15:42:00Z", "active": active, "auto_running": autoRunning,
-            "accounts": [account(1, "work", 40, 72), account(2, "home", 10, 20)],
+    private func entry(_ agent: String, _ id: Int, _ label: String, active: Bool, _ five: Double, _ seven: Double)
+        -> [String: Any]
+    {
+        [
+            "agent": agent, "id": id, "label": label, "active": active, "signed_in": true,
+            "usage": [
+                "fiveHour": ["pct": five, "resetsAt": "2026-11-22T19:00:00Z"],
+                "sevenDay": ["pct": seven, "resetsAt": "2026-11-25T05:00:00Z"],
+            ],
         ]
-        return try ContractDecoder.make().decode(AccountsSnapshot.self, from: ContractFiles.json(object))
     }
 
-    private func plan(
-        _ accounts: AccountsSnapshot, show: Bool = true, canSwitch: Bool = true
-    ) -> MenuAccountsPlan? {
-        MenuAccountsPlan.make(
-            accounts: accounts, shown: show, canSwitch: canSwitch, now: now, timeZone: newYork
-        )
+    private func status(
+        autoRunning: Bool = false, active: Int = 2, extra: [[String: Any]] = []
+    ) throws -> AgentStatus {
+        try ContractFiles.decode(AgentStatus.self, "status-v1.json") { object in
+            object["accounts"] = [
+                entry("claude", 1, "work", active: active == 1, 40, 72),
+                entry("claude", 2, "home", active: active == 2, 10, 20),
+            ] + extra
+            var cswap = object["cswap"] as! [String: Any]
+            cswap["auto_running"] = autoRunning
+            object["cswap"] = cswap
+        }
+    }
+
+    private func plan(_ status: AgentStatus, show: Bool = true, canSwitch: Bool = true) -> MenuAccountsPlan? {
+        MenuAccountsPlan.make(status: status, shown: show, canSwitch: canSwitch, now: now, timeZone: newYork)
+    }
+
+    private func claudeItems(_ plan: MenuAccountsPlan?) throws -> [MenuAccountsPlan.Item] {
+        try #require(plan?.groups.first { $0.agent == "claude" }).items
     }
 
     @Test func theMenuHasNoAccountsSectionWhenThePreferenceHidesThemNorAnAutoSwitchLine() throws {
-        let running = try snapshot(autoRunning: true)
+        let running = try status(autoRunning: true)
 
         #expect(plan(running, show: false) == nil)
         #expect(plan(running, show: true)?.showsAutoSwitch == true)
-        #expect(plan(try snapshot(autoRunning: false))?.showsAutoSwitch == false)
+        #expect(plan(try status(autoRunning: false))?.showsAutoSwitch == false)
     }
 
     @Test func anEmptyListOfAccountsHasNoSection() throws {
-        let empty = try ContractDecoder.make().decode(
-            AccountsSnapshot.self,
-            from: ContractFiles.json(["active": NSNull(), "auto_running": false, "accounts": []])
-        )
+        let empty = try ContractFiles.decode(AgentStatus.self, "status-v1.json") { $0["accounts"] = [] }
 
         #expect(plan(empty) == nil)
     }
 
     @Test func theActiveAccountIsChecked() throws {
-        let items = try #require(plan(try snapshot(active: 2))).items
+        let items = try claudeItems(plan(try status(active: 2)))
 
         #expect(items.map(\.checked) == [false, true])
         #expect(items.map(\.name) == ["work", "home"])
         #expect(items[0].detail == "5h 40% · 7d 72% · resets Nov 25, 00:00")
         #expect(items[1].detail == "5h 10% · 7d 20% · resets Nov 25, 00:00")
+        #expect(items[0].fiveHourPct == 40 && items[0].sevenDayPct == 72)
     }
 
     @Test func choosingAnInactiveAccountSwitchesAndTheActiveOneDoesNothing() throws {
-        let plan = try #require(plan(try snapshot(active: 2)))
+        let items = try claudeItems(plan(try status(active: 2)))
 
-        #expect(plan.items[0].action == .switchTo(number: 1, name: "work"))
-        #expect(plan.items[1].action == .nothing)
+        #expect(items[0].action == .switchTo(number: 1, name: "work"))
+        #expect(items[1].action == .nothing)
     }
 
     @Test func anAgentWithoutSwitchingOpensSettingsAccountsAndKeepsTheSwitchInThePanel() throws {
-        let plan = try #require(plan(try snapshot(), canSwitch: false))
+        let items = try claudeItems(plan(try status(), canSwitch: false))
 
-        #expect(plan.items.map(\.action) == [.openSettings, .openSettings])
+        #expect(items.map(\.action) == [.openSettings, .openSettings])
         #expect(AccountSwitchText.keepsPanelButton(canSwitch: false))
         #expect(!AccountSwitchText.keepsPanelButton(canSwitch: true))
     }
 
     @Test func onlyASwitchWaitsForTheLock() throws {
-        let plan = try #require(plan(try snapshot(active: 2)))
+        let items = try claudeItems(plan(try status(active: 2)))
 
-        #expect(plan.items.map(\.action.switches) == [true, false])
+        #expect(items.map(\.action.switches) == [true, false])
         #expect(!MenuAccountAction.openSettings.switches)
+    }
+
+    @Test func menuGroupsByAgent() throws {
+        var signedOut = entry("codex", 2, "Codex 2", active: false, 0, 0)
+        signedOut["signed_in"] = false
+        signedOut["usage"] = NSNull()
+        let plan = try #require(plan(try status(extra: [
+            entry("codex", 1, "b@example.com", active: true, 12, 30), signedOut,
+        ])))
+
+        #expect(plan.groups.map(\.agent) == ["claude", "codex"])
+        #expect(plan.groups.map(\.title) == ["Claude Code", "Codex"])
+        let codex = plan.groups[1].items
+        #expect(codex.map(\.name) == ["b@example.com", "Codex 2"])
+        #expect(codex.map(\.action) == [.openSettings, .openSettings])
+        #expect(codex.map(\.checked) == [true, false])
+        #expect(codex[1].detail == "Not signed in")
     }
 
     @Test func theFootnoteOnlyPromisesSwitchingHereWhenTheAgentCanDoIt() {

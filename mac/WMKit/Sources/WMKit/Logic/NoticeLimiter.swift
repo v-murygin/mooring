@@ -7,12 +7,15 @@ public struct HealthNotice: Equatable, Sendable {
     public let body: String
     /// The Settings tab a click opens.
     public let opens: SettingsTab
+    /// The handed-over session a click continues in Terminal; nil for a notice that opens a tab.
+    public let continuesSession: Int?
 
-    public init(id: String, title: String, body: String, opens: SettingsTab) {
+    public init(id: String, title: String, body: String, opens: SettingsTab, continuesSession: Int? = nil) {
         self.id = id
         self.title = title
         self.body = body
         self.opens = opens
+        self.continuesSession = continuesSession
     }
 
     public static func problem(_ condition: HealthCondition, facts: HealthFacts, now: Date) -> HealthNotice {

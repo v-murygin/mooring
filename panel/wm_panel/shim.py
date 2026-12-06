@@ -95,14 +95,14 @@ async def _forward(request: Request, method: str, path: str,
 
 
 _NEW_SESSION = {
-    "machine_id": int, "cwd": str, "model": str, "effort": str, "permission_mode": str,
-    "prompt": str, "title": str, "switch_to": int, "resume_from": str,
+    "machine_id": int, "cwd": str, "agent": str, "model": str, "effort": str,
+    "permission_mode": str, "prompt": str, "title": str, "account": int, "resume_from": str,
     "fork_from": int, "fork_at": str, "worktree": bool,
 }
 _RESUME = {
-    "model": str, "effort": str, "permission_mode": str, "message": str, "switch_to": int,
+    "agent": str, "model": str, "effort": str, "permission_mode": str, "message": str, "account": int,
 }
-_ANSWER = {"marker_id": int, "choice": str, "generation": int, "text": str}
+_ANSWER = {"marker_id": int, "generation": int, "decision": str, "answers": list}
 
 
 @router.get("/sessions")
@@ -130,7 +130,18 @@ async def stop_session(session_id: int):
 
 @router.post("/sessions/{session_id}/resume")
 async def resume_session(session_id: int, request: Request):
-    return await _forward(request, "POST", f"/api/sessions/{session_id}/resume", _RESUME)
+    # No `account` keeps the session's pin; an explicit null unpins, so it is forwarded.
+    try:
+        body = await _body(request, _RESUME, clearable=("account",))
+    except BadField as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+    return await _proxy("POST", f"/api/sessions/{session_id}/resume", body)
+
+
+@router.post("/sessions/{session_id}/handoff")
+async def handoff_session(session_id: int):
+    # The body is never read: Continue on the Mac carries no arguments.
+    return await _proxy("POST", f"/api/sessions/{session_id}/handoff", {})
 
 
 @router.post("/sessions/archive-ended")
@@ -411,7 +422,7 @@ async def _read_capped(request: Request) -> bytes | None:
 @router.post("/sessions/{session_id}/attachments")
 async def upload_attachment(session_id: int, request: Request):
     """Raw bytes in, `201 {path, name, size}` out: the absolute path the agent wrote the
-    file to. No writer claim: an upload types nothing."""
+    file to."""
     name = _filename(request)
     if name is None:
         return JSONResponse({"detail": "X-WM-Filename must name the file"}, status_code=400)
@@ -426,7 +437,7 @@ async def upload_attachment(session_id: int, request: Request):
     session, refusal = await _session_row(session_id)
     if refusal is not None:
         return refusal
-    if session.get("origin") not in ("platform", "local") or session.get("state") == "ended":
+    if session.get("origin") != "platform" or session.get("state") == "ended":
         return JSONResponse({"detail": "this session cannot take attachments"}, status_code=409)
     try:
         path = await relay.upload(session["machine_id"], str(session_id), name, mime, data,
@@ -442,8 +453,8 @@ async def upload_attachment(session_id: int, request: Request):
 # --- schedules --------------------------------------------------------------------------
 
 _SCHEDULE = {
-    "name": str, "machine_id": int, "cwd": str, "prompt": str, "title": str, "model": str,
-    "effort": str, "permission_mode": str, "switch_to": int, "worktree": bool,
+    "name": str, "machine_id": int, "cwd": str, "prompt": str, "title": str, "agent": str,
+    "model": str, "effort": str, "permission_mode": str, "account": int, "worktree": bool,
     "recurrence": dict, "tz": str, "overlap": str, "catch_up_minutes": int, "enabled": bool,
 }
 _NEW_SCHEDULE = {**_SCHEDULE, "from_session": int}
@@ -475,7 +486,7 @@ async def get_schedule(schedule_id: int):
 async def patch_schedule(schedule_id: int, request: Request):
     # null is the only way to clear these two, so an explicit null is forwarded.
     try:
-        body = await _body(request, _SCHEDULE, clearable=("title", "switch_to"))
+        body = await _body(request, _SCHEDULE, clearable=("title", "account"))
     except BadField as exc:
         return JSONResponse({"detail": str(exc)}, status_code=400)
     return await _proxy("PATCH", f"/api/schedules/{schedule_id}", body)

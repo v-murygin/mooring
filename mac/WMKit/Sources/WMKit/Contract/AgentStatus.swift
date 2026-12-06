@@ -19,17 +19,34 @@ public struct AgentStatus: Decodable, Sendable, Equatable {
     public let sessions: [SessionRow]
     public let sessionsLive: Int
     public let sessionsWaiting: Int
+    /// Each agent the catalog knows: version, sign-in, models.
+    public let agents: [AgentRow]
+    /// Every agent's accounts, as the heartbeat sends them.
+    public let accounts: [AccountEntry]
     /// The last cswap read that worked; nil when cswap is missing or never answered.
-    public let accounts: AccountsSnapshot?
+    public let cswap: AccountsSnapshot?
     public let cswapVersion: String?
     public let roots: [String]
     public let keepAwake: KeepAwakeState?
+    private let storedHandoffs: [HandoffRow]?
+
+    /// Sessions handed over to this Mac whose record `tether continue` reads; none from an
+    /// agent before handoffs.
+    public var handoffs: [HandoffRow] { storedHandoffs ?? [] }
 
     private enum CodingKeys: String, CodingKey {
         case v, writtenAt, agentVersion, pid, startedAt, machineId, machineName, server, stuck, core
-        case panel, sessions, sessionsLive, sessionsWaiting, accounts, cswapVersion, roots, keepAwake
+        case panel, sessions, sessionsLive, sessionsWaiting, agents, accounts, cswap, cswapVersion, roots
+        case keepAwake
         case launcherPID = "launcherPid"
+        case storedHandoffs = "handoffs"
     }
+}
+
+/// One handoff record: the session number and when the agent wrote it. No folder or id.
+public struct HandoffRow: Decodable, Sendable, Equatable {
+    public let sessionId: Int
+    public let at: Date
 }
 
 /// The heartbeat to core.
@@ -59,6 +76,44 @@ public struct SessionRow: Decodable, Sendable, Equatable {
     public let alive: Bool
     public let waiting: Bool
     public let createdAt: Date?
+}
+
+/// One agent of the catalog. No path, no model names.
+public struct AgentRow: Decodable, Sendable, Equatable {
+    public let agent: String
+    public let version: String?
+    public let signedIn: Bool
+    /// How many models the agent offers.
+    public let models: Int
+    public let minVersion: String?
+    public let belowMin: Bool
+}
+
+/// One account of one agent: a cswap account of Claude's, a Codex home. A label is the most it
+/// carries.
+public struct AccountEntry: Decodable, Sendable, Equatable {
+    public let agent: String
+    /// cswap's number for Claude, the place in `codex_homes` for Codex; from 1.
+    public let id: Int
+    public let label: String?
+    public let active: Bool
+    public let signedIn: Bool
+    /// Nil also for usage this app cannot read: one bad row does not sink the whole status.
+    public let usage: Account.Usage?
+
+    private enum CodingKeys: String, CodingKey {
+        case agent, id, label, active, signedIn, usage
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        agent = try container.decode(String.self, forKey: .agent)
+        id = try container.decode(Int.self, forKey: .id)
+        label = try container.decodeIfPresent(String.self, forKey: .label)
+        active = try container.decode(Bool.self, forKey: .active)
+        signedIn = try container.decode(Bool.self, forKey: .signedIn)
+        usage = (try? container.decodeIfPresent(Account.Usage.self, forKey: .usage)) ?? nil
+    }
 }
 
 public struct AccountsSnapshot: Decodable, Sendable, Equatable {

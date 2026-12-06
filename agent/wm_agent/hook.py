@@ -20,6 +20,17 @@ from wm_agent import spool as spool_mod
 
 MAX_STDIN = 8 * 1024 * 1024
 
+# Set by the bridge for the agent process it starts. Such a `claude` is a platform session the
+# agent reads from its protocol, so the hook writes nothing for it.
+BRIDGED_ENV = "WM_BRIDGED"
+
+# How Claude Code was launched, set in the environment of its hooks. The values are those of its
+# `app.entrypoint` (docs: monitoring-usage); `SessionStart` carries the app as `runs_in`, and
+# every other value (an SDK, a cloud session, Slack, unset) as none.
+RUNS_IN_ENV = "CLAUDE_CODE_ENTRYPOINT"
+RUNS_IN = {"cli": "terminal", "claude-desktop": "desktop", "claude-desktop-3p": "desktop",
+           "claude-vscode": "ide"}
+
 ASK_TOOL = "AskUserQuestion"
 # The tools whose PostToolUse input differs from their request's, so their call key cannot
 # match; every other tool's input is identical.
@@ -35,8 +46,8 @@ TASK_NOTIFICATION = "<task-notification>"
 OVERSIZE_KEY = "oversize"
 
 
-def base_record(event_type: str, *, claude_pid: int | None, claude_pid_start: datetime | None,
-                cwd: str | None, claude_session_id: str | None, wm_session_id: int | None,
+def base_record(event_type: str, *, agent_pid: int | None, agent_pid_start: datetime | None,
+                cwd: str | None, agent_session_id: str | None, wm_session_id: int | None,
                 fields: dict, now: datetime, session_id: int | None = None,
                 generation: int | None = None) -> dict:
     return {
@@ -44,10 +55,10 @@ def base_record(event_type: str, *, claude_pid: int | None, claude_pid_start: da
         "event_id": str(uuid.uuid4()),
         "at": now.isoformat(),
         "type": event_type,
-        "claude_session_id": claude_session_id,
+        "agent_session_id": agent_session_id,
         "cwd": cwd,
-        "claude_pid": claude_pid,
-        "claude_pid_start": claude_pid_start.isoformat() if claude_pid_start else None,
+        "agent_pid": agent_pid,
+        "agent_pid_start": agent_pid_start.isoformat() if agent_pid_start else None,
         "wm_session_id": wm_session_id,
         "session_id": session_id,
         "generation": generation,
@@ -66,13 +77,19 @@ def _wm_session_id(env: Mapping[str, str]) -> int | None:
         return None
 
 
+def runs_in(value: str | None) -> str | None:
+    return RUNS_IN.get(value) if isinstance(value, str) else None
+
+
 def build_record(event: str, payload: dict, env: Mapping[str, str], now: datetime, *,
-                 claude_pid: int | None, claude_pid_start: datetime | None) -> dict:
-    return base_record(event, claude_pid=claude_pid, claude_pid_start=claude_pid_start,
+                 agent_pid: int | None, agent_pid_start: datetime | None) -> dict:
+    fields = allowlisted_fields(event, payload)
+    if event == "SessionStart":
+        fields["runs_in"] = runs_in(env.get(RUNS_IN_ENV))
+    return base_record(event, agent_pid=agent_pid, agent_pid_start=agent_pid_start,
                        cwd=_str(payload.get("cwd")),
-                       claude_session_id=_str(payload.get("session_id")),
-                       wm_session_id=_wm_session_id(env),
-                       fields=allowlisted_fields(event, payload), now=now)
+                       agent_session_id=_str(payload.get("session_id")),
+                       wm_session_id=_wm_session_id(env), fields=fields, now=now)
 
 
 def call_key(agent_id: str | None, tool_name: str, tool_input: object) -> str:
@@ -165,7 +182,7 @@ def update_markers(event: str, record: dict, spool: Path | None = None) -> None:
     never goes while core still holds its counterpart open: the exact call key first, the
     oldest of the same agent and tool only for INPUT_CHANGES, the oldest key-less one for an
     oversize record, and every marker of the pid on `/clear`."""
-    pid = record.get("claude_pid")
+    pid = record.get("agent_pid")
     fields = record.get("fields") or {}
     if pid is None:
         return
@@ -215,6 +232,8 @@ def _run(argv: list[str]) -> None:
         # read the rest unkept: claude writes the whole payload, and an unread pipe breaks
         while sys.stdin.buffer.read(1024 * 1024):
             pass
+    if os.environ.get(BRIDGED_ENV):
+        return
     payload: dict = {}
     if not oversize:
         payload = json.loads(data)
@@ -223,21 +242,21 @@ def _run(argv: list[str]) -> None:
     event = argv[0] if argv else _str(payload.get("hook_event_name"))
     if not event:
         return
-    claude_pid = procs.claude_ancestor()
-    if claude_pid is None:
+    agent_pid = procs.claude_ancestor()
+    if agent_pid is None:
         return
-    if event in POST_EVENTS and not spool_mod.has_markers(claude_pid):
+    if event in POST_EVENTS and not spool_mod.has_markers(agent_pid):
         return
     now = datetime.now(UTC)
-    claude_pid_start = procs.start_time(claude_pid)
+    agent_pid_start = procs.start_time(agent_pid)
     if oversize:
-        record = base_record(event, claude_pid=claude_pid, claude_pid_start=claude_pid_start,
-                             cwd=None, claude_session_id=None,
+        record = base_record(event, agent_pid=agent_pid, agent_pid_start=agent_pid_start,
+                             cwd=None, agent_session_id=None,
                              wm_session_id=_wm_session_id(os.environ),
                              fields={"oversize": True}, now=now)
     else:
-        record = build_record(event, payload, os.environ, now, claude_pid=claude_pid,
-                              claude_pid_start=claude_pid_start)
+        record = build_record(event, payload, os.environ, now, agent_pid=agent_pid,
+                              agent_pid_start=agent_pid_start)
     update_markers(event, record)
     spool_mod.append(record)
 

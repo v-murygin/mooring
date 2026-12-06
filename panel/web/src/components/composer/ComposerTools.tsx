@@ -23,13 +23,13 @@ function pastedName(file: File, at: number, i: number): File {
  *  on the composer goes the same way. Each file becomes a chip
  *  (ComposerAttachments) and starts uploading at once.
  *
- *  Only for the writer of a live platform or local session on an agent
+ *  Only for a live platform session on an agent
  *  0.4.0+ (`features`); off while the Mac is offline. */
 export function ComposerTools() {
-  const { session, features, writer, offline, textareaRef, note } = useComposer()
+  const { session, features, offline, textareaRef, note } = useComposer()
   const { items, add } = useUploads(session.id)
   const input = useRef<HTMLInputElement>(null)
-  const enabled = features && writer && session.origin !== 'external' && session.state !== 'ended'
+  const enabled = features && session.origin !== 'external' && session.state !== 'ended'
 
   // The latest of each, for the native listeners below.
   const take = useRef<(files: File[]) => void>(() => {})

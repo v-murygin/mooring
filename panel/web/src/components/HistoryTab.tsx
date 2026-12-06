@@ -11,10 +11,14 @@ import { Button } from '@/components/ui/button'
 /** One past conversation as the machine's agent reads it from its transcripts.
  *  Any field but the id can be null: a transcript with no title, or no cwd yet. */
 interface HistoryItem {
-  claude_session_id: string
+  /** The agent the conversation is of: a resume runs that agent. */
+  agent: string | null
+  agent_session_id: string
   cwd: string | null
   title: string | null
   last_at: string | null
+  /** The Codex home the thread was found in; a resume reopens it there. Left out for Claude. */
+  account?: number
 }
 
 type State =
@@ -61,17 +65,20 @@ export function HistoryTab({ machineId }: { machineId: number }) {
     return <li className="px-4 py-3 text-body text-muted-foreground">No conversations yet</li>
   }
 
-  const resume = (item: HistoryItem & { cwd: string }) => navigate(
+  const resume = (item: HistoryItem & { cwd: string; agent: string }) => navigate(
     `/new?machine=${machineId}&cwd=${encodeURIComponent(item.cwd)}`
-    + `&resume_from=${encodeURIComponent(item.claude_session_id)}`,
+    + `&agent=${encodeURIComponent(item.agent)}&resume_from=${encodeURIComponent(item.agent_session_id)}`
+    + (Number.isInteger(item.account) ? `&account=${item.account}` : ''),
   )
   return (
     <>
       {state.items.map((item) => {
         const cwd = item.cwd
+        // A resume runs the conversation's agent: a row that names none cannot be resumed.
+        const agent = typeof item.agent === 'string' ? item.agent : null
         return (
           <Item
-            key={item.claude_session_id}
+            key={item.agent_session_id}
             title={item.title ?? <span className="text-muted-foreground">Untitled</span>}
             subtitle={(
               <>
@@ -82,9 +89,9 @@ export function HistoryTab({ machineId }: { machineId: number }) {
                 <Age iso={item.last_at} />
               </>
             )}
-            right={cwd && (
+            right={cwd && agent !== null && (
               <Button size="sm" variant="quiet" aria-label={`Continue ${item.title ?? 'Untitled'}`}
-                onClick={() => resume({ ...item, cwd })}>
+                onClick={() => resume({ ...item, cwd, agent })}>
                 Continue
               </Button>
             )}

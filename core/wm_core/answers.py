@@ -1,8 +1,11 @@
-"""Answer buttons: what a needs-input session offers, the compare-and-set that consumes its one
-open marker, the reopen after an undelivered answer, and the Telegram reply lookup.
+"""Answers: what a needs-input session offers, the compare-and-set that consumes its one open
+marker and returns the protocol's answer, the reopen after an undelivered answer, and the
+Telegram reply lookup.
 
-A button is offered and accepted only while exactly one marker is open: the TUI shows one dialog
-at a time. Lock order: the `sessions` row, then the `session_events` row. Never imports `notify`.
+An approval is answered with one of the decisions its marker offers (`allow`, `allow_always`,
+`deny`); a question with a whole answer, one `{picks, other}` per question. An answer is offered
+and accepted only while exactly one marker is open on a platform session. Lock order: the
+`sessions` row, then the `session_events` row. Never imports `notify`.
 """
 
 from __future__ import annotations
@@ -14,66 +17,55 @@ from datetime import datetime
 
 from psycopg.types.json import Jsonb
 
-from . import dialog_keys, http, states, telegram_bot
+from . import http, states, telegram_bot
 
 NOT_OPEN = "This question is no longer open"
 IN_TERMINAL = "Answer in the terminal"
 IN_PANEL = "Answer in the panel"
+NOT_OFFERED = "That decision is not offered"
+DOES_NOT_FIT = "the answer does not fit the questions"
 CALLBACK_MAX_BYTES = 64
 # AskUserQuestion's own limit on the questions of one dialog.
 MAX_QUESTIONS = 4
-# The free text of one question; four of them stay well inside the panel relay's key frame.
+# The free text of one question.
 OTHER_MAX_CHARS = 1000
 ANSWER_LABEL = "Answer"
+
+# The decisions an approval can offer; a marker's options outside this list are not offered.
+DECISIONS = ("allow", "allow_always", "deny")
+# The label of each decision's Telegram notice button; the go-ahead is green and the refusal red
+# (Bot API `InlineKeyboardButton.style`). Only the notice builder (`callbacks_for`) reads the
+# labels: each front writes its own for what `offer` returns.
+DECISION_LABELS = {"allow": "Allow", "allow_always": "Always allow", "deny": "Deny"}
+_STYLES = {"allow": "success", "deny": "danger"}
 
 _BIGINT_MAX = 2**63 - 1
 
 
 class NotOpen(Exception):
-    """The marker is gone, the session moved on, or the choice does not answer this dialog."""
+    """The marker is gone, the session moved on, or the session is the owner's own terminal."""
 
 
-def _choice_kind(choice: str, marker: states.Marker) -> str:
-    """The marker kind a choice belongs to: permission choices answer only a permission."""
-    return "permission" if choice in dialog_keys.PERMISSION_CHOICES else marker.kind
+class BadAnswer(Exception):
+    """A decision the marker does not offer, or a whole answer that does not fit its questions."""
 
 
-def _choices(marker: states.Marker) -> list[str]:
-    if marker.kind == "question":
-        return [str(i) for i in range(len(marker.options))] + [dialog_keys.OTHER]
-    if marker.kind == "elicitation":
-        return [str(i) for i in range(len(marker.options))]
-    return []
+def _decisions(marker: states.Marker) -> list[str]:
+    return [d for d in marker.options if d in DECISIONS]
 
 
 def _buttons(marker: states.Marker) -> list[dict]:
-    """The marker's buttons; [] when the platform does not map its dialog. A question with an
-    option the keys cannot reach maps as a whole to nothing."""
-    if marker.multi:
+    """The approval's buttons, from the decisions its marker offers; [] for any other marker."""
+    if marker.kind != "permission" or marker.request_id is None:
         return []
-    if marker.kind == "permission":
-        labels = dialog_keys.permission_labels(marker.tool_name) or {}
-        return [{"choice": c, "label": label} for c, label in labels.items()]
-    if marker.kind == "elicitation" and marker.tool_name not in ("enum", "boolean"):
-        return []
-    found = []
-    for choice in _choices(marker):
-        label = dialog_keys.label_for(marker.kind, marker.tool_name, choice, marker.options)
-        if label is not None:
-            found.append({"choice": choice, "label": label})
-        elif marker.kind == "question" and choice != dialog_keys.OTHER:
-            return []
-    return found
+    return [{"decision": d} for d in _decisions(marker)]
 
 
 def form_of(marker: states.Marker) -> list[dict] | None:
-    """The questions of an AskUserQuestion dialog the buttons cannot answer in one press (more
-    than one question, or a multi-select one) and a whole answer can: `[{text, options,
-    multi}]`, else None."""
-    if marker.kind != "question" or not marker.multi:
-        return None
-    if not 1 <= len(marker.questions) <= MAX_QUESTIONS or any(
-            dialog_keys.free_text_keys(q.options) is None for q in marker.questions):
+    """The questions of a question marker the agent waits on, `[{text, options, multi}]`, else
+    None."""
+    if (marker.kind != "question" or marker.request_id is None
+            or not 1 <= len(marker.questions) <= MAX_QUESTIONS):
         return None
     return [{"text": q.text, "options": list(q.options), "multi": q.multi}
             for q in marker.questions]
@@ -81,7 +73,7 @@ def form_of(marker: states.Marker) -> list[dict] | None:
 
 def _offer(origin: str, state: str, markers: tuple[states.Marker, ...]) -> dict:
     if origin == "external":
-        # its keys cannot be typed: a press would consume the marker and leave the dialog open
+        # the owner's own terminal holds the dialog: nothing here can answer it
         return {"buttons": [], "reason": IN_TERMINAL}
     if state != "needs_input":
         return {"buttons": [], "reason": None}
@@ -98,32 +90,33 @@ def _offer(origin: str, state: str, markers: tuple[states.Marker, ...]) -> dict:
 
 
 def offer(session: dict) -> dict:
-    """`{buttons: [{choice, label}], reason}` for a session row (`origin`, `state`, `markers`),
-    with `questions` for a dialog answered as a whole (`form_of`)."""
+    """`{buttons: [{decision}], reason}` for a session row (`origin`, `state`, `markers`),
+    with `questions` for a question answered as a whole (`form_of`)."""
     return _offer(session["origin"], session["state"], states.markers_from_rows(session["markers"]))
 
 
+def _callback_data(data: str) -> str:
+    """`data` when Telegram accepts it as a button's callback_data; ValueError over 64 bytes."""
+    if len(data.encode()) > CALLBACK_MAX_BYTES:
+        raise ValueError(f"callback_data over Telegram's {CALLBACK_MAX_BYTES} bytes")
+    return data
+
+
 def callbacks_for(session_id: int, marker: states.Marker) -> list[dict]:
-    """Telegram inline buttons for `marker`: `[{text, data: "ans:<session>:<marker>:<choice>"}]`,
-    a permission's allow with `style` `success` and its deny with `danger`. The labels are the
-    dialog's own. A dialog answered as a whole gets one Answer button, `aq:<session>:<marker>:go`,
-    that opens the bot's step-by-step answer."""
+    """Telegram inline buttons for `marker`: `[{text, data: "ans:<session>:<marker>:<decision>"}]`
+    for an approval's decisions, allow in green and deny in red, or for a question one Answer
+    button, `aq:<session>:<marker>:go`, that opens the bot's step-by-step answer."""
     if form_of(marker) is not None:
-        return [{"text": ANSWER_LABEL, "data": f"aq:{session_id}:{marker.id}:go",
+        return [{"text": ANSWER_LABEL, "data": _callback_data(f"aq:{session_id}:{marker.id}:go"),
                  "style": "primary"}]
     found = []
     for button in _buttons(marker):
-        data = f"ans:{session_id}:{marker.id}:{button['choice']}"
-        assert len(data.encode()) < CALLBACK_MAX_BYTES, "callback_data over Telegram's 64 bytes"
-        callback = {"text": button["label"], "data": data}
-        if button["choice"] in _STYLES:
-            callback["style"] = _STYLES[button["choice"]]
+        data = _callback_data(f"ans:{session_id}:{marker.id}:{button['decision']}")
+        callback = {"text": DECISION_LABELS[button["decision"]], "data": data}
+        if button["decision"] in _STYLES:
+            callback["style"] = _STYLES[button["decision"]]
         found.append(callback)
     return found
-
-
-# The go-ahead in green, the refusal in red (Bot API `InlineKeyboardButton.style`).
-_STYLES = {"allow": "success", "deny": "danger"}
 
 
 # --- consume and reopen ---------------------------------------------------------------------
@@ -137,74 +130,88 @@ def _record(conn, session_id: int, type_: str, payload: dict, now: datetime) -> 
     ).fetchone()["id"]
 
 
-def consume(conn, session_id: int, marker_id: int, choice: str, generation: int,
+def consume(conn, session_id: int, marker_id: int, decision: str, generation: int,
             now: datetime) -> dict:
-    """Remove the session's one open marker for this answer: `{keys, expect}`, or `NotOpen`.
+    """Remove the session's one open approval marker for this decision: `{request_id,
+    decision}`, `NotOpen`, or `BadAnswer` when the marker does not offer the decision.
 
-    The keys come from the stored marker; then one statement removes it only while the session
-    is `needs_input` in that generation with that marker as its only one, so a double tap, a
-    press losing to the panel and a stale button all fail its WHERE. A deny leaves the session
-    `idle` (No and Esc fire no hook; Claude then waits for a prompt), any other answer
-    `running`."""
-    marker = _open_marker(conn, session_id, lambda o: o["buttons"])
-    keys = dialog_keys.keys_for(marker.kind, marker.tool_name, choice, marker.options)
-    if keys is None:
+    The decision is checked against the stored marker; then one statement removes it only while
+    the session is `needs_input` in that generation with that marker as its only one, so a double
+    tap, a press losing to the panel and a stale button all fail its WHERE. The session is
+    `running` after any decision: the agent goes on with its turn."""
+    marker = _open_marker(conn, session_id, marker_id)
+    if marker.kind != "permission":
         raise NotOpen(NOT_OPEN)
-    expect = dialog_keys.expect_for(marker.kind, marker.tool_name, choice, marker.options)
-    _take(conn, session_id, marker, marker_id, generation, _choice_kind(choice, marker),
-          "idle" if choice == "deny" else "running", {"choice": choice}, now)
-    return {"keys": keys, "expect": expect}
-
-
-class BadAnswer(Exception):
-    """A whole answer that does not fit its dialog's questions."""
+    if decision not in _decisions(marker):
+        raise BadAnswer(NOT_OFFERED)
+    _take(conn, session_id, marker, marker_id, generation, {"decision": decision}, now)
+    return {"request_id": marker.request_id, "decision": decision}
 
 
 def consume_form(conn, session_id: int, marker_id: int, picks: list[tuple[list[int], str | None]],
                  generation: int, now: datetime) -> dict:
-    """Remove the session's one open AskUserQuestion marker for a whole answer, one `(picks,
-    other)` per question: `{keys, expect}`, `NotOpen` as `consume`, or `BadAnswer` when the
-    answer does not fit the questions. The free text goes into the keys only, never into the
-    recorded event."""
-    marker = _open_marker(conn, session_id, lambda o: o.get("questions"))
-    if marker.id != marker_id:
+    """Remove the session's one open question marker for a whole answer, one `(picks, other)` per
+    question: `{request_id, answers: {<question>: <label, several joined with ", ", or the other
+    text>}}`, `NotOpen` as `consume`, or `BadAnswer` when the answer does not fit the questions.
+    The free text goes into the returned answer only, never into the recorded event."""
+    marker = _open_marker(conn, session_id, marker_id)
+    if form_of(marker) is None:
         raise NotOpen(NOT_OPEN)
-    keys = dialog_keys.form_keys([(q.options, q.multi) for q in marker.questions], picks)
-    if keys is None:
-        raise BadAnswer("the answer does not fit the questions")
-    _take(conn, session_id, marker, marker_id, generation, marker.kind, "running",
-          {"choice": "form", "picks": [sorted(p) for p, _ in picks],
+    given = _answer_texts(marker.questions, picks)
+    _take(conn, session_id, marker, marker_id, generation,
+          {"form": True, "picks": [sorted(p) for p, _ in picks],
            "other": [bool(o) for _, o in picks]}, now)
-    return {"keys": keys, "expect": dialog_keys.form_expect([q.text for q in marker.questions])}
+    return {"request_id": marker.request_id, "answers": given}
 
 
-def _open_marker(conn, session_id: int, offered) -> states.Marker:
-    """The session's one open marker when `offered(offer)` holds, else `NotOpen`."""
+def _answer_texts(questions: tuple[states.Question, ...],
+                  picks: list[tuple[list[int], str | None]]) -> dict[str, str]:
+    """The answer of each question as text, in the question's option order, the other text last."""
+    if len(picks) != len(questions):
+        raise BadAnswer(DOES_NOT_FIT)
+    given = {}
+    for question, (chosen, other) in zip(questions, picks, strict=True):
+        count = len(chosen) + (other is not None)
+        if (len(set(chosen)) != len(chosen) or any(p >= len(question.options) for p in chosen)
+                or count < 1 or (count > 1 and not question.multi)):
+            raise BadAnswer(DOES_NOT_FIT)
+        texts = [question.options[p] for p in sorted(chosen)]
+        given[question.text] = ", ".join(texts + ([other] if other is not None else []))
+    return given
+
+
+def _open_marker(conn, session_id: int, marker_id: int) -> states.Marker:
+    """The one open marker of a platform session, which must be `marker_id` and wait on an
+    adapter request; else `NotOpen`."""
     row = conn.execute(
         "SELECT origin, state, markers FROM sessions WHERE id = %s", (session_id,)
     ).fetchone()
-    if row is None or not offered(offer(row)):
+    if row is None:
         raise NotOpen(NOT_OPEN)
-    # `_take` checks the marker id against the row it locks
-    (marker,) = states.markers_from_rows(row["markers"])
-    return marker
+    if row["origin"] == "external":
+        raise NotOpen(IN_TERMINAL)
+    markers = states.markers_from_rows(row["markers"])
+    if (row["state"] != "needs_input" or len(markers) != 1 or markers[0].id != marker_id
+            or markers[0].request_id is None):
+        raise NotOpen(NOT_OPEN)
+    return markers[0]
 
 
 def _take(conn, session_id: int, marker: states.Marker, marker_id: int, generation: int,
-          kind: str, state: str, answer: dict, now: datetime) -> None:
+          answer: dict, now: datetime) -> None:
     """The one statement that removes the marker, only while the session is `needs_input` in
     that generation with that marker as its only one; records `core.answered`."""
     done = conn.execute(
         "UPDATE sessions "
-        "   SET markers = '[]'::jsonb, state = %(state)s, needs_input_kind = NULL, "
+        "   SET markers = '[]'::jsonb, state = 'running', needs_input_kind = NULL, "
         "       last_activity_at = %(now)s "
         " WHERE id = %(sid)s AND state = 'needs_input' AND generation = %(gen)s "
         "   AND jsonb_array_length(markers) = 1 "
         "   AND markers -> 0 ->> 'id' = %(mid)s AND markers -> 0 ->> 'kind' = %(kind)s "
         "RETURNING id, marker_seq",
         {
-            "state": state, "now": now, "sid": session_id,
-            "gen": generation, "mid": str(marker_id), "kind": kind,
+            "now": now, "sid": session_id, "gen": generation, "mid": str(marker_id),
+            "kind": marker.kind,
         },
     ).fetchone()
     if done is None:
@@ -216,8 +223,8 @@ def _take(conn, session_id: int, marker: states.Marker, marker_id: int, generati
 
 
 def reopen(conn, session_id: int, marker_id: int, generation: int, now: datetime) -> bool:
-    """Put back the marker an answer consumed when its keys were never delivered; False when
-    the session has moved on since (any newer event, a newer marker, another state)."""
+    """Put back the marker an answer consumed when it was never delivered; False when the
+    session has moved on since (any newer event, a newer marker, another state)."""
     # the lock `events.ingest` holds while it records and applies an event: one in flight has
     # committed before the reads below
     locked = conn.execute(
@@ -239,16 +246,15 @@ def reopen(conn, session_id: int, marker_id: int, generation: int, now: datetime
     restored = conn.execute(
         "UPDATE sessions SET markers = jsonb_build_array(%(marker)s), state = 'needs_input', "
         "       needs_input_kind = %(kind)s "
-        " WHERE id = %(sid)s AND generation = %(gen)s AND state = %(state_at_consume)s "
+        " WHERE id = %(sid)s AND generation = %(gen)s AND state = 'running' "
         "   AND markers = '[]'::jsonb AND marker_seq = %(seq_at_consume)s "
         "   AND NOT EXISTS (SELECT 1 FROM session_events "
         "                    WHERE session_id = %(sid)s AND id > %(answered_event_id)s) "
         "RETURNING id",
         {
             "marker": Jsonb(marker), "kind": marker["kind"], "sid": session_id,
-            "gen": generation,
-            "state_at_consume": "idle" if payload["choice"] == "deny" else "running",
-            "seq_at_consume": payload["marker_seq"], "answered_event_id": answered["id"],
+            "gen": generation, "seq_at_consume": payload["marker_seq"],
+            "answered_event_id": answered["id"],
         },
     ).fetchone()
     if restored is None:
@@ -320,7 +326,7 @@ def _int(body: dict, key: str, maximum: int = 2**31 - 1) -> int:
 
 def _whole_answer(value) -> list[tuple[list[int], str | None]]:
     """`answers` off the wire: one `{picks: [int], other: str | null}` per question; the free
-    text one line of printable characters."""
+    text trimmed, then one line of printable characters; blank text is none."""
     if not isinstance(value, list) or not 1 <= len(value) <= MAX_QUESTIONS:
         raise http.HttpError(400, "answers must be a list of 1 to 4 answers")
     out = []
@@ -331,9 +337,12 @@ def _whole_answer(value) -> list[tuple[list[int], str | None]]:
         if not isinstance(picks, list) or not all(
                 isinstance(p, int) and not isinstance(p, bool) and 0 <= p < 64 for p in picks):
             raise http.HttpError(400, "picks must be option indexes")
+        if other is not None:
+            if not isinstance(other, str):
+                raise http.HttpError(400, "other must be one line of text")
+            other = other.strip() or None  # nothing left means no free text
         if other is not None and (
-                not isinstance(other, str) or not other.strip()
-                or len(other) > OTHER_MAX_CHARS
+                len(other) > OTHER_MAX_CHARS
                 or any(unicodedata.category(ch) == "Cc" for ch in other)):
             raise http.HttpError(400, "other must be one line of text")
         out.append((picks, other))
@@ -350,27 +359,27 @@ def _answer_route(ctx):
     http.refuse_nul(ctx.body)
     marker_id = _int(ctx.body, "marker_id")
     generation = _int(ctx.body, "generation")
+    if ("decision" in ctx.body) == ("answers" in ctx.body):
+        raise http.HttpError(400, "send a decision or answers")
     if "answers" in ctx.body:
         picks = _whole_answer(ctx.body.get("answers"))
         _session_exists(ctx.conn, session_id)
         try:
             return 200, consume_form(ctx.conn, session_id, marker_id, picks, generation, ctx.now)
-        except NotOpen:
-            raise http.HttpError(409, NOT_OPEN) from None
+        except NotOpen as err:
+            raise http.HttpError(409, str(err)) from None
         except BadAnswer as err:
             raise http.HttpError(400, str(err)) from None
-    choice = ctx.body.get("choice")
-    if not isinstance(choice, str) or not choice:
-        raise http.HttpError(400, "choice must be a string")
-    if choice == dialog_keys.OTHER:
-        text = ctx.body.get("text")
-        if not isinstance(text, str) or not text.strip():
-            raise http.HttpError(400, "text is required for other")
+    decision = ctx.body.get("decision")
+    if not isinstance(decision, str) or not decision:
+        raise http.HttpError(400, "decision must be a string")
     _session_exists(ctx.conn, session_id)
     try:
-        return 200, consume(ctx.conn, session_id, marker_id, choice, generation, ctx.now)
-    except NotOpen:
-        raise http.HttpError(409, NOT_OPEN) from None
+        return 200, consume(ctx.conn, session_id, marker_id, decision, generation, ctx.now)
+    except NotOpen as err:
+        raise http.HttpError(409, str(err)) from None
+    except BadAnswer as err:
+        raise http.HttpError(400, str(err)) from None
 
 
 def _reopen_route(ctx):

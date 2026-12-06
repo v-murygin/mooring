@@ -22,7 +22,8 @@ CARD = 900
 PRESSED = 1796035320
 QUESTIONS = [{"text": "Which fruit?", "options": ["Apple", "Banana", "Cherry"], "multi": False},
              {"text": "Which pets?", "options": ["Cat", "Dog", "Fish"], "multi": True}]
-KEYS = {"keys": "2" + "13\x1b[B\x1b[B\x1b[B\x1b[B\r1", "expect": "Which fruit?"}
+DECIDE = {"request_id": "req-9", "answers": {"Which fruit?": "Banana",
+                                               "Which pets?": "Cat, Fish"}}
 
 _ANSWERS = re.compile(r"/api/sessions/(\d+)/answers$")
 _REOPEN = re.compile(r"/api/sessions/(\d+)/answers/(\d+)/reopen$")
@@ -76,7 +77,7 @@ class FormCore(FakeCore):
             if self.session["state"] != "needs_input":
                 return 409, {"detail": answer_buttons.NOT_OPEN}
             self.session["state"] = "running"
-            return 200, KEYS
+            return 200, DECIDE
         return None
 
 
@@ -160,7 +161,7 @@ def test_answer_walks_every_question_reviews_and_submits(ctx, core, panel, tg):
     press(ctx, "s")
     assert core.posts == [{"marker_id": MID, "generation": 2, "answers": [
         {"picks": [1], "other": None}, {"picks": [0, 2], "other": None}]}]
-    assert [body for _, _, body in panel.calls] == [KEYS]
+    assert panel.calls == [("POST", f"/internal/sessions/{SID}/decide", DECIDE)]
     text, labels = screen(tg)
     assert text.splitlines()[:2] == ["1. Which fruit? → Banana", "2. Which pets? → Cat, Fish"]
     assert text.splitlines()[-1] == answer_buttons.answered_line(question_form.ANSWERED)
@@ -192,8 +193,8 @@ def test_other_text_comes_by_reply_and_shows_on_its_step(ctx, core, panel, tg):
     press(ctx, "s")
     assert core.posts[-1]["answers"] == [{"picks": [], "other": "Mango"},
                                          {"picks": [0], "other": "Hamster"}]
-    assert panel.calls  # no separate text send: the text is inside core's keys
-    assert all("enter" not in body for _, _, body in panel.calls)
+    assert [path for _, path, _ in panel.calls] == [f"/internal/sessions/{SID}/decide"]
+    assert not [p for _, p, _ in core.calls if p.endswith("/typed")]
 
 
 def test_back_start_over_and_a_press_from_a_step_already_left(ctx, core, tg):

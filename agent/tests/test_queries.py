@@ -39,7 +39,7 @@ class FakeChannel:
 
 def _queries(tmp_path: Path, **kwargs) -> tuple[Queries, FakeChannel]:
     channel = FakeChannel()
-    config = AgentConfig(roots=(tmp_path,), models=("opus",), forbidden_modes=())
+    config = AgentConfig(roots=(tmp_path,), forbidden_modes=())
     return Queries(channel, config, **kwargs), channel
 
 
@@ -78,7 +78,7 @@ def test_cwd_outside_roots_answers_outside_roots(tmp_path):
     other = tmp_path / "other"
     other.mkdir()
     channel = FakeChannel()
-    svc = Queries(channel, AgentConfig(roots=(root,), models=(), forbidden_modes=()))
+    svc = Queries(channel, AgentConfig(roots=(root,), forbidden_modes=()))
     for op in ("commands", "files", "changes", "diff"):
         answer = _ask(svc, channel, op, other, {"path": "a"})
         assert (answer["ok"], answer["reason"]) == (False, "outside_roots")
@@ -244,7 +244,7 @@ def test_query_registered_in_assemble(monkeypatch):
 
     monkeypatch.setattr(channel, "Channel", Recording)
     monkeypatch.setattr(tmux, "list_panes", list)
-    config = AgentConfig(roots=(Path.home(),), models=("opus",), forbidden_modes=())
+    config = AgentConfig(roots=(Path.home(),), forbidden_modes=())
     assemble.build(config, Credentials("http://127.0.0.1:9", 1, "token"))
     assert assemble.QUERY_FRAMES == ("query",)
     handler = built[0]._handlers["query"]
@@ -255,3 +255,23 @@ def test_query_registered_in_assemble(monkeypatch):
 def test_default_timeouts(op):
     assert queries.DEFAULT_TIMEOUTS[op] == {"commands": 5, "files": 5, "changes": 10,
                                             "diff": 10}[op]
+
+
+def test_commands_op_from_runtime(tmp_path):
+    items = ({"name": "review", "description": "Review a change", "argument_hint": "<pr>"},)
+    asked = []
+    channel = FakeChannel()
+    svc = Queries(channel, AgentConfig(roots=(tmp_path,), forbidden_modes=()),
+                  commands=lambda session: asked.append(session) or items)
+    answer = _ask(svc, channel, "commands", tmp_path)
+    assert answer == {"t": "answer", "id": QID, "ok": True, "data": {"items": list(items)}}
+    assert asked == [12]
+
+
+def test_commands_op_not_mapped(tmp_path):
+    channel = FakeChannel()
+    svc = Queries(channel, AgentConfig(roots=(tmp_path,), forbidden_modes=()),
+                  commands=lambda session: None)
+    assert _ask(svc, channel, "commands", tmp_path)["reason"] == "not_mapped"
+    # the folder is still checked first
+    assert _ask(svc, channel, "commands", "/etc")["reason"] == "outside_roots"

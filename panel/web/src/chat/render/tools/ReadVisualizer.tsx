@@ -1,59 +1,26 @@
 // Adapted from d-kimuson/claude-code-viewer@9367cf006be9965c954e6cd36526f2195dce67ea src/web/app/projects/[projectId]/sessions/[sessionId]/components/conversationList/toolVisualizers/ReadVisualizer.tsx (MIT)
 import { type FC, useState } from "react";
-import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { CodeBlock } from "../Markdown";
 import { MiddlePath } from "./EditVisualizer";
+import { ToolResultStatusBanner } from "./ToolResultStatusBanner";
 import type { ToolVisualizerComponent } from "./types";
 
-const inputSchema = z.looseObject({
-  file_path: z.string(),
-});
-
-const parseCatNOutput = (raw: string): { startLine: number; code: string } | null => {
-  const lines = raw.split("\n");
+// Numbered lines (`cat -n`: spaces, the line number, a tab, the line) as the first
+// line's number and the code; null for text that is not numbered.
+const parseNumbered = (raw: string): { startLine: number; code: string } | null => {
   const parsed: { lineNumber: number; content: string }[] = [];
 
-  for (const line of lines) {
-    // cat -n format: spaces + line number + tab + content
+  for (const line of raw.split("\n")) {
     const match = /^\s*(\d+)\t(.*)$/.exec(line);
     if (match && match[1] !== undefined && match[2] !== undefined) {
-      parsed.push({
-        lineNumber: Number.parseInt(match[1], 10),
-        content: match[2],
-      });
+      parsed.push({ lineNumber: Number.parseInt(match[1], 10), content: match[2] });
     }
   }
 
   const first = parsed[0];
   if (!first) return null;
-
-  const startLine = first.lineNumber;
-  const code = parsed.map((p) => p.content).join("\n");
-  return { startLine, code };
-};
-
-const toolResultStringSchema = z.looseObject({
-  content: z.string(),
-});
-
-const toolResultArraySchema = z.looseObject({
-  content: z.array(z.looseObject({ type: z.literal("text"), text: z.string() })),
-});
-
-const extractResultText = (output: unknown): string | null => {
-  if (output === undefined || output === null) return null;
-
-  const stringResult = toolResultStringSchema.safeParse(output);
-  if (stringResult.success) return stringResult.data.content;
-
-  const arrayResult = toolResultArraySchema.safeParse(output);
-  if (arrayResult.success) {
-    const firstItem = arrayResult.data.content[0];
-    if (firstItem) return firstItem.text;
-  }
-
-  return null;
+  return { startLine: first.lineNumber, code: parsed.map((p) => p.content).join("\n") };
 };
 
 // A file's extension -> one of the fence names Markdown.tsx registers.
@@ -101,22 +68,23 @@ const ReadBody: FC<{ path: string; startLine: number; code: string }> = ({ path,
   );
 };
 
-export const ReadVisualizer: ToolVisualizerComponent = ({ input, output }) => {
-  const parsedInput = inputSchema.safeParse(input);
-  if (!parsedInput.success) return null;
+/** A read's file as code from its first line; text that is not numbered lines counts
+ *  from line 1. */
+export const ReadVisualizer: ToolVisualizerComponent = ({ item }) => {
+  const path = item.detail?.path;
+  if (typeof path !== "string") return null;
+  const output = item.output;
 
-  const resultText = extractResultText(output);
-  if (resultText === null) {
+  if (!output || output.is_error || output.text === "") {
     return (
       <div className="flex min-w-0 flex-col gap-1 text-meta">
-        <MiddlePath path={parsedInput.data.file_path} />
-        {output === undefined && <div className="text-muted-foreground">Reading file...</div>}
+        <MiddlePath path={path} />
+        {!output && item.status === "running" && <div className="text-muted-foreground">Reading file...</div>}
+        <ToolResultStatusBanner output={output} />
       </div>
     );
   }
 
-  const parsed = parseCatNOutput(resultText);
-  if (!parsed) return null;
-
-  return <ReadBody path={parsedInput.data.file_path} startLine={parsed.startLine} code={parsed.code} />;
+  const parsed = parseNumbered(output.text) ?? { startLine: 1, code: output.text };
+  return <ReadBody path={path} startLine={parsed.startLine} code={parsed.code} />;
 };

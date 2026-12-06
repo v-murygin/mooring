@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 
 from psycopg.types.json import Jsonb
 
-from . import http, machines, notify, recurrence, scheduler, sessions
+from . import http, machines, notify, recurrence, scheduler, sessions, states
 
 log = logging.getLogger("wm-core")
 
@@ -36,8 +36,8 @@ PASSED = "That time has passed"
 NO_PROMPT = "This session has no first prompt - create the schedule in the panel"
 
 _ID_MAX = 2**31 - 1
-_REQUIRED = ("name", "machine_id", "cwd", "prompt", "model", "effort", "permission_mode",
-             "recurrence")
+_REQUIRED = ("name", "machine_id", "cwd", "prompt", "agent", "model", "effort",
+             "permission_mode", "recurrence")
 
 
 # --- body checks ------------------------------------------------------------------------------
@@ -95,9 +95,21 @@ def _choice(key: str, allowed: tuple[str, ...]):
     return check
 
 
-def _switch_to(value) -> int | None:
-    if value is not None and (not _is_int(value) or value < 1):
-        _bad("switch_to must be null or an integer >= 1")
+def _agent(value) -> str:
+    if not isinstance(value, str) or not states.AGENT_RX.fullmatch(value):
+        _bad("agent must be an agent name (a-z, 0-9, -, from a letter)")
+    return value
+
+
+def _effort(value) -> str:
+    if not isinstance(value, str) or not states.EFFORT_RX.fullmatch(value):
+        _bad(sessions.EFFORT_SHAPE)
+    return value
+
+
+def _account(value) -> int | None:
+    if value is not None and (not _is_int(value) or not 1 <= value <= _ID_MAX):
+        _bad("account must be null or an integer >= 1")
     return value
 
 
@@ -126,17 +138,19 @@ def _checks() -> dict:
     return {
         "name": _name, "machine_id": _machine_id, "cwd": _text("cwd", CWD_MAX),
         "prompt": _prompt, "title": _title, "model": _text("model", 200),
-        "effort": _choice("effort", sessions.EFFORTS),
+        "effort": _effort,
         "permission_mode": _choice("permission_mode", sessions.PERMISSION_MODES),
-        "switch_to": _switch_to, "worktree": _flag("worktree"),
+        "agent": _agent,
+        "account": _account, "worktree": _flag("worktree"),
         "recurrence": lambda value: value, "tz": _tz, "overlap": _choice("overlap", OVERLAPS),
         "catch_up_minutes": _catch_up, "enabled": _flag("enabled"),
     }
 
 
 def _defaults() -> dict:
-    return {"title": None, "switch_to": None, "worktree": False, "tz": scheduler.OWNER_TZ.key,
-            "overlap": "skip", "catch_up_minutes": CATCH_UP_DEFAULT, "enabled": True}
+    return {"title": None, "account": None, "worktree": False,
+            "tz": scheduler.OWNER_TZ.key, "overlap": "skip",
+            "catch_up_minutes": CATCH_UP_DEFAULT, "enabled": True}
 
 
 def _fields(body: dict) -> dict:
@@ -164,7 +178,7 @@ def _from_session(conn, value, body: dict) -> dict:
     if not _is_int(value):
         _bad("from_session must be an integer")
     row = conn.execute(
-        "SELECT machine_id, cwd, title, model, effort, permission_mode, worktree "
+        "SELECT machine_id, cwd, title, agent, model, effort, permission_mode, worktree "
         "FROM sessions WHERE id = %s", (value,),
     ).fetchone() if 0 < value <= _ID_MAX else None
     if row is None:
@@ -184,7 +198,7 @@ def _from_session(conn, value, body: dict) -> dict:
             cwd = repo
         worktree = True
     fields = {"machine_id": row["machine_id"], "cwd": cwd, "worktree": worktree,
-              "model": row["model"], "effort": row["effort"],
+              "agent": row["agent"], "model": row["model"], "effort": row["effort"],
               "permission_mode": row["permission_mode"], "prompt": prompt,
               "name": (row["title"] or " ".join(named.split())[:40])[:NAME_MAX]}
     return {k: v for k, v in fields.items() if v is not None}
@@ -245,6 +259,17 @@ def _machine(conn, machine_id: int) -> dict:
     return conn.execute(
         "SELECT id, name, state, last_seen_at, power FROM machines WHERE id = %s", (machine_id,)
     ).fetchone()
+
+
+def _check_catalog(conn, fields: dict) -> None:
+    """The agent, model, effort and mode a saved schedule names, against what its machine
+    reported (as a start checks them). A Mac that has not reported yet is not checked: the run
+    refuses then. The account is checked when the run starts."""
+    row = conn.execute("SELECT name, agents FROM machines WHERE id = %s",
+                       (fields["machine_id"],)).fetchone()
+    if row["agents"] is not None:
+        machines.check_catalog(row["agents"], row["name"], fields["agent"], fields["model"],
+                               fields["effort"], fields["permission_mode"])
 
 
 def _insert_run(conn, schedule_id: int, due: datetime, status: str, reason: str | None,
@@ -373,13 +398,14 @@ def _obstacle(conn, schedule: dict, machine: dict, now: datetime) -> tuple[str |
 
 def _start_body(schedule: dict, due: datetime) -> dict:
     body = {
-        "machine_id": schedule["machine_id"], "cwd": schedule["cwd"], "model": schedule["model"],
+        "machine_id": schedule["machine_id"], "cwd": schedule["cwd"],
+        "agent": schedule["agent"], "model": schedule["model"],
         "effort": schedule["effort"], "permission_mode": schedule["permission_mode"],
         "prompt": schedule["prompt"],
         "title": schedule["title"] or f"{schedule['name']} - {_local(due, schedule['tz'])}",
     }
-    if schedule["switch_to"] is not None:
-        body["switch_to"] = schedule["switch_to"]
+    if schedule["account"] is not None:
+        body["account"] = schedule["account"]
     if schedule["worktree"]:
         body["worktree"] = True
     return body
@@ -536,8 +562,10 @@ def tick(conn, now: datetime) -> None:
 # --- owner actions ----------------------------------------------------------------------------
 
 
-_COLUMNS = ("name", "machine_id", "cwd", "prompt", "title", "model", "effort",
-            "permission_mode", "switch_to", "worktree", "recurrence", "tz", "overlap",
+# The fields a Mac's report decides: a change to one is checked against it.
+CATALOG_FIELDS = frozenset(("machine_id", "agent", "model", "effort", "permission_mode"))
+_COLUMNS = ("name", "machine_id", "cwd", "prompt", "title", "agent", "model", "effort",
+            "permission_mode", "account", "worktree", "recurrence", "tz", "overlap",
             "catch_up_minutes", "enabled")
 
 
@@ -556,6 +584,7 @@ def create(conn, body: dict, actor: str, now: datetime) -> dict:
             _bad(f"{key} is required")
     fields["recurrence"] = _rule(fields)
     _active_machine(conn, fields["machine_id"])
+    _check_catalog(conn, fields)
     if fields["worktree"]:
         sessions.require_features(conn, fields["machine_id"])
     first = _first_due(fields["recurrence"], fields["tz"], now, now)
@@ -584,6 +613,8 @@ def update(conn, schedule_id: int, body: dict, now: datetime) -> dict:
         timing = fields["recurrence"] != row["recurrence"] or fields["tz"] != row["tz"]
     if "machine_id" in changes:
         _active_machine(conn, fields["machine_id"])
+    if CATALOG_FIELDS & changes.keys():
+        _check_catalog(conn, fields)
     if fields["worktree"] and ("worktree" in changes or "machine_id" in changes):
         sessions.require_features(conn, fields["machine_id"])
     anchor = now if timing else row["anchor_at"]

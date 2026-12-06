@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "ok": true,
+  "key": "codex_homes",
+  "value": [
+    "/Users/owner/.codex",
+    "/Users/owner/.codex-work"
+  ],
+  "applies": "restart",
+  "warnings": []
+}

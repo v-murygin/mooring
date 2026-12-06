@@ -22,6 +22,7 @@ extension UNUserNotificationCenter: NotificationRequestAdding {}
 @MainActor
 public final class NotificationCenterPoster: NotificationPosting {
     nonisolated static let opensKey = "opens"
+    nonisolated static let continuesKey = "continues"
 
     private let center: any NotificationRequestAdding
 
@@ -48,12 +49,20 @@ public final class NotificationCenterPoster: NotificationPosting {
         content.sound = nil
         content.threadIdentifier = notice.id
         content.userInfo = [opensKey: notice.opens.rawValue]
+        if let session = notice.continuesSession {
+            content.userInfo[continuesKey] = session
+        }
         return UNNotificationRequest(identifier: notice.id, content: content, trigger: nil)
     }
 
     /// The tab a clicked notice opens; Agent when it names none.
     public nonisolated static func tab(from userInfo: [AnyHashable: Any]) -> SettingsTab {
         (userInfo[opensKey] as? String).flatMap(SettingsTab.init) ?? .agent
+    }
+
+    /// The session a clicked notice continues in Terminal; nil for a notice that opens a tab.
+    public nonisolated static func continuingSession(from userInfo: [AnyHashable: Any]) -> Int? {
+        userInfo[continuesKey] as? Int
     }
 
     private nonisolated static let logger = Logger(
@@ -77,12 +86,18 @@ public actor RecordingPoster: NotificationPosting {
     }
 }
 
-/// Shows notices while the app is in front too, and hands a click's tab to `onOpen`.
+/// Shows notices while the app is in front too, and hands a click's tab to `onOpen` or a
+/// handed-over session to `onContinue`.
 public final class NotificationResponder: NSObject, UNUserNotificationCenterDelegate, Sendable {
     private let onOpen: @MainActor @Sendable (SettingsTab) -> Void
+    private let onContinue: @MainActor @Sendable (Int) -> Void
 
-    public init(onOpen: @escaping @MainActor @Sendable (SettingsTab) -> Void) {
+    public init(
+        onOpen: @escaping @MainActor @Sendable (SettingsTab) -> Void,
+        onContinue: @escaping @MainActor @Sendable (Int) -> Void
+    ) {
         self.onOpen = onOpen
+        self.onContinue = onContinue
     }
 
     public func userNotificationCenter(
@@ -96,7 +111,15 @@ public final class NotificationResponder: NSObject, UNUserNotificationCenterDele
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let tab = NotificationCenterPoster.tab(from: response.notification.request.content.userInfo)
-        await onOpen(tab)
+        await handle(userInfo: response.notification.request.content.userInfo)
+    }
+
+    /// Routes a click: a handoff notice continues its session, any other opens its tab.
+    public func handle(userInfo: [AnyHashable: Any]) async {
+        if let session = NotificationCenterPoster.continuingSession(from: userInfo) {
+            await onContinue(session)
+        } else {
+            await onOpen(NotificationCenterPoster.tab(from: userInfo))
+        }
     }
 }

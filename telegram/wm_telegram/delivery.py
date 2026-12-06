@@ -34,7 +34,7 @@ import time
 import urllib.error
 from collections.abc import Sequence
 
-from . import nav, topics, ui
+from . import actions, nav, topics, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import (
     error_description,
@@ -242,7 +242,7 @@ def _rich_on(tg) -> bool:
 
 
 def _falls_back(tg, err, topic_id: int | None, log, what: str, send: bool = True) -> bool:
-    """Whether a refused rich call goes again in plain HTML: a 4xx other than 429 that is not
+    """Whether a refused rich call goes again in plain HTML: a 4xx other than 401 and 429 that is not
     about the chat or a gone topic, which the plain call would only meet again. Logged; a 404
     to sendRichMessage (Telegram does not know rich messages) turns rich off for the bot."""
     if not rich_refused(err) or _chat_gone(err) or (topic_id is not None and topic_gone(err)):
@@ -378,21 +378,99 @@ def send_report(tg, row: dict, topic_id: int | None, log) -> None:
             f"{type(err).__name__}{f' {code}' if isinstance(code, int) else ''}")
 
 
+# The largest account number `nav` carries in a button.
+MAX_ACCOUNT = 9999
+
+
+def _session_of(core, session_id: int) -> dict:
+    return core.call("GET", f"/api/sessions/{session_id}").get("session") or {}
+
+
+def account_buttons(core, session_id: int) -> list[dict]:
+    """One `Continue as #<n>` for each signed-in account of the session's agent on its machine
+    but the one it runs on: its own when it is pinned, else the agent's active one. An
+    unpinned session whose agent has no active account gets none, as in the panel."""
+    session = _session_of(core, session_id)
+    machines = core.call("GET", "/api/machines").get("machines") or []
+    machine = next((m for m in machines if m.get("id") == session.get("machine_id")), {})
+    agent = session["agent"]
+    current = session.get("account")
+    if current is None:
+        active = actions.active_account(machine, agent)
+        current = active["id"] if active else None
+    if current is None:
+        return []
+    found = []
+    for account in actions.accounts(machine, agent):
+        number = account.get("id")
+        if (not isinstance(number, int) or isinstance(number, bool) or number == current
+                or not account.get("signed_in") or not 1 <= number <= MAX_ACCOUNT):
+            continue
+        label = actions.account_name(account) if account.get("label") else ""
+        text = f"Continue as #{number}" + (f" {ui.short(label, 20)}" if label else "")
+        found.append({"text": text, "data": nav.continue_as(session_id, number)})
+    return found
+
+
+def _notice_marker(callbacks: list[dict]) -> int | None:
+    """The marker id the notice's `ans:<session>:<marker id>:<choice>` buttons name."""
+    for callback in callbacks:
+        parts = str(callback.get("data", "")).split(":")
+        if len(parts) == 4 and parts[0] == "ans" and parts[2].isdigit():
+            return int(parts[2])
+    return None
+
+
+def _plan_labels(core, session_id: int, callbacks: list[dict]) -> list[dict]:
+    """The approval's buttons worded for a plan, when the notice's own marker is the one open
+    ExitPlanMode request of the session (a stale notice keeps core's words)."""
+    markers = _session_of(core, session_id).get("markers") or []
+    if (len(markers) != 1 or markers[0].get("tool_name") != ui.PLAN_TOOL
+            or markers[0].get("id") != _notice_marker(callbacks)):
+        return callbacks
+    labelled = []
+    for callback in callbacks:
+        decision = str(callback.get("data", "")).rsplit(":", 1)[-1]
+        text = ui.PLAN_LABELS.get(decision, callback.get("text"))
+        labelled.append({**callback, "text": text})
+    return labelled
+
+
+def _with_session_state(core, row: dict, callbacks: list[dict], log) -> list[dict]:
+    """`callbacks` with what only the session's own state says: a paused notice's account
+    buttons, a plan approval's wording. A core that cannot answer leaves them as they are; the
+    log line carries the ids and the error type only."""
+    session_id = row.get("session_id")
+    if not isinstance(session_id, int) or isinstance(session_id, bool):
+        return callbacks
+    try:
+        if row.get("kind") == "paused":
+            return [*callbacks, *account_buttons(core, session_id)]
+        if row.get("kind") == "needs_input" and any(
+                str(c.get("data", "")).startswith("ans:") for c in callbacks):
+            return _plan_labels(core, session_id, callbacks)
+    except (CoreDown, CoreRefused) as err:
+        log(f"outbox row #{row.get('id')}: cs-{session_id} state not read, buttons as core "
+            f"wrote them ({type(err).__name__})")
+    return callbacks
+
+
 def _deliver(core, tg, row: dict, topics_on: bool, log) -> tuple[int, int | None]:
     """`deliver` without the document: the message id and the topic it landed in (None for the
     main chat)."""
     chat_id, session_id = row["chat_id"], row.get("session_id")
     buttons = row.get("buttons") or []
     callbacks = row.get("callbacks") or []
+    callbacks = _with_session_state(core, row, callbacks, log)
     markup = build_keyboard(buttons, callbacks, session_id)
     topic = row.get("topic") if topics_on else None
     topic_id = None
     if topic:
         topic_id = _topic_or_none(lambda: topics.ensure(core, tg, chat_id, session_id, topic))
 
-    # A press on an answer button edits the notice from its own text, which Telegram hands
-    # back only for a plain message, so a notice that carries them stays plain.
-    rich_ok = not (row.get("kind") == "needs_input" and callbacks)
+    # A press on an answer or account button edits the notice from its own text, which Telegram
+    # hands back only for a plain message, so a notice that carries them stays plain.
+    rich_ok = not (row.get("kind") in ("needs_input", "paused") and callbacks)
 
     def post(text, markup, tid):
         forms = Forms(row.get("title"), text, row.get("facts") or [], row.get("quote"), rich_ok)

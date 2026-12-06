@@ -67,7 +67,7 @@ export function loneCommand(text: string): string | null {
 
 /** `/model` or `/effort`, any case, with words after it or not, once trimmed. Typed,
  *  either saves the Mac's default model or effort, so neither is ever sent:
- *  the model chip restarts the session instead. */
+ *  the model chip changes this session's model without saving the Mac's default. */
 export function savesDefaultModel(text: string): boolean {
   return /^\/(model|effort)(\s|$)/i.test(text.trim())
 }

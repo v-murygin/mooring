@@ -77,7 +77,7 @@ import sys
 from wm_agent.cli import main
 
 # The path the owner typed, as a console script would have it: the watchdog restarts itself
-# and `tether run` compares paths with it.
+# with it.
 sys.argv[0] = os.environ.pop("TETHER_ARGV0", sys.argv[0])
 sys.exit(main())
 EOF

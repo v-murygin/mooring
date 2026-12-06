@@ -2,23 +2,27 @@
 
 import { useState } from 'react'
 import type * as React from 'react'
-import { Monitor, Square } from 'lucide-react'
+import { Laptop, Monitor, Square } from 'lucide-react'
 
 import { stopSession, type SessionDetail } from '@/api/sessions'
-import type { Machine } from '@/api/machines'
+import { accountLabel, type Machine } from '@/api/machines'
 import { AccountSwitch } from '@/components/AccountSwitch'
 import { Age } from '@/components/Age'
 import { Confirm } from '@/components/Confirm'
 import { Item, ItemGroup } from '@/components/ItemGroup'
+import { HandoffDialog } from '@/components/HandoffDialog'
 import { ProjectAvatar } from '@/components/ProjectAvatar'
 import { ReportView } from '@/components/ReportView'
+import { Notice } from '@/components/Notice'
 import { CommandNote } from '@/components/SessionActions'
 import { SessionInfoExtras } from '@/components/SessionInfoExtras'
 import { modelEffort, projectName, sessionTitle } from '@/components/SessionHeader'
 import { Timeline } from '@/components/Timeline'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import type { CommandFollow } from '@/components/useCommandFollow'
+import { accountsOf, activeAccount, agentEntry, agentLabel, canSession, gatesWarning } from '@/lib/agents'
 import { supportsFeatures } from '@/lib/agentVersion'
+import type { SessionSocket } from '@/lib/sessionSocket'
 import { PR_LABEL, prTone } from '@/lib/pr'
 import { toneText } from '@/lib/tone'
 import { cn } from '@/lib/utils'
@@ -28,16 +32,31 @@ function GroupTitle({ children }: { children: React.ReactNode }) {
   return <h3 className="text-meta font-medium text-muted-foreground text-balance">{children}</h3>
 }
 
+/** The session's account, of its agent: the one it is pinned to, else the agent's active one
+ *  on the Mac, which it follows; `-` while neither is known. */
+function sessionAccount(pinned: number | null, agent: string, machine: Machine | null): string {
+  const number = pinned ?? activeAccount(machine, agent)?.id ?? null
+  if (number === null) return '-'
+  const found = accountsOf(machine, agent).find((a) => a.id === number)
+  const name = found ? accountLabel(found) : `#${number}`
+  return pinned === null ? `${name}, the Mac's active account` : `${name}, pinned`
+}
+
 /** Session info (Happy's session info screen): ONE body as a Sheet below 1280 and an
  *  `aside "Session details"` column from 1280; closing the sheet hands focus to
  *  `returnFocus`. Stop session lives only here (Interrupt only stops the turn); its
- *  follow-up shows here while open and under the header while shut. Below agent 0.4.0 a
- *  muted line says why the newer actions are hidden. */
-export function SessionInfo({ detail, machine, onChanged, stop, placement, open, onOpenChange, returnFocus }: {
+ *  follow-up shows here while open and under the header while shut. "Continue on the Mac" is
+ *  offered on a live platform session whose agent reopens a conversation in a terminal
+ *  (`continue_on_mac`), none yet waiting for a turn to end (`HandoffDialog`; `socket` is the
+ *  one it interrupts through); a sent stop is followed as Stop is. An agent that runs shell
+ *  commands without asking (`gates_commands` not true) is warned of. The accounts are the
+ *  session agent's. Below agent 0.4.0 a muted line says why the newer actions are hidden. */
+export function SessionInfo({ detail, machine, onChanged, stop, socket = null, placement, open, onOpenChange, returnFocus }: {
   detail: SessionDetail
   machine: Machine | null
   onChanged: () => unknown
   stop: CommandFollow
+  socket?: SessionSocket | null
   placement: 'sheet' | 'column'
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -45,9 +64,14 @@ export function SessionInfo({ detail, machine, onChanged, stop, placement, open,
 }) {
   const s = detail.session
   const [confirmStop, setConfirmStop] = useState(false)
+  const [handingOff, setHandingOff] = useState(false)
   const { busy, outcome, follow } = stop
   const ended = s.state === 'ended'
   const stoppable = !ended && s.origin !== 'external'
+  const continuable = s.origin === 'platform' && s.state !== 'ended' && s.state !== 'starting'
+    && canSession(s, machine, 'continue_on_mac') && !s.handoff_pending && !s.stopping
+  const agentName = agentLabel(s.agent)
+  const warning = gatesWarning(s.agent, s.capabilities ?? agentEntry(machine, s.agent)?.capabilities)
 
   const body = (
     <div className="flex flex-col gap-6">
@@ -62,6 +86,8 @@ export function SessionInfo({ detail, machine, onChanged, stop, placement, open,
         </p>
       </div>
 
+      {warning && <Notice tone="warn">{warning}</Notice>}
+
       <div className="flex flex-col gap-2">
         <ItemGroup title={<GroupTitle>Actions</GroupTitle>}>
           {stoppable && (
@@ -72,6 +98,10 @@ export function SessionInfo({ detail, machine, onChanged, stop, placement, open,
               disabled={busy !== null}
               onClick={() => setConfirmStop(true)}
             />
+          )}
+          {continuable && (
+            <Item icon={<Laptop />} title="Continue on the Mac" disabled={busy !== null}
+              onClick={() => setHandingOff(true)} />
           )}
           <Item icon={<Monitor />} title={`Open ${s.machine_name}`} to={`/machines?machine=${s.machine_id}`} chevron />
           <SessionInfoExtras
@@ -90,8 +120,9 @@ export function SessionInfo({ detail, machine, onChanged, stop, placement, open,
         )}
       </div>
 
-      {machine?.accounts && (
-        <AccountSwitch machine={machine} onSwitched={onChanged} rows title={<GroupTitle>Account</GroupTitle>} />
+      {machine && accountsOf(machine, s.agent).length > 0 && (
+        <AccountSwitch machine={machine} agent={s.agent} onSwitched={onChanged} rows
+          title={<GroupTitle>Account</GroupTitle>} />
       )}
 
       {/* An ended session's report is the ended dock's preview, opened in place
@@ -100,6 +131,7 @@ export function SessionInfo({ detail, machine, onChanged, stop, placement, open,
 
       <ItemGroup title={<GroupTitle>Session</GroupTitle>}>
         <Item title="Origin" detail={s.origin} />
+        <Item title="Agent" detail={agentName} />
         <Item
           title="Machine"
           detail={(
@@ -109,7 +141,7 @@ export function SessionInfo({ detail, machine, onChanged, stop, placement, open,
             </>
           )}
         />
-        <Item title="Account" detail={s.account === null ? '-' : `#${s.account}`} />
+        <Item title="Account" detail={sessionAccount(s.account, s.agent, machine)} />
         <Item title="Project" detail={projectName(s)} />
         {/* Node titles, so the copy buttons are named by `aria-label`:
             "Copy folder path", "Copy session id". */}
@@ -153,10 +185,23 @@ export function SessionInfo({ detail, machine, onChanged, stop, placement, open,
 
       <Timeline events={detail.events} />
 
+      {handingOff && (
+        <HandoffDialog
+          session={s}
+          socket={socket}
+          onCancel={() => setHandingOff(false)}
+          onSent={(result) => {
+            setHandingOff(false)
+            if ('command_id' in result) void follow('Continuing on the Mac', async () => result)
+            else void onChanged()
+          }}
+        />
+      )}
+
       {confirmStop && (
         <Confirm
           title={`Stop ${sessionTitle(s)}?`}
-          detail={`Ends the Claude Code session in cs-${s.id} on ${s.machine_name}. Resume starts it again.`}
+          detail={`Ends the ${agentName} session in cs-${s.id} on ${s.machine_name}. Resume starts it again.`}
           confirmLabel="Stop"
           destructive
           onConfirm={() => {

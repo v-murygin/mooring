@@ -5,18 +5,35 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { Schedule } from '@/api/schedules'
 import { ScheduleForm } from './ScheduleForm'
 
-const accounts = {
-  active: 1, auto_running: false,
-  accounts: [
-    { number: 1, email: 'a@x', alias: null, active: true, usage: null, login_expires_at: null },
-    { number: 2, email: 'b@x', alias: 'work', active: false, usage: null, login_expires_at: null },
+const accounts = [
+  { agent: 'claude', id: 1, label: 'a@x', active: true, signed_in: true, usage: null },
+  { agent: 'claude', id: 2, label: 'work', active: false, signed_in: true, usage: null },
+  { agent: 'codex', id: 1, label: 'me@example.com', active: true, signed_in: true, usage: null },
+]
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+const agents = [{
+  agent: 'claude', version: '2.1.0', signed_in: true, default_model: 'opus',
+  models: [
+    { value: 'opus', label: 'Opus', efforts: EFFORTS },
+    { value: 'sonnet', label: 'Sonnet', efforts: EFFORTS },
+    { value: 'haiku', label: 'Haiku', efforts: [] },
   ],
-}
+  modes: ['ask', 'auto_edit', 'plan', 'auto', 'allowed_only', 'full'],
+  capabilities: { gates_commands: true },
+}, {
+  agent: 'codex', version: '0.151.0', signed_in: true, default_model: 'gpt-5.5-codex',
+  models: [{ value: 'gpt-5.5-codex', label: 'GPT-5.5 Codex', efforts: ['low', 'medium', 'high'] }],
+  modes: ['ask', 'auto_edit', 'allowed_only', 'full'],
+  capabilities: { gates_commands: true },
+}]
 const machines = [
-  { id: 3, name: 'old', online: false, accounts: null, recent_folders: [], non_ended_sessions: 0 },
-  { id: 4, name: 'studio', online: true, accounts, recent_folders: ['/work/a', '/work/b'], non_ended_sessions: 3 },
-  // Its active account is #2: what a schedule with switch_to 2 leaves it on after a run.
-  { id: 5, name: 'mini', online: true, accounts: { ...accounts, active: 2 }, recent_folders: ['/work/m'], non_ended_sessions: 0 },
+  { id: 3, name: 'old', online: false, accounts: null, agents: null, recent_folders: [], non_ended_sessions: 0 },
+  { id: 4, name: 'studio', online: true, accounts, agents, recent_folders: ['/work/a', '/work/b'], non_ended_sessions: 3 },
+  // Its active Claude account is #2.
+  {
+    id: 5, name: 'mini', online: true, agents, recent_folders: ['/work/m'], non_ended_sessions: 0,
+    accounts: accounts.map((a) => (a.agent === 'claude' ? { ...a, active: a.id === 2 } : a)),
+  },
 ]
 const UPCOMING = [
   '2026-11-23T14:00:00Z', '2026-11-24T14:00:00Z', '2026-11-25T14:00:00Z',
@@ -24,7 +41,7 @@ const UPCOMING = [
 ]
 const SOURCE = {
   id: 406, machine_id: 4, machine_name: 'studio', online: true, account: 1, origin: 'platform',
-  title: 'Try the relay rewrite', cwd: '/work/a/.claude/worktrees/cs-406/web', model: 'sonnet', effort: 'low',
+  title: 'Try the relay rewrite', cwd: '/work/a/.claude/worktrees/cs-406/web', agent: 'claude', model: 'sonnet', effort: 'low',
   permission_mode: 'plan', state: 'ended', display_state: 'ended', needs_input_kind: null, markers: [],
   generation: 1, meta: {}, created_at: '2026-11-01T00:00:00Z', last_activity_at: null, ended_at: null,
   end_reason: null, tmux_name: 'cs-406', report: null, report_status: null, report_attachments: null,
@@ -95,7 +112,7 @@ const type = (label: string, value: string) => fireEvent.change(screen.getByLabe
 
 const SCHEDULE: Schedule = {
   id: 1, name: 'Release notes', machine_id: 4, cwd: '/work/a', prompt: 'Draft the release notes', title: 'Old title',
-  model: 'opus', effort: 'high', permission_mode: 'auto', switch_to: 2, worktree: false,
+  agent: 'claude', model: 'opus', effort: 'high', permission_mode: 'auto', account: 2, worktree: false,
   recurrence: { kind: 'once', date: '2026-11-19', time: '09:00' }, tz: 'America/New_York',
   anchor_at: '2026-11-01T00:00:00Z', overlap: 'skip', catch_up_minutes: 720, enabled: false,
   next_run_at: null, created_by: 'panel', created_at: '2026-11-01T00:00:00Z',
@@ -171,12 +188,12 @@ describe('ScheduleForm', () => {
     expect(screen.queryByText(/^Next \(/)).toBeNull()
   })
 
-  it('bypass shows the warning', async () => {
+  it('full access shows the warning', async () => {
     stub()
     renderAt('/schedules/new')
     await screen.findByLabelText('Permission mode')
     expect(screen.queryByText('Runs unattended with every permission granted')).toBeNull()
-    await pick('Permission mode', 'bypassPermissions')
+    await pick('Permission mode', 'Full access')
     expect(screen.getByText('Runs unattended with every permission granted')).toBeInTheDocument()
   })
 
@@ -189,15 +206,15 @@ describe('ScheduleForm', () => {
     // A worktree session repeats in a new worktree of its repo, in the same subfolder.
     expect(screen.getByText('/work/a/web')).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: 'New worktree' })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByLabelText('Model')).toHaveTextContent('sonnet')
+    expect(screen.getByLabelText('Model')).toHaveTextContent('Sonnet')
     expect(screen.getByLabelText('Effort')).toHaveTextContent('low')
-    expect(screen.getByLabelText('Permission mode')).toHaveTextContent('plan')
+    expect(screen.getByLabelText('Permission mode')).toHaveTextContent('Plan')
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(bodies(fetchMock, '/_api/schedules')).toHaveLength(1))
     expect(bodies(fetchMock, '/_api/schedules')[0]).toMatchObject({
       name: 'Try the relay rewrite', machine_id: 4, cwd: '/work/a/web', worktree: true,
-      model: 'sonnet', effort: 'low', permission_mode: 'plan',
+      agent: 'claude', model: 'sonnet', effort: 'low', permission_mode: 'plan',
     })
   })
 
@@ -209,19 +226,91 @@ describe('ScheduleForm', () => {
     type('Name', 'Morning triage')
     type('Prompt', 'Triage the inbox')
     fireEvent.click(screen.getByRole('button', { name: '/work/a' }))
-    await pick('Account', /#2/)
-    expect(screen.getByText(/also switches its 3 other running sessions/)).toBeInTheDocument()
+    await pick('Account', 'Pin to #2 - work')
+    expect(screen.getByText(/does not follow a switch of the Mac's account/)).toBeInTheDocument()
     await pick('Overlap', 'Wait for it')
     await pick('Run when the Mac is back within', 'Skip missed runs')
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(bodies(fetchMock, '/_api/schedules')).toHaveLength(1))
     expect(bodies(fetchMock, '/_api/schedules')[0]).toEqual({
       name: 'Morning triage', machine_id: 4, cwd: '/work/a', prompt: 'Triage the inbox',
-      model: 'opus', effort: 'high', permission_mode: 'auto', switch_to: 2, worktree: false,
+      agent: 'claude', model: 'opus', effort: 'high', permission_mode: 'auto', account: 2, worktree: false,
       recurrence: { kind: 'daily', time: '09:00', days: [] }, tz: 'America/New_York',
       overlap: 'wait', catch_up_minutes: 0,
     })
     expect(await screen.findByText('schedule page')).toBeInTheDocument()
+  })
+
+  it("a Codex schedule takes Codex's models, modes and accounts", async () => {
+    const fetchMock = stub()
+    renderAt('/schedules/new')
+    await screen.findByLabelText('Name')
+    type('Name', 'Nightly review')
+    type('Prompt', 'Review the open pull requests')
+    fireEvent.click(screen.getByRole('button', { name: '/work/a' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
+    expect(screen.getByLabelText('Model')).toHaveTextContent('GPT-5.5 Codex')
+    expect(screen.getByLabelText('Permission mode')).toHaveTextContent('Ask')
+    await pick('Permission mode', 'Allowed only')
+    await pick('Account', 'Pin to #1 - me@example.com')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(bodies(fetchMock, '/_api/schedules')).toHaveLength(1))
+    expect(bodies(fetchMock, '/_api/schedules')[0]).toMatchObject({
+      agent: 'codex', model: 'gpt-5.5-codex', effort: 'high', permission_mode: 'allowed_only', account: 1,
+    })
+  })
+
+  it('edit: a new agent is sent with its model and mode', async () => {
+    const fetchMock = stub()
+    renderAt('/schedules/1', { ...SCHEDULE, account: null })
+    await screen.findByLabelText('Name')
+    fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')).toHaveLength(1))
+    expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')[0]).toEqual({
+      agent: 'codex', model: 'gpt-5.5-codex', permission_mode: 'ask',
+    })
+  })
+
+  it('a Claude pin and Plan mode do not follow a trip through Codex back to Claude', async () => {
+    const fetchMock = stub()
+    renderAt('/schedules/new')
+    await screen.findByLabelText('Name')
+    type('Name', 'Nightly review')
+    type('Prompt', 'Review the open pull requests')
+    fireEvent.click(screen.getByRole('button', { name: '/work/a' }))
+    await pick('Account', 'Pin to #2 - work')
+    await pick('Permission mode', 'Plan')
+    fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
+    expect(screen.getByLabelText('Permission mode')).toHaveTextContent('Ask')
+    fireEvent.click(screen.getByRole('radio', { name: 'Claude' }))
+    expect(screen.getByLabelText('Account')).toHaveTextContent("The Mac's active account (#1)")
+    expect(screen.getByLabelText('Permission mode')).toHaveTextContent('Auto')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(bodies(fetchMock, '/_api/schedules')).toHaveLength(1))
+    const body = bodies(fetchMock, '/_api/schedules')[0]
+    expect(body).toMatchObject({ agent: 'claude', permission_mode: 'auto' })
+    expect(body.account ?? null).toBeNull()
+  })
+
+  it('edit: a schedule on a Mac that has not reported its agents keeps its agent and model, and saves a rename', async () => {
+    const fetchMock = stub()
+    renderAt('/schedules/1', { ...SCHEDULE, machine_id: 3, machine_name: 'old', account: null })
+    await screen.findByLabelText('Name')
+    expect(screen.queryByRole('radio')).toBeNull()
+    expect(screen.getByLabelText('Prompt')).toHaveAttribute('placeholder', 'What should Claude do each time?')
+    type('Name', 'Renamed')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')).toHaveLength(1))
+    expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')[0]).toEqual({ name: 'Renamed' })
+  })
+
+  it("the prompt placeholder names the schedule's agent", async () => {
+    stub()
+    renderAt('/schedules/new')
+    await screen.findByLabelText('Name')
+    fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
+    expect(screen.getByLabelText('Prompt')).toHaveAttribute('placeholder', 'What should Codex do each time?')
   })
 
   it("a refused save says core's words and stays", async () => {
@@ -248,20 +337,20 @@ describe('ScheduleForm', () => {
 
     type('Name', 'Release notes v2')
     type('Title', '')
-    await pick('Account', 'Keep the current account')
+    await pick('Account', /^The Mac's active account/)
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')).toHaveLength(1))
     // A done once is stored disabled: a whole-form save would read as a pause
     // and cancel its waiting run, so `enabled` is never sent from here.
     expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')[0]).toEqual({
-      name: 'Release notes v2', title: null, switch_to: null,
+      name: 'Release notes v2', title: null, account: null,
     })
     await waitFor(() => expect(onSaved).toHaveBeenCalled())
   })
 
-  it('edit: a stored switch the Mac is already on stays put, and a name edit sends only the name', async () => {
+  it('edit: a stored pin stays put, and a name edit sends only the name', async () => {
     const fetchMock = stub()
-    renderAt('/schedules/1', { ...SCHEDULE, machine_id: 5, machine_name: 'mini', cwd: '/work/m', switch_to: 2 })
+    renderAt('/schedules/1', { ...SCHEDULE, machine_id: 5, machine_name: 'mini', cwd: '/work/m', account: 2 })
     await screen.findByLabelText('Name')
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
     type('Name', 'Renamed')
@@ -270,30 +359,75 @@ describe('ScheduleForm', () => {
     expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')[0]).toEqual({ name: 'Renamed' })
   })
 
-  it('edit: "Keep the current account" clears a stored switch even while the Mac is on that account', async () => {
+  it('edit: a stored model the Mac no longer lists is shown as it is, and a name edit sends only the name', async () => {
     const fetchMock = stub()
-    renderAt('/schedules/1', { ...SCHEDULE, machine_id: 5, machine_name: 'mini', cwd: '/work/m', switch_to: 2 })
+    renderAt('/schedules/1', { ...SCHEDULE, model: 'retired', effort: 'xhigh' })
     await screen.findByLabelText('Name')
-    expect(screen.getByLabelText('Account')).toHaveTextContent('#2 - work - active now')
-    await pick('Account', 'Keep the current account')
+    expect(screen.getByLabelText('Model')).toHaveTextContent('retired')
+    expect(screen.queryByLabelText('Effort')).toBeNull()
+    type('Name', 'Renamed')
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')).toHaveLength(1))
-    expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')[0]).toEqual({ switch_to: null })
+    expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')[0]).toEqual({ name: 'Renamed' })
+    // The stored model is still offered, first, beside the Mac's own.
+    fireEvent.keyDown(screen.getByLabelText('Model'), { key: 'ArrowDown' })
+    const options = within(await screen.findByRole('listbox')).getAllByRole('option').map((o) => o.textContent)
+    expect(options).toEqual(['retired', 'Opus', 'Sonnet', 'Haiku'])
   })
 
-  it("a new schedule keeps the current account unless one is picked, the Mac's own included", async () => {
+  it('edit: a stored effort the model no longer lists is shown as it is, and not swapped on a name edit', async () => {
+    const fetchMock = stub()
+    renderAt('/schedules/1', { ...SCHEDULE, effort: 'ultra' })
+    await screen.findByLabelText('Name')
+    expect(screen.getByLabelText('Effort')).toHaveTextContent('ultra')
+    type('Name', 'Renamed')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')).toHaveLength(1))
+    expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')[0]).toEqual({ name: 'Renamed' })
+  })
+
+  it("edit: the Mac's active account clears a stored pin even while the Mac is on that account", async () => {
+    const fetchMock = stub()
+    renderAt('/schedules/1', { ...SCHEDULE, machine_id: 5, machine_name: 'mini', cwd: '/work/m', account: 2 })
+    await screen.findByLabelText('Name')
+    expect(screen.getByLabelText('Account')).toHaveTextContent('Pin to #2 - work')
+    await pick('Account', /^The Mac's active account/)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')).toHaveLength(1))
+    expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')[0]).toEqual({ account: null })
+  })
+
+  it("a new schedule runs on the Mac's active account unless pinned, the active one included", async () => {
     const fetchMock = stub()
     renderAt('/schedules/new')
     await screen.findByLabelText('Name')
     type('Name', 'x')
     type('Prompt', 'y')
     fireEvent.click(screen.getByRole('button', { name: '/work/a' }))
-    expect(screen.getByLabelText('Account')).toHaveTextContent('Keep the current account')
-    await pick('Account', '#1 - a@x - active now')
+    expect(screen.getByLabelText('Account')).toHaveTextContent("The Mac's active account (#1)")
+    await pick('Account', 'Pin to #1 - a@x')
+    expect(screen.getByText("A pinned session stays on #1 and does not follow a switch of the Mac's account."))
+      .toBeInTheDocument()
     expect(screen.queryByText(/Switching studio/)).toBeNull()
+    await pick('Account', /^The Mac's active account/)
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(bodies(fetchMock, '/_api/schedules')).toHaveLength(1))
-    expect(bodies(fetchMock, '/_api/schedules')[0].switch_to).toBe(1)
+    expect(bodies(fetchMock, '/_api/schedules')[0]).not.toHaveProperty('account')
+  })
+
+  it("offers the Mac's models, and a model without efforts hides the effort choice", async () => {
+    const fetchMock = stub()
+    renderAt('/schedules/new')
+    await screen.findByLabelText('Name')
+    type('Name', 'x')
+    type('Prompt', 'y')
+    fireEvent.click(screen.getByRole('button', { name: '/work/a' }))
+    expect(screen.getByLabelText('Model')).toHaveTextContent('Opus')
+    await pick('Model', 'Haiku')
+    await waitFor(() => expect(screen.queryByLabelText('Effort')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(bodies(fetchMock, '/_api/schedules')).toHaveLength(1))
+    expect(bodies(fetchMock, '/_api/schedules')[0].model).toBe('haiku')
   })
 
   it("edit: times are on the schedule's own clock, from its stored upcoming while the rule is unchanged", async () => {

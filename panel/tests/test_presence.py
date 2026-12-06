@@ -87,12 +87,6 @@ def test_a_malformed_presence_frame_changes_nothing(frame):
     asyncio.run(body())
 
 
-def test_a_route_viewer_is_never_watching():
-    v = relay.Viewer(None, "9", 1, frozenset({"terminal"}), "route-1")
-    assert v.active is False
-    assert relay.registry.watched_sessions() == []
-
-
 def test_the_reporter_puts_the_set_on_change_and_refreshes_it():
     async def body():
         core = FakeCore()

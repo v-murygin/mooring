@@ -1,0 +1,14 @@
+# Records turn-file-change.jsonl: a file change approved (ask: untrusted, workspace-write)
+# Set: cwd, model.
+{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tether","version":"0.12.0"},"capabilities":{"experimentalApi":true}}}
+{"$wait":{"id":1}}
+{"method":"initialized"}
+{"$auto":{"item/commandExecution/requestApproval":{"decision":"decline"},"item/fileChange/requestApproval":{"decision":"decline"}}}
+{"id":2,"method":"thread/start","params":{"cwd":"${cwd}","approvalPolicy":"untrusted","sandbox":"workspace-write","model":"${model}"}}
+{"$wait":{"id":2},"$save":{"thread":"result.thread.id"}}
+{"id":3,"method":"turn/start","params":{"threadId":"${thread}","input":[{"type":"text","text":"Create notes.txt containing the line hello. Use your file editing tool (apply_patch), not a shell command. If the change is declined, do not retry it; say so and stop."}]}}
+{"$wait":{"method":"turn/started"},"$save":{"turn":"params.turn.id"}}
+{"$wait":{"method":"item/fileChange/requestApproval"},"$save":{"r1":"id"}}
+{"id":"${r1}","result":{"decision":"accept"}}
+{"$wait":{"method":"turn/completed"},"$timeout":300}
+{"$sleep":1}

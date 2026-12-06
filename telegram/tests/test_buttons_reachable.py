@@ -16,6 +16,7 @@ from fake_panel import FakePanel
 from wm_telegram import (
     answer_buttons,
     bot,
+    continue_as,
     delivery,
     history,
     home,
@@ -62,9 +63,10 @@ def make_sessions(count, machines):
     rows = []
     for n in range(count):
         state, kind = STATES[n % len(STATES)]
-        row = worlds.session(10 + n, machines[n % len(machines)]["id"], state=state, kind=kind)
-        if n == 9:  # an ended session with no model of its own: Resume asks for one
-            row.update(model=None, effort=None, permission_mode=None)
+        row = worlds.session(10 + n, machines[n % len(machines)]["id"], state=state, kind=kind,
+                             capabilities={"continue_on_mac": True})
+        if n == 9:  # an idle session started outside the platform: Continue in panel asks
+            row.update(origin="external", model=None, effort=None, permission_mode=None)
         if n == 10 and count > 10:
             row["origin"] = "external"
         rows.append(row)
@@ -79,15 +81,15 @@ def make_details(sessions):
     """Waiting sessions offer Yes / No, the first of them a whole-answer form instead."""
     waiting = [r for r in sessions if r["state"] == "needs_input"]
     return {r["id"]: worlds.detail(r, questions=FORM) if n == 0
-            else worlds.detail(r, buttons=[("1", "Yes"), ("2", "No")])
+            else worlds.detail(r, buttons=["allow", "deny"])
             for n, r in enumerate(waiting)}
 
 
 def make_items(sessions):
-    items = [{"claude_session_id": r["claude_session_id"], "cwd": r["cwd"],
+    items = [{"agent_session_id": r["agent_session_id"], "cwd": r["cwd"],
               "title": f"conversation of cs-{r['id']}", "last_at": worlds.iso_ago(100 * i)}
              for i, r in enumerate(sessions[:4])]
-    items += [{"claude_session_id": f"{n:08d}-1111-4000-8000-000000000000",
+    items += [{"agent_session_id": f"{n:08d}-1111-4000-8000-000000000000",
                "cwd": f"/Users/me/dev/old{n}", "title": f"old conversation {n}",
                "last_at": worlds.iso_ago(5000 + n)} for n in range(1, 18)]
     return items
@@ -208,7 +210,7 @@ class Walk:
             for n in (1, 2, 3):  # the switch ask (a switch itself is `swc`, not pressed here)
                 self.press(f"sw:{m['id']}:{n}")
             for item in self.items[:6] + self.items[-1:]:
-                self.press(nav.history_item(m["id"], nav.history_hash(item["claude_session_id"]),
+                self.press(nav.history_item(m["id"], nav.history_hash(item["agent_session_id"]),
                                             0))
         for row in self.sessions:  # a card of every state, its stop ask and its resume step
             s = row["id"]
@@ -220,6 +222,10 @@ class Walk:
                 self.press(nav.topic(s))
             if row["state"] == "ended" and not row.get("model"):
                 self.press(nav.resume_now(s, nav.back_home()))
+            if row["origin"] == "external" and row["state"] == "idle":  # its confirm step
+                self.press(nav.continue_in_panel(s, nav.back_home()))
+            if row["origin"] == "platform" and row["state"] in ("running", "needs_input"):
+                self.press(nav.continue_on_mac(s, nav.back_home()))  # which way, in a turn
         # the notice a reply to an ended session gets, and the other prompts' keyboards
         if self.sessions:
             _, markup = replies.ended_offer(self.sessions[0]["id"])
@@ -230,6 +236,17 @@ class Walk:
             markup = delivery.build_keyboard([], [{"text": "Details", "data": data}])
             self.tg.calls.append(("send_message", {"reply_markup": markup}))
             self.harvest("watchdog notice")
+        # the paused notice's account buttons, as the delivery builds them
+        pause = {"text": "Continue as #9999", "data": nav.continue_as(nav.ID_MAX, 9999)}
+        self.tg.calls.append(("send_message", {"reply_markup": delivery.build_keyboard(
+            [], [pause], nav.ID_MAX)}))
+        self.harvest("paused notice")
+        # the Mac-switch warning a press on it puts there
+        ask = {"inline_keyboard": [[
+            {"text": "Switch", "callback_data": nav.continue_as_confirm(nav.ID_MAX, 9999)},
+            {"text": "Cancel", "callback_data": nav.continue_as_cancel(nav.ID_MAX)}]]}
+        self.tg.calls.append(("send_message", {"reply_markup": ask}))
+        self.harvest("paused notice warning")
         # a live status message as core writes it, and its Stop confirm
         stop = {"text": "Stop", "data": nav.live_stop(nav.ID_MAX), "style": "danger"}
         for markup in (delivery.build_keyboard([], [stop]), live.confirm_markup(nav.ID_MAX)):
@@ -248,7 +265,7 @@ def recorders(monkeypatch):
         monkeypatch.setattr(module, "handle", handle)
 
     for module in (home, sessions_view, machines_view, history, prompts, settings_view,
-                   schedules_view, live):
+                   schedules_view, live, continue_as):
         screen(module)
     for module, name in ((answer_buttons, "handle_answer_callback"), (question_form, "handle"),
                          (newsession, "handle_ns_callback"), (lists, "handle_switch_callback")):

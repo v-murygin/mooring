@@ -21,7 +21,7 @@ function row(id: number, over: Partial<SessionRow> = {}): SessionRow {
   return {
     id, machine_id: 1, machine_name: 'studio', online: true, account: 1, origin: 'platform',
     title: null, cwd: '/x', model: 'opus', effort: 'high', permission_mode: 'auto',
-    state: 'idle', display_state: 'idle', needs_input_kind: null, markers: [], generation: 1,
+    state: 'idle', display_state: 'idle', needs_input_kind: null, markers: [], agent: 'claude', generation: 1,
     meta: {}, created_at: '2026-11-20T08:00:00Z', last_activity_at: '2026-11-20T10:00:00Z',
     ended_at: null, end_reason: null, tmux_name: null, archived_at: null, ...over,
   }

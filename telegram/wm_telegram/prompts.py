@@ -3,8 +3,8 @@ schedule's Edit time.
 
 A prompt's first line is its whole state, so a reply is routed by reading that line back; only
 the bot's own message counts as a prompt. `rr:<s>` resumes an ended session with the text the
-message replies to. A session with no stored model (external, `wm run`) is not resumed from a
-prompt: the owner is pointed to its card.
+message replies to. A session with no stored model (external, `wm run`) is resumed on its
+machine's default model.
 """
 
 import re
@@ -39,7 +39,7 @@ def _first_line(purpose: str, target, machine_name) -> tuple[str, str]:
         name = " ".join(str(machine_name or "Machine").split())  # one line, whatever the name
         return f"{esc(name)} (m{target}) · update agent to tag", "v0.2.1"
     if purpose == "new":
-        return NEW_LINE, "What should Claude do?"
+        return NEW_LINE, "What should the agent do?"
     if purpose == "time":
         return f"Schedule t{target} · new time", "09:30"
     raise ValueError(f"unknown prompt purpose: {purpose}")
@@ -74,8 +74,6 @@ def parse(ctx, replied: dict) -> Prompt | None:
     return None
 
 
-# What a resume needs and a session without its own stored settings lacks.
-_RESUME_SETTINGS = ("model", "effort", "permission_mode")
 TOO_OLD = "This message is too old - send the text again"
 ALREADY_SENT = "Already sent"
 NOT_A_TAG = "Not a tag - send one like v0.2.1"
@@ -99,20 +97,8 @@ def _session(ctx, s: int, not_done: str) -> tuple[dict | None, str]:
         return None, ui.short(err.detail, ui.TOAST_CHARS)
 
 
-def _needs_a_model(session: dict) -> bool:
-    """An ended row with no settings of its own; a live one is refused by core as running."""
-    return session.get("state") == "ended" and not all(
-        session.get(key) for key in _RESUME_SETTINGS)
-
-
 def _details(s: int) -> dict:
     return ui.keyboard([[ui.button("Details", nav.send_card(s))]])
-
-
-def _model_first(s: int) -> tuple[str, dict]:
-    """For a row with no model of its own: the card's Resume asks for one."""
-    return (f"cs-{s} needs a model first - press Resume on its card",
-            ui.keyboard([[ui.button("Session card", nav.card(s, nav.back_home()))]]))
 
 
 def _type(ctx, message: dict, s: int) -> None:
@@ -135,10 +121,8 @@ def _resume(ctx, message: dict, s: int) -> None:
         answer(replies.USE_MODEL_CHIP)
     elif session is None:
         answer(esc(why))
-    elif _needs_a_model(session):
-        answer(*_model_first(s))
     else:
-        ok, text = actions.resume(ctx, s, message["text"])
+        ok, text = actions.resume_session(ctx, session, message["text"])
         answer(f"Resume sent - cs-{s}" if ok else esc(text))
 
 
@@ -217,11 +201,8 @@ def handle(ctx, callback: dict, route) -> None:
     session, why = _session(ctx, s, "not resumed")
     if session is None:
         ok = False
-    elif _needs_a_model(session):
-        ui.show(ctx, callback, *_model_first(s))
-        return
     else:
-        ok, why = actions.resume(ctx, s, text)
+        ok, why = actions.resume_session(ctx, session, text)
     if ok:
         ui.show(ctx, callback, f"Resume sent - cs-{s}", _details(s))
     else:  # the guard is spent: the card's own Resume buttons are the way to try again

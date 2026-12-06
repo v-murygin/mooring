@@ -38,7 +38,7 @@ const VIEWS: { value: View; label: string }[] = [
 ]
 const VIEW_PARAMS: View[] = ['active', 'ended', 'all', 'archived']
 const STATES = ['starting', 'running', 'needs_input', 'idle', 'ended']
-const ORIGINS: SessionOrigin[] = ['platform', 'local', 'external']
+const ORIGINS: SessionOrigin[] = ['platform', 'external']
 
 /** From here the shell has its sidebar, and the list lives there. */
 export const WIDE = '(min-width: 768px)'

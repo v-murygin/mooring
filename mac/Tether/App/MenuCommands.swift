@@ -5,7 +5,7 @@ import ServiceManagement
 import WMKit
 
 /// What the menu bar window and the Dock menu do: start, stop and restart the agent, open the
-/// panel, Settings or a session in Terminal. Both close on a click, so a failed action is kept
+/// panel, Settings or a session. Both close on a click, so a failed action is kept
 /// here and shown the next time the window opens.
 @MainActor
 @Observable
@@ -42,10 +42,11 @@ final class MenuCommands {
         self.launcher = launcher
     }
 
-    /// Removes old attach files.
+    /// Removes old tool, handoff and sign-in command files.
     func begin() {
-        AttachScript.sweep(in: FileManager.default.temporaryDirectory, now: Date())
         ToolTerminalFile.sweep(in: FileManager.default.temporaryDirectory, now: Date())
+        HandoffTerminalFile.sweep(in: FileManager.default.temporaryDirectory, now: Date())
+        SignInTerminalFile.sweep(in: FileManager.default.temporaryDirectory, now: Date())
     }
 
     // MARK: State the menus read
@@ -82,7 +83,7 @@ final class MenuCommands {
 
     /// Whether the agent can switch the active account and has accounts to switch between.
     var canSwitchAccounts: Bool {
-        Capabilities.from(status.wm).accountSwitch && status.agent?.accounts?.accounts.isEmpty == false
+        Capabilities.from(status.wm).accountSwitch && status.agent?.cswap?.accounts.isEmpty == false
     }
 
     /// The panel's address: the server this agent is paired with, else the built-in one. Only
@@ -93,11 +94,6 @@ final class MenuCommands {
             return AppIdentity.builtInServer
         }
         return url
-    }
-
-    /// tmux as `wm tools` found it; nil until a scan found it.
-    var tmuxPath: String? {
-        tools.report?.tools.first { $0.id == "tmux" && $0.found }?.path
     }
 
     // MARK: Actions
@@ -126,7 +122,7 @@ final class MenuCommands {
     func switchAccount(number: Int, name: String) {
         guard !confirming, !runner.actionsLocked, switcher.switching == nil else { return }
         let question = AccountSwitchText.confirm(
-            name: name, autoRunning: status.agent?.accounts?.autoRunning == true
+            name: name, autoRunning: status.agent?.cswap?.autoRunning == true
         )
         confirming = true
         // On the next turn of the main loop, once the menu has closed.
@@ -175,35 +171,6 @@ final class MenuCommands {
         Task { await status.refreshAfterAction() }
     }
 
-    /// Writes the attach file and opens it with Terminal. A fixture never opens it: its tmux
-    /// path would attach to this Mac's real sessions.
-    func attach(_ id: Int) {
-        guard let tmux = tmuxPath else { return }
-        do {
-            let url = try AttachScript.write(
-                in: FileManager.default.temporaryDirectory, tmux: tmux, sessionID: id
-            )
-            guard case .live = environment else {
-                Self.logger.info("attach file written, not opened in a fixture")
-                return
-            }
-            let workspace = NSWorkspace.shared
-            guard let terminal = workspace.urlForApplication(withBundleIdentifier: Self.terminal) else {
-                fail("Attach failed: Terminal was not found")
-                return
-            }
-            workspace.open(
-                [url], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration()
-            ) { [weak self] _, error in
-                guard let error else { return }
-                let message = error.localizedDescription
-                Task { @MainActor in self?.fail("Attach failed: \(message)") }
-            }
-        } catch {
-            fail("Attach failed: \(error.localizedDescription)")
-        }
-    }
-
     /// Writes the file that runs a tool's command by hand and opens it with Terminal; a fixture
     /// writes it and opens nothing. Answers why it could not, or nil.
     func openToolInTerminal(tool: String, action: String) -> String? {
@@ -228,6 +195,36 @@ final class MenuCommands {
         } catch {
             return "\(failure): \(error.localizedDescription)"
         }
+    }
+
+    /// Writes the file that continues a handed-over session through `tether continue` and opens it
+    /// with Terminal, after sweeping old ones; a fixture writes it and opens nothing. A failure is
+    /// kept for the menu and answered, else nil.
+    @discardableResult
+    func openHandoffInTerminal(sessionID: Int) -> String? {
+        guard let cli = status.tetherCLI() else {
+            let line = "Open in Terminal failed: tether was not found"
+            fail(line)
+            return line
+        }
+        let terminal: any TerminalOpening = if case .live = environment { WorkspaceTerminal() } else { NoTerminal() }
+        let failure = HandoffTerminalFile.open(
+            sessionID: sessionID, cli: cli, in: FileManager.default.temporaryDirectory, with: terminal
+        )
+        if let failure { fail(failure) }
+        return failure
+    }
+
+    /// Writes the file that signs an agent's account in through `tether accounts signin` and opens
+    /// it with Terminal, after sweeping old ones; a fixture writes it and opens nothing. Only an
+    /// agent the status lists reaches the file. Answers why it could not, or nil.
+    func openSignInInTerminal(agent: String, id: Int) -> String? {
+        guard let cli = status.tetherCLI() else { return "Sign In failed: tether was not found" }
+        let terminal: any TerminalOpening = if case .live = environment { WorkspaceTerminal() } else { NoTerminal() }
+        return SignInTerminalFile.open(
+            agent: agent, id: id, cli: cli, knownAgents: status.agent?.agents.map(\.agent) ?? [],
+            in: FileManager.default.temporaryDirectory, with: terminal
+        )
     }
 
     // MARK: Private
@@ -302,6 +299,30 @@ final class MenuCommands {
             Task { await tools.load() }
         }
     }
+}
+
+/// Opens a file with the Terminal app.
+@MainActor
+private struct WorkspaceTerminal: TerminalOpening {
+    func open(_ file: URL) {
+        let workspace = NSWorkspace.shared
+        guard let terminal = workspace.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
+            Logger(subsystem: Bundle.main.bundleIdentifier ?? AppIdentity.bundleID, category: "menu")
+                .error("Open in Terminal failed: Terminal was not found")
+            return
+        }
+        workspace.open([file], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            guard let error else { return }
+            Logger(subsystem: Bundle.main.bundleIdentifier ?? AppIdentity.bundleID, category: "menu")
+                .error("Open in Terminal failed: \(error.localizedDescription)")
+        }
+    }
+}
+
+/// A fixture opens nothing.
+@MainActor
+private struct NoTerminal: TerminalOpening {
+    func open(_ file: URL) {}
 }
 
 #if DEBUG

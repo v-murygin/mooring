@@ -1,20 +1,20 @@
-"""history.py - a machine's past Claude conversations, and Continue.
+"""history.py - a machine's past conversations, and Continue.
 
 Prefixes `hm` (a machine's list, `mid` 0 = pick a machine), `hi` (one item), `hg` (Continue). The
 list lives on the Mac and is asked again on every press; an item is named by `nav.history_hash`.
-Continue starts a new platform session (`resume_from`), or offers the running session's card or
-the ended session's Resume.
+Continue starts a new platform session (`resume_from`) on the machine's default model, or offers
+the running session's card or the ended session's Resume.
 """
 
 import posixpath
 import urllib.parse
 
-from . import nav, ui
+from . import actions, nav, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
 PAGE = 8
-DEFAULTS = {"model": "opus", "effort": "high", "permission_mode": "auto"}
+NO_MODELS = "{} has not reported its models yet - try again in a minute"
 LOADING = "Loading history from {}..."
 VANISHED = "That conversation is no longer in the list"
 
@@ -52,7 +52,7 @@ def failure_text(result: str, name: str) -> str:
 
 
 def find(items: list, h: str) -> dict | None:
-    return next((i for i in items if nav.history_hash(i["claude_session_id"]) == h), None)
+    return next((i for i in items if nav.history_hash(i["agent_session_id"]) == h), None)
 
 
 def title(item: dict) -> str:
@@ -73,7 +73,7 @@ def live_sessions(ctx, mid: int, view: str = "active") -> list[dict]:
 
 
 def running_as(sessions: list[dict], csid: str) -> dict | None:
-    return next((s for s in sessions if s.get("claude_session_id") == csid), None)
+    return next((s for s in sessions if s.get("agent_session_id") == csid), None)
 
 
 def started_markup(ctx, s: int) -> dict:
@@ -153,13 +153,13 @@ def _list(mach: dict, items: list, page: int, live: list[dict]) -> tuple[str, di
         lines = [f"{head} · {first}-{first + len(shown) - 1} of {len(items)}", ""]
     rows = []
     for item in shown:
-        meta = [esc(ui.short(folder(item), 60)), ui.ago(item.get("last_at"))]
-        session = running_as(live, item["claude_session_id"])
+        meta = [*agent_tag(item), esc(ui.short(folder(item), 60)), ui.ago(item.get("last_at"))]
+        session = running_as(live, item["agent_session_id"])
         if session is not None:
             meta.append(f"running as cs-{session['id']}")
         lines += [esc(ui.short(title(item), 60)), " · ".join(meta)]
         rows.append([ui.button(ui.short(title(item), 32),
-                               nav.history_item(mid, nav.history_hash(item["claude_session_id"]),
+                               nav.history_item(mid, nav.history_hash(item["agent_session_id"]),
                                                 page))])
     if pages > 1:
         rows.append(ui.pager(lambda p: nav.history(mid, p), page, pages))
@@ -170,19 +170,73 @@ def _list(mach: dict, items: list, page: int, live: list[dict]) -> tuple[str, di
 
 def _new_url(ctx, mid: int, item: dict) -> str:
     query = urllib.parse.urlencode({"machine": mid, "cwd": item["cwd"],
-                                    "resume_from": item["claude_session_id"]},
+                                    "resume_from": item["agent_session_id"]},
                                    quote_via=urllib.parse.quote)
     return f"{ctx.panel_url.rstrip('/')}/new?{query}"
 
 
-def _account(mach: dict) -> str:
-    active = (mach.get("accounts") or {}).get("active")
-    return f"account #{active}" if isinstance(active, int) else "the current account"
+def agent_of(item: dict) -> str:
+    """The agent of a conversation in the history list; a row without one is Claude's."""
+    return item.get("agent") or actions.CLAUDE
+
+
+def _default_choice(mach: dict, agent: str) -> tuple[dict, str] | None:
+    """The machine's default model of `agent` (`{value, label, ...}`) and the effort Continue
+    uses with it; None when the machine reports no models."""
+    picked = actions.default_model(mach, agent)
+    if picked is None:
+        return None
+    value, effort = picked
+    model = next((m for m in actions.models(mach, agent) if m.get("value") == value),
+                 {"value": value})
+    return model, effort
+
+
+def _account(mach: dict, agent: str, pinned: int | None) -> str:
+    """The account Continue runs on: the conversation's own, else the agent's active one."""
+    if pinned is not None:
+        return f"account #{pinned}"
+    active = actions.active_account(mach, agent)
+    return f"account #{active['id']}" if active else "the current account"
+
+
+def signed_out_text(mach: dict, agent: str) -> str | None:
+    """HTML saying `agent` is signed out on the machine, or to update it when it is older than
+    its minimum version; None when it is neither."""
+    entry = actions.agent_entry(mach, agent)
+    if entry is None or entry.get("signed_in"):
+        return None
+    if update := ui.update_text(actions.agent_label(agent), ui.short(mach["name"], 60), entry):
+        return esc(update)
+    return (f"{esc(actions.agent_label(agent))} is not signed in on "
+            f"{esc(ui.short(mach['name'], 60))}")
+
+
+def not_ready_text(mach: dict, agent: str) -> str:
+    """Why Continue cannot start `agent`'s conversation: signed out, else no models reported."""
+    return signed_out_text(mach, agent) or NO_MODELS.format(esc(ui.short(mach["name"], 60)))
+
+
+def agent_tag(item: dict) -> list[str]:
+    """The agent's name (HTML) to list with a conversation; empty for Claude's."""
+    agent = agent_of(item)
+    return [] if agent == actions.CLAUDE else [esc(actions.agent_label(agent))]
+
+
+def _plan(mach: dict, item: dict) -> tuple[dict, str, str, int | None] | None:
+    """What Continue starts `item` with, shown on its card and posted: the model, its effort,
+    the mode and the conversation's account (None: the agent's active one). None when the
+    agent is signed out or the machine reports no model for it."""
+    agent = agent_of(item)
+    default = _default_choice(mach, agent)
+    if default is None or signed_out_text(mach, agent) is not None:
+        return None
+    return (*default, actions.default_mode(actions.modes(mach, agent)), item.get("account"))
 
 
 def _item(ctx, mach: dict, item: dict, page: int, live: list[dict],
           ended: list[dict]) -> tuple[str, dict]:
-    mid, csid = mach["id"], item["claude_session_id"]
+    mid, csid = mach["id"], item["agent_session_id"]
     cwd = item.get("cwd")
     lines = [f"<b>{esc(ui.short(title(item), 60))}</b>",
              f"{esc(ui.short(mach['name'], 60))} · "
@@ -200,20 +254,25 @@ def _item(ctx, mach: dict, item: dict, page: int, live: list[dict],
                                nav.resume_now(resumable["id"], nav.back_home()), style="primary")])
     elif not cwd:
         lines.append("No folder recorded - cannot continue from here")
+    elif (plan := _plan(mach, item)) is None:
+        lines.append(not_ready_text(mach, agent_of(item)))
     else:
-        lines.append("Continue starts it as a new platform session: Opus · high · auto, "
-                     f"{_account(mach)}.")
+        model, effort, mode, account = plan
+        lines.append("Continue starts it as a new platform session: "
+                     f"{esc(str(model.get('label') or model['value']))} · {effort} · {mode}, "
+                     f"{_account(mach, agent_of(item), account)}.")
         rows.append([ui.button("Continue", nav.history_go(mid, nav.history_hash(csid)),
                                style="primary")])
-        rows.append([ui.url_button("More options in the panel", _new_url(ctx, mid, item))])
+        if agent_of(item) == actions.CLAUDE:  # the panel's form takes no other agent yet
+            rows.append([ui.url_button("More options in the panel", _new_url(ctx, mid, item))])
     rows.append([ui.button("Back", nav.history(mid, page)), ui.button("Home", nav.home())])
     return "\n".join(lines), ui.keyboard(rows)
 
 
 def _resumable(ended: list[dict], csid: str) -> dict | None:
-    """The ended platform or local session of this conversation: Resume brings it back."""
-    return next((s for s in ended if s.get("claude_session_id") == csid
-                 and s.get("origin") in ("platform", "local")), None)
+    """The ended platform session of this conversation: Resume brings it back."""
+    return next((s for s in ended if s.get("agent_session_id") == csid
+                 and s.get("origin") == "platform"), None)
 
 
 def _vanished(mach: dict, items: list, page: int, live: list[dict]) -> tuple[str, dict]:
@@ -324,11 +383,21 @@ def _post_continue(ctx, mach: dict, h: str) -> tuple[bool, tuple[str, dict | Non
         item, live, ended = _resolve(ctx, mach, h, 0, nav.history_item(mid, h, 0))
     except _Failed as failed:
         return False, failed.screen
-    csid = item["claude_session_id"]
+    csid = item["agent_session_id"]
     if running_as(live, csid) is not None or _resumable(ended, csid) or not item["cwd"]:
         return False, _item(ctx, mach, item, 0, live, ended)  # it moved on: say what it is now
-    body = {"machine_id": mid, "cwd": item["cwd"], **DEFAULTS, "prompt": None, "title": None,
-            "resume_from": csid}
+    agent = agent_of(item)
+    plan = _plan(mach, item)
+    if plan is None:
+        return False, (not_ready_text(mach, agent),
+                       ui.keyboard([[ui.button("Back", nav.history_item(mid, h, 0)),
+                                     ui.button("Home", nav.home())]]))
+    model, effort, mode, account = plan
+    body = {"machine_id": mid, "agent": agent, "cwd": item["cwd"], "model": model["value"],
+            "effort": effort, "permission_mode": mode,
+            "prompt": None, "title": None, "resume_from": csid}
+    if account is not None:
+        body["account"] = account
     try:
         created = ctx.core.call("POST", "/api/sessions", body)
     except CoreRefused as err:

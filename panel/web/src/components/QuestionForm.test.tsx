@@ -20,7 +20,6 @@ class FakeWebSocket {
   send(data: string) {
     const frame = JSON.parse(data)
     this.sent.push(frame)
-    if (frame.t === 'claim') setTimeout(() => this.push({ t: 'claim', writer: true }), 0)
   }
   close() { this.readyState = 3; this.onclose?.() }
   open() { this.readyState = 1; this.onopen?.() }
@@ -34,9 +33,9 @@ function detail(questions: AnswerQuestion[], markerId = 7): SessionDetail {
   return {
     session: {
       id: 42, machine_id: 2, machine_name: 'studio', online: true, account: 1, origin: 'platform',
-      title: 'Fix it', cwd: '/Users/me/app', model: 'opus', effort: 'high', permission_mode: 'auto',
+      title: 'Fix it', cwd: '/Users/me/app', model: 'opus', effort: 'high', permission_mode: 'auto', agent: 'claude',
       state: 'needs_input', display_state: 'needs_input', needs_input_kind: 'question',
-      markers: [{ id: markerId, kind: 'question', text: questions[0].text }], generation: 3, meta: {},
+      markers: [{ id: markerId, kind: 'question', request_id: 'req-3', text: questions[0].text }], generation: 3, meta: {},
       created_at: '2026-11-20T10:00:00Z', last_activity_at: null, ended_at: null, end_reason: null,
       tmux_name: 'cs-42', report: null, report_status: null, report_attachments: null,
     },
@@ -52,10 +51,10 @@ const fetchMock = vi.fn()
 
 const bodyOf = (call: unknown[]) => JSON.parse((call[1] as RequestInit).body as string)
 const calls = (part: string) => fetchMock.mock.calls.filter(([url]) => String(url).includes(part))
-const keysSent = (ws: FakeWebSocket) => ws.sent.filter((f) => f.t === 'keys')
+const decides = (ws: FakeWebSocket) => ws.sent.filter((f) => f.t === 'decide')
 
 beforeEach(() => {
-  answerReply = { status: 200, body: { keys: '\x1b[B\r\r', expect: 'Blue' } }
+  answerReply = { status: 200, body: { request_id: 'req-3', answers: { 'Which colour?': 'Blue' } } }
   reopenReply = { reopened: true }
   fetchMock.mockReset().mockImplementation(async (url: string) => {
     if (url.endsWith('/reopen')) return new Response(JSON.stringify(reopenReply))
@@ -73,10 +72,9 @@ afterEach(() => {
 
 function setup(questions: AnswerQuestion[]) {
   const onAnswered = vi.fn()
-  const socket = openSessionSocket('42', { terminal: true, chat: false })
+  const socket = openSessionSocket('42', { chat: false })
   const ws = FakeWebSocket.instances[0]
   ws.open()
-  ws.push({ t: 'claim', writer: true })
   const view = render(<QuestionForm socket={socket} detail={detail(questions)} onAnswered={onAnswered} />)
   return { ws, onAnswered, socket, view }
 }
@@ -190,7 +188,7 @@ describe('QuestionForm', () => {
     expect(screen.getByRole('button', { name: 'Submit' })).toBeInTheDocument()
   })
 
-  it('Submit posts one answer per question and types core\'s keys', async () => {
+  it('Submit posts one answer per question and decides with what core returns', async () => {
     const { ws, onAnswered } = setup([COLOUR, TOPPINGS])
     fireEvent.click(screen.getByRole('radio', { name: 'Blue' }))
     fireEvent.click(next())
@@ -199,21 +197,21 @@ describe('QuestionForm', () => {
     fireEvent.change(screen.getByLabelText('Other answer'), { target: { value: ' Pineapple ' } })
     fireEvent.click(next())
     click('Submit')
-    await waitFor(() => expect(keysSent(ws)).toHaveLength(1))
+    await waitFor(() => expect(decides(ws)).toHaveLength(1))
     expect(calls('/answers')).toHaveLength(1)
     expect(calls('/answers')[0][0]).toBe('/_api/sessions/42/answers')
     expect(bodyOf(calls('/answers')[0])).toEqual({
       marker_id: 7, generation: 3,
       answers: [{ picks: [1] }, { picks: [0, 2], other: 'Pineapple' }],
     })
-    const frame = keysSent(ws)[0] as { ack: string }
-    // Core's keys and expect go as they are; the text is not sent separately.
-    expect(keysSent(ws)).toEqual([
-      { t: 'keys', text: '\x1b[B\r\r', expect: 'Blue', ack: expect.any(String) },
+    const frame = decides(ws)[0] as { ack: string }
+    // The whole answer is the one core returned, under the request it returned.
+    expect(decides(ws)).toEqual([
+      { t: 'decide', request_id: 'req-3', answers: { 'Which colour?': 'Blue' }, ack: expect.any(String) },
     ])
     ws.push({ t: 'ack', ack: frame.ack, ok: true })
     expect(await screen.findByText('Answered - sent')).toBeInTheDocument()
-    expect(keysSent(ws)).toHaveLength(1)
+    expect(decides(ws)).toHaveLength(1)
     expect(calls('/reopen')).toHaveLength(0)
     expect(onAnswered).toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: 'Submit' })).toBeNull()
@@ -224,7 +222,7 @@ describe('QuestionForm', () => {
     fireEvent.change(screen.getByLabelText('Other answer'), { target: { value: 'Green' } })
     fireEvent.click(next())
     click('Submit')
-    await waitFor(() => expect(keysSent(ws)).toHaveLength(1))
+    await waitFor(() => expect(decides(ws)).toHaveLength(1))
     expect(bodyOf(calls('/answers')[0]).answers).toEqual([{ picks: [], other: 'Green' }])
   })
 
@@ -233,7 +231,7 @@ describe('QuestionForm', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Ham' }))
     fireEvent.click(next())
     click('Submit')
-    await waitFor(() => expect(keysSent(ws)).toHaveLength(1))
+    await waitFor(() => expect(decides(ws)).toHaveLength(1))
     expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled()
     expect(calls('/answers')).toHaveLength(1)
@@ -244,10 +242,10 @@ describe('QuestionForm', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Ham' }))
     fireEvent.click(next())
     click('Submit')
-    await waitFor(() => expect(keysSent(ws)).toHaveLength(1))
-    const frame = keysSent(ws)[0] as { ack: string }
-    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'offline' })
-    expect(await screen.findByText('Not sent - press again')).toBeInTheDocument()
+    await waitFor(() => expect(decides(ws)).toHaveLength(1))
+    const frame = decides(ws)[0] as { ack: string }
+    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'stale' })
+    expect(await screen.findByText('The agent no longer waits for this answer')).toBeInTheDocument()
     expect(calls('/reopen')).toHaveLength(1)
     expect(calls('/reopen')[0][0]).toBe('/_api/sessions/42/answers/7/reopen')
     expect(bodyOf(calls('/reopen')[0])).toEqual({ generation: 3 })
@@ -262,7 +260,7 @@ describe('QuestionForm', () => {
     fireEvent.click(next())
     click('Submit')
     expect(await screen.findByText('This question is no longer open')).toBeInTheDocument()
-    expect(keysSent(ws)).toHaveLength(0)
+    expect(decides(ws)).toHaveLength(0)
     expect(onAnswered).toHaveBeenCalled()
   })
 
@@ -277,7 +275,7 @@ describe('QuestionForm', () => {
   })
 
   it('renders nothing for a dialog without questions, and AnswerButtons nothing for a form', () => {
-    const socket = openSessionSocket('42', { terminal: true, chat: false })
+    const socket = openSessionSocket('42', { chat: false })
     const plain = detail([COLOUR])
     delete plain.answer.questions
     const { container } = render(<QuestionForm socket={socket} detail={plain} onAnswered={() => {}} />)

@@ -37,7 +37,7 @@ def test_fork_and_worktree_refused_below_agent_040(conn):
     status, out = fork(conn, mid, src)
     assert (status, out["detail"]) == (409, refused)
     status, out = call(conn, "POST", "/api/sessions", PANEL_TOKEN, {
-        "machine_id": mid, "cwd": "/r", "model": "opus", "effort": "high",
+        "machine_id": mid, "cwd": "/r", "agent": "claude", "model": "opus", "effort": "high",
         "permission_mode": "auto", "worktree": True})
     assert (status, out["detail"]) == (409, refused)
     status, out = call(conn, "POST", f"/api/sessions/{tree}/worktree/remove", PANEL_TOKEN)

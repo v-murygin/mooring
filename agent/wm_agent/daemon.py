@@ -16,14 +16,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 
-from wm_agent import cli, hook, launcher, paths, procs, spool, tmux
+from wm_agent import agents_probe, cli, cswap, handoff, hook, launcher, paths, procs, spool, tmux
+from wm_agent.adapters import codex_launch
 from wm_agent.channel import BACKOFF_CAP_SECONDS, backoff_delays
 from wm_agent.config import AgentConfig, load_keep_awake
 from wm_agent.http import CoreClient, CoreUnreachable
 from wm_agent.keepawake import KeepAwake
 from wm_agent.lidguard import LidGuard
 from wm_agent.localstatus import LocalStatus, http_failure
-from wm_agent.session_map import Entry, SessionMap
+from wm_agent.session_map import Entry, SessionMap, rebuilt
 from wm_agent.tmux import PaneInfo
 from wm_agent.types import CommandResult
 
@@ -35,8 +36,6 @@ PROGRESS_STEP_SECONDS = 5.0
 # instead of long-polling must not turn the claim loop into a busy loop.
 CLAIM_MIN_INTERVAL_SECONDS = 1.0
 REFUSED = "machine token refused - re-pair this Mac"
-# A command that may change the active account: the next heartbeat re-reads accounts.
-_SWITCHING = ("start", "resume")
 
 
 def utcnow() -> datetime:
@@ -68,6 +67,8 @@ class Timings:
     attachments_sweep: float = 3600.0
     # How often the machine's name is read again for the status file.
     whoami: float = 600.0
+    # How often core's external rows are listed again while an external pid is tracked.
+    external_relist: float = 60.0
     # How often each live session's pull request is read with gh.
     prs: float = 120.0
 
@@ -93,6 +94,7 @@ class SpoolForwarder(Protocol):
 
 
 class ExternalSessions(Protocol):
+    def tracking(self) -> bool: ...
     def recheck_on_connect(self) -> None: ...
     def run(self, stop: threading.Event, on_progress: Callable[[], None] | None = None) -> None: ...
 
@@ -125,13 +127,22 @@ class Components:
     # Each live pane's pull request (`prs.PrReader.read`): `{session id: value or None}`, a
     # failed lookup absent; None leaves `prs` out of the beat.
     prs: Callable[[list[PaneInfo]], dict[int, dict | None]] | None = None
+    # `Runtime.attach`, for a pane the map lacked; None attaches nothing.
+    attach: Callable[[Entry], None] | None = None
+    # `Runtime.waiting`: whether a session has an open request; None counts none as waiting.
+    waiting: Callable[[int], bool] | None = None
+    # The models each agent reported (`agents_probe.Catalog.current`), read from memory on
+    # every beat; None, or an empty list, leaves `agents` out of the beat.
+    agents: Callable[[], list[dict]] | None = None
+    # The Codex accounts' last read (`codex_accounts.CodexAccounts.current`), read from memory
+    # on every beat: None until the first read, and None leaves Codex out of `accounts`.
+    codex_accounts: Callable[[], list[dict] | None] | None = None
 
 
 @dataclass
 class _End:
     """A `wm.ended` this process spooled for a dead pane, until the pane is gone."""
     event_id: str
-    pane_pid: int | None
     acked_at: float | None = None
 
 
@@ -157,15 +168,22 @@ class Daemon:
         self._refused = False
         # heartbeat
         self._reconnect_pending = True
+        self._external_listed_at: float | None = None
         self._beat_failing = False
         self._accounts_reread = False
         self._accounts_read_at: float | None = None
-        self._accounts_sent: dict | None = None
-        self._accounts_unsent: dict | None = None
+        self._accounts_sent: list[dict] | None = None
+        self._accounts_unsent: list[dict] | None = None
+        # Claude's accounts from the last cswap read that worked ([] once cswap is missing),
+        # and whether cswap's automatic switch runs; None before a read that worked, when
+        # Claude's accounts are left out of the beat.
+        self._claude_accounts: list[dict] | None = None
+        self._auto_switch: bool | None = None
         self._cswap_version: str | None = None
         self._accounts_reader: threading.Thread | None = None
-        self._accounts_read: tuple[dict | None, str | None] | None = None
+        self._accounts_read: tuple[dict | None, str | None, bool] | None = None
         self._accounts_read_lock = threading.Lock()
+        self._agents_sent: list[dict] | None = None
         self._folders_read_at: float | None = None
         self._folders_sent: list[str] | None = None
         self._folders_unsent: list[str] | None = None
@@ -214,6 +232,7 @@ class Daemon:
             self._stuck = stuck
         self._tick_accounts_marker()
         self._tick_keep_awake()
+        self._tick_external_relist()
         if self._c.status is not None:
             self._c.status.write(stuck)
         if stuck:
@@ -234,6 +253,21 @@ class Daemon:
         except OSError:
             return
         self._accounts_reread = True
+
+    def _tick_external_relist(self) -> None:
+        """Core's external rows are listed again every `Timings.external_relist` seconds,
+        whether or not a pid is tracked: core may have given a row a new generation or put it
+        back after a Continue in panel that did not take, and the tracker takes the listed one
+        or reports its dead pid. A failed read waits for the next period."""
+        now = self._mono()
+        if self._external_listed_at is not None \
+                and now - self._external_listed_at < self._t.external_relist:
+            return
+        self._external_listed_at = now
+        try:
+            self._c.external.recheck_on_connect()
+        except Exception as error:  # noqa: BLE001 - the alive rule must not depend on core
+            log.warning("external re-list failed (%s)", type(error).__name__)
 
     def _tick_keep_awake(self) -> None:
         awake, status = self._c.keep_awake, self._c.status
@@ -307,9 +341,13 @@ class Daemon:
             except Exception as error:  # noqa: BLE001 - a failing handler still posts a result
                 log.warning("command %s (%s) raised %s", command_id, kind, type(error).__name__)
                 result = CommandResult("failed", f"handler raised {type(error).__name__}")
-        if kind == "switch_account" or (kind in _SWITCHING and args.get("switch_to") is not None):
+        if kind == "switch_account":  # a start on an account runs `cswap run`: nothing moves
             self._accounts_reread = True
         self._post_result(command_id, kind, result)
+        if kind == "resume" and (result.data or {}).get("external_stopped") is False:
+            # core puts the row back as a live external one at the failed resume's generation:
+            # the next beat lists the rows again, after core has this result
+            self._reconnect_pending = True
 
     def _post_result(self, command_id: str, kind: str | None, result: CommandResult) -> None:
         body = {"status": result.status, "detail": result.detail, "data": result.data}
@@ -364,6 +402,13 @@ class Daemon:
         }
         if self._accounts_unsent is not None:
             body["accounts"] = self._accounts_unsent
+        if self._c.agents is not None:
+            agents = self._with_live_state(self._c.agents())
+            if self._c.status is not None:
+                self._c.status.note_agents(agents)
+            # an empty catalog (no answer yet, a lost cache) never overwrites core's last list
+            if agents and agents != self._agents_sent:
+                body["agents"] = agents
         if self._folders_unsent is not None:
             body["recent_folders"] = self._folders_unsent
         if self._c.sleep_state is not None:
@@ -396,6 +441,8 @@ class Daemon:
         self._beat_failing = False
         if "accounts" in body:
             self._accounts_sent, self._accounts_unsent = body["accounts"], None
+        if "agents" in body:
+            self._agents_sent = body["agents"]
         if "recent_folders" in body:
             self._folders_sent, self._folders_unsent = body["recent_folders"], None
         self._prs_sent.update(sent_prs)
@@ -436,7 +483,12 @@ class Daemon:
     def _read_accounts(self) -> None:
         """cswap runs on a reader thread of its own: a hung cswap (30 s per call) must
         not stretch a beat past the panel's online window. A beat that starts a read
-        waits `accounts_wait` for it; one still in flight is never waited on again."""
+        waits `accounts_wait` for it; one still in flight is never waited on again. The beat's
+        `accounts` is one list for every agent: Claude's from the last cswap read, then the
+        Codex accounts' last read, sent when it differs from the list core last took. A cswap
+        read that failed changes nothing: Claude's accounts stay as the last read that worked
+        left them, and before any worked they are left out, so the other agents' accounts still
+        go; a cswap that is not installed has none. A beat with nothing to list sends nothing."""
         reader = self._accounts_reader
         idle = reader is None or not reader.is_alive()
         if idle and (self._accounts_reread or self._due(self._accounts_read_at, self._t.accounts)):
@@ -449,26 +501,55 @@ class Daemon:
             reader.join(self._t.accounts_wait)
         with self._accounts_read_lock:
             read, self._accounts_read = self._accounts_read, None
-        if read is None:
+        if read is not None:
+            value, version, missing = read
+            if value is not None:
+                self._cswap_version = version
+                self._claude_accounts = cswap.account_list(value)
+                self._auto_switch = value.get("auto_running") is True
+            elif missing:
+                self._claude_accounts = []
+        codex = self._c.codex_accounts() if self._c.codex_accounts is not None else None
+        if self._claude_accounts is None and codex is None:
             return
-        value, version = read
-        if value is not None:
-            self._cswap_version = version
-            changed = self._accounts_sent is None or value != self._accounts_sent
-            self._accounts_unsent = value if changed else None
+        value = (self._claude_accounts or []) + (codex or [])
+        if self._c.status is not None:
+            self._c.status.note_accounts(value)
+        self._accounts_unsent = None if value == self._accounts_sent else value
+
+    def _with_live_state(self, agents: list[dict]) -> list[dict]:
+        """Each catalog entry with its `min_version` and `below_min`, Claude's with
+        `auto_switch: {running}` from the last cswap read, and Codex's with `signed_in` from the
+        last read of its first account: the probe asks again only when the version changes, the
+        account read every few minutes."""
+        codex = self._c.codex_accounts() if self._c.codex_accounts is not None else None
+        out = []
+        for entry in agents:
+            version = entry.get("version")
+            entry = {**entry, **agents_probe.minimum(
+                entry.get("agent"), version if isinstance(version, str) else None)}
+            if entry.get("agent") == cswap.AGENT and self._auto_switch is not None:
+                entry = {**entry, "auto_switch": {"running": self._auto_switch}}
+            elif entry.get("agent") == codex_launch.AGENT and codex:
+                entry = {**entry, "signed_in": codex[0]["signed_in"]}
+            out.append(entry)
+        return out
 
     def _accounts_read_once(self) -> None:
+        missing = False
         try:
             value = self._c.accounts()
             # the version only after a list that worked: a failing cswap costs one timeout
             version = self._c.cswap_version() if value is not None else None
+        except cswap.CswapMissing:
+            value, version, missing = None, None, True
         except Exception as error:  # noqa: BLE001 - a failed read is retried when due
             log.warning("accounts read failed (%s)", type(error).__name__)
             value, version = None, None
         if self._c.status is not None:
-            self._c.status.note_accounts(value, version)
+            self._c.status.note_cswap(value, version)
         with self._accounts_read_lock:
-            self._accounts_read = (value, version)
+            self._accounts_read = (value, version, missing)
 
     def _read_folders(self) -> None:
         if not self._due(self._folders_read_at, self._t.folders):
@@ -517,7 +598,7 @@ class Daemon:
         if panes is None:
             return
         if self._c.status is not None:
-            self._c.status.note_panes(panes, spool.has_markers)
+            self._c.status.note_panes(panes, self._c.waiting or (lambda _: False))
         now = self._now()
         current = {(p.session_id, p.generation) for p in panes}
         for key in [key for key in self._ends if key not in current]:
@@ -526,7 +607,7 @@ class Daemon:
             key = (pane.session_id, pane.generation)
             if pane.dead and key not in self._ends:
                 pid = self._dead_pid(pane)
-                self._ends[key] = _End(self._spool_end(pane, pid, now), pid)
+                self._ends[key] = _End(self._spool_end(pane, pid, now))
         stopped = {(p.session_id, p.generation) for p in panes if p.stopped}
         reaping = set()
         for (session_id, generation), end in self._ends.items():
@@ -534,13 +615,15 @@ class Daemon:
                 if not self._c.forwarder.acked(end.event_id):
                     continue
                 end.acked_at = self._mono()
+            # core has the end: a handoff of this generation is ready for `tether continue`
+            handoff.publish(session_id, generation or 0)
             # A crash's last screen stays a while; an owner's stop leaves nothing to read,
             # so its pane goes at the ack.
             linger = 0.0 if (session_id, generation) in stopped else self._t.ack_linger
             if self._mono() - end.acked_at < linger:
                 continue
             reaping.add(session_id)
-            self._reap(session_id, generation, end)
+            self._reap(session_id, generation)
         self._c.startup_check(self._now())
         self._repair_map(panes, reaping, now)
         self._sweep_attachments()
@@ -565,8 +648,8 @@ class Daemon:
 
     def _spool_end(self, pane: PaneInfo, pid: int | None, now: datetime) -> str:
         record = hook.base_record(
-            "wm.ended", claude_pid=pid, claude_pid_start=None, cwd=None,
-            claude_session_id=None, wm_session_id=pane.session_id,
+            "wm.ended", agent_pid=pid, agent_pid_start=None, cwd=None,
+            agent_session_id=None, wm_session_id=pane.session_id,
             fields={"exit_status": pane.dead_status, "pane_dead": True,
                     "signal": pane.dead_signal},
             now=now, session_id=pane.session_id, generation=pane.generation)
@@ -575,7 +658,7 @@ class Daemon:
                  pane.generation, record["event_id"])
         return record["event_id"]
 
-    def _reap(self, session_id: int, generation: int | None, end: _End) -> None:
+    def _reap(self, session_id: int, generation: int | None) -> None:
         """Kill the dead pane once core has its end; repeated each pass until the pane is gone.
         The map entry goes only while it is still this generation (a resume may own it now),
         and with it an empty attachments folder; a folder with files is the hourly sweep's.
@@ -591,24 +674,20 @@ class Daemon:
                     os.rmdir(paths.attachments_dir(session_id))
                 except OSError:
                     pass  # not there, not empty, or a link: the sweep decides
-        if end.pane_pid is None:
-            return
-        for kind in spool.MARKER_KINDS:
-            spool.clear_marker(end.pane_pid, kind, None)
 
     def _repair_map(self, panes: list[PaneInfo], reaping: set[int], now: datetime) -> None:
-        """Add every pane the map lacks, as `rebuild` does: an agent that started while
-        tmux was unreadable built an empty map."""
+        """Add every pane the map lacks, as `rebuild` does, and hand each live one to the
+        runtime: an agent that started while tmux was unreadable built an empty map."""
         smap = self._c.session_map
         for pane in panes:
             if pane.session_id in reaping or smap.contains(pane.session_id):
                 continue
             with smap.lock_for(pane.session_id):
                 if not smap.contains(pane.session_id):
-                    smap.put(Entry(session_id=pane.session_id, generation=pane.generation or 0,
-                                   pane_pid=pane.pane_pid, origin="unknown", started_at=now,
-                                   prompted=False, saw_hook=True, claude_session_id=None,
-                                   transcript_path=None))
+                    entry = rebuilt(pane, now)
+                    smap.put(entry)
+                    if not pane.dead and self._c.attach is not None:
+                        self._c.attach(entry)
 
     # --- threads --------------------------------------------------------------------------
 

@@ -49,142 +49,192 @@ afterEach(() => {
 })
 
 describe('openSessionSocket', () => {
-  it('sessionSocket reconnects and asks for streams again', () => {
-    const socket = openSessionSocket('42', { terminal: true, chat: false })
-    const claims: { writer: boolean; taken: boolean }[] = []
-    socket.onClaim((s) => claims.push(s))
+  it('reconnects and asks for its stream again', () => {
+    const socket = openSessionSocket('42', { chat: false })
+    const conns: string[] = []
+    socket.onConnection((c) => conns.push(c))
     const first = last()
     expect(first.url).toMatch(/\/ws\/session\/42$/)
     first.open()
-    expect(first.sent[0]).toEqual({ t: 'streams', terminal: true, chat: false })
-    first.push({ t: 'claim', writer: true })
-    expect(claims.at(-1)).toEqual({ writer: true, taken: false })
+    expect(first.sent[0]).toEqual({ t: 'streams', chat: false })
+    expect(conns.at(-1)).toBe('open')
 
     first.drop()
-    expect(claims.at(-1)).toEqual({ writer: false, taken: false })
+    expect(conns.at(-1)).toBe('closed')
     expect(FakeWebSocket.instances).toHaveLength(1)
     vi.advanceTimersByTime(1500)
     expect(FakeWebSocket.instances).toHaveLength(2)
     const second = last()
     second.open()
-    expect(second.sent[0]).toEqual({ t: 'streams', terminal: true, chat: false })
-    expect(socket.sendKeys('x')).toBe(false)
+    expect(second.sent[0]).toEqual({ t: 'streams', chat: false })
     socket.close()
   })
 
-  it('sendKeys sends nothing without the claim', () => {
-    const socket = openSessionSocket('42', { terminal: true, chat: false })
+  it('sendPrompt is one acked frame that needs no claim', async () => {
+    const socket = openSessionSocket('42', { chat: false })
     const ws = last()
-    ws.open()
-    expect(socket.sendKeys('ls')).toBe(false)
-    expect(ws.sent).toEqual([{ t: 'streams', terminal: true, chat: false }])
-    ws.push({ t: 'claim', writer: true })
-    expect(socket.sendKeys('ls')).toBe(true)
-    expect(ws.sent.at(-1)).toEqual({ t: 'keys', text: 'ls' })
-    ws.push({ t: 'claim', writer: false, taken: true })
-    expect(socket.sendKeys('ls')).toBe(false)
-    expect(ws.sent).toHaveLength(2)
-    socket.close()
-  })
+    // Not open: refused at once, nothing goes out.
+    await expect(socket.sendPrompt('hi')).resolves.toEqual({ ok: false, reason: 'not_connected' })
+    expect(ws.sent).toHaveLength(0)
 
-  it('sendAnswerKeys resolves from its own ack', async () => {
-    const socket = openSessionSocket('42', { terminal: true, chat: false })
-    const ws = last()
     ws.open()
-    // Without the claim: not sent at once, and nothing goes out.
-    await expect(socket.sendAnswerKeys('1', 'Yes')).resolves.toBe('not_sent')
-    expect(ws.sent).toHaveLength(1)
-
-    ws.push({ t: 'claim', writer: true })
-    const pending = socket.sendAnswerKeys('\x1b[B\r', 'Blue')
-    const frame = ws.sent.at(-1) as { t: string; text: string; expect: string; ack: string }
-    expect(frame).toEqual({ t: 'keys', text: '\x1b[B\r', expect: 'Blue', ack: expect.any(String) })
-    let settled: string | null = null
-    void pending.then((v) => { settled = v })
+    const pending = socket.sendPrompt('hi; $(rm -rf ~)\nthere')
+    const frame = ws.sent.at(-1) as { ack: string }
+    expect(frame).toEqual({ t: 'prompt', text: 'hi; $(rm -rf ~)\nthere', ack: expect.any(String) })
+    let settled = false
+    void pending.then(() => { settled = true })
     ws.push({ t: 'ack', ack: 'someone-else', ok: true })
     await vi.advanceTimersByTimeAsync(0)
-    expect(settled).toBeNull()
-    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'dialog_changed' })
-    await expect(pending).resolves.toBe('dialog_changed')
-
-    const ok = socket.sendAnswerKeys('1', 'Yes')
-    const okFrame = ws.sent.at(-1) as { ack: string }
-    ws.push({ t: 'ack', ack: okFrame.ack, ok: true })
-    await expect(ok).resolves.toBe('sent')
-
-    const offline = socket.sendAnswerKeys('1', 'Yes')
-    const offFrame = ws.sent.at(-1) as { ack: string }
-    ws.push({ t: 'ack', ack: offFrame.ack, ok: false, reason: 'offline' })
-    await expect(offline).resolves.toBe('not_sent')
-
-    const silent = socket.sendAnswerKeys('1', 'Yes')
-    await vi.advanceTimersByTimeAsync(10_000)
-    await expect(silent).resolves.toBe('not_sent')
-
-    const closed = socket.sendAnswerKeys('1', 'Yes')
-    ws.drop()
-    await expect(closed).resolves.toBe('not_sent')
+    expect(settled).toBe(false)
+    ws.push({ t: 'ack', ack: frame.ack, ok: true })
+    await expect(pending).resolves.toEqual({ ok: true })
     socket.close()
   })
 
-  it('sendMessage is one guarded frame and reports a dialog the agent saw', async () => {
-    const socket = openSessionSocket('42', { terminal: true, chat: false })
+  it('every refusal reason of the relay reaches the caller', async () => {
+    const socket = openSessionSocket('42', { chat: false })
     const ws = last()
     ws.open()
-    await expect(socket.sendMessage('hi')).resolves.toBe('not_sent')
-    expect(ws.sent).toHaveLength(1)
+    for (const reason of ['stale', 'busy', 'too_long', 'bad_decision', 'not_mapped', 'offline']) {
+      const pending = socket.sendPrompt('x')
+      ws.push({ t: 'ack', ack: (ws.sent.at(-1) as { ack: string }).ack, ok: false, reason })
+      await expect(pending).resolves.toEqual({ ok: false, reason })
+    }
+    socket.close()
+  })
 
-    ws.push({ t: 'claim', writer: true })
-    const refused = socket.sendMessage('hi; there')
+  it('decide sends a decision or a whole answer with the request id', async () => {
+    const socket = openSessionSocket('42', { chat: false })
+    const ws = last()
+    ws.open()
+    const allow = socket.decide('req-1', 'allow')
+    const first = ws.sent.at(-1) as { ack: string }
+    expect(first).toEqual({ t: 'decide', request_id: 'req-1', decision: 'allow', ack: expect.any(String) })
+    ws.push({ t: 'ack', ack: first.ack, ok: true })
+    await expect(allow).resolves.toEqual({ ok: true })
+
+    const answers = socket.decide('req-2', { 'Which?': 'Blue, "teal"' })
+    const second = ws.sent.at(-1) as { ack: string }
+    expect(second).toEqual({
+      t: 'decide', request_id: 'req-2', answers: { 'Which?': 'Blue, "teal"' }, ack: expect.any(String),
+    })
+    ws.push({ t: 'ack', ack: second.ack, ok: false, reason: 'stale' })
+    await expect(answers).resolves.toEqual({ ok: false, reason: 'stale' })
+    socket.close()
+  })
+
+  it('a prompt the agent queued behind the running turn says so', async () => {
+    const socket = openSessionSocket('42', { chat: false })
+    const ws = last()
+    ws.open()
+    const pending = socket.sendPrompt('next')
+    ws.push({ t: 'ack', ack: (ws.sent.at(-1) as { ack: string }).ack, ok: true, queued: true })
+    await expect(pending).resolves.toEqual({ ok: true, queued: true })
+    socket.close()
+  })
+
+  it('a prompt that went into the running turn, and a change the next turn takes, say so', async () => {
+    const socket = openSessionSocket('42', { chat: false })
+    const ws = last()
+    ws.open()
+    const steered = socket.sendPrompt('also this')
+    ws.push({ t: 'ack', ack: (ws.sent.at(-1) as { ack: string }).ack, ok: true, steered: true })
+    await expect(steered).resolves.toEqual({ ok: true, steered: true })
+    const late = socket.sendPrompt('late')
+    ws.push({ t: 'ack', ack: (ws.sent.at(-1) as { ack: string }).ack, ok: true, steered: false })
+    await expect(late).resolves.toEqual({ ok: true, steered: false })
+    const mode = socket.setMode('ask')
+    ws.push({ t: 'ack', ack: (ws.sent.at(-1) as { ack: string }).ack, ok: true, next_turn: true })
+    await expect(mode).resolves.toEqual({ ok: true, next_turn: true })
+    socket.close()
+  })
+
+  it('setModel carries an effort only when given', async () => {
+    const socket = openSessionSocket('42', { chat: false })
+    const ws = last()
+    ws.open()
+    void socket.setModel('gpt-5.5-codex', 'low')
+    expect(ws.sent.at(-1)).toEqual({ t: 'model', model: 'gpt-5.5-codex', effort: 'low', ack: expect.any(String) })
+    void socket.setModel('gpt-5.5-codex')
+    expect(ws.sent.at(-1)).toEqual({ t: 'model', model: 'gpt-5.5-codex', ack: expect.any(String) })
+    socket.close()
+  })
+
+  it('setMode and setModel are acked frames carrying their one value', async () => {
+    const socket = openSessionSocket('42', { chat: false })
+    const ws = last()
+    ws.open()
+    const mode = socket.setMode('plan')
+    const modeFrame = ws.sent.at(-1) as { ack: string }
+    expect(modeFrame).toEqual({ t: 'mode', mode: 'plan', ack: expect.any(String) })
+    ws.push({ t: 'ack', ack: modeFrame.ack, ok: false, reason: 'forbidden' })
+    await expect(mode).resolves.toEqual({ ok: false, reason: 'forbidden' })
+
+    const model = socket.setModel('sonnet')
+    const modelFrame = ws.sent.at(-1) as { ack: string }
+    expect(modelFrame).toEqual({ t: 'model', model: 'sonnet', ack: expect.any(String) })
+    ws.push({ t: 'ack', ack: modelFrame.ack, ok: true })
+    await expect(model).resolves.toEqual({ ok: true })
+    socket.close()
+  })
+
+  it('interrupt is an acked frame with no body', async () => {
+    const socket = openSessionSocket('42', { chat: false })
+    const ws = last()
+    ws.open()
+    const pending = socket.interrupt()
     const frame = ws.sent.at(-1) as { ack: string }
-    expect(frame).toEqual(
-      { t: 'keys', text: 'hi; there', enter: true, guard: 'prompt', ack: expect.any(String) })
-    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'dialog_open' })
-    await expect(refused).resolves.toBe('dialog_open')
-
-    const ok = socket.sendMessage('hi')
-    ws.push({ t: 'ack', ack: (ws.sent.at(-1) as { ack: string }).ack, ok: true })
-    await expect(ok).resolves.toBe('sent')
+    expect(frame).toEqual({ t: 'interrupt', ack: expect.any(String) })
+    ws.push({ t: 'ack', ack: frame.ack, ok: true })
+    await expect(pending).resolves.toEqual({ ok: true })
     socket.close()
   })
 
-  it('claim resolves from the relay and a refused claim means another viewer has it', async () => {
-    const socket = openSessionSocket('42', { terminal: true, chat: false })
-    const claims: { writer: boolean; taken: boolean }[] = []
-    socket.onClaim((c) => claims.push(c))
+  it('an ack that never comes, or a dropped socket, is not confirmed', async () => {
+    const socket = openSessionSocket('42', { chat: false })
     const ws = last()
-    await expect(socket.claim()).resolves.toBe(false)     // not open: nothing sent
     ws.open()
-
-    const refused = socket.claim()
-    expect(ws.sent.at(-1)).toEqual({ t: 'claim' })
-    ws.push({ t: 'claim', writer: false })
-    await expect(refused).resolves.toBe(false)
-    expect(claims.at(-1)).toEqual({ writer: false, taken: true })
-
-    const granted = socket.claim()
-    // A `taken` notice answers no request; the claim waits for its own answer.
-    ws.push({ t: 'claim', writer: false, taken: true })
-    ws.push({ t: 'claim', writer: true })
-    await expect(granted).resolves.toBe(true)
-    expect(claims.at(-1)).toEqual({ writer: true, taken: false })
-
-    // The answer to a release is not a refusal.
-    socket.release()
-    ws.push({ t: 'claim', writer: false })
-    expect(claims.at(-1)).toEqual({ writer: false, taken: false })
-
-    const silent = socket.claim()
+    const silent = socket.sendPrompt('hi')
     await vi.advanceTimersByTimeAsync(10_000)
-    await expect(silent).resolves.toBe(false)
-    const dropped = socket.claim()
+    await expect(silent).resolves.toEqual({ ok: false, reason: 'not_confirmed' })
+
+    const dropped = socket.interrupt()
     ws.drop()
-    await expect(dropped).resolves.toBe(false)
+    await expect(dropped).resolves.toEqual({ ok: false, reason: 'not_confirmed' })
     socket.close()
+  })
+
+  it('an error frame from the relay is ignored: the socket stays open and the call is not confirmed', async () => {
+    const socket = openSessionSocket('42', { chat: false })
+    const ws = last()
+    ws.open()
+    const listener = vi.fn()
+    socket.onConnection(listener)
+    const asked = socket.sendPrompt('hi')
+    listener.mockClear()
+    ws.push({ t: 'error', reason: 'unknown_frame' })
+    expect(listener).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await expect(asked).resolves.toEqual({ ok: false, reason: 'not_confirmed' })
+    // The socket still answers what comes after.
+    const next = socket.interrupt()
+    const sent = ws.sent.at(-1) as { ack: string }
+    ws.push({ t: 'ack', ack: sent.ack, ok: true })
+    await expect(next).resolves.toEqual({ ok: true })
+    socket.close()
+  })
+
+  it('has none of the terminal and keyboard calls', () => {
+    const socket = openSessionSocket('42', { chat: false }) as unknown as Record<string, unknown>
+    for (const gone of ['sendKeys', 'sendAnswerKeys', 'sendMessage', 'sendResize', 'claim',
+      'release', 'onClaim', 'onTerminal']) {
+      expect(socket[gone], gone).toBeUndefined()
+    }
+    ;(socket as { close(): void }).close()
   })
 
   it('two failed opens check Access', async () => {
-    const socket = openSessionSocket('42', { terminal: false, chat: false })
+    const socket = openSessionSocket('42', { chat: false })
     last().drop()
     expect(fetchJsonSpy).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1500)
@@ -195,7 +245,7 @@ describe('openSessionSocket', () => {
   })
 
   it('sends chat-resume with since after every open and on chat-reattach', () => {
-    const socket = openSessionSocket('42', { terminal: false, chat: true })
+    const socket = openSessionSocket('42', { chat: true })
     let since: Record<string, number> = {}
     socket.setChatSince(() => since)
     const frames: unknown[] = []
@@ -203,10 +253,10 @@ describe('openSessionSocket', () => {
     const ws = last()
     ws.open()
     expect(ws.sent).toEqual([
-      { t: 'streams', terminal: false, chat: true },
+      { t: 'streams', chat: true },
       { t: 'chat-resume', since: {} },
     ])
-    ws.push({ t: 'chat', file: { main: 's1' }, entries: [{ start: 0, end: 10, line: '{}' }] })
+    ws.push({ t: 'chat', items: [], since: { 'main:s1': 10 }, replay_done: true })
     expect(frames).toHaveLength(1)
     since = { 'main:s1': 10 }
     ws.push({ t: 'chat-reattach' })
@@ -216,7 +266,7 @@ describe('openSessionSocket', () => {
   })
 
   it('a chat-error reaches its listeners', () => {
-    const socket = openSessionSocket('42', { terminal: false, chat: true })
+    const socket = openSessionSocket('42', { chat: true })
     let refused = 0
     socket.onChatError(() => { refused += 1 })
     const ws = last()
@@ -227,24 +277,24 @@ describe('openSessionSocket', () => {
   })
 
   it('chat-resume is {} before any since function and never sent without chat', () => {
-    const plain = openSessionSocket('42', { terminal: true, chat: false })
+    const plain = openSessionSocket('42', { chat: false })
     const ws = last()
     ws.open()
     ws.push({ t: 'chat-reattach' })
-    expect(ws.sent).toEqual([{ t: 'streams', terminal: true, chat: false }])
+    expect(ws.sent).toEqual([{ t: 'streams', chat: false }])
     plain.close()
 
-    const chat = openSessionSocket('42', { terminal: true, chat: true })
+    const chat = openSessionSocket('42', { chat: true })
     last().open()
     expect(last().sent).toEqual([
-      { t: 'streams', terminal: true, chat: true },
+      { t: 'streams', chat: true },
       { t: 'chat-resume', since: {} },
     ])
     chat.close()
   })
 
   it('socket drop then reconnect resumes with since', () => {
-    const socket = openSessionSocket('42', { terminal: true, chat: true })
+    const socket = openSessionSocket('42', { chat: true })
     let since: Record<string, number> = {}
     socket.setChatSince(() => since)
     const first = last()
@@ -256,74 +306,27 @@ describe('openSessionSocket', () => {
     expect(second).not.toBe(first)
     second.open()
     expect(second.sent).toEqual([
-      { t: 'streams', terminal: true, chat: true },
+      { t: 'streams', chat: true },
       { t: 'chat-resume', since: { 'main:s1': 300, 'subagent:a1': 40 } },
     ])
     socket.close()
   })
 
-  it('reports the agent and carries terminal bytes', () => {
-    const socket = openSessionSocket('42', { terminal: true, chat: false })
+  it('reports the agent being online or not', () => {
+    const socket = openSessionSocket('42', { chat: false })
     const agent: boolean[] = []
-    const bytes: Uint8Array[] = []
     socket.onAgent((online) => agent.push(online))
-    const off = socket.onTerminal((b) => bytes.push(b))
     const ws = last()
     ws.open()
     ws.push({ t: 'agent', online: false })
-    ws.push({ t: 'out', b64: btoa(String.fromCharCode(0xe2, 0x9c, 0x93)) })
     expect(agent).toEqual([false])
-    expect(Array.from(bytes[0])).toEqual([0xe2, 0x9c, 0x93])
-    off()
-    ws.push({ t: 'out', b64: btoa('x') })
-    expect(bytes).toHaveLength(1)
     socket.close()
     vi.advanceTimersByTime(60_000)
     expect(FakeWebSocket.instances).toHaveLength(1)
   })
 
-  it('setMode sends a mode frame and resolves with the acked mode', async () => {
-    const socket = openSessionSocket('42', { terminal: true, chat: false })
-    const ws = last()
-    ws.open()
-    ws.push({ t: 'claim', writer: true })
-    const result = socket.setMode('plan')
-    const frame = ws.sent.at(-1) as { t: string; target: string; ack: string }
-    expect(frame).toEqual({ t: 'mode', target: 'plan', ack: expect.any(String) })
-    // The chip shows what the agent read on screen, not the target asked for.
-    ws.push({ t: 'ack', ack: frame.ack, ok: true, mode: 'plan' })
-    await expect(result).resolves.toEqual({ ok: true, mode: 'plan' })
-
-    const refused = socket.setMode('bypassPermissions')
-    const second = ws.sent.at(-1) as { ack: string }
-    ws.push({ t: 'ack', ack: second.ack, ok: false, mode: 'plan', reason: 'mode_unreachable' })
-    await expect(refused).resolves.toEqual({ ok: false, mode: 'plan', reason: 'mode_unreachable' })
-    socket.close()
-  })
-
-  it('setMode times out as not confirmed', async () => {
-    const socket = openSessionSocket('42', { terminal: true, chat: false })
-    const ws = last()
-    ws.open()
-    // Without the claim nothing is sent.
-    await expect(socket.setMode('plan')).resolves.toEqual({ ok: false, mode: null, reason: 'not_confirmed' })
-    expect(ws.sent.some((f) => (f as { t: string }).t === 'mode')).toBe(false)
-
-    ws.push({ t: 'claim', writer: true })
-    const unanswered = socket.setMode('plan')
-    vi.advanceTimersByTime(10_000)
-    await expect(unanswered).resolves.toEqual({ ok: false, mode: null, reason: 'not_confirmed' })
-
-    // A drop answers the open switch at once.
-    ws.push({ t: 'claim', writer: true })
-    const dropped = socket.setMode('auto')
-    ws.drop()
-    await expect(dropped).resolves.toEqual({ ok: false, mode: null, reason: 'not_confirmed' })
-    socket.close()
-  })
-
-  it('presence is sent while open and again on every open, with no claim needed', () => {
-    const socket = openSessionSocket('42', { terminal: false, chat: true })
+  it('presence is sent while open and again on every open', () => {
+    const socket = openSessionSocket('42', { chat: true })
     const first = last()
     socket.setPresence(true)                 // not open yet: remembered, not sent
     expect(first.sent).toEqual([])
@@ -337,7 +340,7 @@ describe('openSessionSocket', () => {
     expect(second).not.toBe(first)
     second.open()
     expect(second.sent).toEqual([
-      { t: 'streams', terminal: false, chat: true },
+      { t: 'streams', chat: true },
       { t: 'chat-resume', since: {} },
       { t: 'presence', active: false },
     ])

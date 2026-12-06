@@ -46,8 +46,9 @@ public enum DiagnosticsBundle {
         return redactEmails(text)
     }
 
-    /// Every `accounts` list becomes `{number, alias, active}` per account, and no `email` key
-    /// is left at any level.
+    /// Every `accounts` list keeps only `number`, `alias` and `active` of a cswap account and
+    /// `agent`, `id`, `active` and `signed_in` of an agent's account, never its label, which may be
+    /// an email; no `email` key is left at any level.
     public static func scrubAccounts(_ statusJSON: Data) -> Data {
         guard let object = try? JSONSerialization.jsonObject(with: statusJSON) else { return Data() }
         let scrubbed = scrub(object, accounts: true)
@@ -97,6 +98,8 @@ public enum DiagnosticsBundle {
         }
     }
 
+    private static let accountKeys: Set<String> = ["number", "alias", "active", "agent", "id", "signed_in"]
+
     /// Drops `email` and every key that names a token, and any text naming the pairing file.
     private static func scrub(_ value: Any, accounts: Bool) -> Any {
         switch value {
@@ -107,7 +110,7 @@ public enum DiagnosticsBundle {
                 if lower == "email" || lower.contains("token") { continue }
                 if accounts, key == "accounts", let list = inner as? [[String: Any]] {
                     result[key] = list.map { account in
-                        account.filter { ["number", "alias", "active"].contains($0.key) }
+                        account.filter { accountKeys.contains($0.key) }
                     }
                 } else {
                     result[key] = scrub(inner, accounts: accounts)

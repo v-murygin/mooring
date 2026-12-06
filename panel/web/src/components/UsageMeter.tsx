@@ -29,7 +29,7 @@ const SPOKEN: Record<UsageBand, string> = {
 
 /** One usage window of one account, Happy's compact UsageBar: the label and the
  *  number on one line (so "12%" stays findable and readable by itself), a 4px
- *  track under them. `pct` is cswap's raw value, or null when there is no
+ *  track under them. `pct` is the account's raw value (any agent's), or null when there is no
  *  report for the window - then the track is empty and the number is a dash.
  *
  *  The track is `--border`, Happy's divider colour: `--well` on the `--card`

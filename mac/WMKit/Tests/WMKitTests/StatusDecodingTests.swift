@@ -25,7 +25,7 @@ struct StatusDecodingTests {
         #expect(agent.sessions.map(\.id) == [42, 41])
         #expect(agent.sessions[0].waiting && !agent.sessions[1].alive)
         #expect(agent.sessionsLive == 1 && agent.sessionsWaiting == 1)
-        let account = try #require(agent.accounts?.accounts.first)
+        let account = try #require(agent.cswap?.accounts.first)
         #expect(account.alias == "work")
         #expect(account.usage?.fiveHour?.pct == 40)
         #expect(account.usage?.sevenDay?.resetsAt == utc("2026-11-25T00:00:00Z"))
@@ -82,8 +82,19 @@ struct StatusDecodingTests {
         #expect(set.applies == .known(.restart))
         #expect(set.warnings.count == 1)
 
+        let homes = try fixture(ConfigSetAnswer.self, "wm-config-set-codex-homes-v1.json")
+        #expect(homes.key == "codex_homes")
+        #expect(homes.value == .list(["/Users/owner/.codex", "/Users/owner/.codex-work"]))
+        #expect(homes.applies == .known(.restart))
+        #expect(homes.warnings.isEmpty)
+
         let tools = try fixture(ToolsReport.self, "wm-tools-v1.json")
-        #expect(tools.tools.map(\.id) == ["claude", "cswap", "tmux", "uv", "git", "gh", "brew"])
+        #expect(tools.tools.map(\.id) == [
+            "claude", "codex", "hermes", "agy", "opencode", "cswap", "tmux", "uv", "git", "gh", "brew",
+        ])
+        #expect(tools.tools.map(\.group) == [
+            "agent", "agent", "agent", "agent", "agent", "accounts", "system", "helper", "system", "helper", "helper",
+        ])
         #expect(tools.busy?.action == "tools run")
         let kinds = Set(tools.tools.flatMap(\.actions).map(\.kind))
         #expect(kinds == [.known(.run), .known(.check), .known(.copy)])
@@ -123,7 +134,7 @@ struct StatusDecodingTests {
 
     @Test func everyNewFixtureDecodes() throws {
         let wm = try decode(WmStatus.self, ContractFiles.data("wm-status-v1.json"))
-        #expect(wm.commands == ["accounts switch", "install --launcher", "join", "machine rename", "tools latest"])
+        #expect(wm.commands == ["accounts signin", "accounts switch", "continue", "install --launcher", "join", "machine rename", "tools latest"])
         #expect(wm.jobs.agent.program == .known(.launcher))
         #expect(wm.jobs.agent.launcher == "/Applications/Tether.app/Contents/MacOS/agent-launcher")
         #expect(wm.jobs.agent.launcherOK == true)
@@ -180,7 +191,8 @@ struct StatusDecodingTests {
             #expect(job.program == nil && job.launcher == nil && job.launcherOK == nil)
         }
         #expect(old.jobs.agent.pid == new.jobs.agent.pid && old.jobs.agent.plistCurrent == true)
-        #expect(old.agent?.launcherPID == nil && old.agent?.machineName == "MacBook")
+        // Its status part has cswap's accounts where per-agent accounts go now: the app reads none.
+        #expect(old.agent == nil)
 
         let tools = try decode(ToolsReport.self, ContractFiles.data("wm-tools-0.5-v1.json"))
         #expect(tools.latestCheckedAt == nil)
@@ -223,6 +235,16 @@ struct StatusDecodingTests {
         #expect(tools.tools[1].latest == ToolLatest(version: nil, checkedAt: nil, error: nil))
     }
 
+    @Test func decodesHandoffs() throws {
+        let agent = try decode(AgentStatus.self, ContractFiles.data("status-v1.json"))
+        #expect(agent.handoffs.map(\.sessionId) == [40])
+        #expect(agent.handoffs.first?.at == utc("2026-11-22T04:30:00Z"))
+        let wm = try decode(WmStatus.self, ContractFiles.data("wm-status-v1.json"))
+        #expect(wm.commands.contains("continue"))
+        let without = try ContractFiles.decode(AgentStatus.self, "status-v1.json") { $0["handoffs"] = nil }
+        #expect(without.handoffs == [])
+    }
+
     @Test func aLauncherPidDecodes() throws {
         let agent = try ContractFiles.decode(AgentStatus.self, "status-v1.json") { $0["launcher_pid"] = 4320 }
         #expect(agent.launcherPID == 4320 && agent.pid == 4321)
@@ -253,6 +275,45 @@ struct StatusDecodingTests {
         #expect(extended == plain)
     }
 
+    @Test func decodesAgentsAndAccounts() throws {
+        let agent = try decode(AgentStatus.self, ContractFiles.data("status-v1.json"))
+
+        #expect(agent.agents.map(\.agent) == ["claude", "codex", "hermes"])
+        #expect(agent.agents[0].version == "2.1.337" && agent.agents[0].signedIn && agent.agents[0].models == 3)
+        #expect(agent.agents[2].minVersion == "0.23.4" && !agent.agents[2].belowMin)
+        #expect(agent.agents[0].minVersion == nil)
+        #expect(agent.accounts.map(\.agent) == ["claude", "codex"])
+        let codex = agent.accounts[1]
+        #expect(codex.id == 1 && codex.label == "b@example.com" && codex.active && codex.signedIn)
+        #expect(codex.usage?.fiveHour == UsageWindow(pct: 12, resetsAt: utc("2026-11-22T06:00:00Z")))
+        #expect(codex.usage?.sevenDay == nil)
+        #expect(agent.cswap?.active == 2 && agent.cswap?.autoRunning == false)
+        #expect(agent.cswapVersion == "0.29.0")
+    }
+
+    @Test func anUnreadableAccountUsageIsNilAndTheStatusStillDecodes() throws {
+        let agent = try ContractFiles.decode(AgentStatus.self, "status-v1.json") { object in
+            var accounts = object["accounts"] as? [[String: Any]] ?? []
+            accounts[0]["usage"] = ["five_hour": ["pct": 40, "resets_at": "2026-11-25T00:00Z"]]
+            object["accounts"] = accounts
+        }
+
+        #expect(agent.accounts.count == 2)
+        #expect(agent.accounts[0].usage == nil)
+        #expect(agent.accounts[0].agent == "claude")
+        #expect(agent.accounts[1].usage?.fiveHour?.pct == 12)
+    }
+
+    @Test func noCswapIsNilAndNoAccountsIsEmpty() throws {
+        let agent = try ContractFiles.decode(AgentStatus.self, "status-v1.json") { object in
+            object["cswap"] = NSNull()
+            object["accounts"] = []
+            object["agents"] = []
+        }
+
+        #expect(agent.cswap == nil && agent.accounts.isEmpty && agent.agents.isEmpty)
+    }
+
     @Test func aMissingOptionalIsNil() throws {
         var object = try ContractFiles.object("status-v1.json")
         object["machine_name"] = nil
@@ -269,16 +330,16 @@ struct StatusDecodingTests {
 
     @Test func aNullUsageWindowKeepsTheRestOfTheFile() throws {
         var object = try ContractFiles.object("status-v1.json")
-        var accounts = object["accounts"] as! [String: Any]
+        var accounts = object["cswap"] as! [String: Any]
         var rows = accounts["accounts"] as! [[String: Any]]
         rows[0]["usage"] = ["fiveHour": NSNull(), "sevenDay": ["pct": NSNull(), "resetsAt": NSNull()]]
         rows.append(["number": NSNull(), "email": NSNull(), "alias": NSNull(), "active": true,
                      "usage": NSNull(), "login_expires_at": NSNull()])
         accounts["accounts"] = rows
-        object["accounts"] = accounts
+        object["cswap"] = accounts
 
         let agent = try decode(AgentStatus.self, ContractFiles.json(object))
-        let decoded = try #require(agent.accounts?.accounts)
+        let decoded = try #require(agent.cswap?.accounts)
 
         #expect(decoded[0].usage?.fiveHour == nil)
         #expect(decoded[0].usage?.sevenDay == UsageWindow(pct: nil, resetsAt: nil))
@@ -439,7 +500,7 @@ struct StatusDecodingTests {
 
         #expect(report.tools[0].actions[0].kind == .unknown("link"))
         #expect(report.tools[0].actions[1].kind == .known(.copy))
-        #expect(report.tools.count == 7)
+        #expect(report.tools.count == 11)
         guard case .done(let line) = event else {
             Issue.record("expected the done line, got \(event)")
             return

@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import http, live, redact, sessions, states
+from . import handoff, http, live, redact, sessions, states
 
 log = logging.getLogger("wm-core")
 
@@ -105,10 +105,10 @@ def _parse(item) -> tuple[str, int, int, str, datetime, dict, str | None]:
     fields = item.get("fields")
     if not isinstance(fields, dict):
         raise _Rejected("fields is not an object")
-    claude_session_id = item.get("claude_session_id")
-    if claude_session_id is not None and not isinstance(claude_session_id, str):
-        raise _Rejected("claude_session_id is not a string")
-    return event_id, session_id, generation, type_, at, fields, claude_session_id
+    agent_session_id = item.get("agent_session_id")
+    if agent_session_id is not None and not isinstance(agent_session_id, str):
+        raise _Rejected("agent_session_id is not a string")
+    return event_id, session_id, generation, type_, at, fields, agent_session_id
 
 
 def _cut_report(summary) -> str | None:
@@ -175,13 +175,13 @@ def _merge_meta(conn, row: dict, fields: dict) -> None:
 
 
 def _ingest_one(conn, item, owned: set[int], now: datetime) -> str:
-    event_id, session_id, generation, type_, at, fields, claude_session_id = _parse(item)
+    event_id, session_id, generation, type_, at, fields, agent_session_id = _parse(item)
     if session_id not in owned:
         raise _Rejected("not a session of this machine")
     # A report's row keeps only its status, so its body is redacted after the dedupe.
     stored = _redacted(_stored_fields(type_, fields))
     payload = {"generation": generation, "fields": stored,
-               "claude_session_id": claude_session_id}
+               "agent_session_id": agent_session_id}
     inserted = conn.execute(
         "INSERT INTO session_events (event_id, session_id, type, at, payload) "
         "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (event_id) DO NOTHING RETURNING id",
@@ -192,7 +192,7 @@ def _ingest_one(conn, item, owned: set[int], now: datetime) -> str:
     fields = _redacted(fields) if type_ == "wm.report" else stored
     row, view = sessions.load_view(conn, session_id, lock=True)
     event = states.Event(event_id=event_id, type=type_, at=at, generation=generation,
-                         fields=fields, claude_session_id=claude_session_id)
+                         fields=fields, agent_session_id=agent_session_id)
     try:
         effect = states.apply_event(view, event)
     except _UNREADABLE as err:
@@ -203,7 +203,10 @@ def _ingest_one(conn, item, owned: set[int], now: datetime) -> str:
     elif type_ == "wm.meta":
         _merge_meta(conn, row, fields)
     sessions.apply_effect(conn, session_id, effect, event_id, now)
-    live.after_event(conn, view, effect, event, now)
+    if type_ == "agent.turn_ended" and generation == row["generation"]:
+        handoff.after_turn(conn, row, now)  # a handoff asked during the turn goes now
+    if type_ != "agent.usage":  # a reading is no turn step: it must not open a live row
+        live.after_event(conn, view, effect, event, now)
     return "accepted"
 
 

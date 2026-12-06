@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import type { SessionDetail } from '@/api/sessions'
+import { deriveLive, LiveFactsContext } from '@/chat/derive'
+import { REQUESTED } from '@/chat/__fixtures__/items'
+import { ItemStore, type ItemUpdate } from '@/chat/items'
 import { openSessionSocket } from '@/lib/sessionSocket'
 import { AnswerButtons } from './AnswerButtons'
 
@@ -13,8 +16,6 @@ class FakeWebSocket {
   static readonly CLOSED = 3
   readyState = 0
   sent: Record<string, unknown>[] = []
-  /** The relay's answer to a claim: granted, or held by another tab. */
-  claimReply = true
   onopen: (() => void) | null = null
   onclose: (() => void) | null = null
   onerror: (() => void) | null = null
@@ -23,36 +24,31 @@ class FakeWebSocket {
   send(data: string) {
     const frame = JSON.parse(data)
     this.sent.push(frame)
-    if (frame.t === 'keys') log.push('frame')
-    if (frame.t === 'claim') {
-      log.push('claim')
-      setTimeout(() => this.push({ t: 'claim', writer: this.claimReply }), 0)
-    }
+    if (frame.t === 'decide') log.push('decide')
   }
   close() { this.readyState = 3; this.onclose?.() }
   open() { this.readyState = 1; this.onopen?.() }
   push(frame: unknown) { act(() => this.onmessage?.({ data: JSON.stringify(frame) })) }
 }
 
-const MARKER = { id: 7, kind: 'question', options: ['Red', 'Blue'], text: 'Which colour?' }
+const MARKER = {
+  id: 7, kind: 'permission', request_id: 'req-9', tool_name: 'Bash',
+  options: ['allow', 'allow_always', 'deny'], text: 'Run ls?',
+}
 
 function detail(): SessionDetail {
   return {
     session: {
       id: 42, machine_id: 2, machine_name: 'studio', online: true, account: 1, origin: 'platform',
-      title: 'Fix it', cwd: '/Users/me/app', model: 'opus', effort: 'high', permission_mode: 'auto',
-      state: 'needs_input', display_state: 'needs_input', needs_input_kind: 'question',
+      title: 'Fix it', cwd: '/Users/me/app', model: 'opus', effort: 'high', permission_mode: 'auto', agent: 'claude',
+      state: 'needs_input', display_state: 'needs_input', needs_input_kind: 'permission',
       markers: [MARKER], generation: 3, meta: {}, created_at: '2026-11-20T10:00:00Z',
       last_activity_at: null, ended_at: null, end_reason: null, tmux_name: 'cs-42', report: null,
       report_status: null, report_attachments: null,
     },
     events: [],
     answer: {
-      buttons: [
-        { choice: '0', label: 'Red' },
-        { choice: '1', label: 'Blue' },
-        { choice: 'other', label: 'Other...' },
-      ],
+      buttons: [{ decision: 'allow' }, { decision: 'allow_always' }, { decision: 'deny' }],
       reason: null,
     },
   }
@@ -67,11 +63,11 @@ function bodyOf(call: unknown[]) {
   return JSON.parse((call[1] as RequestInit).body as string)
 }
 const calls = (part: string) => fetchMock.mock.calls.filter(([url]) => String(url).includes(part))
-const keysSent = (ws: FakeWebSocket) => ws.sent.filter((f) => f.t === 'keys')
+const decides = (ws: FakeWebSocket) => ws.sent.filter((f) => f.t === 'decide')
 
 beforeEach(() => {
   log.length = 0
-  answerReply = { status: 200, body: { keys: '\x1b[B\r', expect: 'Blue' } }
+  answerReply = { status: 200, body: { request_id: 'req-9', decision: 'allow' } }
   reopenReply = { reopened: true }
   fetchMock.mockReset().mockImplementation(async (url: string) => {
     if (url.endsWith('/reopen')) return new Response(JSON.stringify(reopenReply))
@@ -88,177 +84,274 @@ afterEach(() => {
   FakeWebSocket.instances = []
 })
 
-function setup({ claimed = true, claimReply = true } = {}) {
-  const onAnswered = vi.fn()
-  const socket = openSessionSocket('42', { terminal: true, chat: false })
-  const ws = FakeWebSocket.instances[0]
-  ws.claimReply = claimReply
-  ws.open()
-  if (claimed) ws.push({ t: 'claim', writer: true })
-  render(<AnswerButtons socket={socket} detail={detail()} onAnswered={onAnswered} />)
-  return { ws, onAnswered }
+// The chat view's live facts for a store that holds `updates`.
+function liveOf(updates: ItemUpdate[]) {
+  const store = new ItemStore()
+  store.apply(updates)
+  return deriveLive(store, null)
 }
 
-async function lastKeysFrame(ws: FakeWebSocket) {
-  await waitFor(() => expect(keysSent(ws).length).toBeGreaterThan(0))
-  return keysSent(ws).at(-1) as { ack: string }
+function setup(updates: ItemUpdate[] = []) {
+  const onAnswered = vi.fn()
+  const socket = openSessionSocket('42', { chat: false })
+  const ws = FakeWebSocket.instances[0]
+  ws.open()
+  const tree = (live: ReturnType<typeof liveOf>, d: SessionDetail) => (
+    <LiveFactsContext.Provider value={live}>
+      <AnswerButtons socket={socket} detail={d} onAnswered={onAnswered} />
+    </LiveFactsContext.Provider>
+  )
+  const view = render(tree(liveOf(updates), detail()))
+  return {
+    ws,
+    onAnswered,
+    // The chat's items change under the same card, or a new question arrives.
+    update: (next: ItemUpdate[], d: SessionDetail = detail()) => view.rerender(tree(liveOf(next), d)),
+  }
+}
+
+// The tool or plan the marker's request 'req-9' is about, as the agent sends it.
+const asked = (update: Record<string, unknown>) => ({ ...REQUESTED, request_id: 'req-9', ...update }) as ItemUpdate
+
+async function lastDecide(ws: FakeWebSocket) {
+  await waitFor(() => expect(decides(ws).length).toBeGreaterThan(0))
+  return decides(ws).at(-1) as { ack: string }
 }
 
 describe('AnswerButtons', () => {
-  it('AnswerButtons consume then send the returned keys', async () => {
+  it('offers the panel\'s own words for core\'s decisions', () => {
+    setup()
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Allow', 'Always allow', 'Deny'])
+  })
+
+  it('Allow posts the decision, then decides with the returned request id', async () => {
     const { ws, onAnswered } = setup()
-    fireEvent.click(screen.getByRole('button', { name: 'Blue' }))
-    const frame = await lastKeysFrame(ws)
-    expect(bodyOf(calls('/answers')[0])).toEqual({ marker_id: 7, choice: '1', generation: 3 })
-    expect(keysSent(ws)).toEqual([
-      { t: 'keys', text: '\x1b[B\r', expect: 'Blue', ack: expect.any(String) },
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    const frame = await lastDecide(ws)
+    expect(bodyOf(calls('/answers')[0])).toEqual({ marker_id: 7, decision: 'allow', generation: 3 })
+    expect(decides(ws)).toEqual([
+      { t: 'decide', request_id: 'req-9', decision: 'allow', ack: expect.any(String) },
     ])
-    expect(log).toEqual(['claim', 'answer', 'frame'])
+    expect(log).toEqual(['answer', 'decide'])
     ws.push({ t: 'ack', ack: frame.ack, ok: true })
-    expect(await screen.findByText('Blue - sent')).toBeInTheDocument()
+    expect(await screen.findByText('Allow - sent')).toBeInTheDocument()
     expect(onAnswered).toHaveBeenCalled()
     expect(calls('/reopen')).toHaveLength(0)
   })
 
-  it('a stale answer shows the question is no longer open', async () => {
-    answerReply = { status: 409, body: { detail: 'This question is no longer open' } }
-    const { ws, onAnswered } = setup()
-    fireEvent.click(screen.getByRole('button', { name: 'Red' }))
-    expect(await screen.findByText('This question is no longer open')).toBeInTheDocument()
-    expect(keysSent(ws)).toHaveLength(0)
-    expect(onAnswered).toHaveBeenCalled()
-  })
-
-  it('a double click answers once', async () => {
+  it('decides with the decision core returned, not the one pressed', async () => {
+    answerReply = { status: 200, body: { request_id: 'req-9', decision: 'allow_always' } }
     const { ws } = setup()
-    const red = screen.getByRole('button', { name: 'Red' })
-    fireEvent.click(red)
-    fireEvent.click(red)
-    await lastKeysFrame(ws)
-    expect(screen.getByRole('button', { name: 'Blue' })).toBeDisabled()
-    expect(calls('/answers')).toHaveLength(1)
-    expect(keysSent(ws)).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Always allow' }))
+    await lastDecide(ws)
+    expect(bodyOf(calls('/answers')[0]).decision).toBe('allow_always')
+    expect(decides(ws)[0]).toMatchObject({ request_id: 'req-9', decision: 'allow_always' })
   })
 
-  it('Other asks for text, then sends the selection keys, the text and Enter', async () => {
-    answerReply = { status: 200, body: { keys: '3', expect: 'Type something' } }
+  it('Deny posts deny', async () => {
+    answerReply = { status: 200, body: { request_id: 'req-9', decision: 'deny' } }
     const { ws } = setup()
-    fireEvent.click(screen.getByRole('button', { name: 'Other...' }))
-    expect(calls('/answers')).toHaveLength(0)
-    fireEvent.change(screen.getByLabelText('Your answer'), { target: { value: 'Green' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Send answer' }))
-    const frame = await lastKeysFrame(ws)
-    expect(bodyOf(calls('/answers')[0])).toEqual(
-      { marker_id: 7, choice: 'other', generation: 3, text: 'Green' })
-    // The text waits for the agent's ok.
-    expect(keysSent(ws)).toHaveLength(1)
-    ws.push({ t: 'ack', ack: frame.ack, ok: true })
-    await waitFor(() => expect(keysSent(ws)).toHaveLength(3))
-    expect(keysSent(ws)).toEqual([
-      { t: 'keys', text: '3', expect: 'Type something', ack: frame.ack },
-      { t: 'keys', text: 'Green' },
-      { t: 'keys', text: '\r' },
-    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }))
+    await lastDecide(ws)
+    expect(bodyOf(calls('/answers')[0])).toEqual({ marker_id: 7, decision: 'deny', generation: 3 })
+    expect(decides(ws)[0]).toMatchObject({ decision: 'deny' })
   })
 
-  it('a press takes the free keyboard before it consumes the question', async () => {
-    const { ws } = setup({ claimed: false })
-    fireEvent.click(screen.getByRole('button', { name: 'Red' }))
-    const frame = await lastKeysFrame(ws)
-    expect(log).toEqual(['claim', 'answer', 'frame'])
-    ws.push({ t: 'ack', ack: frame.ack, ok: true })
-    expect(await screen.findByText('Red - sent')).toBeInTheDocument()
-  })
-
-  it('while another tab types a press is refused and nothing is consumed', async () => {
-    const { ws } = setup({ claimed: false, claimReply: false })
-    fireEvent.click(screen.getByRole('button', { name: 'Red' }))
-    expect(await screen.findByText('Another tab is typing')).toBeInTheDocument()
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Blue' })).toBeEnabled())
-    expect(calls('/answers')).toHaveLength(0)
-    expect(keysSent(ws)).toHaveLength(0)
-
-    // The keyboard comes back to this tab: the note goes.
-    ws.push({ t: 'claim', writer: true })
-    expect(screen.getByRole('button', { name: 'Blue' })).toBeEnabled()
-    expect(screen.queryByText('Another tab is typing')).toBeNull()
-  })
-
-  it('a stale taken flag never blocks a press: the press claims first', async () => {
-    const { ws } = setup({ claimed: false })
-    ws.push({ t: 'claim', writer: false, taken: true })   // the other tab has since gone
-    expect(screen.getByText('Another tab is typing')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Red' })).toBeEnabled()
-    fireEvent.click(screen.getByRole('button', { name: 'Red' }))
-    const frame = await lastKeysFrame(ws)
-    expect(log).toEqual(['claim', 'answer', 'frame'])
-    ws.push({ t: 'ack', ack: frame.ack, ok: true })
-    expect(await screen.findByText('Red - sent')).toBeInTheDocument()
-    expect(screen.queryByText('Another tab is typing')).toBeNull()
+  it('a stale ack reopens the question and says the agent is no longer waiting', async () => {
+    const { ws } = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    const frame = await lastDecide(ws)
+    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'stale' })
+    expect(await screen.findByText('The agent no longer waits for this answer')).toBeInTheDocument()
+    expect(calls('/reopen')).toHaveLength(1)
+    expect(calls('/reopen')[0][0]).toBe('/_api/sessions/42/answers/7/reopen')
+    expect(bodyOf(calls('/reopen')[0])).toEqual({ generation: 3 })
+    expect(screen.getByRole('button', { name: 'Allow' })).not.toHaveAttribute('data-picked')
   })
 
   it('an unconfirmed send reopens the question to press again', async () => {
     const { ws } = setup()
-    fireEvent.click(screen.getByRole('button', { name: 'Red' }))
-    const frame = await lastKeysFrame(ws)
-    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'offline' })
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }))
+    const frame = await lastDecide(ws)
+    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'busy' })
     expect(await screen.findByText('Not sent - press again')).toBeInTheDocument()
     expect(calls('/reopen')).toHaveLength(1)
-    expect(calls('/reopen')[0][0]).toBe('/_api/sessions/42/answers/7/reopen')
-    expect(bodyOf(calls('/reopen')[0])).toEqual({ generation: 3 })
+  })
+
+  it('an ack that never came is not confirmed, so the owner checks the chat first', async () => {
+    const { ws } = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }))
+    const frame = await lastDecide(ws)
+    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'not_confirmed' })
+    expect(
+      await screen.findByText('Not confirmed - check the chat, then press again'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Not sent - press again')).toBeNull()
+    expect(calls('/reopen')).toHaveLength(1)
+  })
+
+  it('an offline Mac is said so', async () => {
+    const { ws } = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    const frame = await lastDecide(ws)
+    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'offline' })
+    expect(await screen.findByText(/the Mac is offline/)).toBeInTheDocument()
   })
 
   it('a question core could not reopen is gone, not to be pressed again', async () => {
     reopenReply = { reopened: false }
     const { ws } = setup()
-    fireEvent.click(screen.getByRole('button', { name: 'Red' }))
-    const frame = await lastKeysFrame(ws)
-    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'offline' })
-    expect(await screen.findByText('Not sent, and the question is gone - answer in the terminal'))
-      .toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    const frame = await lastDecide(ws)
+    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'stale' })
+    expect(await screen.findByText('Not sent, and the question is gone')).toBeInTheDocument()
     expect(screen.queryByText('Not sent - press again')).toBeNull()
   })
 
-  it('a changed dialog is not typed and reopens the question', async () => {
-    answerReply = { status: 200, body: { keys: '3', expect: 'Type something' } }
+  it('an unconfirmed send that core could not reopen says to check the chat, not "not sent"', async () => {
+    reopenReply = { reopened: false }
     const { ws } = setup()
-    fireEvent.click(screen.getByRole('button', { name: 'Other...' }))
-    fireEvent.change(screen.getByLabelText('Your answer'), { target: { value: 'Green' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Send answer' }))
-    const frame = await lastKeysFrame(ws)
-    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'dialog_changed' })
-    expect(await screen.findByText('The dialog on screen changed - answer in the terminal'))
-      .toBeInTheDocument()
-    expect(calls('/reopen')).toHaveLength(1)
-    expect(bodyOf(calls('/reopen')[0])).toEqual({ generation: 3 })
-    expect(keysSent(ws)).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    const frame = await lastDecide(ws)
+    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'not_confirmed' })
+    expect(await screen.findByText('Not confirmed - check the chat')).toBeInTheDocument()
+    expect(screen.queryByText('Not sent, and the question is gone')).toBeNull()
+  })
+
+  it('a 409 from core shows the question is no longer open and sends nothing', async () => {
+    answerReply = { status: 409, body: { detail: 'This question is no longer open' } }
+    const { ws, onAnswered } = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    expect(await screen.findByText('This question is no longer open')).toBeInTheDocument()
+    expect(decides(ws)).toHaveLength(0)
+    expect(onAnswered).toHaveBeenCalled()
+  })
+
+  it('a double click answers once', async () => {
+    const { ws } = setup()
+    const allow = screen.getByRole('button', { name: 'Allow' })
+    fireEvent.click(allow)
+    fireEvent.click(allow)
+    await lastDecide(ws)
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeDisabled()
+    expect(calls('/answers')).toHaveLength(1)
+    expect(decides(ws)).toHaveLength(1)
   })
 
   it('the pressed answer stays marked while the others dim', async () => {
     const { ws } = setup()
-    fireEvent.click(screen.getByRole('button', { name: 'Blue' }))
-    const blue = screen.getByRole('button', { name: 'Blue' })
-    const red = screen.getByRole('button', { name: 'Red' })
-    expect(blue).toHaveAttribute('data-picked')
-    expect(blue.querySelector('svg')).not.toBeNull()
-    expect(red).not.toHaveAttribute('data-picked')
-    expect(red).toHaveClass('opacity-50')
-    const frame = await lastKeysFrame(ws)
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }))
+    const deny = screen.getByRole('button', { name: 'Deny' })
+    const allow = screen.getByRole('button', { name: 'Allow' })
+    expect(deny).toHaveAttribute('data-picked')
+    expect(deny.querySelector('svg')).not.toBeNull()
+    expect(allow).not.toHaveAttribute('data-picked')
+    expect(allow).toHaveClass('opacity-50')
+    const frame = await lastDecide(ws)
     ws.push({ t: 'ack', ack: frame.ack, ok: true })
-    expect(await screen.findByText('Blue - sent')).toBeInTheDocument()
+    expect(await screen.findByText('Deny - sent')).toBeInTheDocument()
     // Sent: the mark stays until the next question replaces this one.
-    expect(screen.getByRole('button', { name: 'Blue' })).toHaveAttribute('data-picked')
-    expect(screen.getByRole('button', { name: 'Red' })).toHaveClass('opacity-50')
+    expect(screen.getByRole('button', { name: 'Deny' })).toHaveAttribute('data-picked')
+    expect(screen.getByRole('button', { name: 'Allow' })).toHaveClass('opacity-50')
   })
 
   it('a press that did not go through takes the mark back', async () => {
-    reopenReply = { reopened: true }
     const { ws } = setup()
-    fireEvent.click(screen.getByRole('button', { name: 'Red' }))
-    const frame = await lastKeysFrame(ws)
-    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'offline' })
-    expect(await screen.findByText('Not sent - press again')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Red' })).not.toHaveAttribute('data-picked')
-    expect(screen.getByRole('button', { name: 'Blue' })).not.toHaveClass('opacity-50')
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    const frame = await lastDecide(ws)
+    ws.push({ t: 'ack', ack: frame.ack, ok: false, reason: 'stale' })
+    await screen.findByText('The agent no longer waits for this answer')
+    expect(screen.getByRole('button', { name: 'Allow' })).not.toHaveAttribute('data-picked')
+    expect(screen.getByRole('button', { name: 'Deny' })).not.toHaveClass('opacity-50')
+  })
+
+  it('the buttons are off while the Mac is offline', () => {
+    const { ws } = setup()
+    ws.push({ t: 'agent', online: false })
+    expect(screen.getByRole('button', { name: 'Allow' })).toBeDisabled()
+  })
+
+  it('the card shows the command of its request', () => {
+    setup([asked({ detail: { command: 'rm -rf build' }, title: 'rm -rf build' })])
+    expect(screen.getByText('rm -rf build')).toBeInTheDocument()
+    expect(screen.queryByText('Running...')).toBeNull()
+  })
+
+  it('the card shows the diff of an edit', () => {
+    setup([asked({
+      id: 'toolu_edit', name: 'Edit', tool_kind: 'edit', title: 'src/app.ts',
+      detail: { path: 'src/app.ts', changes: [{ old: 'const a = 1', new: 'const a = 2' }] },
+    })])
+    expect(screen.getByTitle('src/app.ts')).toBeInTheDocument()
+    expect(screen.getByText('const a = 1')).toBeInTheDocument()
+    expect(screen.getByText('const a = 2')).toBeInTheDocument()
+  })
+
+  it('the card shows the plan', () => {
+    setup([{
+      op: 'started', id: 'toolu_plan', kind: 'plan', text: '## Steps\n\nSplit the **module**', request_id: 'req-9',
+    }])
+    expect(screen.getByRole('heading', { name: 'Steps' })).toBeInTheDocument()
+    expect(screen.getByText('module')).toBeInTheDocument()
+  })
+
+  it('the card shows the title of any other tool', () => {
+    setup([asked({ id: 'toolu_web', name: 'WebFetch', tool_kind: 'fetch', title: 'https://example.com/docs', detail: { url: 'https://example.com/docs' } })])
+    expect(screen.getByText('https://example.com/docs')).toBeInTheDocument()
+  })
+
+  it('an edit with no diff to draw shows its title', () => {
+    setup([asked({ id: 'toolu_edit', name: 'Edit', tool_kind: 'edit', title: 'src/app.ts', detail: undefined })])
+    expect(screen.getByText('src/app.ts')).toBeInTheDocument()
+  })
+
+  it('the card without an item shows the tool name only', () => {
+    // An external session, or a chat not open: no item carries the request.
+    setup()
+    expect(screen.queryByText('rm -rf build')).toBeNull()
+    expect(document.querySelector('[data-request-details]')).toBeNull()
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Allow', 'Always allow', 'Deny'])
+  })
+
+  it('the card ignores an item that carries another request', () => {
+    setup([asked({ request_id: 'req-other', title: 'echo other', detail: { command: 'echo other' } })])
+    expect(screen.queryByText('echo other')).toBeNull()
+  })
+
+  it('the details go once the item\'s request is cleared', () => {
+    const { update } = setup([asked({})])
+    expect(screen.getByText('rm -rf build')).toBeInTheDocument()
+    update([asked({ request_id: null })])
+    expect(screen.queryByText('rm -rf build')).toBeNull()
+    expect(screen.getAllByRole('button')).toHaveLength(3)
+  })
+
+  it('a long command is clamped, and a new request starts clamped again', () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(500)
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(240)
+    try {
+      const { update } = setup([asked({ detail: { command: 'make ' + 'x'.repeat(2000) } })])
+      fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
+      expect(screen.queryByRole('button', { name: 'Show all' })).toBeNull()
+      const next = detail()
+      next.session.markers = [{ ...MARKER, id: 8, request_id: 'req-10' }]
+      update([asked({ request_id: 'req-10', detail: { command: 'make ' + 'y'.repeat(2000) } })], next)
+      expect(screen.getByRole('button', { name: 'Show all' })).toBeInTheDocument()
+    } finally {
+      height.mockRestore()
+      client.mockRestore()
+    }
+  })
+
+  it('a marker without a request id shows no details', () => {
+    const d = detail()
+    d.session.markers = [{ ...MARKER, request_id: null }]
+    const socket = openSessionSocket('42', { chat: false })
+    render(
+      <LiveFactsContext.Provider value={liveOf([asked({})])}>
+        <AnswerButtons socket={socket} detail={d} onAnswered={() => {}} />
+      </LiveFactsContext.Provider>,
+    )
+    expect(screen.queryByText('rm -rf build')).toBeNull()
   })
 })

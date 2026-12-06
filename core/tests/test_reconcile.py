@@ -91,8 +91,8 @@ def test_boot_time_ends_platform_and_external_rows_with_one_message_per_boot(con
     now = http.utcnow()
     boot = now - timedelta(minutes=10)
     before = add_session(conn, mid, start_result_at=boot - timedelta(hours=1))
-    external = add_session(conn, mid, origin="external", claude_pid=4242,
-                           claude_pid_start=boot - timedelta(hours=2))
+    external = add_session(conn, mid, origin="external", agent_pid=4242,
+                           agent_pid_start=boot - timedelta(hours=2))
     resumed = add_session(conn, mid, generation=1, start_result_at=boot + timedelta(minutes=5))
     reconcile(conn, mid, None, now, boot_time=boot)
     for sid in (before, external):
@@ -155,3 +155,19 @@ def test_absence_counts_do_not_leak_across_generations(conn):
     reconcile(conn, mid, [], resumed_at + timedelta(seconds=16))
     assert session_row(conn, sid)["end_reason"] == "vanished"
     assert sessions._absences == {}
+
+
+def test_listed_dead_pane_after_handoff_is_handed_off(conn):
+    mid, _ = machine(conn)
+    sid = add_session(conn, mid, state="idle")
+    conn.execute("UPDATE sessions SET capabilities = '{\"continue_on_mac\": true}' WHERE id = %s",
+                 (sid,))
+    conn.commit()
+    assert call(conn, "POST", f"/api/sessions/{sid}/handoff", PANEL_TOKEN, {})[0] == 200
+    claim(conn, mid)
+    dead = {"session_id": sid, "generation": 0, "pane_dead": True, "exit_status": 1,
+            "pane_pid": 3}
+    reconcile(conn, mid, [dead], http.utcnow())
+    row = session_row(conn, sid)
+    assert (row["state"], row["end_reason"], row["exit_status"]) == ("ended", "handed_off", 1)
+    assert notifications(conn) == []

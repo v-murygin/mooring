@@ -4,16 +4,41 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 import { NewSession } from './NewSession'
 
-const accounts = {
-  active: 1, auto_running: false,
-  accounts: [
-    { number: 1, email: 'a@x', alias: null, active: true, usage: null, login_expires_at: null },
-    { number: 2, email: 'b@x', alias: 'work', active: false, usage: null, login_expires_at: null },
-  ],
+const accounts = [
+  { agent: 'claude', id: 1, label: 'a@x', active: true, signed_in: true, usage: null },
+  { agent: 'claude', id: 2, label: 'work', active: false, signed_in: true, usage: null },
+  { agent: 'codex', id: 1, label: 'me@example.com', active: true, signed_in: true, usage: null },
+  { agent: 'codex', id: 2, label: 'Codex 2', active: false, signed_in: false, usage: null },
+]
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+const CLAUDE_CAPS = {
+  live_mode: true, live_model: true, live_effort: false, questions: true, plan_mode: true, resume: true,
+  fork: true, fork_at: true, chosen_session_id: true, gates_commands: true, usage_windows: true,
+  slash_commands: true, continue_on_mac: true,
 }
+const claude = {
+  agent: 'claude', version: '2.1.0', signed_in: true, default_model: 'opus',
+  models: [
+    { value: 'opus', label: 'Opus', efforts: EFFORTS },
+    { value: 'sonnet', label: 'Sonnet', efforts: EFFORTS },
+    { value: 'haiku', label: 'Haiku', efforts: [] },
+  ],
+  modes: ['ask', 'auto_edit', 'plan', 'auto', 'allowed_only', 'full'],
+  capabilities: CLAUDE_CAPS,
+}
+const codex = {
+  agent: 'codex', version: '0.151.0', signed_in: true, default_model: 'gpt-5.5-codex',
+  models: [
+    { value: 'gpt-5.5-codex', label: 'GPT-5.5 Codex', efforts: ['low', 'medium', 'high'] },
+    { value: 'gpt-5.5-mini', label: 'GPT-5.5 Mini', efforts: [] },
+  ],
+  modes: ['ask', 'auto_edit', 'allowed_only', 'full'],
+  capabilities: { ...CLAUDE_CAPS, live_effort: true, plan_mode: false, fork_at: false, chosen_session_id: false },
+}
+const agents = [claude, codex]
 const machines = [
-  { id: 3, name: 'old', online: false, accounts: null, recent_folders: [], non_ended_sessions: 0 },
-  { id: 4, name: 'studio', online: true, accounts, recent_folders: ['/work/a', '/work/b'], non_ended_sessions: 3 },
+  { id: 3, name: 'old', online: false, accounts: null, agents: null, recent_folders: [], non_ended_sessions: 0 },
+  { id: 4, name: 'studio', online: true, accounts, agents, recent_folders: ['/work/a', '/work/b'], non_ended_sessions: 3 },
 ]
 
 function reply(body: unknown, status = 200) {
@@ -38,6 +63,13 @@ function renderAt(url: string) {
       </Routes>
     </MemoryRouter>,
   )
+}
+
+async function pick(label: string, option: string | RegExp) {
+  fireEvent.keyDown(screen.getByLabelText(label), { key: 'ArrowDown' })
+  const listbox = await screen.findByRole('listbox')
+  fireEvent.click(within(listbox).getByRole('option', { name: option }))
+  await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
 }
 
 const created = (m: ReturnType<typeof vi.fn>) =>
@@ -71,18 +103,139 @@ describe('NewSession', () => {
     fireEvent.click(await screen.findByRole('button', { name: '/work/b' }))
     expect(screen.getByLabelText('Model')).toHaveTextContent(/opus/i)
     expect(screen.getByLabelText('Effort')).toHaveTextContent('high')
-    expect(screen.getByLabelText('Permission mode')).toHaveTextContent('auto')
+    expect(screen.getByLabelText('Permission mode')).toHaveTextContent('Auto')
     fireEvent.click(screen.getByRole('button', { name: '/work/a' }))
     expect(screen.getByLabelText('Model')).toHaveTextContent(/sonnet/i)
     expect(screen.getByLabelText('Effort')).toHaveTextContent('low')
-    expect(screen.getByLabelText('Permission mode')).toHaveTextContent('plan')
+    expect(screen.getByLabelText('Permission mode')).toHaveTextContent('Plan')
 
     fireEvent.click(screen.getByRole('button', { name: '/work/b' }))
     fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
     await screen.findByText('session page')
     expect(created(fetchMock)).toMatchObject({ cwd: '/work/b', model: 'opus', effort: 'high', permission_mode: 'auto' })
     expect(JSON.parse(localStorage.getItem('wm-new-session:4:/work/b')!)).toEqual(
-      { model: 'opus', effort: 'high', permission_mode: 'auto' })
+      { agent: 'claude', model: 'opus', effort: 'high', permission_mode: 'auto' })
+  })
+
+  it("offers Tether's permission modes, with their labels, and starts with the value", async () => {
+    const fetchMock = stub()
+    renderAt('/new?machine=4')
+    fireEvent.click(await screen.findByRole('button', { name: '/work/b' }))
+    fireEvent.keyDown(screen.getByLabelText('Permission mode'), { key: 'ArrowDown' })
+    const listbox = await screen.findByRole('listbox')
+    expect(within(listbox).getAllByRole('option').map((o) => o.textContent))
+      .toEqual(['Ask', 'Auto edit', 'Plan', 'Auto', 'Allowed only', 'Full access'])
+    fireEvent.click(within(listbox).getByRole('option', { name: 'Allowed only' }))
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+    expect(screen.getByLabelText('Permission mode')).toHaveTextContent('Allowed only')
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+    await screen.findByText('session page')
+    expect(created(fetchMock)).toMatchObject({ permission_mode: 'allowed_only' })
+  })
+
+  it('picking Codex offers its models, modes and accounts, and starts a Codex session', async () => {
+    const fetchMock = stub()
+    renderAt('/new?machine=4')
+    fireEvent.click(await screen.findByRole('button', { name: '/work/a' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
+    expect(screen.getByRole('radio', { name: 'Codex' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByLabelText('Model')).toHaveTextContent('GPT-5.5 Codex')
+    expect(screen.getByLabelText('Effort')).toHaveTextContent('high')
+    expect(screen.getByLabelText('Permission mode')).toHaveTextContent('Ask')
+    expect(screen.getByLabelText('Account')).toHaveTextContent("The Mac's active account (#1)")
+    expect(screen.queryByText(/runs shell commands without asking/)).toBeNull()
+
+    fireEvent.keyDown(screen.getByLabelText('Permission mode'), { key: 'ArrowDown' })
+    let listbox = await screen.findByRole('listbox')
+    expect(within(listbox).getAllByRole('option').map((o) => o.textContent))
+      .toEqual(['Ask', 'Auto edit', 'Allowed only', 'Full access'])
+    fireEvent.click(within(listbox).getByRole('option', { name: 'Auto edit' }))
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+
+    fireEvent.keyDown(screen.getByLabelText('Model'), { key: 'ArrowDown' })
+    listbox = await screen.findByRole('listbox')
+    expect(within(listbox).getAllByRole('option').map((o) => o.textContent)).toEqual(['GPT-5.5 Codex', 'GPT-5.5 Mini'])
+    fireEvent.click(within(listbox).getByRole('option', { name: 'GPT-5.5 Codex' }))
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+
+    fireEvent.keyDown(screen.getByLabelText('Account'), { key: 'ArrowDown' })
+    listbox = await screen.findByRole('listbox')
+    expect(within(listbox).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      "The Mac's active account (#1)", 'Pin to #1 - me@example.com', 'Pin to #2 - Codex 2 (signed out)',
+    ])
+    // A signed-out account cannot be pinned.
+    expect(within(listbox).getByRole('option', { name: /#2 - Codex 2/ })).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(within(listbox).getByRole('option', { name: 'Pin to #1 - me@example.com' }))
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+    await screen.findByText('session page')
+    const body = created(fetchMock)
+    expect(body).toEqual({
+      machine_id: 4, cwd: '/work/a', agent: 'codex', model: 'gpt-5.5-codex', effort: 'high',
+      permission_mode: 'auto_edit', account: 1,
+    })
+    expect(body).not.toHaveProperty('agent_session_id')
+  })
+
+  it("a Claude pin and Plan mode do not follow a trip through Codex back to Claude", async () => {
+    const fetchMock = stub()
+    renderAt('/new?machine=4')
+    fireEvent.click(await screen.findByRole('button', { name: '/work/a' }))
+    await pick('Account', 'Pin to #2 - work')
+    await pick('Permission mode', 'Plan')
+    fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
+    expect(screen.getByLabelText('Account')).toHaveTextContent("The Mac's active account (#1)")
+    expect(screen.getByLabelText('Permission mode')).toHaveTextContent('Ask')
+    fireEvent.click(screen.getByRole('radio', { name: 'Claude' }))
+    expect(screen.getByLabelText('Account')).toHaveTextContent("The Mac's active account (#1)")
+    expect(screen.getByLabelText('Permission mode')).toHaveTextContent('Auto')
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+    await screen.findByText('session page')
+    const body = created(fetchMock)
+    expect(body).toMatchObject({ agent: 'claude', permission_mode: 'auto' })
+    expect(body).not.toHaveProperty('account')
+  })
+
+  it('a signed-out agent cannot be picked and says where to sign in', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) =>
+      url === '/_api/machines'
+        ? reply({ machines: [{ ...machines[1], agents: [claude, { ...codex, signed_in: false }] }] })
+        : reply({}, 404)))
+    renderAt('/new?machine=4')
+    const radio = await screen.findByRole('radio', { name: 'Codex' })
+    expect(radio).toBeDisabled()
+    expect(screen.getByText(/Sign in on studio first/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'codex login' })).toHaveAttribute('href', '/machines/4/shell')
+  })
+
+  it('Hermes offers ask, auto edit and full, with the warning in every mode', async () => {
+    const hermes = {
+      ...codex, agent: 'hermes', modes: ['ask', 'auto_edit', 'full'],
+      capabilities: { ...codex.capabilities, gates_commands: false },
+    }
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) =>
+      url === '/_api/machines' ? reply({ machines: [{ ...machines[1], agents: [claude, hermes] }] }) : reply({}, 404)))
+    renderAt('/new?machine=4')
+    fireEvent.click(await screen.findByRole('radio', { name: 'Hermes' }))
+    expect(screen.getByText('Hermes runs shell commands without asking, in every mode')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '/work/a' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Hermes' }))
+    fireEvent.keyDown(screen.getByLabelText('Permission mode'), { key: 'ArrowDown' })
+    const listbox = await screen.findByRole('listbox')
+    expect(within(listbox).getAllByRole('option').map((o) => o.textContent)).toEqual(['Ask', 'Auto edit', 'Full access'])
+    fireEvent.click(within(listbox).getByRole('option', { name: 'Full access' }))
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+    expect(screen.getByText('Hermes runs shell commands without asking, in every mode')).toBeInTheDocument()
+  })
+
+  it('a remembered mode of the old names is dropped for the default', async () => {
+    localStorage.setItem('wm-new-session:4:/work/a',
+      JSON.stringify({ model: 'sonnet', effort: 'low', permission_mode: 'acceptEdits' }))
+    stub()
+    renderAt('/new?machine=4')
+    fireEvent.click(await screen.findByRole('button', { name: '/work/a' }))
+    expect(screen.getByLabelText('Permission mode')).toHaveTextContent('Auto')
   })
 
   it('recent folder rows do not overflow: the button text is the full path', async () => {
@@ -157,15 +310,68 @@ describe('NewSession', () => {
     expect(screen.getByRole('button', { name: 'Start session' })).toBeDisabled()
   })
 
-  it('switch warning names the count', async () => {
-    stub()
+  it("runs on the Mac's active account unless pinned, and a pin sends account, never switch_to", async () => {
+    const fetchMock = stub()
     renderAt('/new?machine=4')
     const trigger = await screen.findByLabelText('Account')
-    expect(screen.queryByText(/Switching studio/)).toBeNull()
+    expect(trigger).toHaveTextContent("The Mac's active account (#1)")
+    expect(screen.queryByText(/does not follow/)).toBeNull()
     fireEvent.keyDown(trigger, { key: 'ArrowDown' })
     const listbox = await screen.findByRole('listbox')
-    fireEvent.click(within(listbox).getByRole('option', { name: /#2/ }))
-    expect(await screen.findByText(/also switches its 3 other running sessions/)).toBeInTheDocument()
+    expect(within(listbox).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      "The Mac's active account (#1)", 'Pin to #1 - a@x', 'Pin to #2 - work',
+    ])
+    fireEvent.click(within(listbox).getByRole('option', { name: 'Pin to #2 - work' }))
+    expect(await screen.findByText(
+      "A pinned session stays on #2 and does not follow a switch of the Mac's account.")).toBeInTheDocument()
+    expect(screen.queryByText(/Switching studio/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '/work/a' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+    await screen.findByText('session page')
+    const body = created(fetchMock)
+    expect(body.account).toBe(2)
+    expect(body).not.toHaveProperty('switch_to')
+  })
+
+  it('an unpinned start sends no account', async () => {
+    const fetchMock = stub()
+    renderAt('/new?machine=4')
+    fireEvent.click(await screen.findByRole('button', { name: '/work/a' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+    await screen.findByText('session page')
+    expect(created(fetchMock)).not.toHaveProperty('account')
+  })
+
+  it("offers the Mac's own models by their labels", async () => {
+    stub()
+    renderAt('/new?machine=4')
+    fireEvent.click(await screen.findByRole('button', { name: '/work/a' }))
+    fireEvent.keyDown(screen.getByLabelText('Model'), { key: 'ArrowDown' })
+    const listbox = await screen.findByRole('listbox')
+    expect(within(listbox).getAllByRole('option').map((o) => o.textContent)).toEqual(['Opus', 'Sonnet', 'Haiku'])
+  })
+
+  it('a model without efforts hides the effort choice', async () => {
+    const fetchMock = stub()
+    renderAt('/new?machine=4')
+    fireEvent.click(await screen.findByRole('button', { name: '/work/a' }))
+    expect(screen.getByLabelText('Effort')).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByLabelText('Model'), { key: 'ArrowDown' })
+    fireEvent.click(within(await screen.findByRole('listbox')).getByRole('option', { name: 'Haiku' }))
+    await waitFor(() => expect(screen.queryByLabelText('Effort')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+    await screen.findByText('session page')
+    expect(created(fetchMock)).toMatchObject({ model: 'haiku' })
+  })
+
+  it('a Mac that has not reported its models says so and starts nothing', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string) =>
+      url === '/_api/machines' ? reply({ machines: [{ ...machines[1], agents: null }] }) : reply({}, 404))
+    vi.stubGlobal('fetch', fetchMock)
+    renderAt('/new?machine=4')
+    fireEvent.click(await screen.findByRole('button', { name: '/work/a' }))
+    expect(screen.getByText('studio has not reported its models yet - wait for its agent to start')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start session' })).toBeDisabled()
   })
 
   it('prefill from the query', async () => {
@@ -194,6 +400,26 @@ describe('NewSession', () => {
     expect(body).not.toHaveProperty('prompt')
   })
 
+  it("a resume keeps its conversation's agent", async () => {
+    const fetchMock = stub()
+    renderAt('/new?machine=4&cwd=%2Fwork%2Fa&agent=codex&resume_from=thr_1')
+    await screen.findByLabelText('Prompt')
+    expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual(['Codex'])
+    expect(screen.getByLabelText('Model')).toHaveTextContent('GPT-5.5 Codex')
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+    await screen.findByText('session page')
+    expect(created(fetchMock)).toMatchObject({ agent: 'codex', resume_from: 'thr_1', permission_mode: 'ask' })
+  })
+
+  it("a resume of a Codex thread starts on the account the history list names", async () => {
+    const fetchMock = stub()
+    renderAt('/new?machine=4&cwd=%2Fwork%2Fa&agent=codex&resume_from=thr_1&account=1')
+    await screen.findByLabelText('Prompt')
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
+    await screen.findByText('session page')
+    expect(created(fetchMock)).toMatchObject({ agent: 'codex', resume_from: 'thr_1', account: 1 })
+  })
+
   it('submit creates and navigates, a refusal shows core detail', async () => {
     const fetchMock = stub()
     renderAt('/new?machine=4')
@@ -203,7 +429,7 @@ describe('NewSession', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
     await screen.findByText('session page')
     expect(created(fetchMock)).toEqual({
-      machine_id: 4, cwd: '/work/a', model: 'opus', effort: 'high', permission_mode: 'auto',
+      machine_id: 4, cwd: '/work/a', agent: 'claude', model: 'opus', effort: 'high', permission_mode: 'auto',
       prompt: 'go', title: 'try',
     })
   })
@@ -269,8 +495,8 @@ describe('NewSession', () => {
     const source = (over: Record<string, unknown> = {}) => ({
       session: {
         id: 400, machine_id: 4, machine_name: 'studio', online: true, origin: 'platform',
-        title: 'Release 0.2.1', cwd: '/work/release', model: 'sonnet', effort: 'low', permission_mode: 'plan',
-        state: 'ended', worktree: null, start_prompt: 'Cut release 0.2.1: bump, tag, deploy.', ...over,
+        title: 'Release 0.2.1', cwd: '/work/release', agent: 'claude', model: 'sonnet', effort: 'low',
+        permission_mode: 'plan', state: 'ended', worktree: null, start_prompt: 'Cut release 0.2.1: bump, tag, deploy.', ...over,
       },
       events: [], answer: { buttons: [], reason: null },
     })
@@ -289,34 +515,34 @@ describe('NewSession', () => {
       localStorage.setItem('wm.draft.new', JSON.stringify({ prompt: 'stale', title: 'old', at: Date.now() }))
       // The folder's remembered options do not overwrite the source's.
       localStorage.setItem('wm-new-session:4:/work/release',
-        JSON.stringify({ model: 'haiku', effort: 'max', permission_mode: 'manual' }))
+        JSON.stringify({ model: 'haiku', effort: 'max', permission_mode: 'full' }))
       const fetchMock = stubDuplicate(source())
       renderAt('/new?duplicate=400')
       await waitFor(() => expect(screen.getByLabelText('Prompt')).toHaveValue('Cut release 0.2.1: bump, tag, deploy.'))
       expect(screen.getByLabelText(/Title/)).toHaveValue('Release 0.2.1 (copy)')
       expect(screen.getByText('/work/release')).toBeInTheDocument()
       expect(screen.getByLabelText('Machine')).toHaveTextContent('studio')
-      expect(screen.getByLabelText('Model')).toHaveTextContent('sonnet')
+      expect(screen.getByLabelText('Model')).toHaveTextContent('Sonnet')
       expect(screen.getByLabelText('Effort')).toHaveTextContent('low')
-      expect(screen.getByLabelText('Permission mode')).toHaveTextContent('plan')
+      expect(screen.getByLabelText('Permission mode')).toHaveTextContent('Plan')
       expect(screen.getByRole('switch', { name: 'New worktree' })).toHaveAttribute('aria-checked', 'false')
       fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
       await screen.findByText('session page')
       expect(created(fetchMock)).toEqual({
-        machine_id: 4, cwd: '/work/release', model: 'sonnet', effort: 'low', permission_mode: 'plan',
+        machine_id: 4, cwd: '/work/release', agent: 'claude', model: 'sonnet', effort: 'low', permission_mode: 'plan',
         prompt: 'Cut release 0.2.1: bump, tag, deploy.', title: 'Release 0.2.1 (copy)',
       })
       expect(JSON.parse(localStorage.getItem('wm.draft.new')!)).toMatchObject({ prompt: 'stale' })
     })
 
-    it('shows and keeps a model or effort outside the lists', async () => {
+    it('a model the Mac does not offer falls back to its default, an effort the model lacks to high', async () => {
       const fetchMock = stubDuplicate(source({ model: 'sonnet[1m]', effort: 'ultra' }))
       renderAt('/new?duplicate=400')
-      await waitFor(() => expect(screen.getByLabelText('Model')).toHaveTextContent('sonnet[1m]'))
-      expect(screen.getByLabelText('Effort')).toHaveTextContent('ultra')
+      await waitFor(() => expect(screen.getByLabelText('Model')).toHaveTextContent('Opus'))
+      expect(screen.getByLabelText('Effort')).toHaveTextContent('high')
       fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
       await screen.findByText('session page')
-      expect(created(fetchMock)).toMatchObject({ model: 'sonnet[1m]', effort: 'ultra' })
+      expect(created(fetchMock)).toMatchObject({ model: 'opus', effort: 'high' })
     })
 
     it('of a worktree session starts a new worktree of the same repo', async () => {

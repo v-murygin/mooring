@@ -60,5 +60,10 @@ def control_lock_path() -> Path:
     return state_dir() / "control.lock"
 
 
+def agents_path() -> Path:
+    """The model catalog each agent reported last (`agents_probe.Catalog`)."""
+    return state_dir() / "agents.json"
+
+
 def accounts_reread_path() -> Path:
     return state_dir() / "accounts.reread"

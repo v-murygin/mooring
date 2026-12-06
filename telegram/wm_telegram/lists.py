@@ -29,6 +29,25 @@ def switch_warning(machine_name: str, account: int | None, other_sessions: int) 
             "other running sessions, including ones you started yourself.")
 
 
+GO_ON = "send a message to go on"
+
+
+def switched_text(machine_name: str, account: int, other_sessions: int,
+                  go_on: str = GO_ON) -> str:
+    """What a switch that was sent says, in the words of `switch_warning` (HTML); `go_on` is
+    what the paused session needs next."""
+    text = f"Switched {esc(machine_name)} to #{account} - {go_on}."
+    if other_sessions:
+        text += (f" It also switched its {other_sessions} other running sessions, including "
+                 "ones you started yourself.")
+    return text
+
+
+def switch_account(ctx, machine_id: int, account: int) -> None:
+    """Post the switch of a machine's active account; core's refusal and CoreDown pass through."""
+    ctx.core.call("POST", f"/api/machines/{machine_id}/switch-account", {"account": account})
+
+
 def _machine(ctx, machine_id: int) -> dict | None:
     machines = ctx.core.call("GET", "/api/machines").get("machines") or []
     return next((m for m in machines if m.get("id") == machine_id), None)
@@ -44,7 +63,7 @@ def _switch(ctx, kind: str, machine_id: int, account: int) -> tuple[str, dict | 
                 {"text": "Switch", "callback_data": f"swc:{machine_id}:{account}"},
                 {"text": "Cancel", "callback_data": nav.switch_cancel(machine_id)}]]}
     try:
-        ctx.core.call("POST", f"/api/machines/{machine_id}/switch-account", {"account": account})
+        switch_account(ctx, machine_id, account)
     except CoreRefused as err:
         return f"Not switched: {esc(err.detail)}", None
     return machines_view.render_card(ctx, machine_id, note=f"Switching to #{account} - sent")

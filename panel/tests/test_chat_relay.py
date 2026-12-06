@@ -54,10 +54,11 @@ def full_client(monkeypatch, web_dir):
 
 
 def row(core, session_id, machine_id=1, origin="platform", cwd="/work/project",
-        claude_session_id=SID):
+        agent_session_id=SID, agent="claude", account=None):
     core.reply("GET", f"/api/sessions/{session_id}", 200, {
         "session": {"id": int(session_id), "machine_id": machine_id, "origin": origin,
-                    "cwd": cwd, "claude_session_id": claude_session_id, "state": "running"},
+                    "cwd": cwd, "agent_session_id": agent_session_id, "state": "running",
+                    "agent": agent, "account": account},
         "events": [], "answer": None,
     })
 
@@ -76,26 +77,30 @@ def _viewer_ids():
     return {v.viewer_id for watching in relay.registry.viewers.values() for v in watching}
 
 
-def open_viewer(stack, client, session_id, terminal=False, chat=True):
+def open_viewer(stack, client, session_id, chat=True):
     before = _viewer_ids()
     sock = stack.enter_context(session_socket(client, session_id))
-    open_streams(sock, terminal=terminal, chat=chat)
+    open_streams(sock, chat=chat)
     [viewer_id] = _viewer_ids() - before
     return sock, viewer_id
 
 
 def chat(session, viewer, n):
     return json.dumps({"t": "chat", "session": session, "viewer": viewer,
-                       "file": {"main": SID}, "entries": [{"start": n, "end": n + 1,
-                                                          "line": f"line {n}"}]})
+                       "items": [{"op": "started", "id": f"u{n}", "kind": "user",
+                                  "text": f"line {n}"}], "since": {f"main:{SID}": n + 1}})
 
 
 def next_frame(sock):
     return json.loads(sock.receive_text())
 
 
-def claim_reply(sock):
-    sock.send_text(json.dumps({"t": "claim"}))
+UNKNOWN = {"t": "error", "reason": "unknown_frame"}
+
+
+def sync_reply(sock):
+    """A frame the relay refuses answers at once, so its reply marks how far the relay has read."""
+    sock.send_text(json.dumps({"t": "ping"}))
     return next_frame(sock)
 
 
@@ -112,25 +117,49 @@ def test_a_chat_frame_reaches_only_its_viewer(core, client):
         agent.send_text(chat("7", vb, 2))
         agent.send_text(chat("8", vc, 3))
         assert a.receive_text() == to_a                 # verbatim
-        assert next_frame(b)["entries"][0]["start"] == 2
-        assert next_frame(c)["entries"][0]["start"] == 3
+        assert next_frame(b)["items"][0]["id"] == "u2"
+        assert next_frame(c)["items"][0]["id"] == "u3"
         agent.send_text(chat("8", va, 4))               # A's id, the wrong session
         agent.send_text(chat("7", va, 5))
-        assert next_frame(a)["entries"][0]["start"] == 5
+        assert next_frame(a)["items"][0]["id"] == "u5"
 
 
-def test_the_replay_done_frame_reaches_its_viewer_byte_for_byte(core, client):
-    # The agent ends a replay with an empty `entries` frame for the main file; the
-    # browser reads it as "loaded", so the relay must pass it on as it came.
+def test_item_frame_reaches_its_one_viewer_verbatim(core, client):
+    # Every field of the chat item format passes as the agent sent it: the relay reads only
+    # `t`, `session` and `viewer`.
     row(core, "7")
     with contextlib.ExitStack() as stack:
         agent = connect_agent(stack, client, core, 1)
         v, vid = open_viewer(stack, client, "7")
-        done = json.dumps({"t": "chat", "session": "7", "viewer": vid, "file": {"main": SID},
-                           "entries": []}, separators=(",", ":"))
+        other, _ = open_viewer(stack, client, "7")
+        frame = json.dumps({"t": "chat", "session": "7", "viewer": vid, "items": [
+            {"op": "started", "id": "toolu_1", "kind": "tool", "name": "Bash",
+             "tool_kind": "command", "title": "ls", "input": {"command": "ls"},
+             "detail": {"command": "ls"}, "status": "running", "parent": None,
+             "started_at": "2026-12-05T10:00:00+00:00"},
+            {"op": "completed", "id": "toolu_1", "request_id": "r1"},
+            {"op": "delta", "id": "msg_1/0", "text": "é\U0001f600"},
+            {"op": "completed", "id": "toolu_1", "status": "done", "request_id": None,
+             "output": {"text": "a.txt", "truncated": False, "is_error": False}}],
+            "facts": {"title": None, "model": "opus", "context_tokens": 1200},
+            "since": {f"main:{SID}": 4096}, "replay_done": True}, separators=(",", ":"))
+        agent.send_text(frame)
+        assert v.receive_text() == frame
+        assert sync_reply(other) == UNKNOWN                     # the other tab got nothing
+
+
+def test_the_replay_done_frame_reaches_its_viewer_byte_for_byte(core, client):
+    # The agent ends a replay with a frame that carries `replay_done`; the browser reads
+    # it as "loaded", so the relay must pass it on as it came.
+    row(core, "7")
+    with contextlib.ExitStack() as stack:
+        agent = connect_agent(stack, client, core, 1)
+        v, vid = open_viewer(stack, client, "7")
+        done = json.dumps({"t": "chat", "session": "7", "viewer": vid, "items": [],
+                           "replay_done": True}, separators=(",", ":"))
         agent.send_text(chat("7", vid, 1))
         agent.send_text(done)
-        assert next_frame(v)["entries"][0]["start"] == 1
+        assert next_frame(v)["items"][0]["id"] == "u1"
         assert v.receive_text() == done
 
 
@@ -142,7 +171,7 @@ def test_a_chat_frame_never_crosses_machines(core, client):
         v, vid = open_viewer(stack, client, "7")
         two.send_text(chat("7", vid, 1))
         one.send_text(chat("7", vid, 2))
-        assert next_frame(v)["entries"][0]["start"] == 2
+        assert next_frame(v)["items"][0]["id"] == "u2"
 
 
 def test_relay_asks_chat_viewers_to_reattach_when_the_agent_connects(core, client):
@@ -151,15 +180,14 @@ def test_relay_asks_chat_viewers_to_reattach_when_the_agent_connects(core, clien
     row(core, "9", machine_id=2)
     with contextlib.ExitStack() as stack:
         chat_viewer, _ = open_viewer(stack, client, "7")
-        terminal_viewer, terminal_id = open_viewer(stack, client, "8", terminal=True, chat=False)
+        no_chat_viewer, _ = open_viewer(stack, client, "8", chat=False)
         other_machine, _ = open_viewer(stack, client, "9")
-        agent = connect_agent(stack, client, core, 1)
+        connect_agent(stack, client, core, 1)
         assert next_frame(chat_viewer) == {"t": "agent", "online": True}
         assert next_frame(chat_viewer) == {"t": "chat-reattach"}
-        assert next_frame(terminal_viewer) == {"t": "agent", "online": True}
-        assert claim_reply(terminal_viewer) == {"t": "claim", "writer": True}
-        assert claim_reply(other_machine) == {"t": "claim", "writer": False}
-        assert next_frame(agent) == {"t": "attach", "session": "8", "viewer": terminal_id}
+        assert next_frame(no_chat_viewer) == {"t": "agent", "online": True}
+        assert sync_reply(no_chat_viewer) == UNKNOWN            # no reattach for it
+        assert sync_reply(other_machine) == UNKNOWN             # nothing from machine 1
 
 
 def test_chat_resume_becomes_a_chat_attach_with_the_session_fields(core, client):
@@ -177,17 +205,17 @@ def test_chat_resume_becomes_a_chat_attach_with_the_session_fields(core, client)
         v.send_text(json.dumps({"t": "chat-resume", "since": {"main:x": 10}}))
         assert next_frame(agent) == {
             "t": "chat-attach", "session": "7", "viewer": vid, "since": {"main:x": 10},
-            "cwd": "/work/project", "claude_session_id": SID}
+            "cwd": "/work/project", "agent_session_id": SID, "agent": "claude", "account": None}
         v.send_text(json.dumps({"t": "chat-resume", "since": None}))
         assert next_frame(agent)["since"] is None
-        assert claim_reply(v) == {"t": "claim", "writer": False}       # the socket stays open
+        assert sync_reply(v) == UNKNOWN                                # the socket stays open
 
-        t, tid = open_viewer(stack, client, "8", terminal=True, chat=False)
-        assert next_frame(agent) == {"t": "attach", "session": "8", "viewer": tid}
-        t.send_text(json.dumps({"t": "chat-resume", "since": None}))
-        assert claim_reply(t) == {"t": "claim", "writer": True}
-        t.send_text(json.dumps({"t": "resize", "cols": 80, "rows": 24}))
-        assert next_frame(agent) == {"t": "resize", "session": "8", "cols": 80, "rows": 24}
+        # A viewer that asked for no chat stream attaches nothing.
+        n, _ = open_viewer(stack, client, "8", chat=False)
+        n.send_text(json.dumps({"t": "chat-resume", "since": None}))
+        assert sync_reply(n) == UNKNOWN
+        v.send_text(json.dumps({"t": "chat-resume", "since": None}))
+        assert next_frame(agent)["session"] == "7"                     # nothing came before it
 
 
 def test_a_since_with_a_key_per_subagent_file_reaches_the_agent(core, client):
@@ -198,12 +226,12 @@ def test_a_since_with_a_key_per_subagent_file_reaches_the_agent(core, client):
         since = {f"main:{SID}": 123_456} | {
             f"subagent:a{i:016x}": 2**40 + i for i in range(200)}
         v.send_text(json.dumps({"t": "chat-resume", "since": since}))
-        assert claim_reply(v) == {"t": "claim", "writer": False}    # no chat-error before it
+        assert sync_reply(v) == UNKNOWN                             # no chat-error before it
         assert next_frame(agent)["since"] == since
         at_cap = {f"subagent:{'a' * 100}{i:06d}": 2**53 - 1
                   for i in range(relay.MAX_SINCE_KEYS)}
         v.send_text(json.dumps({"t": "chat-resume", "since": at_cap}))
-        assert claim_reply(v) == {"t": "claim", "writer": False}
+        assert sync_reply(v) == UNKNOWN
         frame = agent.receive_text()
         assert json.loads(frame)["since"] == at_cap
         assert len(frame.encode()) < 1024 * 1024        # the agent client's max_size
@@ -219,14 +247,25 @@ def test_a_since_with_a_key_per_subagent_file_reaches_the_agent(core, client):
         assert next_frame(agent)["since"] is None         # the next frame: nothing between
 
 
-def test_chat_resume_reads_the_latest_claude_session_id(core, client):
+def test_chat_attach_carries_the_sessions_agent_and_account(core, client):
+    row(core, "7", agent="codex", account=2)
+    with contextlib.ExitStack() as stack:
+        agent = connect_agent(stack, client, core, 1)
+        v, vid = open_viewer(stack, client, "7")
+        v.send_text(json.dumps({"t": "chat-resume", "since": {"turns": 3}}))
+        assert next_frame(agent) == {
+            "t": "chat-attach", "session": "7", "viewer": vid, "since": {"turns": 3},
+            "cwd": "/work/project", "agent_session_id": SID, "agent": "codex", "account": 2}
+
+
+def test_chat_resume_reads_the_latest_agent_session_id(core, client):
     row(core, "7")
     with contextlib.ExitStack() as stack:
         agent = connect_agent(stack, client, core, 1)
         v, _ = open_viewer(stack, client, "7")
-        row(core, "7", claude_session_id=SID2)                         # a /clear since the open
+        row(core, "7", agent_session_id=SID2)                         # a /clear since the open
         v.send_text(json.dumps({"t": "chat-resume", "since": None}))
-        assert next_frame(agent)["claude_session_id"] == SID2
+        assert next_frame(agent)["agent_session_id"] == SID2
         reads = [c for c in core.calls if c[1] == "/api/sessions/7"]
         assert len(reads) == 2
         assert core.headers[core.calls.index(reads[1])]["authorization"] == (
@@ -251,10 +290,9 @@ def test_a_viewer_leaving_sends_chat_detach(core, client):
     with contextlib.ExitStack() as stack:
         agent = connect_agent(stack, client, core, 1)
         with session_socket(client, "8") as t:
-            open_streams(t, terminal=True, chat=False)
-            assert next_frame(agent)["t"] == "attach"
+            open_streams(t, chat=False)
         with session_socket(client, "7") as v:
-            open_streams(v, terminal=False, chat=True)
+            open_streams(v, chat=True)
             [vid] = _viewer_ids()
         assert next_frame(agent) == {"t": "chat-detach", "session": "7", "viewer": vid}
 
@@ -294,8 +332,8 @@ def test_history_list_round_trip(core, full_client, monkeypatch):
     r = full_client.get("/_api/machines/1/history", headers=assertion)
     assert r.status_code == 503 and r.json() == {"detail": "machine offline"}
 
-    items = [{"claude_session_id": SID, "cwd": "/a", "title": "one",
-              "last_at": "2026-11-20T09:30:00+00:00", "extra": "x"}] * 60
+    items = [{"agent": "codex", "agent_session_id": SID, "cwd": "/a", "title": "one",
+              "last_at": "2026-11-20T09:30:00+00:00", "account": 2, "extra": "x"}] * 60
     with contextlib.ExitStack() as stack:
         agent = connect_agent(stack, full_client, core, 1)
         thread, answer = _history_from(full_client, "/_api/machines/1/history", assertion)
@@ -307,8 +345,9 @@ def test_history_list_round_trip(core, full_client, monkeypatch):
         thread.join(5)
         r = answer["response"]
         assert r.status_code == 200
-        assert r.json() == {"items": [{"claude_session_id": SID, "cwd": "/a", "title": "one",
-                                       "last_at": "2026-11-20T09:30:00+00:00"}] * 50}
+        assert r.json() == {"items": [{"agent": "codex", "agent_session_id": SID, "cwd": "/a",
+                                       "title": "one", "last_at": "2026-11-20T09:30:00+00:00",
+                                       "account": 2}] * 50}
 
         monkeypatch.setattr(relay, "HISTORY_TIMEOUT_SECONDS", 0.2)
         r = full_client.get("/_api/machines/1/history", headers=assertion)
@@ -323,14 +362,31 @@ def test_relay_logs_no_chat_content(core, client, caplog):
     with contextlib.ExitStack() as stack:
         agent = connect_agent(stack, client, core, 1)
         v, vid = open_viewer(stack, client, "7")
-        frame = json.dumps({"t": "chat", "session": "7", "viewer": vid, "file": {"main": SID},
-                            "entries": [{"start": 0, "end": 1, "line": sentinel}]})
+        frame = json.dumps({"t": "chat", "session": "7", "viewer": vid, "items": [
+            {"op": "started", "id": "u0", "kind": "message", "text": sentinel}]})
         agent.send_text(frame)
         assert v.receive_text() == frame
         thread, answer = _history_from(client, "/_api/machines/1/history")
         asked = next_frame(agent)
         agent.send_text(json.dumps({"t": "history", "viewer": asked["viewer"], "items": [
-            {"claude_session_id": SID, "cwd": sentinel, "title": sentinel, "last_at": None}]}))
+            {"agent_session_id": SID, "cwd": sentinel, "title": sentinel, "last_at": None}]}))
         thread.join(5)
         assert sentinel in answer["response"].text
     assert sentinel not in caplog.text
+
+
+def test_history_items_keep_account_only_when_an_integer():
+    bare = {"cwd": None, "title": None, "last_at": None}
+    items = [
+        {"agent": "claude", "agent_session_id": SID, "cwd": "/a", "title": "t", "last_at": None},
+        {"agent": "codex", "agent_session_id": SID, "account": 0},
+        {"agent": "codex", "agent_session_id": SID, "account": True},
+        {"agent": "codex", "agent_session_id": SID, "account": "2"},
+        "junk",
+    ]
+    assert relay._history_items(items) == [
+        {"agent": "claude", "agent_session_id": SID, "cwd": "/a", "title": "t", "last_at": None},
+        {"agent": "codex", "agent_session_id": SID, **bare, "account": 0},
+        {"agent": "codex", "agent_session_id": SID, **bare},
+        {"agent": "codex", "agent_session_id": SID, **bare},
+    ]

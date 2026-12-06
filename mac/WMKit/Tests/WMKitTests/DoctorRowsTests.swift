@@ -41,7 +41,7 @@ struct DoctorRowsTests {
         let failing = DoctorRows(try ContractDecoder.make().decode(
             DoctorReport.self, from: ContractFiles.data("wm-doctor-v1.json")
         ))
-        #expect(failing.summary == "2 problems, 1 warning")
+        #expect(failing.summary == "2 problems, 4 warnings, 1 unknown")
         let healthy = DoctorRows(try Self.report([Self.check("paired", ok: true, "error")]))
         #expect(healthy.summary == "All checks passed")
         let unknown = DoctorRows(try Self.report([
@@ -55,6 +55,9 @@ struct DoctorRowsTests {
         ("restart", "agent_running", .ctl(.restart)),
         ("pair", "paired", .open(.connection, .pairAgain)),
         ("tool:tmux", "tool_tmux", .open(.tools, .runTool(id: "tmux", action: "install"))),
+        ("tool:hermes", "tool_hermes", .open(.tools, .runTool(id: "hermes", action: "install"))),
+        ("tool:hermes:update", "agent_version_hermes", .open(.tools, .runTool(id: "hermes", action: "update"))),
+        ("open_settings:accounts", "codex_homes", .open(.accounts, nil)),
         ("open_settings:agent", "roots", .open(.agent, nil)),
     ])
     func eachFixGoesToItsAction(id: String, check: String, target: DoctorFixTarget) {
@@ -89,6 +92,23 @@ struct DoctorRowsTests {
             == "Repair Install")
         #expect(DoctorRows.buttonTitle("Check cswap Access", target: .open(.tools, .checkCswap), restartAsks: true)
             == "Check cswap Access")
+    }
+
+    @Test func signinFixOpensTerminalFile() throws {
+        #expect(DoctorRows.target(forFix: "signin:agy:1", check: "signed_in_agy") == .signIn(agent: "agy", id: 1))
+        #expect(DoctorRows.target(forFix: "signin:codex:2", check: "codex_signed_in") == .signIn(agent: "codex", id: 2))
+        #expect(DoctorRows.buttonTitle("Sign In", target: .signIn(agent: "agy", id: 1), restartAsks: true) == "Sign In")
+        let report = try ContractDecoder.make().decode(DoctorReport.self, from: ContractFiles.data("wm-doctor-v1.json"))
+        let fixes = report.checks.compactMap { check -> DoctorFixTarget? in
+            guard case .action(let id, _)? = check.fix else { return nil }
+            return DoctorRows.target(forFix: id, check: check.id)
+        }
+        #expect(fixes.contains(.signIn(agent: "codex", id: 2)))
+        #expect(fixes.contains(.open(.tools, .runTool(id: "hermes", action: "update"))))
+        for bad in ["signin:", "signin:agy", "signin::1", "signin:agy:0", "signin:agy:-1", "signin:agy:x",
+                    "signin:agy:1:2", "tool:hermes:remove", "tool::update"] {
+            #expect(DoctorRows.target(forFix: bad, check: "x") == nil, "\(bad)")
+        }
     }
 
     @Test func anUnknownFixHasNoButton() {

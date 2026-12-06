@@ -353,9 +353,8 @@ def _session_world(fake_core, world, origin="platform"):
     worlds.serve(fake_core, machines, sessions, extra=world.route)
 
 
-@pytest.mark.parametrize("origin, shown", [("platform", True), ("local", True),
-                                           ("external", False)])
-def test_session_card_offers_schedule_for_platform_and_local(ctx, tg, fake_core, world, origin,
+@pytest.mark.parametrize("origin, shown", [("platform", True), ("external", False)])
+def test_session_card_offers_schedule_for_platform_only(ctx, tg, fake_core, world, origin,
                                                               shown):
     _session_world(fake_core, world, origin)
     bot.handle_update(ctx, press("s:42:la.0.0"))

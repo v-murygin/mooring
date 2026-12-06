@@ -77,7 +77,7 @@ struct PowerTab: View {
     private var whenNote: String? {
         switch current?.when.value {
         case .sessions?:
-            "A session counts while its tmux pane is open - also while it waits for your reply, "
+            "A session counts while it runs - also while it waits for your reply, "
                 + "because a sleeping Mac cannot take it."
         case .always?:
             "Needed for scheduled runs and remote starts: a schedule never starts on a sleeping Mac."

@@ -14,7 +14,7 @@ from tests import contract, fakes
 from wm_agent import assemble, cli, cliout, install, keepawake, paths, statefile
 
 SENTINEL = "STATUS-SENTINEL-5d1e"
-START = {"model": "opus", "effort": "high", "permission_mode": "auto",
+START = {"agent": "claude", "model": "opus", "effort": "high", "permission_mode": "auto",
          "prompt": f"{SENTINEL} prompt", "title": f"{SENTINEL} title"}
 UID = os.getuid()
 
@@ -108,15 +108,11 @@ def test_status_file_reports_core_ok_and_panel_open(panel, agent, paired, work, 
 def test_status_lists_a_waiting_session(owner, paired, agent, work, scenario):
     agent()
     scenario([
-        {"hook": "SessionStart", "payload": {"source": "startup"}},
-        {"hook": "PermissionRequest", "payload": {"tool_name": "Bash",
-                                                  "tool_input": {"command": "ls"}}},
-        {"hook": "Notification", "payload": {"notification_type": "permission_prompt",
-                                             "message": "Claude needs your permission"}},
+        {"prompt": True},
+        {"init": True},
+        {"ask": {"request_id": "r1", "tool_name": "Bash", "input": {"command": "ls"}}},
         {"wait_for": str(work / "allow")},
-        {"hook": "PostToolUse", "payload": {"tool_name": "Bash", "tool_input": {"command": "ls"},
-                                            "tool_response": {}}},
-        {"hook": "Stop", "payload": {}},
+        {"result": "success"},
     ])
     sid = start_session(owner, paired, work)
     status = wait_status(lambda s: s["sessions_waiting"] == 1, "one session waits")
@@ -127,7 +123,7 @@ def test_status_lists_a_waiting_session(owner, paired, agent, work, scenario):
     assert status["sessions_live"] == 1
     contract.assert_shape(status, contract.load("status-v1.json"))
     (work / "allow").touch()
-    status = wait_status(lambda s: s["sessions_waiting"] == 0, "the permission was answered")
+    status = wait_status(lambda s: s["sessions_waiting"] == 0, "the turn ended")
     assert [r["waiting"] for r in status["sessions"]] == [False]
     assert SENTINEL not in paths.status_path().read_text()
 
@@ -196,11 +192,15 @@ def test_core_stopped_shows_failing_since(core_server, agent, paired):
     ok = wait_status(lambda s: s["core"]["last_ok_at"], "core answered")["core"]["last_ok_at"]
     before = time.time()
     core_server.stop()
+    stopped = time.time()
     status = wait_status(lambda s: s["core"]["reason"] == "unreachable", "core failing")
     after = time.time()
     core = status["core"]
-    assert core["last_ok_at"] == ok
+    # a beat may land between the read of `ok` and the stop; none lands after it
+    last_ok = datetime.fromisoformat(core["last_ok_at"]).timestamp()
     since = datetime.fromisoformat(core["failing_since"]).timestamp()
+    assert datetime.fromisoformat(ok).timestamp() <= last_ok <= stopped
+    assert last_ok <= since
     assert int(before) <= since <= after + 1, "failing since the stop"
     assert cliout.ago(core["failing_since"], time.time()) < 20
     assert core["detail"] and "?" not in core["detail"] and paired.creds.token not in core["detail"]

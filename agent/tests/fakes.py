@@ -28,8 +28,8 @@ sys.exit(int(os.environ.get(key + "_EXIT", "0")))
 
 
 def install(bin_dir: Path, log: Path,
-            names: Sequence[str] = ("tmux", "cswap", "claude", "launchctl", "xcode-select", "brew",
-                                     "uv", "gh", "pmset")) -> None:
+            names: Sequence[str] = ("tmux", "cswap", "claude", "codex", "launchctl",
+                                     "xcode-select", "brew", "uv", "gh", "pmset")) -> None:
     bin_dir.mkdir(parents=True, exist_ok=True)
     log.parent.mkdir(parents=True, exist_ok=True)
     log.touch()

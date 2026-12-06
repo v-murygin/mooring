@@ -7,6 +7,8 @@ its notices in the event's transaction. `Event.fields` is the agent's hook allow
 
 from __future__ import annotations
 
+import math
+import re
 from dataclasses import dataclass, replace
 from datetime import datetime
 
@@ -15,7 +17,24 @@ from wm_core.notify import Notice
 
 NEEDS_INPUT_KINDS = ("permission", "question", "elicitation", "notify", "ask", "startup", "quota")
 DIALOG_KINDS = ("permission", "question", "elicitation", "notify")
-END_REASONS = ("stopped", "exited", "crashed", "vanished", "rebooted", "start_failed")
+END_REASONS = (
+    "stopped", "handed_off", "exited", "crashed", "vanished", "rebooted", "start_failed",
+)
+
+# An agent is what a Mac reports: core holds no list of them, only the shape of a name.
+AGENT_RX = re.compile(r"[a-z][a-z0-9-]{0,31}")
+# An effort is the model's own (`machines.check_catalog`): core checks only its shape, the panel
+# relay's rule. A model that lists no efforts takes Tether's levels, as the agent does.
+EFFORT_RX = re.compile(r"[A-Za-z0-9._-]{1,32}")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# The id an agent gives its conversation: a UUID for Claude, else letters, digits and `_.:-`, never
+# a leading dash (it would read as a flag).
+UUID_RX = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
+AGENT_SESSION_ID_RX = re.compile(r"[A-Za-z0-9_.:][A-Za-z0-9_.:-]{0,127}")
+# Tether's own mode names; which of them an agent keeps is in its `agents` entry.
+PERMISSION_MODES = ("ask", "auto_edit", "plan", "auto", "allowed_only", "full")
+# The usage windows an account keeps; `agent.usage` names them by these kinds.
+USAGE_KINDS = ("five_hour", "seven_day")
 
 _TOOL_KINDS = ("permission", "question")
 _QUOTA_OPEN = ("quota_auto_resume_stale", "quota_auto_resume_disabled")
@@ -49,6 +68,9 @@ class Marker:
     notified: bool
     text: str | None = None  # a question's message, sent later at its `permission_prompt`
     questions: tuple[Question, ...] = ()  # every question of an AskUserQuestion dialog
+    # The adapter's request this marker waits on (`agent.approval`, `agent.question`); for an
+    # approval `options` holds the decisions it offers.
+    request_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -65,8 +87,14 @@ class SessionView:
     machine_name: str = ""
     last_error: str | None = None
     stop_requested: bool = False
+    # The stop that counts carries `handoff` (Continue on the Mac): the end is `handed_off`.
+    handoff_requested: bool = False
     marker_seq: int = 0
     saw_hook: bool = False
+    # An `agent.identified` of this generation was applied: the agent answered its handshake.
+    saw_identified: bool = False
+    # The session's agent, for the words of its notices; `sessions.agent`'s own default.
+    agent: str = "claude"
 
 
 @dataclass(frozen=True)
@@ -76,7 +104,7 @@ class Event:
     at: datetime
     generation: int
     fields: dict
-    claude_session_id: str | None = None
+    agent_session_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -88,12 +116,31 @@ class Effect:
     end_reason: str | None
     exit_status: int | None
     start_result: bool
-    claude_session_id: str | None
+    agent_session_id: str | None
     notices: tuple[Notice, ...]
     marker_seq: int = 0
     # False for a Notification that changed nothing (Claude Code's idle reminder on an idle
     # session): it is not activity, so `last_activity_at` stays and a read row stays read.
     activity: bool = True
+    # What `agent.identified` names for the session's own columns (`agent`, `model`, `effort`,
+    # `permission_mode`, `capabilities`): only the keys it carries, so a missing one never
+    # erases a stored value.
+    identity: dict | None = None
+    # What `agent.usage` reports, `{kind, used_percent, resets_at}` per window: for the session's
+    # account on its machine, not for the session's own row.
+    usage: tuple[dict, ...] | None = None
+
+
+def valid_agent_session_id(agent: str, value) -> bool:
+    """Whether `value` is a conversation id of `agent`'s shape."""
+    rx = UUID_RX if agent == "claude" else AGENT_SESSION_ID_RX
+    return isinstance(value, str) and rx.fullmatch(value) is not None
+
+
+def is_hook(event_type: str) -> bool:
+    """A Claude Code hook record, as against what the platform's own parts write: `wm.*` from
+    the agent, `agent.*` from an adapter and `core.*` from core."""
+    return not event_type.startswith(("wm.", "agent.", "core."))
 
 
 def kind_of(markers: tuple[Marker, ...]) -> str | None:
@@ -103,7 +150,10 @@ def kind_of(markers: tuple[Marker, ...]) -> str | None:
     return max(pool, key=lambda m: m.id).kind if pool else None
 
 
-def end_reason_for(exit_status: int | None, stop_requested: bool) -> str:
+def end_reason_for(exit_status: int | None, stop_requested: bool,
+                   handoff_requested: bool) -> str:
+    if handoff_requested:
+        return "handed_off"
     if stop_requested:
         return "stopped"
     return "exited" if exit_status == 0 else "crashed"
@@ -122,6 +172,7 @@ def markers_to_rows(markers) -> list[dict]:
             "notified": m.notified, "text": m.text,
             "questions": [{"text": q.text, "options": list(q.options), "multi": q.multi}
                           for q in m.questions],
+            "request_id": m.request_id,
         }
         for m in markers
     ]
@@ -137,6 +188,7 @@ def markers_from_rows(rows: list[dict]) -> tuple[Marker, ...]:
             questions=tuple(Question(str(q.get("text") or ""), tuple(q.get("options") or ()),
                                      bool(q.get("multi")))
                             for q in r.get("questions") or ()),
+            request_id=r.get("request_id"),
         )
         for r in rows
     )
@@ -164,6 +216,9 @@ class _Step:
         self.target: str | None = _UNCHANGED
         self.last_error = view.last_error
         self.notices: list[Notice] = []
+        self.agent_session_id = event.agent_session_id
+        self.identity: dict | None = None
+        self.usage: tuple[dict, ...] | None = None
 
     def current(self) -> SessionView:
         state, kind = _settle(self.view.state, self.target, self.markers)
@@ -171,10 +226,11 @@ class _Step:
                        markers=tuple(self.markers), marker_seq=self.seq)
 
     def add(self, kind: str, *, call_key=None, agent_id=None, tool_name=None, options=(),
-            multi=False, notified=False, text=None, questions=()) -> Marker:
+            multi=False, notified=False, text=None, questions=(), request_id=None) -> Marker:
         marker = Marker(id=next_marker_id(self.current()), kind=kind, call_key=call_key,
                         agent_id=agent_id, tool_name=tool_name, options=tuple(options),
-                        multi=multi, notified=notified, text=text, questions=tuple(questions))
+                        multi=multi, notified=notified, text=text, questions=tuple(questions),
+                        request_id=request_id)
         self.seq = marker.id
         self.markers.append(marker)
         return marker
@@ -192,7 +248,7 @@ def _recorded(view: SessionView) -> Effect:
     return Effect(
         state=view.state, needs_input_kind=view.needs_input_kind, markers=view.markers,
         last_error=view.last_error, end_reason=None, exit_status=None, start_result=False,
-        claude_session_id=None, notices=(), marker_seq=view.marker_seq,
+        agent_session_id=None, notices=(), marker_seq=view.marker_seq,
     )
 
 
@@ -200,7 +256,7 @@ def _ended(view: SessionView, event: Event, reason: str, exit_status: int | None
     return Effect(
         state="ended", needs_input_kind=None, markers=(), last_error=view.last_error,
         end_reason=reason, exit_status=exit_status, start_result=event.type != "wm.ended",
-        claude_session_id=event.claude_session_id, notices=(), marker_seq=view.marker_seq,
+        agent_session_id=event.agent_session_id, notices=(), marker_seq=view.marker_seq,
     )
 
 
@@ -214,7 +270,7 @@ def _permission_detail(marker: Marker) -> str:
 # One rule per event type, each working on the `_Step`.
 
 def _clear_conversation(s: _Step) -> None:
-    """`/clear` in a platform or local session: a new conversation has no dialog open, so the
+    """`/clear` in a platform session: a new conversation has no dialog open, so the
     kinds a terminal answer leaves behind go."""
     if s.view.origin != "external":
         s.remove(lambda m: m.kind in _UNREPORTED)
@@ -390,7 +446,155 @@ def _report(s: _Step) -> None:
                                    s.fields.get("summary") or "", s.view.generation))
 
 
+# The adapters' events (`agent.*`). Adapters keep the order the protocol reference states, so these rules do
+# not re-derive it: a turn starts before its approvals and ends after them.
+
+_STOP_ERRORS = {"auth": "authentication_failed"}
+
+
+def _request_id(s: _Step) -> str:
+    request_id = s.fields.get("request_id")
+    if not isinstance(request_id, str) or not request_id:
+        raise ValueError("request_id")
+    return request_id
+
+
+def _identified(s: _Step) -> None:
+    s.remove(lambda m: m.kind == "startup")
+    s.target = "running" if s.view.prompted else "idle"
+    fields = s.fields
+    identity = {key: fields[source] for key, source, kind in (
+        ("agent", "agent", str), ("model", "model", str), ("effort", "effort", str),
+        ("permission_mode", "mode", str), ("capabilities", "capabilities", dict),
+    ) if isinstance(fields.get(source), kind) and fields[source]}
+    # an unknown agent or mode is an unreadable event, as any bad spool field is: never written
+    if "agent" in identity and not AGENT_RX.fullmatch(identity["agent"]):
+        raise ValueError("agent")
+    if identity.get("permission_mode", PERMISSION_MODES[0]) not in PERMISSION_MODES:
+        raise ValueError("mode")
+    s.identity = identity
+    session = fields.get("agent_session_id")
+    if isinstance(session, str) and session:
+        s.agent_session_id = session
+
+
+def _text(value) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _agent_mode(s: _Step) -> None:
+    # a change of the live session: its state and markers stay (a `starting` one too)
+    s.target = s.view.state
+    mode = s.fields.get("mode")
+    if mode not in PERMISSION_MODES:
+        raise ValueError("mode")
+    s.identity = {"permission_mode": mode}
+
+
+def _agent_model(s: _Step) -> None:
+    s.target = s.view.state
+    model = _text(s.fields.get("model"))
+    if model is None:
+        raise ValueError("model")
+    s.identity = {"model": model}
+    effort = _text(s.fields.get("effort"))
+    if effort is not None:
+        s.identity["effort"] = effort
+
+
+def _number(value) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _agent_usage(s: _Step) -> None:
+    s.target = s.view.state
+    windows = s.fields.get("windows")
+    if not isinstance(windows, list):
+        raise TypeError("windows")
+    kept = []
+    for window in windows:
+        if window.get("kind") not in USAGE_KINDS:
+            continue
+        used, resets = window.get("used_percent"), window.get("resets_at")
+        if not _number(used) or not 0 <= used <= 100 or not (
+                resets is None or _number(resets) and 0 <= resets < 10**11):
+            raise ValueError("windows")
+        kept.append({"kind": window["kind"], "used_percent": used, "resets_at": resets})
+    s.usage = tuple(kept) or None
+
+
+def _turn_started(s: _Step) -> None:
+    # not the startup marker: only the agent's own `agent.identified` or a hook answers it
+    s.remove(lambda m: m.kind != "startup")
+    s.last_error = None
+    s.target = "running"
+
+
+def _approval(s: _Step) -> None:
+    request_id = _request_id(s)
+    if any(m.request_id == request_id for m in s.markers):
+        return
+    tool = s.fields.get("tool_name")
+    options = s.fields.get("options") or ()
+    marker = s.add("permission", call_key=s.fields.get("call_key"), tool_name=tool,
+                   options=[o for o in options if isinstance(o, str)], notified=True,
+                   request_id=request_id)
+    s.notify_needs_input("permission", tool if isinstance(tool, str) else "", marker.id)
+
+
+def _agent_question(s: _Step) -> None:
+    request_id = _request_id(s)
+    if any(m.request_id == request_id for m in s.markers):
+        return
+    questions = s.fields.get("questions") or []
+    single = len(questions) == 1 and not questions[0].get("multi")
+    text = "\n".join(str(q.get("question") or "") for q in questions)
+    marker = s.add(
+        "question", tool_name="AskUserQuestion", request_id=request_id, notified=True,
+        options=(questions[0].get("options") or ()) if single else (), multi=not single,
+        text=text, questions=[Question(str(q.get("question") or ""),
+                                       tuple(q.get("options") or ()), bool(q.get("multi")))
+                              for q in questions])
+    s.notify_needs_input("question", text, marker.id)
+
+
+def _resolved(s: _Step) -> None:
+    request_id = _request_id(s)
+    if any(m.request_id == request_id for m in s.markers):
+        s.remove(lambda m: m.request_id == request_id)
+        s.target = "running"
+
+
+def _turn_ended(s: _Step) -> None:
+    s.markers = []
+    s.target = "idle"
+    if s.fields.get("status") != "failed":
+        return
+    error = s.fields.get("error_class") or "unknown"
+    if error == "limit":
+        s.last_error = "usage_limit"
+        resets_at = s.fields.get("resets_at")
+        s.notices.append(notify.paused(
+            s.current(), s.event.event_id,
+            resets_at if isinstance(resets_at, int) and not isinstance(resets_at, bool) else None,
+            s.event.at))
+        return
+    s.last_error = error
+    if s.view.origin != "external":
+        s.notices.append(notify.failed(s.current(), "stop_failure",
+                                       _STOP_ERRORS.get(error, "unknown"), s.event.event_id))
+
+
 _RULES = {
+    "agent.identified": _identified,
+    "agent.mode": _agent_mode,
+    "agent.model": _agent_model,
+    "agent.usage": _agent_usage,
+    "agent.turn_started": _turn_started,
+    "agent.approval": _approval,
+    "agent.question": _agent_question,
+    "agent.resolved": _resolved,
+    "agent.turn_ended": _turn_ended,
     "SessionStart": _session_start,
     "SessionEnd": _session_end,
     "UserPromptSubmit": _user_prompt_submit,
@@ -413,18 +617,31 @@ _RULES = {
 def apply_event(view: SessionView, event: Event) -> Effect:
     if view.state == "ended" or event.generation != view.generation:
         return _recorded(view)
-    hook = not event.type.startswith("wm.")
+    hook = is_hook(event.type)
     # the two ends
     if event.type == "wm.ended":
         if view.origin == "external":
             return _ended(view, event, "exited", event.fields.get("exit_status"))
         status = event.fields.get("exit_status")
-        return _ended(view, event, end_reason_for(status, view.stop_requested), status)
+        reason = end_reason_for(status, view.stop_requested, view.handoff_requested)
+        return _ended(view, event, reason, status)
     if (event.type == "SessionEnd" and view.origin == "external"
             and event.fields.get("reason") not in ("clear", "resume")):
         return _ended(view, event, "exited", None)
-    if event.type == "wm.startup_timeout" and view.saw_hook:
+    # the agent spools `agent.identified` before it updates the map the timeout reads, so a
+    # timeout can arrive after it
+    if event.type == "wm.startup_timeout" and (view.saw_hook or view.saw_identified):
         return _recorded(view)
+
+    if event.type.startswith("agent."):
+        # the id an adapter reports, in the envelope or in `agent.identified`, is of its agent's
+        # shape or the event is unreadable
+        agent = event.fields.get("agent") if event.type == "agent.identified" else None
+        agent = agent if isinstance(agent, str) and agent else view.agent
+        for found in (event.agent_session_id, event.fields.get("agent_session_id")
+                      if event.type == "agent.identified" else None):
+            if found is not None and not valid_agent_session_id(agent, found):
+                raise ValueError("agent_session_id")
 
     s = _Step(view, event)
     if hook:
@@ -441,6 +658,8 @@ def apply_event(view: SessionView, event: Event) -> Effect:
     return Effect(
         state=state, needs_input_kind=kind, markers=tuple(s.markers), last_error=s.last_error,
         end_reason=None, exit_status=None, start_result=event.type != "wm.startup_timeout",
-        claude_session_id=event.claude_session_id, notices=tuple(s.notices), marker_seq=s.seq,
-        activity=not (event.type == "Notification" and unchanged and not s.notices),
+        agent_session_id=s.agent_session_id, notices=tuple(s.notices), marker_seq=s.seq,
+        activity=not (event.type == "Notification" and unchanged and not s.notices)
+        and event.type != "agent.usage",
+        identity=s.identity, usage=s.usage,
     )

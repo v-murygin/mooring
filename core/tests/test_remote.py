@@ -1,13 +1,11 @@
-"""The quiet notice of a session started, resumed, switched or typed into from the panel or
-Telegram (`remote.py`), and its kind's place in the owner's settings."""
+"""The quiet notice of a session started or resumed, a Mac's account switched, or a machine shell
+opened, from the panel or Telegram (`remote.py`), and its kind's place in the owner's settings."""
 
-from datetime import timedelta
-
-from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, call
+from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, account, call
 from psycopg.types.json import Jsonb
 from test_sessions import add_session, body, machine, start
 
-from wm_core import http, sessions, tgsettings
+from wm_core import http, remote, sessions, tgsettings
 
 
 def remote_rows(conn) -> list[dict]:
@@ -62,7 +60,8 @@ def test_a_refused_resume_is_not_noticed(conn):
 def test_an_account_switch_is_noticed_with_the_account_as_the_owner_calls_it(conn):
     mid, _ = machine(conn, "studio")
     conn.execute("UPDATE machines SET accounts = %s WHERE id = %s",
-                 (Jsonb({"active": 1, "accounts": [{"number": 3, "alias": "work"}]}), mid))
+                 (Jsonb([account("codex", 3, label="not this"),
+                         account("claude", 3, label="work")]), mid))
     conn.commit()
     status, out = call(conn, "POST", f"/api/machines/{mid}/switch-account", PANEL_TOKEN,
                        {"account": 3})
@@ -73,35 +72,23 @@ def test_an_account_switch_is_noticed_with_the_account_as_the_owner_calls_it(con
     assert row["dedupe_key"] == f"remote:{out['command_id']}"
 
 
-def test_typing_is_noticed_once_after_thirty_quiet_minutes(conn):
-    mid, _ = machine(conn, "studio")
-    sid = add_session(conn, mid)
-    path = f"/api/sessions/{sid}/typed"
-    assert call(conn, "POST", path, PANEL_TOKEN, {}) == (200, {"noticed": True})
-    assert call(conn, "POST", path, TELEGRAM_TOKEN, {}) == (200, {"noticed": False})
+def test_shell_opened_notice(conn):
+    viewer = "ab" * 16
+    remote.shell_opened(conn, "studio", viewer)
+    conn.commit()
     [row] = remote_rows(conn)
-    assert (row["title"], row["text"], row["session_id"]) == (
-        f"\U0001f6e1️ Typed into from the panel · Session {sid}",
-        f"cs-{sid} on studio, the first input in 30 minutes.", sid)
-    # every report counts as input: 29 minutes after the last one is still the same stretch
-    conn.execute("UPDATE session_events SET at = at - interval '29 minutes' "
-                 "WHERE type = 'core.typed_remotely'")
+    assert (row["title"], row["text"], row["session_id"], row["buttons"]) == (
+        "\U0001f6e1️ Shell opened from the panel · studio", "On studio.", None, [])
+    assert row["silent"] is False and row["dedupe_key"] == f"remote:shell:{viewer}"
+    remote.shell_opened(conn, "studio", viewer)
     conn.commit()
-    assert call(conn, "POST", path, TELEGRAM_TOKEN, {}) == (200, {"noticed": False})
-    conn.execute("UPDATE session_events SET at = at - interval '31 minutes' "
-                 "WHERE type = 'core.typed_remotely'")
-    conn.commit()
-    assert call(conn, "POST", path, TELEGRAM_TOKEN, {}) == (200, {"noticed": True})
-    assert remote_rows(conn)[1]["title"] == (
-        f"\U0001f6e1️ Typed into from Telegram · Session {sid}")
+    assert len(remote_rows(conn)) == 1
 
 
-def test_typed_needs_a_front_and_a_session(conn):
-    mid, token = machine(conn)
+def test_the_typed_route_is_gone(conn):
+    mid, _ = machine(conn)
     sid = add_session(conn, mid)
-    assert call(conn, "POST", "/api/sessions/9999/typed", PANEL_TOKEN, {})[0] == 404
-    assert call(conn, "POST", f"/api/sessions/{sid}/typed", token, {})[0] in (403, 404)
-    assert remote_rows(conn) == []
+    assert call(conn, "POST", f"/api/sessions/{sid}/typed", PANEL_TOKEN, {})[0] == 404
 
 
 def test_remote_action_is_a_silent_kind_the_owner_can_turn_off(conn):
@@ -110,8 +97,3 @@ def test_remote_action_is_a_silent_kind_the_owner_can_turn_off(conn):
     status, out = call(conn, "PUT", "/api/telegram/settings", TELEGRAM_TOKEN,
                        {"kinds": {"remote_action": "off"}})
     assert status == 200 and out["settings"]["kinds"]["remote_action"] == "off"
-
-
-def test_the_quiet_stretch_is_thirty_minutes():
-    from wm_core import remote
-    assert remote.QUIET == timedelta(minutes=30)

@@ -1,0 +1,9 @@
+{"header":{"agent":"codex","cli_version":"0.151.0","ignore_keys":["clientInfo"],"recorded_at":"2026-12-05T21:27:00Z","argv":["codex","app-server"],"redacted_sha256":["07ff1ca575e028095c294b8f27be9153f284563db636c693fbc50ba288395534","20b866724467bc6e93423f065d826769c4102a7fc52ca9bff523aaeb7df6134c"]}}
+{"t":0.0,"dir":"in","line":"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"tether\",\"version\":\"0.12.0\"}}}"}
+{"t":0.024,"dir":"out","line":"{\"id\":1,\"result\":{\"userAgent\":\"tether/0.151.0 (Mac OS 27.2.0; arm64) Apple_Terminal/488.9 (tether; 0.12.0)\",\"codexHome\":\"/home/user/.codex\",\"platformFamily\":\"unix\",\"platformOs\":\"macos\"}}"}
+{"t":0.024,"dir":"in","line":"{\"method\":\"initialized\"}"}
+{"t":0.024,"dir":"in","line":"{\"id\":2,\"method\":\"account/read\",\"params\":{\"refreshToken\":false}}"}
+{"t":0.024,"dir":"out","line":"{\"method\":\"remoteControl/status/changed\",\"params\":{\"status\":\"disabled\",\"serverName\":\"host\",\"installationId\":\"00000000-0000-4000-8000-000000000001\",\"environmentId\":null},\"emittedAtMs\":1796506020596}"}
+{"t":0.033,"dir":"out","line":"{\"id\":2,\"result\":{\"account\":{\"type\":\"chatgpt\",\"email\":\"user-1@redacted\",\"planType\":\"plus\"},\"requiresOpenaiAuth\":true}}"}
+{"t":0.033,"dir":"in","eof":true}
+{"t":0.216,"exit":0}

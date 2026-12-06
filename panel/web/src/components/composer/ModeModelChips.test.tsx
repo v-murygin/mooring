@@ -1,12 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
+import type { Machine } from '@/api/machines'
 import type { SessionDetail } from '@/api/sessions'
-import { useEffect } from 'react'
 
-import { LiveFactsContext, LiveFactsProvider, NO_FACTS, usePublishLiveFacts, type LiveFacts } from '@/chat/derive'
+import { LiveFactsContext, NO_FACTS, type LiveFacts } from '@/chat/derive'
 import { ControlStrip } from '@/components/ControlStrip'
-import { holdMode } from '@/lib/heldMode'
 import { clearRestart, useModelRestart } from '@/lib/modelRestart'
 import { openSessionSocket } from '@/lib/sessionSocket'
 
@@ -36,12 +35,41 @@ class FakeWebSocket {
   push(frame: unknown) { act(() => this.onmessage?.({ data: JSON.stringify(frame) })) }
 }
 
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+const CLAUDE_CAPS = {
+  live_mode: true, live_model: true, live_effort: false, questions: true, plan_mode: true, resume: true,
+  fork: true, fork_at: true, chosen_session_id: true, gates_commands: true, usage_windows: true,
+  slash_commands: true, continue_on_mac: true,
+}
+const CODEX_CAPS = { ...CLAUDE_CAPS, live_effort: true, plan_mode: true, fork_at: false, chosen_session_id: false }
+const MACHINE: Machine = {
+  id: 2, name: 'studio', online: true, last_seen_at: null, agent_version: '0.12.0', cswap_version: null,
+  roots: null, accounts: null, recent_folders: null, has_watchdog: false, non_ended_sessions: 1,
+  agents: [{
+    agent: 'claude', version: '2.1.0', signed_in: true, default_model: 'opus',
+    models: [
+      { value: 'opus', label: 'Opus', efforts: EFFORTS },
+      { value: 'sonnet', label: 'Sonnet', efforts: EFFORTS },
+      { value: 'haiku', label: 'Haiku', efforts: [] },
+    ],
+    modes: ['ask', 'auto_edit', 'plan', 'auto', 'allowed_only', 'full'],
+    capabilities: CLAUDE_CAPS,
+    min_version: null, below_min: false,
+  }, {
+    agent: 'codex', version: '0.151.0', signed_in: true, default_model: 'gpt-5.5-codex',
+    models: [{ value: 'gpt-5.5-codex', label: 'GPT-5.5 Codex', efforts: ['low', 'medium', 'high'] }],
+    modes: ['ask', 'auto_edit', 'plan', 'allowed_only', 'full'],
+    capabilities: CODEX_CAPS,
+    min_version: null, below_min: false,
+  }],
+}
+
 function detail(over: Partial<SessionDetail['session']> = {}): SessionDetail {
   return {
     session: {
-      id: 42, machine_id: 2, machine_name: 'studio', online: true, account: 1, origin: 'platform',
+      id: 42, machine_id: 2, machine_name: 'studio', online: true, account: null, origin: 'platform',
       title: 'Fix it', cwd: '/Users/me/app', model: 'opus', effort: 'high', permission_mode: 'auto',
-      state: 'idle', display_state: 'idle', needs_input_kind: null, markers: [],
+      state: 'idle', display_state: 'idle', needs_input_kind: null, markers: [], agent: 'claude',
       generation: 3, meta: {}, created_at: '2026-11-20T10:00:00Z', last_activity_at: null,
       ended_at: null, end_reason: null, tmux_name: 'cs-42', report: null, report_status: null,
       report_attachments: null, ...over,
@@ -58,7 +86,6 @@ afterEach(() => {
   vi.clearAllMocks()
   FakeWebSocket.instances = []
   clearRestart(42)
-  holdMode(42, null)
 })
 
 /** What the Session frame reads from the restart store (it says it under its header). */
@@ -67,99 +94,120 @@ function RestartProbe() {
   return <p data-testid="restart">{busy ?? outcome ?? ''}</p>
 }
 
-/** The real composer on the real socket, as the writer, with these live facts. */
-function setup({ d = detail(), facts = NO_FACTS, features = true }: {
-  d?: SessionDetail; facts?: Partial<LiveFacts>; features?: boolean
+/** The real composer on the real socket. */
+function setup({ d = detail(), facts = NO_FACTS, features = true, machine = MACHINE }: {
+  d?: SessionDetail; facts?: Partial<LiveFacts>; features?: boolean; machine?: Machine
 } = {}) {
-  const socket = openSessionSocket('42', { terminal: true, chat: false })
+  const socket = openSessionSocket('42', { chat: false })
   const ws = FakeWebSocket.instances[0]
   ws.open()
-  const tree = (f: Partial<LiveFacts>, dd: SessionDetail) => (
-    <LiveFactsContext.Provider value={{ ...NO_FACTS, ...f }}>
-      <ControlStrip socket={socket} detail={dd} onAnswered={() => {}} features={features} />
+  const tree = (dd: SessionDetail) => (
+    <LiveFactsContext.Provider value={{ ...NO_FACTS, ...facts }}>
+      <ControlStrip socket={socket} detail={dd} onAnswered={() => {}} features={features} machine={machine} />
     </LiveFactsContext.Provider>
   )
-  const view = render(tree(facts, d))
-  ws.push({ t: 'claim', writer: true })
-  return { ws, rerender: (f: Partial<LiveFacts>, dd = d) => view.rerender(tree(f, dd)) }
+  const view = render(tree(d))
+  return { ws, rerender: (dd: SessionDetail) => view.rerender(tree(dd)) }
 }
 
 const modeChip = () => screen.getByRole('button', { name: /^Permission mode:/ })
 const modelChip = () => screen.getByRole('button', { name: /^Model:/ })
-const modeFrames = (ws: FakeWebSocket) => ws.sent.filter((f) => f.t === 'mode')
+const framesOf = (ws: FakeWebSocket, t: string) => ws.sent.filter((f) => f.t === t)
 
 function openMenu(chip: HTMLElement) {
   fireEvent.keyDown(chip, { key: 'Enter' })
   return screen.getByRole('menu')
 }
 
-function pickMode(word: string) {
-  fireEvent.click(within(openMenu(modeChip())).getByRole('menuitemradio', { name: word }))
-}
-
 describe('ModeModelChips - mode', () => {
-  it("shows the live mode over the row's launch mode", () => {
-    const { rerender } = setup()
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Auto')
-    rerender({ permissionMode: 'plan' })
+  it.each([
+    ['ask', 'Ask'], ['auto_edit', 'Auto edit'], ['plan', 'Plan'], ['auto', 'Auto'],
+    ['allowed_only', 'Allowed only'], ['full', 'Full access'],
+  ])("the row's %s reads %s", (mode, label) => {
+    setup({ d: detail({ permission_mode: mode }) })
+    expect(modeChip()).toHaveAccessibleName(`Permission mode: ${label}`)
+  })
+
+  it('offers the six modes, and a pick sends one mode frame', async () => {
+    const { ws, rerender } = setup()
+    const menu = openMenu(modeChip())
+    expect(within(menu).getAllByRole('menuitemradio').map((i) => i.textContent))
+      .toEqual(['Ask', 'Auto edit', 'Plan', 'Auto', 'Allowed only', 'Full access'])
+    fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Plan' }))
+    expect(framesOf(ws, 'mode')).toEqual([expect.objectContaining({ t: 'mode', mode: 'plan' })])
+    // Shown at once while the Mac answers.
     expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
+    ws.push({ t: 'ack', ack: framesOf(ws, 'mode')[0].ack, ok: true })
+    rerender(detail({ permission_mode: 'plan' }))
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('lists the Shift+Tab cycle, with Bypass only for a bypass start', () => {
-    setup({ d: detail({ permission_mode: 'manual' }) })
-    const items = within(openMenu(modeChip())).getAllByRole('menuitemradio')
-    expect(items.map((i) => i.textContent)).toEqual(['Ask first', 'Accept edits', 'Plan', 'Auto'])
-    expect(items[0]).toHaveAttribute('aria-checked', 'true')
-    cleanup()
-    FakeWebSocket.instances = []
-    setup({ d: detail({ permission_mode: 'bypassPermissions' }) })
-    expect(within(openMenu(modeChip())).getAllByRole('menuitemradio').map((i) => i.textContent))
-      .toEqual(['Ask first', 'Accept edits', 'Plan', 'Bypass', 'Auto'])
+  it('an ack that says next_turn marks the chip until the row shows the pick', async () => {
+    const { ws, rerender } = setup()
+    fireEvent.click(within(openMenu(modeChip())).getByRole('menuitemradio', { name: 'Plan' }))
+    ws.push({ t: 'ack', ack: framesOf(ws, 'mode')[0].ack, ok: true, next_turn: true })
+    await waitFor(() => expect(modeChip()).toHaveAccessibleName('Permission mode: Plan, takes effect next turn'))
+    expect(modeChip()).toHaveAttribute('title', 'Takes effect next turn')
+    expect(modeChip()).toHaveTextContent('next turn')
+    rerender(detail({ permission_mode: 'plan' }))
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
+    expect(modeChip()).not.toHaveTextContent('next turn')
   })
 
-  it('picking Plan sends setMode(plan) and shows the acked mode until the transcript moves', async () => {
-    const { ws, rerender } = setup({ facts: { permissionMode: 'manual' } })
-    pickMode('Plan')
-    expect(modeFrames(ws)).toEqual([{ t: 'mode', target: 'plan', ack: expect.any(String) }])
-    expect(ws.sent.some((f) => f.t === 'keys')).toBe(false)
-    await waitFor(() => expect(modeChip()).toHaveAttribute('aria-busy', 'true'))
-    ws.push({ t: 'ack', ack: modeFrames(ws)[0].ack, ok: true, mode: 'plan' })
+  it('an ack without next_turn marks nothing', async () => {
+    const { ws } = setup()
+    fireEvent.click(within(openMenu(modeChip())).getByRole('menuitemradio', { name: 'Plan' }))
+    ws.push({ t: 'ack', ack: framesOf(ws, 'mode')[0].ack, ok: true })
     await waitFor(() => expect(modeChip()).toHaveAccessibleName('Permission mode: Plan'))
-    // Shift+Tab writes no transcript line: the transcript still says manual.
-    rerender({ permissionMode: 'manual', contextTokens: 10 })
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
-    // A newer mode in the transcript takes over.
-    rerender({ permissionMode: 'acceptEdits' })
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Accept edits')
+    expect(modeChip()).not.toHaveTextContent('next turn')
+  })
+
+  it('a mode the Mac forbids says so and the chip goes back', async () => {
+    const { ws } = setup()
+    fireEvent.click(within(openMenu(modeChip())).getByRole('menuitemradio', { name: 'Full access' }))
+    ws.push({ t: 'ack', ack: framesOf(ws, 'mode')[0].ack, ok: false, reason: 'forbidden' })
+    expect(await screen.findByText('Not allowed on studio')).toBeInTheDocument()
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Auto')
   })
 
   it.each([
-    ['mode_unreachable', "Plan is not in this session's mode cycle - it was started without it"],
-    ['dialog_open', 'Off while a dialog is open'],
-    ['mode_unknown', 'Could not read the mode on screen - check the terminal'],
-    ['busy', 'A mode switch is already running'],
-    ['offline', 'Not confirmed - check the terminal'],
-    ['tmux_refused', 'Not confirmed - check the terminal'],
-    ['forbidden', 'Not confirmed - check the terminal'],
-  ])('a %s refusal says so in the note line and shows the mode on screen', async (reason, text) => {
+    ['bad_mode', 'Not a mode Tether knows'],
+    ['refused', 'Claude did not take the change'],
+    ['start_only', 'Claude keeps its mode for the session - start a new one in another mode'],
+    ['busy', 'Claude is still starting - try again in a moment'],
+    ['stale', 'Not changed - Claude stopped before it answered'],
+    ['offline', 'Not changed - studio is offline'],
+    ['not_mapped', 'Not changed - the agent does not know this session'],
+    ['bad_frame', 'Not changed - the panel sent a value the Mac does not take'],
+    ['something_new', 'Not confirmed - check the chip again in a moment'],
+  ])('a mode refused as %s says "%s" and the chip goes back', async (reason, words) => {
     const { ws } = setup()
-    pickMode('Plan')
-    ws.push({ t: 'ack', ack: modeFrames(ws)[0].ack, ok: false, mode: 'acceptEdits', reason })
-    expect(await screen.findByText(text)).toBeInTheDocument()
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Accept edits')
+    fireEvent.click(within(openMenu(modeChip())).getByRole('menuitemradio', { name: 'Plan' }))
+    ws.push({ t: 'ack', ack: framesOf(ws, 'mode')[0].ack, ok: false, reason })
+    expect(await screen.findByText(words)).toBeInTheDocument()
+    expect(modeChip()).toHaveAccessibleName('Permission mode: Auto')
   })
 
-  it('an unanswered switch is not confirmed and keeps the chip as it was', async () => {
-    vi.useFakeTimers()
-    try {
-      setup()
-      pickMode('Plan')
-      await act(async () => { vi.advanceTimersByTime(10_001) })
-      expect(screen.getByText('Not confirmed - check the terminal')).toBeInTheDocument()
-      expect(modeChip()).toHaveAccessibleName('Permission mode: Auto')
-    } finally {
-      vi.useRealTimers()
+  it('warns in the mode menu for an agent that runs commands without asking', () => {
+    const hermes = {
+      agent: 'hermes', version: '0.23.4', signed_in: true, default_model: 'm', models: [{ value: 'm', label: 'M', efforts: [] }],
+      modes: ['ask', 'auto_edit', 'full'], capabilities: { ...CLAUDE_CAPS, gates_commands: false },
+      min_version: null, below_min: false,
     }
+    setup({ d: detail({ agent: 'hermes', model: 'm', permission_mode: 'ask' }), machine: { ...MACHINE, agents: [hermes] } })
+    expect(within(openMenu(modeChip())).getByText('Hermes runs shell commands without asking, in every mode'))
+      .toBeInTheDocument()
+    cleanup()
+    FakeWebSocket.instances = []
+    setup()
+    expect(within(openMenu(modeChip())).queryByText(/runs shell commands without asking/)).toBeNull()
+  })
+
+  it('is disabled while the Mac is offline', () => {
+    const { ws } = setup()
+    ws.push({ t: 'agent', online: false })
+    expect(modeChip()).toBeDisabled()
   })
 })
 
@@ -171,65 +219,76 @@ describe('ModeModelChips - model', () => {
     api.getSession.mockResolvedValue(detail({ state: 'ended' }))
   })
 
-  it('shows the live model as its alias over the row', () => {
-    const { rerender } = setup()
-    expect(modelChip()).toHaveAccessibleName('Model: opus, effort high')
-    rerender({ model: 'claude-opus-5-5' })
-    expect(modelChip()).toHaveAccessibleName('Model: opus, effort high')
-    cleanup()
-    FakeWebSocket.instances = []
-    // A row with no model of its own (a local `wm run` row) takes the live one.
-    setup({ d: detail({ model: null }), facts: { model: 'claude-sonnet-5-5' } })
-    expect(modelChip()).toHaveAccessibleName('Model: sonnet, effort high')
+  it("shows the row's model by the Mac's label, and the Mac's models in the menu", () => {
+    setup()
+    expect(modelChip()).toHaveAccessibleName('Model: Opus, effort high')
+    const menu = openMenu(modelChip())
+    const items = within(menu).getAllByRole('menuitemradio').map((i) => i.textContent)
+    expect(items).toEqual(['Opus', 'Sonnet', 'Haiku', ...EFFORTS])
   })
 
-  it('a pick restarts with the new model after a confirmation, and never types /model', async () => {
-    const { ws } = setup({ facts: { permissionMode: 'plan' } })
-    // A draft in the box stays a draft: the confirmation's submit is not the composer's.
+  it('a model ack that says next_turn marks the model chip', async () => {
+    const { ws } = setup({ d: detail({ state: 'running' }) })
+    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'Sonnet' }))
+    ws.push({ t: 'ack', ack: framesOf(ws, 'model')[0].ack, ok: true, next_turn: true })
+    await waitFor(() => expect(modelChip()).toHaveAccessibleName(/^Model: Sonnet.*takes effect next turn$/))
+    expect(modelChip()).toHaveTextContent('next turn')
+  })
+
+  it('a model pick sends one model frame with no confirmation and no restart', async () => {
+    const { ws, rerender } = setup({ d: detail({ state: 'running' }) })
+    // A draft in the box stays a draft.
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'half typed' } })
-    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'sonnet' }))
-    const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveTextContent('Restart cs-42 on sonnet?')
+    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'Sonnet' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(framesOf(ws, 'model')).toEqual([expect.objectContaining({ t: 'model', model: 'sonnet' })])
+    expect(modelChip()).toHaveAccessibleName(/^Model: Sonnet/)
+    ws.push({ t: 'ack', ack: framesOf(ws, 'model')[0].ack, ok: true })
+    rerender(detail({ state: 'running', model: 'sonnet' }))
+    expect(modelChip()).toHaveAccessibleName(/^Model: Sonnet/)
     expect(api.stopSession).not.toHaveBeenCalled()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Restart' }))
-    await waitFor(() => expect(api.resumeSession).toHaveBeenCalledWith(42, {
-      model: 'sonnet', effort: 'high', permission_mode: 'plan',
-    }))
-    expect(api.stopSession).toHaveBeenCalledWith(42)
-    expect(api.waitForCommand).toHaveBeenCalledWith('c-stop')
-    // Resumed only once the row had ended.
-    expect(api.getSession.mock.invocationCallOrder[0]).toBeLessThan(api.resumeSession.mock.invocationCallOrder[0])
-    expect(ws.sent.filter((f) => f.t === 'keys')).toEqual([])
+    expect(framesOf(ws, 'prompt')).toEqual([])
     expect(screen.getByLabelText('Message')).toHaveValue('half typed')
   })
 
-  it('a model or effort outside the lists shows checked, and picking a base alias from it asks', async () => {
-    setup({ d: detail({ model: 'sonnet[1m]', effort: 'ultra' }) })
-    const menu = openMenu(modelChip())
-    const models = within(menu).getAllByRole('menuitemradio')
-    expect(models.map((i) => i.textContent)).toContain('sonnet[1m]')
-    expect(within(menu).getByRole('menuitemradio', { name: 'sonnet[1m]' })).toHaveAttribute('aria-checked', 'true')
-    expect(within(menu).getByRole('menuitemradio', { name: 'ultra' })).toHaveAttribute('aria-checked', 'true')
-    expect(within(menu).getByRole('menuitemradio', { name: 'sonnet' })).toHaveAttribute('aria-checked', 'false')
-    fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'sonnet' }))
-    expect(await screen.findByRole('dialog')).toHaveTextContent('Restart cs-42 on sonnet?')
-    expect(api.stopSession).not.toHaveBeenCalled()
+  it("a model the Mac does not offer is refused with the Mac's words", async () => {
+    const { ws } = setup()
+    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'Haiku' }))
+    ws.push({ t: 'ack', ack: framesOf(ws, 'model')[0].ack, ok: false, reason: 'unknown_model' })
+    expect(await screen.findByText('studio does not offer haiku')).toBeInTheDocument()
+    expect(modelChip()).toHaveAccessibleName(/^Model: Opus/)
   })
 
-  it('an effort pick restarts with the new effort and the current model', async () => {
-    setup()
+  it('a model outside the list shows checked as its own value', () => {
+    setup({ d: detail({ model: 'sonnet[1m]' }) })
+    const menu = openMenu(modelChip())
+    expect(within(menu).getByRole('menuitemradio', { name: 'sonnet[1m]' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('a model without efforts lists none', () => {
+    setup({ d: detail({ model: 'haiku' }) })
+    const menu = openMenu(modelChip())
+    expect(within(menu).queryByRole('menuitemradio', { name: 'max' })).toBeNull()
+  })
+
+  it('an effort pick asks to restart, and restarts with the current model', async () => {
+    setup({ d: detail({ permission_mode: 'plan' }) })
     fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'max' }))
     const dialog = await screen.findByRole('dialog')
     expect(dialog).toHaveTextContent('Restart cs-42 at max effort?')
+    expect(api.stopSession).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Restart' }))
     await waitFor(() => expect(api.resumeSession).toHaveBeenCalledWith(42, {
-      model: 'opus', effort: 'max', permission_mode: 'auto',
+      model: 'opus', effort: 'max', permission_mode: 'plan',
     }))
+    expect(api.stopSession).toHaveBeenCalledWith(42)
+    // Resumed only once the row had ended.
+    expect(api.getSession.mock.invocationCallOrder[0]).toBeLessThan(api.resumeSession.mock.invocationCallOrder[0])
   })
 
   it('cancelling the confirmation restarts nothing', async () => {
     setup()
-    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'haiku' }))
+    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'low' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(api.stopSession).not.toHaveBeenCalled()
@@ -239,66 +298,38 @@ describe('ModeModelChips - model', () => {
     api.waitForCommand.mockResolvedValue({ id: 'c-stop', type: 'stop', status: 'expired', detail: null })
     setup()
     render(<RestartProbe />)
-    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'sonnet' }))
+    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'max' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restart' }))
     await waitFor(() => expect(screen.getByTestId('restart')).toHaveTextContent('studio is unreachable - not done'))
     expect(api.resumeSession).not.toHaveBeenCalled()
-    // The chip is free again for another try.
     expect(modelChip()).toBeEnabled()
   })
 
-  it('is enabled only while the session is idle or waiting', () => {
+  it('the effort choices restart only while the session is idle or waiting', () => {
     const { rerender } = setup({ d: detail({ state: 'running' }) })
-    expect(modelChip()).toBeDisabled()
-    // The mode switch works during a turn.
-    expect(modeChip()).toBeEnabled()
-    rerender({}, detail({ state: 'idle' }))
     expect(modelChip()).toBeEnabled()
-    rerender({}, detail({ state: 'needs_input', needs_input_kind: 'question' }))
-    expect(modelChip()).toBeEnabled()
-    rerender({}, detail({ state: 'starting' }))
-    expect(modelChip()).toBeDisabled()
-  })
-})
-
-describe('ModeModelChips - after a restart and in a race', () => {
-  beforeEach(() => {
-    api.stopSession.mockResolvedValue({ command_id: 'c-stop' })
-    api.resumeSession.mockResolvedValue({ command_id: 'c-resume' })
-    api.waitForCommand.mockResolvedValue({ id: 'c-stop', type: 'stop', status: 'done', detail: null })
-    api.getSession.mockResolvedValue(detail({ state: 'ended' }))
-  })
-
-  it("shows the row's model as the next reply's until a reply on it arrives, and picking the old one asks", async () => {
-    // Restarted opus -> sonnet: the row says sonnet, the transcript's last reply was opus.
-    const { rerender } = setup({ d: detail({ model: 'sonnet' }), facts: { model: 'claude-opus-5-5' } })
-    expect(modelChip()).toHaveAccessibleName(/^Model: sonnet \(next reply\)/)
-    expect(modelChip()).toHaveTextContent('sonnet · next reply')
-    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'opus' }))
-    expect(await screen.findByRole('dialog')).toHaveTextContent('Restart cs-42 on opus?')
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    // The first reply on sonnet settles it.
-    rerender({ model: 'claude-sonnet-5-5' })
-    expect(modelChip()).toHaveAccessibleName('Model: sonnet, effort high')
+    expect(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'max' })).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    rerender(detail({ state: 'idle' }))
+    expect(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'max' })).not.toHaveAttribute('aria-disabled')
   })
 
   it('an open restart dialog closes once the session starts working, and nothing is stopped', async () => {
-    const waiting = detail({ state: 'needs_input', needs_input_kind: 'question' })
-    const { rerender } = setup({ d: waiting })
-    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'sonnet' }))
+    const { rerender } = setup({ d: detail({ state: 'needs_input', needs_input_kind: 'question' }) })
+    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'max' }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
-    rerender({}, detail({ state: 'running' }))
+    rerender(detail({ state: 'running' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.getByText('It started working - try again when it is idle')).toBeInTheDocument()
     expect(api.stopSession).not.toHaveBeenCalled()
   })
 
-  it('the mode chip is off while a restart runs', async () => {
+  it('the model and mode chips are busy and disabled while a restart runs', async () => {
     let stop: (v: { command_id: string }) => void = () => {}
     api.stopSession.mockReturnValue(new Promise((resolve) => { stop = resolve }))
     setup()
-    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'sonnet' }))
+    expect(modeChip()).toBeEnabled()
+    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'max' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restart' }))
     await waitFor(() => expect(modelChip()).toHaveAttribute('aria-busy', 'true'))
     expect(modeChip()).toBeDisabled()
@@ -307,131 +338,48 @@ describe('ModeModelChips - after a restart and in a race', () => {
   })
 })
 
-describe('ModeModelChips - the mode after a resume, a remount or on another device', () => {
-  const START = '2026-11-24T10:00:00Z'
-  const before = { permissionMode: 'manual', modeAt: '2026-11-24T09:59:00Z' }
-  const ack = async (ws: FakeWebSocket, mode: string) => {
-    ws.push({ t: 'ack', ack: modeFrames(ws).at(-1)!.ack, ok: true, mode })
-    await waitFor(() => expect(modeChip()).not.toHaveAttribute('aria-busy'))
-  }
-
-  beforeEach(() => {
-    api.stopSession.mockResolvedValue({ command_id: 'c-stop' })
-    api.resumeSession.mockResolvedValue({ command_id: 'c-resume' })
-    api.waitForCommand.mockResolvedValue({ id: 'c-stop', type: 'stop', status: 'done', detail: null })
-    api.getSession.mockResolvedValue(detail({ state: 'ended' }))
-  })
-
-  it("a transcript mode from before the current start loses to the row's, and the next restart keeps the row's", async () => {
-    // Resumed in auto; the transcript's newest mode is the manual from before.
-    const resumed = detail({ permission_mode: 'auto', generation: 4, start_result_at: START })
-    const { rerender } = setup({ d: resumed, facts: before })
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Auto')
-    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'max' }))
-    expect(await screen.findByRole('dialog')).toHaveTextContent('in Auto mode')
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restart' }))
-    await waitFor(() => expect(api.resumeSession).toHaveBeenCalledWith(42, {
-      model: 'opus', effort: 'max', permission_mode: 'auto',
-    }))
-    // The first prompt after the start carries the mode: the transcript's counts again.
-    rerender({ permissionMode: 'plan', modeAt: '2026-11-24T10:02:00Z' }, resumed)
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
-  })
-
-  it("a Mac clock seconds ahead of core does not let a mode from before the start win", () => {
-    // Written a moment before the restart, stamped 5 s after the start by a fast clock.
-    const resumed = detail({ permission_mode: 'auto', generation: 4, start_result_at: START })
-    const { rerender } = setup({ d: resumed, facts: { permissionMode: 'manual', modeAt: '2026-11-24T10:00:05Z' } })
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Auto')
-    rerender({ permissionMode: 'manual', modeAt: '2026-11-24T10:00:30Z' }, resumed)
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Ask first')
-  })
-
-  it("while a resume is not confirmed yet the row's mode is shown", () => {
-    setup({ d: detail({ permission_mode: 'auto', state: 'starting', start_result_at: null }), facts: before })
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Auto')
-  })
-
-  it('picking the mode the chip shows asks the Mac, and the chip takes its answer', async () => {
-    // Switched to auto on another device: this one still reads manual.
-    const { ws } = setup({ d: detail({ permission_mode: 'manual' }), facts: { permissionMode: 'manual' } })
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Ask first')
-    pickMode('Ask first')
-    expect(modeFrames(ws)).toEqual([{ t: 'mode', target: 'manual', ack: expect.any(String) }])
-    await ack(ws, 'auto')
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Auto')
-  })
-
-  it('the acked mode outlives a remount of the composer for its session only, and ends with a restart', async () => {
-    const facts = { permissionMode: 'manual', modeAt: '2026-11-24T10:01:00Z' }
-    const { ws } = setup({ facts })
-    pickMode('Plan')
-    await ack(ws, 'plan')
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
-    cleanup()
-    FakeWebSocket.instances = []
-    const again = setup({ facts })
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
-    // A restart bumps the generation: the hold was for the session before it.
-    again.rerender(facts, detail({ generation: 4 }))
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Ask first')
-    cleanup()
-    FakeWebSocket.instances = []
-    setup({ d: detail({ id: 43 }), facts })
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Ask first')
-  })
-
-  it('a newer prompt with the same mode ends the hold', async () => {
-    const { ws, rerender } = setup({ facts: { permissionMode: 'manual', modeAt: '2026-11-24T10:01:00Z' } })
-    pickMode('Plan')
-    await ack(ws, 'plan')
-    // The next prompt says manual: the pane is really there.
-    rerender({ permissionMode: 'manual', modeAt: '2026-11-24T10:03:00Z' })
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Ask first')
-  })
-
-  it('the acked mode outlives a remount of the Session screen, whose facts arrive after its first render', async () => {
-    const facts: LiveFacts = { ...NO_FACTS, permissionMode: 'manual', modeAt: '2026-11-24T10:01:00Z' }
-    /** The chat view's part: it publishes once its transcript has loaded. */
-    function Chat({ loaded }: { loaded: LiveFacts | null }) {
-      const publish = usePublishLiveFacts()
-      useEffect(() => { if (loaded) publish(loaded) }, [loaded, publish])
-      return null
-    }
-    const mount = () => {
-      FakeWebSocket.instances = []
-      const socket = openSessionSocket('42', { terminal: true, chat: false })
-      const ws = FakeWebSocket.instances[0]
-      ws.open()
-      const tree = (loaded: LiveFacts | null) => (
-        <LiveFactsProvider>
-          <Chat loaded={loaded} />
-          <ControlStrip socket={socket} detail={detail()} onAnswered={() => {}} features />
-        </LiveFactsProvider>
-      )
-      const view = render(tree(null))
-      ws.push({ t: 'claim', writer: true })
-      return { ws, load: (loaded: LiveFacts) => view.rerender(tree(loaded)) }
-    }
-    const first = mount()
-    first.load(facts)
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Ask first')
-    pickMode('Plan')
-    await ack(first.ws, 'plan')
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
-    cleanup()
-    // Back to the session: a new provider, NO_FACTS until the transcript loads.
-    const again = mount()
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
-    again.load(facts)
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Plan')
-    // A newer prompt still ends it.
-    again.load({ ...facts, modeAt: '2026-11-24T10:03:00Z' })
-    expect(modeChip()).toHaveAccessibleName('Permission mode: Ask first')
-  })
-})
-
 describe('ModeModelChips - where they show', () => {
+  it('a Codex session changes its effort live: one model frame with the effort, no restart dialog', async () => {
+    const { ws, rerender } = setup({
+      d: detail({ agent: 'codex', model: 'gpt-5.5-codex', effort: 'high', permission_mode: 'ask', capabilities: CODEX_CAPS }),
+    })
+    expect(modelChip()).toHaveAccessibleName('Model: GPT-5.5 Codex, effort high')
+    const menu = openMenu(modelChip())
+    expect(within(menu).queryByText(/restarts the session/)).toBeNull()
+    fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'low' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(framesOf(ws, 'model')).toEqual([{ t: 'model', model: 'gpt-5.5-codex', effort: 'low', ack: expect.any(String) }])
+    // the pick shows until the row says it
+    expect(modelChip()).toHaveAccessibleName('Model: GPT-5.5 Codex, effort low')
+    ws.push({ t: 'ack', ack: framesOf(ws, 'model')[0].ack, ok: true, next_turn: true })
+    rerender(detail({ agent: 'codex', model: 'gpt-5.5-codex', effort: 'low', permission_mode: 'ask', capabilities: CODEX_CAPS }))
+    expect(modelChip()).toHaveAccessibleName('Model: GPT-5.5 Codex, effort low')
+    expect(api.stopSession).not.toHaveBeenCalled()
+  })
+
+  it('a refused live effort goes back and says why', async () => {
+    const { ws } = setup({
+      d: detail({ agent: 'codex', model: 'gpt-5.5-codex', effort: 'high', permission_mode: 'ask', capabilities: CODEX_CAPS }),
+    })
+    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'medium' }))
+    ws.push({ t: 'ack', ack: framesOf(ws, 'model')[0].ack, ok: false, reason: 'bad_effort' })
+    await waitFor(() => expect(modelChip()).toHaveAccessibleName('Model: GPT-5.5 Codex, effort high'))
+    expect(screen.getByText('studio does not offer medium effort for GPT-5.5 Codex')).toBeInTheDocument()
+  })
+
+  it("a Codex session's mode menu has the agent's modes, Plan among them", () => {
+    setup({ d: detail({ agent: 'codex', model: 'gpt-5.5-codex', permission_mode: 'ask', capabilities: CODEX_CAPS }) })
+    const menu = openMenu(modeChip())
+    expect(within(menu).getAllByRole('menuitemradio').map((i) => i.textContent))
+      .toEqual(['Ask', 'Auto edit', 'Plan', 'Allowed only', 'Full access'])
+  })
+
+  it('no Plan without plan_mode, even when the Mac lists the mode', () => {
+    setup({ d: detail({ capabilities: { ...CLAUDE_CAPS, plan_mode: false } }) })
+    const menu = openMenu(modeChip())
+    expect(within(menu).queryByRole('menuitemradio', { name: 'Plan' })).toBeNull()
+  })
+
   it('both are absent below agent 0.4.0', () => {
     setup({ features: false })
     expect(screen.getByLabelText('Message')).toBeInTheDocument()
@@ -445,7 +393,7 @@ describe('ModeModelChips - where they show', () => {
     expect(screen.queryByRole('button', { name: /^Model:/ })).toBeNull()
   })
 
-  it('the writer gets the gauge in the action row, beside the chips', () => {
+  it('the gauge sits in the action row, beside the chips', () => {
     setup({ facts: { contextTokens: 150_000, model: 'claude-sonnet-4-5' } })
     expect(screen.getByText('Context about 75% used (150k of 200k tokens, estimate)')).toBeInTheDocument()
   })

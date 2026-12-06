@@ -8,7 +8,8 @@ from tests import contract
 
 OBJECTS = ["status-v1.json", "watchdog-v1.json", "wm-status-v1.json",
            "wm-status-noplist-v1.json", "wm-status-unknown-v1.json", "wm-doctor-v1.json",
-           "wm-ctl-v1.json", "wm-config-v1.json", "wm-config-set-v1.json", "wm-tools-v1.json",
+           "wm-ctl-v1.json", "wm-config-v1.json", "wm-config-set-v1.json", "wm-config-set-codex-homes-v1.json",
+           "wm-tools-v1.json",
            "wm-tools-prepare-v1.json", "wm-pair-v1.json", "wm-failure-v1.json",
            "wm-errors-v1.json", "wm-status-0.5-v1.json", "wm-tools-0.5-v1.json",
            "wm-tools-latest-v1.json", "wm-accounts-switch-v1.json", "wm-machine-rename-v1.json"]
@@ -42,24 +43,29 @@ def without(value: dict, *keys: str) -> dict:
 
 def test_the_06_status_only_adds_keys_to_the_05_one():
     now, then = contract.load("wm-status-v1.json"), contract.load("wm-status-0.5-v1.json")
-    assert now["commands"] == ["accounts switch", "install --launcher", "join",
-                               "machine rename", "tools latest"]
+    assert now["commands"] == ["accounts signin", "accounts switch", "continue",
+                               "install --launcher", "join", "machine rename", "tools latest"]
     added = ("program", "launcher", "launcher_ok")
     assert {name: without(job, *added) for name, job in now["jobs"].items()} == then["jobs"]
-    agent = without(now["agent"], "launcher_pid")
+    # cswap's block moved from `accounts` to `cswap`; `accounts` is every agent's now
+    agent = without(now["agent"], "launcher_pid", "handoffs", "agents", "accounts", "cswap")
     agent["keep_awake"] = without(agent["keep_awake"], "remote")
-    assert agent == then["agent"]
+    assert agent == without(then["agent"], "accounts")
+    assert now["agent"]["cswap"] == then["agent"]["accounts"]
     power = dict(now["power"])
     power["holders"] = [without(h, "named") for h in power["holders"]]
     assert without({**now, "power": power}, "commands", "launcher_off", "jobs", "agent") == without(
         then, "jobs", "agent")
     assert now["launcher_off"] is False
     assert "commands" not in then and "launcher_pid" not in then["agent"]
+    assert now["agent"]["handoffs"] == [{"session_id": 40, "at": "2026-11-22T04:30:00Z"}]
 
 
 def test_the_06_tools_only_add_keys_to_the_05_ones():
     now, then = contract.load("wm-tools-v1.json"), contract.load("wm-tools-0.5-v1.json")
-    assert [without(row, "latest", "update") for row in now["tools"]] == then["tools"]
+    old_ids = [row["id"] for row in then["tools"]]
+    assert [without(row, "latest", "update", "group") for row in now["tools"]
+            if row["id"] in old_ids] == then["tools"]
     assert without(now, "latest_checked_at", "tools") == without(then, "tools")
     for row in now["tools"]:
         assert (row["latest"] is None) == (row["update"] is None), row["id"]
@@ -70,12 +76,54 @@ def test_tools_latest_answers_like_tools():
     latest = contract.load("wm-tools-latest-v1.json")
     contract.assert_shape(latest, contract.load("wm-tools-v1.json"))
     rows = {row["id"]: row for row in latest["tools"]}
-    assert list(rows) == ["claude", "cswap", "tmux", "uv", "git", "gh", "brew"]
+    assert list(rows) == ["claude", "codex", "hermes", "agy", "opencode", "cswap", "tmux", "uv",
+                          "git", "gh", "brew"]
     assert rows["gh"]["update"] == "available"
     gh_update = next(action for action in rows["gh"]["actions"] if action["id"] == "update")
     assert (gh_update["kind"], gh_update["runnable"], gh_update["display"]) == (
         "run", True, "brew upgrade gh")
     assert (rows["git"]["update"], rows["brew"]["update"]) == (None, None)
+
+
+def test_tools_sample_has_groups():
+    groups = {"agent": ["claude", "codex", "hermes", "agy", "opencode"], "accounts": ["cswap"],
+              "system": ["tmux", "git"], "helper": ["uv", "gh", "brew"]}
+    for name in ("wm-tools-v1.json", "wm-tools-latest-v1.json"):
+        rows = contract.load(name)["tools"]
+        for group, ids in groups.items():
+            assert [row["id"] for row in rows if row["group"] == group] == ids, (name, group)
+        assert all(isinstance(row["group"], str) for row in rows)
+    agents = [row for row in contract.load("wm-tools-v1.json")["tools"]
+              if row["group"] == "agent"]
+    assert [row["required"] for row in agents] == [True, False, False, False, False]
+    assert not any("group" in row for row in contract.load("wm-tools-0.5-v1.json")["tools"])
+
+
+def test_status_samples_have_agents_and_accounts():
+    status = contract.load("status-v1.json")
+    assert contract.load("wm-status-v1.json")["agent"] == status
+    assert [row["agent"] for row in status["agents"]] == ["claude", "codex", "hermes"]
+    assert set(status["agents"][0]) == {"agent", "version", "signed_in", "models",
+                                        "min_version", "below_min"}
+    assert all(isinstance(row["models"], int) and isinstance(row["below_min"], bool)
+               for row in status["agents"])
+    assert [(row["agent"], row["id"]) for row in status["accounts"]] == [("claude", 1),
+                                                                        ("codex", 1)]
+    for row in status["accounts"]:
+        assert set(row) == {"agent", "id", "label", "active", "signed_in", "usage"}
+        assert "token" not in str(row) and "key" not in str(row)
+    assert set(status["cswap"]) == {"read_at", "active", "auto_running", "accounts"}
+
+
+def test_doctor_sample_has_the_agent_fixes():
+    checks = {check["id"]: check for check in contract.load("wm-doctor-v1.json")["checks"]}
+    fixes = {check_id: check["fix"]["action"] for check_id, check in checks.items()
+             if check["fix"] is not None and check["fix"]["kind"] == "action"}
+    assert fixes["agent_version_hermes"] == "tool:hermes:update"
+    assert fixes["signed_in_agy"] == "signin:agy:1"
+    assert fixes["codex_signed_in"] == "signin:codex:2"
+    assert checks["tool_opencode"]["ok"] is True and checks["tool_opencode"]["fix"] is None
+    assert re.fullmatch(r"signin:[a-z][a-z0-9-]{0,31}:[1-9][0-9]*", fixes["signed_in_agy"])
 
 
 def test_join_streams_end_with_one_done_line():
@@ -170,7 +218,8 @@ def test_assert_shape_rejects_a_type_change():
     fixture = contract.load("status-v1.json")
     for path, value in ((("pid",), "4321"), (("sessions_live",), True),
                         (("panel", "open"), 1), (("roots",), "/Users/owner"),
-                        (("accounts", "accounts"), {}), (("roots",), [3])):
+                        (("cswap", "accounts"), {}), (("accounts",), {}),
+                        (("agents",), "claude"), (("roots",), [3])):
         changed = copy.deepcopy(fixture)
         target = changed
         for key in path[:-1]:
@@ -179,7 +228,7 @@ def test_assert_shape_rejects_a_type_change():
         with pytest.raises(AssertionError):
             contract.assert_shape(changed, fixture)
     loose = copy.deepcopy(fixture)
-    loose["machine_name"], loose["accounts"], loose["core"]["reason"] = None, None, "refused"
+    loose["machine_name"], loose["cswap"], loose["core"]["reason"] = None, None, "refused"
     loose["sessions"], loose["pid"] = [], 4321.0
     contract.assert_shape(loose, fixture)
 
@@ -246,8 +295,10 @@ def test_every_open_type_has_a_non_null_example():
     assert done["error"] is not None
     contract.assert_shape(done["error"], contract.load("wm-failure-v1.json")["error"])
     assert isinstance(first_non_null(done["tool"]["actions"], "downloads"), str)
-    account = contract.load("status-v1.json")["accounts"]["accounts"][0]
+    account = contract.load("status-v1.json")["cswap"]["accounts"][0]
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", account["login_expires_at"])
+    assert isinstance(first_non_null(contract.load("status-v1.json")["agents"], "min_version"),
+                      str)
     rows = contract.load("wm-tools-v1.json")["tools"]
     latest = [row["latest"] for row in rows if row["latest"] is not None]
     assert isinstance(first_non_null(latest, "version"), str)
@@ -258,3 +309,13 @@ def test_every_open_type_has_a_non_null_example():
     job = contract.load("wm-status-v1.json")["jobs"]["agent"]
     assert (job["program"], job["launcher_ok"]) == ("launcher", True)
     assert job["launcher"].endswith(".app/Contents/MacOS/agent-launcher")
+
+
+def test_the_config_answer_has_the_api_key_switch_and_no_models():
+    config = contract.load("wm-config-v1.json")["config"]
+    assert "models" not in config
+    assert config["claude_api_key"] is False
+
+
+def test_the_config_answer_lists_the_codex_homes():
+    assert contract.load("wm-config-v1.json")["config"]["codex_homes"] == ["/Users/owner/.codex"]

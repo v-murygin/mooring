@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 import { ForkAtContext } from '../forkAt'
-import type { ConversationItem } from '../model'
+import type { ChatItem } from '../items'
 import { ConversationItemView } from './ConversationItemView'
 import { BashVisualizer } from './tools/BashVisualizer'
 
@@ -16,11 +16,8 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-const user = { kind: 'user', key: 'u', text: 'run the tests' } as unknown as ConversationItem
-const assistant = {
-  kind: 'assistant', key: 'a',
-  blocks: [{ type: 'text', text: 'All green.\n\n```sh\nnpm test\n```' }],
-} as unknown as ConversationItem
+const user: ChatItem = { id: 'u', kind: 'user', text: 'run the tests' }
+const assistant: ChatItem = { id: 'a', kind: 'message', text: 'All green.\n\n```sh\nnpm test\n```' }
 
 describe('copy affordances', () => {
   it('copies the owner message', async () => {
@@ -51,7 +48,10 @@ describe('copy affordances', () => {
   })
 
   it('copies a command', async () => {
-    render(<>{BashVisualizer({ toolUseId: 't', input: { command: 'ls -la' }, output: undefined, toolUseResult: undefined })}</>)
+    const item = {
+      id: 't', kind: 'tool', name: 'Bash', tool_kind: 'command', title: 'ls -la', detail: { command: 'ls -la' },
+    } as const
+    render(<>{BashVisualizer({ item })}</>)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy command' })) })
     expect(writeText).toHaveBeenCalledWith('ls -la')
   })
@@ -99,14 +99,14 @@ describe('copy affordances', () => {
 })
 
 describe('Fork from here', () => {
-  const prompt = { ...user, forkAt: { conversation: 'c1', uuid: '1b4e28ba-2fa1-41d2-883f-0016d3cca427' } } as ConversationItem
-  const withFork = (item: ConversationItem, fork: (uuid: string) => void, conversation = 'c1') => (
-    <ForkAtContext.Provider value={{ conversation, fork }}>
+  const prompt: ChatItem = { id: 'u', kind: 'user', text: 'run the tests', fork_at: '1b4e28ba-2fa1-41d2-883f-0016d3cca427' }
+  const withFork = (item: ChatItem, fork: (at: string) => void) => (
+    <ForkAtContext.Provider value={{ fork }}>
       <ConversationItemView item={item} />
     </ForkAtContext.Provider>
   )
 
-  it("sits beside Copy on a prompt and hands over only the prompt's uuid", () => {
+  it("sits beside Copy on a prompt and hands over only the prompt's fork_at", () => {
     const fork = vi.fn()
     render(withFork(prompt, fork))
     const key = screen.getByRole('button', { name: 'Fork from here' })
@@ -117,16 +117,13 @@ describe('Fork from here', () => {
     expect(writeText).not.toHaveBeenCalled()
   })
 
-  it('is not there without a fork point, outside a chat that can fork, or for another conversation', () => {
+  it('is not there without a fork point, or outside a chat that can fork', () => {
     const { unmount } = render(withFork(user, vi.fn()))
     expect(screen.queryByRole('button', { name: 'Fork from here' })).toBeNull()
-    unmount()
-    const again = render(<ConversationItemView item={prompt} />)
-    expect(screen.queryByRole('button', { name: 'Fork from here' })).toBeNull()
-    again.unmount()
-    render(withFork(prompt, vi.fn(), 'an-older-conversation'))
-    expect(screen.queryByRole('button', { name: 'Fork from here' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Copy message' })).toBeInTheDocument()
+    unmount()
+    render(<ConversationItemView item={prompt} />)
+    expect(screen.queryByRole('button', { name: 'Fork from here' })).toBeNull()
   })
 
   it('a long-press on touch opens it with Copy', () => {

@@ -1,0 +1,15 @@
+# Records turn-cancel.jsonl: a turn cancelled while a permission request is open (mode_ask: the value of the mode option that asks before an edit; the turn needs a request to cancel)
+# Set: cwd, mode_id, mode_ask.
+# mode_id: the id of the agent's config option for the mode (category mode) in its session/new answer (edit_approval_policy for hermes, unless a first run shows another).
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"tether","version":"0.12.0"}}}
+{"$wait":{"id":1}}
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"${cwd}","mcpServers":[]}}
+{"$wait":{"id":2},"$save":{"session":"result.sessionId"}}
+{"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{"sessionId":"${session}","configId":"${mode_id}","value":"${mode_ask}"}}
+{"$wait":{"id":3}}
+{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"${session}","prompt":[{"type":"text","text":"Create notes.txt containing the numbers 1 to 200, one per line, using your file editing tool."}]}}
+{"$wait":{"method":"session/request_permission"},"$save":{"r1":"id"}}
+{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"${session}"}}
+{"jsonrpc":"2.0","id":"${r1}","result":{"outcome":{"outcome":"cancelled"}}}
+{"$wait":{"id":4},"$timeout":120}
+{"$sleep":1}

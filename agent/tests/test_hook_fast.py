@@ -26,6 +26,7 @@ def fast(tmp_path, monkeypatch):
     script = tmp_path / "hook_fast.sh"
     script.write_text(text)
     monkeypatch.setenv("WM_SPOOL", str(spool))
+    monkeypatch.delenv("WM_BRIDGED", raising=False)
     return script, spool, record
 
 
@@ -80,6 +81,31 @@ def test_fast_path_always_runs_the_hook_for_other_events(fast):
     script, _, record = fast
     assert _run(script, "SessionStart").returncode == 0
     assert record.read_text().splitlines() == ["hook", "SessionStart"]
+
+
+def test_fast_path_keeps_the_entrypoint_for_the_hook(fast, tmp_path, monkeypatch):
+    # the hook reads `runs_in` from the environment it inherits through the sh script
+    script, _, record = fast
+    seen = tmp_path / "seen.out"
+    (tmp_path / "wm").write_text(
+        f'#!/bin/sh\nprintf "%s" "$CLAUDE_CODE_ENTRYPOINT" > "{seen}"\n'
+        f'printf "%s\\n" "$@" > "{record}"\n')
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "claude-desktop")
+    assert _run(script, "SessionStart").returncode == 0
+    assert seen.read_text() == "claude-desktop"
+    assert record.read_text().splitlines() == ["hook", "SessionStart"]
+
+
+def test_bridged_child_writes_nothing(fast, monkeypatch):
+    # a bridge's child is a platform session: no event of it runs the hook, marker or not
+    script, spool, record = fast
+    (spool / f"{os.getpid()}.waiting.permission.k").write_text("{}")
+    monkeypatch.setenv("WM_BRIDGED", "1")
+    for event in ("SessionStart", "PermissionRequest", "PostToolUse", "PostToolUseFailure"):
+        done = _run(script, event)
+        assert done.returncode == 0 and done.stdout == b"" and done.stderr == b""
+    assert _write_all(["sh", str(script), "SessionStart"]) == (0, False)
+    assert not record.exists()
 
 
 def test_fast_path_exits_zero_when_wm_is_missing(fast, tmp_path):

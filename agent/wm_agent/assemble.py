@@ -8,6 +8,7 @@ the fuse instead of going on for good.
 from __future__ import annotations
 
 import argparse
+import functools
 import logging
 import logging.handlers
 import os
@@ -34,15 +35,13 @@ log = logging.getLogger("wm.assemble")
 # empty map turns every platform session's events into external ones.
 PANES_RETRY_SECONDS = 1.0
 PANES_WAIT_SECONDS = 30.0
-# How long the channel's loop, the terminal stream and the chat loop may each go
-# without progress.
+# How long the channel's loop and the chat loop may each go without progress.
 CHANNEL_BOUND_SECONDS = 90.0
-TERMINAL_BOUND_SECONDS = 30.0
 CHAT_BOUND_SECONDS = 90.0
-TERMINAL_FRAMES = ("keys", "resize", "attach")
+RUNTIME_BOUND_SECONDS = 30.0
+SHELL_BOUND_SECONDS = 30.0
 CHAT_FRAMES = ("chat-attach", "chat-detach", "history-list")
 QUERY_FRAMES = ("query",)
-MODE_FRAMES = ("mode",)
 UPLOAD_FRAMES = ("upload-begin", "upload-chunk", "upload-end")
 LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_BACKUPS = 3
@@ -115,24 +114,38 @@ def on_open(*fns: Callable[[], None]) -> Callable[[], None]:
 
 def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = None,
           launcher_pid: int | None = None) -> Daemon:
-    from wm_agent import folders, power, prs, startup, tmux
+    from wm_agent import (
+        agents_probe,
+        codex_history,
+        folders,
+        handoff,
+        history,
+        power,
+        prs,
+        startup,
+        tmux,
+    )
+    from wm_agent import shell as shell_mod
+    from wm_agent.adapters import registry
     from wm_agent.attachments import Attachments
     from wm_agent.attribution import Attributor
     from wm_agent.channel import Channel
     from wm_agent.chat import ChatService
+    from wm_agent.codex_accounts import THREAD_BOUND_SECONDS as CODEX_ACCOUNTS_BOUND
+    from wm_agent.codex_accounts import CodexAccounts
     from wm_agent.commands import CommandContext, make_handlers
     from wm_agent.cswap import Cswap, heartbeat_accounts
     from wm_agent.daemon import Components, Daemon, ExtraThread, Timings
     from wm_agent.external import ExternalTracker
     from wm_agent.forwarder import Forwarder
     from wm_agent.http import CoreClient
+    from wm_agent.install import launchd_path_env
     from wm_agent.keepawake import KeepAwake
     from wm_agent.lidguard import LidGuard
     from wm_agent.localstatus import LocalStatus
-    from wm_agent.modeswitch import ModeSwitch
     from wm_agent.queries import Queries
+    from wm_agent.runtime import FRAMES, Runtime
     from wm_agent.session_map import SessionMap
-    from wm_agent.terminal import TerminalService
 
     status = LocalStatus(creds, config, launcher_pid=launcher_pid)
     status.clear_leftovers()
@@ -141,22 +154,48 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
     _rebuild(session_map, tmux.list_panes)
     cswap = Cswap()
     external = ExternalTracker(client)
-    attributor = Attributor(client, session_map, external)
+    # core attached a run of a handed-off session to its row: its handoff record goes
+    attributor = Attributor(client, session_map, external, on_attached=handoff.remove)
     forwarder = Forwarder(client, paths.spool_dir(), paths.offsets_path(), attributor)
-    handlers = make_handlers(CommandContext(config, session_map, cswap, paths.spool_dir()))
     channel = Channel(panel_ws_url(creds.server), creds.token)
-    terminal = TerminalService(channel, session_map)
-    for kind in TERMINAL_FRAMES:
-        channel.handle(kind, terminal.on_frame)
-    chat = ChatService(channel, session_map, external)
+    shell = shell_mod.MachineShell(channel, enabled=config.machine_shell)
+    shell.kill_leftover()
+    for kind in shell_mod.FRAMES:
+        channel.handle(kind, shell.on_frame)
+    probe_env = {**os.environ, "PATH": launchd_path_env()}
+    paths.state_dir().mkdir(parents=True, exist_ok=True)
+    catalog = agents_probe.Catalog(paths.agents_path(), {
+        name: (lambda version, kind=kind: registry.catalog_entry(
+                   kind, env=probe_env, cwd=paths.state_dir(), config=config, version=version),
+               lambda kind=kind: kind.version(probe_env))
+        for name, kind in registry.AGENTS.items()})
+    codex = CodexAccounts(config.codex_homes, env=probe_env, cwd=paths.state_dir())
+    # the chat follows a session the runtime runs from the items the runtime publishes, any
+    # other from its history: Claude's transcript, or Codex's thread read by the session's
+    # adapter or a one-shot app-server
+    codex_threads = codex_history.Threads(config.codex_homes, env=probe_env,
+                                          cwd=paths.state_dir())
+    chat = ChatService(channel, session_map, external, live=lambda s: runtime.runs(s),
+                       snapshot=lambda s: runtime.snapshot(s),
+                       scan=lambda limit: history.scan(limit, others=codex_threads),
+                       ask_history=lambda s, ack, after: runtime.history_for(s, ack, after),
+                       read_history=functools.partial(registry.read_history, config=config,
+                                                      env=probe_env, cwd=paths.state_dir()))
+    runtime = Runtime(channel, session_map, paths.spool_dir(), catalog=catalog,
+                      forbidden_modes=config.forbidden_modes, publish=chat.publish,
+                      publish_replay=chat.publish_replay)
+    # every session that outlived the last agent: its bridge replays what it kept
+    for entry in session_map.entries():
+        runtime.attach(entry)
+    for kind in FRAMES:
+        channel.handle(kind, runtime.on_frame)
+    handlers = make_handlers(CommandContext(config, session_map, cswap, paths.spool_dir(),
+                                            runtime, catalog))
     for kind in CHAT_FRAMES:
         channel.handle(kind, chat.on_frame)
-    queries = Queries(channel, config)
+    queries = Queries(channel, config, commands=runtime.commands)
     for kind in QUERY_FRAMES:
         channel.handle(kind, queries.on_frame)
-    modes = ModeSwitch(channel, session_map, config)
-    for kind in MODE_FRAMES:
-        channel.handle(kind, modes.on_frame)
     attachments = Attachments(channel, session_map)
     for kind in UPLOAD_FRAMES:
         channel.handle(kind, attachments.on_frame)
@@ -169,8 +208,12 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
         lambda: folders.recent_folders(config.roots),
         cswap.version, config,
         [ExtraThread("channel", CHANNEL_BOUND_SECONDS, run_channel(channel)),
-         ExtraThread("terminal", TERMINAL_BOUND_SECONDS, terminal.stream_panes),
-         ExtraThread("chat", CHAT_BOUND_SECONDS, chat.run)],
+         ExtraThread("chat", CHAT_BOUND_SECONDS, chat.run),
+         ExtraThread("runtime", RUNTIME_BOUND_SECONDS, runtime.run),
+         ExtraThread("shell", SHELL_BOUND_SECONDS, shell.run),
+         ExtraThread("agents", agents_probe.THREAD_BOUND_SECONDS,
+                     agents_probe.run_catalog(catalog, time.time)),
+         ExtraThread("codex-accounts", CODEX_ACCOUNTS_BOUND, codex.run)],
         attachments.sweep,
         status,
         KeepAwake(agent_pid=os.getpid()),
@@ -178,6 +221,10 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
         launcher_pid,
         sleep_state=power.sleep_state,
         prs=prs.PrReader().read,
+        attach=runtime.attach,
+        waiting=runtime.waiting,
+        agents=catalog.current,
+        codex_accounts=codex.current,
     )
     return Daemon(components, timings=timings or Timings())
 

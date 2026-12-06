@@ -13,6 +13,7 @@ from fake_core import Topics
 from wm_telegram import (
     answer_buttons,
     bot,
+    continue_as,
     history,
     home,
     lists,
@@ -64,7 +65,8 @@ def handlers(monkeypatch):
     for module, label in [(home, "home"), (sessions_view, "sessions"),
                           (machines_view, "machines"), (history, "history"),
                           (settings_view, "settings"), (prompts, "prompts"),
-                          (schedules_view, "schedules"), (live, "live")]:
+                          (schedules_view, "schedules"), (live, "live"),
+                          (continue_as, "continue_as")]:
         monkeypatch.setattr(module, "handle", make(f"{label}.handle"))
         for entry in ("open", "open_card"):
             if hasattr(module, entry):
@@ -190,7 +192,7 @@ def test_new_sends_the_new_session_prompt_as_a_reply(ctx, tg, handlers):
     assert tg.calls == [("send_message", {
         "chat_id": OWNER, "text": "New session · send the prompt", "reply_markup": None,
         "parse_mode": "HTML", "silent": False, "reply_to": 5, "force_reply": True,
-        "link_preview": True, "force_reply_placeholder": "What should Claude do?"})]
+        "link_preview": True, "force_reply_placeholder": "What should the agent do?"})]
 
 
 def test_an_unknown_command_is_not_a_draft(ctx, tg, handlers):
@@ -214,6 +216,11 @@ SCREEN_PRESSES = [
     (nav.resume_now(42, "h"), "sessions"),
     (nav.resume_prompt(42), "sessions"),
     (nav.type_prompt(42), "sessions"),
+    (nav.continue_in_panel(42, "h"), "sessions"),
+    (nav.continue_in_panel(42, "h", confirm=True), "sessions"),
+    (nav.continue_on_mac(42, "h"), "sessions"),
+    (nav.continue_on_mac_after(42, "h"), "sessions"),
+    (nav.continue_on_mac_now(42, "h"), "sessions"),
     (nav.archive(42, "lx.0.0"), "sessions"),
     (nav.unarchive(42, "le.1.0"), "sessions"),
     (nav.machines(), "machines"),
@@ -233,6 +240,9 @@ SCREEN_PRESSES = [
     (nav.schedule_presets(42, "h"), "sessions"),
     (nav.schedule_preset(42, "d"), "sessions"),
     (nav.topic(42), "sessions"),
+    (nav.continue_as(42, 3), "continue_as"),
+    (nav.continue_as_confirm(42, 3), "continue_as"),
+    (nav.continue_as_cancel(42), "continue_as"),
     (nav.schedules(0), "schedules"),
     (nav.schedule(1, 0), "schedules"),
     (nav.schedule_enable(1, 0, False), "schedules"),
@@ -290,7 +300,7 @@ def test_nw_sends_the_new_session_prompt(ctx, tg, handlers):
         ("send_message", {
             "chat_id": OWNER, "text": "New session · send the prompt", "reply_markup": None,
             "parse_mode": "HTML", "silent": False, "reply_to": 9, "force_reply": True,
-            "link_preview": True, "force_reply_placeholder": "What should Claude do?"}),
+            "link_preview": True, "force_reply_placeholder": "What should the agent do?"}),
     ]
 
 
@@ -586,12 +596,12 @@ TOPIC = 77
 
 
 class Panel:
-    """The panel input client: every typed text is recorded and acked."""
+    """The panel input client: every prompt is recorded and acked."""
 
     def __init__(self):
         self.typed = []
 
-    def send_text(self, session_id, text):
+    def prompt(self, session_id, text):
         self.typed.append((session_id, text))
         return "sent"
 
@@ -773,7 +783,8 @@ def test_a_draft_card_in_an_unbound_topic_is_sent_into_it(tctx, tg, fake_core):
     def router(method, path, body):
         if (method, path) == ("GET", "/api/machines"):
             return 200, {"machines": [{"id": 1, "name": "Studio", "online": True,
-                                       "recent_folders": ["/x"], "accounts": {}}]}
+                                       "recent_folders": ["/x"], "accounts": [],
+                                       "agents": worlds.claude_agents()}]}
         return fake_core_router(method, path, body)
 
     fake_core.router = router
@@ -795,10 +806,10 @@ def test_a_command_in_a_topic_opens_its_screen_in_that_topic(tctx, tg, fake_core
 @pytest.mark.parametrize("text, typed, answer", [
     ("/compact", [(5, "/compact")], "Sent to cs-5"),
     ("/review-pr 12", [(5, "/review-pr 12")], "Sent to cs-5"),
-    ("/nope", [], replies.NOT_A_COMMAND.format(name="nope")),
+    ("/nope", [(5, "/nope")], "Sent to cs-5"),
 ])
-def test_a_builtin_slash_word_in_a_topic_is_typed_into_the_session(tctx, tg, topics, text,
-                                                                  typed, answer):
+def test_a_slash_word_in_a_topic_is_a_prompt_to_the_session(tctx, tg, topics, text,
+                                                           typed, answer):
     topics.bound[(OWNER, 5)] = TOPIC
     bot.dispatch(tctx, linked_chats(), in_topic(message(text)))
     assert tctx.panel.typed == typed

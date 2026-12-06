@@ -1,6 +1,6 @@
 import { createContext } from 'react'
 
-/** The session's conversation and what "Fork from here" does with a prompt's uuid; null
- *  where nothing can be forked. A prompt of another conversation (an older main file
- *  after `/clear`) gets no Fork key. */
-export const ForkAtContext = createContext<{ conversation: string; fork: (uuid: string) => void } | null>(null)
+/** What "Fork from here" does with a prompt's `fork_at`; null where nothing can be forked.
+ *  The agent sets `fork_at` only on the prompts a fork can start from, so a prompt without
+ *  one gets no Fork key. */
+export const ForkAtContext = createContext<{ fork: (at: string) => void } | null>(null)

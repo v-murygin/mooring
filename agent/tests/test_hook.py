@@ -2,6 +2,7 @@
 exit 0 fast and silently on any input, and it decides what leaves the payload."""
 import io
 import json
+import os
 import subprocess
 import sys
 import time
@@ -30,6 +31,8 @@ def fixture(prefix: str) -> dict:
 def _no_outer_hook_env(monkeypatch):
     monkeypatch.delenv("WM_SPOOL", raising=False)
     monkeypatch.delenv("WM_SESSION_ID", raising=False)
+    monkeypatch.delenv("WM_BRIDGED", raising=False)
+    monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
 
 
 @pytest.fixture
@@ -187,13 +190,13 @@ def test_record_is_one_line_with_its_own_event_id_and_call_key(monkeypatch, fake
     first, second = (json.loads(line) for line in raw)
     assert uuid.UUID(first["event_id"]).version == 4
     assert first["event_id"] != second["event_id"]
-    assert list(first) == ["v", "event_id", "at", "type", "claude_session_id", "cwd",
-                           "claude_pid", "claude_pid_start", "wm_session_id", "session_id",
+    assert list(first) == ["v", "event_id", "at", "type", "agent_session_id", "cwd",
+                           "agent_pid", "agent_pid_start", "wm_session_id", "session_id",
                            "generation", "fields"]
     assert first["v"] == 1 and first["type"] == second["type"] == "PermissionRequest"
-    assert first["claude_session_id"] == "c-1" and first["cwd"] == "/w"
-    assert first["claude_pid"] == FAKE_PID
-    assert first["claude_pid_start"] == FAKE_START.isoformat()
+    assert first["agent_session_id"] == "c-1" and first["cwd"] == "/w"
+    assert first["agent_pid"] == FAKE_PID
+    assert first["agent_pid_start"] == FAKE_START.isoformat()
     assert first["wm_session_id"] == 7
     assert first["session_id"] is None and first["generation"] is None
     assert first["fields"] == {"transcript_path": "/t.jsonl", "tool_name": "Bash",
@@ -205,9 +208,37 @@ def test_wm_session_id_that_does_not_parse_is_null(monkeypatch):
     now = datetime(2026, 11, 20, tzinfo=UTC)
     monkeypatch.setenv("WM_SESSION_ID", "x7")
     record = hook.build_record("Stop", {"background_tasks": []}, {"WM_SESSION_ID": "x7"}, now,
-                               claude_pid=1, claude_pid_start=None)
-    assert record["wm_session_id"] is None and record["claude_pid_start"] is None
+                               agent_pid=1, agent_pid_start=None)
+    assert record["wm_session_id"] is None and record["agent_pid_start"] is None
     assert record["at"] == now.isoformat() and record["fields"] == {"background_tasks": 0}
+
+
+def test_session_start_runs_in(monkeypatch, fake_claude_parent):
+    # the values of Claude Code's `app.entrypoint` (docs: monitoring-usage, standard attributes)
+    table = {"cli": "terminal", "claude-desktop": "desktop", "claude-desktop-3p": "desktop",
+             "claude-vscode": "ide", "sdk-py": None, "sdk-ts": None, "sdk-cli": None,
+             "claude-in-slack": None, "remote": None, "remote_desktop": None, "": None,
+             None: None}
+    for value, expected in table.items():
+        assert hook.runs_in(value) == expected, value
+    assert hook.RUNS_IN_ENV == "CLAUDE_CODE_ENTRYPOINT"
+
+    for value, expected in (("cli", "terminal"), ("claude-desktop", "desktop"),
+                            ("claude-vscode", "ide"), ("sdk-py", None), (None, None)):
+        if value is None:
+            monkeypatch.delenv(hook.RUNS_IN_ENV, raising=False)
+        else:
+            monkeypatch.setenv(hook.RUNS_IN_ENV, value)
+        hook_main_in_process("SessionStart", fixture("01"))
+        last = spool_lines()[-1]
+        assert last["type"] == "SessionStart" and last["fields"]["runs_in"] == expected
+
+    monkeypatch.setenv(hook.RUNS_IN_ENV, "cli")
+    for event, prefix in (("UserPromptSubmit", "02"), ("Stop", "03"), ("SessionEnd", "41"),
+                          ("PermissionRequest", "07")):
+        hook_main_in_process(event, fixture(prefix))
+        last = spool_lines()[-1]
+        assert last["type"] == event and "runs_in" not in last["fields"]
 
 
 def test_ask_user_question_options_and_elicitation_enum_are_kept():
@@ -296,6 +327,32 @@ def test_post_tool_use_without_a_marker_writes_nothing(fake_claude_parent):
     assert not spool_dir().exists() or not list(spool_dir().iterdir())
 
 
+def test_bridged_child_writes_nothing(monkeypatch, fake_claude_parent):
+    # a bridge's child is a platform session: its protocol, not its hooks, reports it
+    assert hook.BRIDGED_ENV == "WM_BRIDGED"
+    monkeypatch.setenv("WM_BRIDGED", "1")
+    monkeypatch.setenv("WM_SESSION_ID", "7")
+    for event, prefix in (("SessionStart", "01"), ("PermissionRequest", "07"),
+                          ("PreToolUse", "10"), ("Notification", "18")):
+        assert hook_main_in_process(event, fixture(prefix)) == 0
+    assert not spool_dir().exists() or list(spool_dir().iterdir()) == []
+
+
+def test_a_claude_started_inside_a_bridged_session_is_not_seen_either(monkeypatch):
+    # Known limit: `WM_BRIDGED` is inherited, so a `claude` the session itself starts (from a
+    # Bash tool call) writes nothing either and never becomes an external session.
+    nested_env = subprocess.run(
+        [sys.executable, "-c", "import os; print(os.environ.get('WM_BRIDGED'))"],
+        env={**os.environ, "WM_BRIDGED": "1"}, capture_output=True, text=True, check=True)
+    assert nested_env.stdout.strip() == "1"
+    monkeypatch.setenv("WM_BRIDGED", "1")
+    monkeypatch.delenv("WM_SESSION_ID", raising=False)
+    monkeypatch.setattr(procs, "claude_ancestor", lambda *a, **k: 4242)
+    assert hook_main_in_process("SessionStart", fixture("01")) == 0
+    assert hook_main_in_process("PermissionRequest", fixture("07")) == 0
+    assert not spool_dir().exists() or list(spool_dir().iterdir()) == []
+
+
 def test_no_record_without_a_claude_ancestor(monkeypatch):
     monkeypatch.setattr(procs, "claude_ancestor", lambda *a, **k: None)
     assert hook_main_in_process("PermissionRequest", fixture("07")) == 0
@@ -310,7 +367,7 @@ def test_an_oversize_payload_is_recorded_without_its_body(monkeypatch, fake_clau
     assert hook_main_in_process(None, big) == 0
     (line,) = spool_lines()
     assert line["type"] == "PermissionRequest" and line["fields"] == {"oversize": True}
-    assert line["cwd"] is None and line["claude_session_id"] is None
+    assert line["cwd"] is None and line["agent_session_id"] is None
 
 
 def test_an_oversize_dialog_opens_and_clears_a_marker_as_core_does(monkeypatch,
@@ -444,8 +501,8 @@ def test_markers_follow_core_clearing_rules(fake_claude_parent):
 
 
 def test_update_markers_ignores_a_record_without_a_pid(tmp_path):
-    record = hook.base_record("PermissionRequest", claude_pid=None, claude_pid_start=None,
-                              cwd=None, claude_session_id=None, wm_session_id=None,
+    record = hook.base_record("PermissionRequest", agent_pid=None, agent_pid_start=None,
+                              cwd=None, agent_session_id=None, wm_session_id=None,
                               fields={"tool_name": "Bash", "agent_id": None, "call_key": "k"},
                               now=datetime.now(UTC))
     hook.update_markers("PermissionRequest", record, spool=tmp_path / "sp")

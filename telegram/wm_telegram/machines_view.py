@@ -65,9 +65,9 @@ def _list_line(machine: dict) -> str:
 
 def _list_parts(machine: dict) -> list[str]:
     parts = [f"<b>{_name(machine)}</b>", ui.machine_state(machine)]
-    active = (machine.get("accounts") or {}).get("active")
+    active = actions.active_account(machine, actions.CLAUDE)
     if active is not None:
-        parts.append(f"#{active}")
+        parts.append(f"#{active['id']}")
     parts.append(_noun(machine.get("non_ended_sessions") or 0, "session"))
     return parts
 
@@ -103,21 +103,55 @@ def _pct(usage, window: str) -> str:
 
 
 def _account_line(account: dict) -> str:
-    label = account.get("alias") or account.get("email") or "-"
-    parts = [f"#{esc(account.get('number'))}", esc(ui.short(label, ACCOUNT_TEXT))]
+    parts = [f"#{esc(account.get('id'))}",
+             esc(ui.short(account.get("label") or "-", ACCOUNT_TEXT))]
     if account.get("active"):
         parts.append("active")
+    if not account.get("signed_in"):
+        parts.append("signed out")
     usage = account.get("usage")
     parts += [f"5h {_pct(usage, 'fiveHour')}", f"7d {_pct(usage, 'sevenDay')}"]
     return " · ".join(parts)
 
 
-def _accounts_block(machine: dict) -> str:
+def _account_groups(machine: dict) -> list[tuple[str, list[dict]]]:
+    """The accounts per agent, in the order the agents first appear; the name is empty when
+    the accounts are one agent's."""
+    groups: dict[str, list[dict]] = {}
+    for account in machine.get("accounts") or []:
+        groups.setdefault(account.get("agent"), []).append(account)
+    if len(groups) == 1:
+        return [("", next(iter(groups.values())))]
+    return [(actions.agent_label(agent), found) for agent, found in groups.items()]
+
+
+def _no_accounts(machine: dict) -> str | None:
+    """The Accounts line of a machine with no account to list: no report yet (`None`), or a
+    report that holds none."""
     accounts = machine.get("accounts")
-    if not accounts:
+    if accounts is None:
         return "<b>Accounts</b> no report yet"
-    lines = [_account_line(a) for a in accounts.get("accounts") or []]
-    return "\n".join(["<b>Accounts</b>"] + (lines or ["none"]))
+    return None if accounts else "<b>Accounts</b> none"
+
+
+def _accounts_block(machine: dict) -> str:
+    if (empty := _no_accounts(machine)) is not None:
+        return empty
+    lines = ["<b>Accounts</b>"]
+    for name, found in _account_groups(machine):
+        lines += ([f"<b>{esc(name)}</b>"] if name else []) + [_account_line(a) for a in found]
+    return "\n".join(lines)
+
+
+def _agents_line(machine: dict) -> str | None:
+    """The agents the Mac reports with their versions, when it reports more than one."""
+    agents = machine.get("agents") or []
+    if len(agents) < 2:
+        return None
+    return "Agents " + " · ".join(
+        esc(actions.agent_label(a.get("agent"))) + (f" {esc(a['version'])}" if a.get("version")
+                                                    else "")
+        + ("" if a.get("signed_in") else " (signed out)") for a in agents)
 
 
 def _sessions_block(machine: dict, sessions: list[dict]) -> str:
@@ -180,16 +214,9 @@ def _watchdog_block(ctx, machine: dict) -> tuple[str, bool]:
 
 
 def _auto(machine: dict) -> str:
-    auto = machine.get("cswap_auto")
+    claude = actions.agent_entry(machine, actions.CLAUDE) or {}
+    auto = (claude.get("auto_switch") or {}).get("running")
     return "cswap auto -" if auto is None else f"cswap auto {'on' if auto else 'off'}"
-
-
-def account_name(account: dict) -> str:
-    """An account as the owner calls it: its alias, else the email's local part, else
-    `account 2`."""
-    alias = (account.get("alias") or "").strip()
-    local = (account.get("email") or "").partition("@")[0].strip()
-    return alias or local or f"account {account.get('number')}"
 
 
 def _help(machine: dict) -> tuple[str, ...]:
@@ -208,11 +235,10 @@ def _buttons(machine: dict) -> dict | None:
     mid = machine["id"]
     rows = [[ui.button("Sessions here", nav.sessions("a", mid, 0)),
              ui.button("History", nav.history(mid, 0))]]
-    accounts = machine.get("accounts") or {}
-    others = [a for a in accounts.get("accounts") or []
-              if not a.get("active") and isinstance(a.get("number"), int)]
-    switch = [ui.button(f"Switch to {ui.short(account_name(a), NAME_BUTTON)}",
-                        f"sw:{mid}:{a['number']}") for a in others]
+    others = [a for a in actions.accounts(machine, actions.CLAUDE)
+              if not a.get("active") and isinstance(a.get("id"), int)]
+    switch = [ui.button(f"Switch to {ui.short(actions.account_name(a), NAME_BUTTON)}",
+                        f"sw:{mid}:{a['id']}") for a in others]
     rows += [switch[i:i + 2] for i in range(0, len(switch), 2)]
     if machine.get("has_watchdog"):
         online = bool(machine.get("online"))
@@ -241,6 +267,7 @@ def render_card(ctx, mid: int, note: str | None = None) -> tuple[str, dict]:
         _head(machine),
         (f"Agent {esc(machine.get('agent_version') or '-')} · "
          f"cswap {esc(machine.get('cswap_version') or '-')} · {_auto(machine)}"),
+        *([agents] if (agents := _agents_line(machine)) else []),
         _accounts_block(machine),
         _sessions_block(machine, sessions),
         watchdog,
@@ -261,18 +288,21 @@ def _card_rich(machine: dict, sessions: list[dict], watchdog: str, alive: bool,
         ("Sessions", _sessions_block(machine, sessions).removeprefix("<b>Sessions</b> ")),
         ("Watchdog", watchdog.removeprefix("<b>Agent watchdog</b> ")),
     ])]
-    accounts = machine.get("accounts")
-    if not accounts:
-        blocks.append(rich.line("<b>Accounts</b> no report yet"))
+    if agents := _agents_line(machine):
+        blocks.append(rich.line(agents))
+    if (empty := _no_accounts(machine)) is not None:
+        blocks.append(rich.line(empty))
     else:
-        rows = [(f"#{esc(a.get('number'))}",
-                 esc(ui.short(a.get("alias") or a.get("email") or "-", ACCOUNT_TEXT))
-                 + (" · <b>active</b>" if a.get("active") else ""),
-                 _pct(a.get("usage"), "fiveHour"), _pct(a.get("usage"), "sevenDay"))
-                for a in accounts.get("accounts") or []]
-        blocks += [rich.line("<b>Accounts</b>"),
-                   rich.table(rows, head=("#", "Account", "5h", "7d")) if rows
-                   else rich.line("none")]
+        blocks.append(rich.line("<b>Accounts</b>"))
+        for name, found in _account_groups(machine):
+            rows = [(f"#{esc(a.get('id'))}",
+                     esc(ui.short(a.get("label") or "-", ACCOUNT_TEXT))
+                     + (" · <b>active</b>" if a.get("active") else "")
+                     + ("" if a.get("signed_in") else " · signed out"),
+                     _pct(a.get("usage"), "fiveHour"), _pct(a.get("usage"), "sevenDay"))
+                    for a in found]
+            blocks += ([rich.line(f"<b>{esc(name)}</b>")] if name else []) + [
+                rich.table(rows, head=("#", "Account", "5h", "7d"))]
     if not ui.reachable(machine):
         blocks += [rich.line(esc(step)) for step in _help(machine)]
         if alive:

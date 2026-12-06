@@ -1,54 +1,42 @@
 """replies.py - the owner's replies to session messages.
 
 A reply to a prompt is routed by the prompt (`prompts.route_reply`). A reply to a session message
-types its text through the panel after checks in a fixed order: the lookup, an "Other..." prompt,
-`/model` or `/effort`, an ended session, a read-only external one, an open dialog, a startup or
-usage-limit menu, a lone `/word` that is no built-in command. "Sent" only after the agent acked.
+goes to the agent as its next prompt, through the panel, after checks in a fixed order: the lookup,
+an "Other..." prompt, `/model` or `/effort`, an ended session, a read-only external one, an open
+dialog, a startup marker. A text that is one `/word` is a prompt like any other. "Sent" only after
+the agent acked.
 """
 
-import re
-
-from . import actions, answer_buttons, nav, newsession, prompts, question_form, ui
+from . import answer_buttons, nav, newsession, prompts, question_form, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
-# The waiting kinds that put a dialog on screen: typing into one would confirm its
-# highlighted default, so a reply never does.
+# The waiting kinds that hold a request the buttons answer: a reply is not its answer, so a
+# reply never goes to the agent as a prompt.
 DIALOG_KINDS = frozenset({"permission", "question", "elicitation", "notify"})
-# The waiting kinds a TUI menu answers with no spool marker behind it (the folder-trust dialog
-# at startup, the usage-limit menu): text plus Enter would pick its highlighted option, and no
-# button answers it, so a reply is never typed and nothing goes to the panel.
-TERMINAL_KINDS = frozenset({"startup", "quota"})
+# The waiting kind with no request behind it and no button: Claude did not start, and Stop
+# clears it, so a reply goes nowhere.
+TERMINAL_KINDS = frozenset({"startup"})
 
-# A reply that is one `/word` and nothing else: Claude Code completes a partial name to its
-# menu's top entry on Enter (`/hel` ran `/help`), and the bot has no list to
-# complete from, so only an exact built-in is typed. A dot makes it text, not a command. The names of the panel's vetted list
-# (`panel/web/src/lib/builtinCommands.ts`; a test keeps the two equal).
-LONE_COMMAND = re.compile(r"/([\w:-]*)\s*", re.ASCII)
-BUILTIN_COMMANDS = frozenset({"add-dir", "agents", "clear", "compact", "config", "context", "code-review", "cost",
-    "doctor", "export", "help", "hooks", "init", "mcp", "memory", "permissions", "plugin",
-    "pr-comments", "review", "rewind", "security-review", "status", "todos", "usage"})
 # `/model` and `/effort`, typed or sent as a resume message, save the Mac's default model or
 # effort: never sent, with words after them or not, in any case (`ui.saves_default`).
 SAVES_DEFAULT = ui.SAVES_DEFAULT
 USE_MODEL_CHIP = ui.USE_MODEL_CHIP
-# The bot has no skill list to check a name against, so a lone skill name is refused with the way
-# round it; a token with a dot is no command name (`/notes.md`) and is typed as text.
-NOT_A_COMMAND = ("Not sent - /{name} is not a built-in command. "
-                 "Add a word after it to send a skill command")
 
 USE_BUTTONS = "Use the buttons above"
 ANSWER_IN_PANEL = "Answer in the panel"
-OPEN_TERMINAL = "Open the terminal in the panel to answer this one."
+NOT_STARTED = "The agent did not start - stop this session and start it again."
 MACHINE_FALLBACK = "The machine"
 
 _OUTCOMES = {
     "sent": "Sent to cs-{session_id}",
-    "panel_typing": "Panel is typing - not sent",
+    "busy": "cs-{session_id} is busy - not sent",
+    "stale": "That request is no longer open - not sent",
+    "prompt_stale": "cs-{session_id} did not get that - Claude stopped - not sent",
+    "rejected": "cs-{session_id} did not accept that - not sent",
+    "model_command": USE_MODEL_CHIP,
     "offline": "{machine} is offline - not sent",
-    "not_typable": "This session cannot be typed into - open it in the panel",
-    "dialog_open": "A dialog is open - use the buttons above, or answer in the panel",
-    "dialog_changed": "The dialog on screen changed - answer in the panel",
+    "not_platform": "This session was started outside the platform - read-only",
     "unreachable": "Tether's panel is unreachable - not sent",
     "core_unreachable": f"{ui.CORE_DOWN} - not sent",
 }
@@ -139,8 +127,9 @@ def handle_topic_text(ctx, message: dict) -> None:
 
 
 def type_into(ctx, message: dict, target: dict) -> None:
-    """Type the owner's reply into the session `target` describes (`session_id`, `origin`,
-    `state`, `needs_input_kind`), unless its state says a reply must not be typed there."""
+    """Send the owner's reply to the session `target` describes (`session_id`, `origin`,
+    `state`, `needs_input_kind`) as its next prompt, unless its state says a reply must not go
+    there."""
     text = message["text"]
     original = message.get("reply_to_message") or {}  # text typed in a topic replies to none
 
@@ -164,18 +153,9 @@ def type_into(ctx, message: dict, target: dict) -> None:
         answer(dialog_answer)
         return
     if waiting in TERMINAL_KINDS:
-        answer(OPEN_TERMINAL)
+        answer(NOT_STARTED)
         return
 
-    lone = LONE_COMMAND.fullmatch(text)
-    if lone is not None and lone[1] not in BUILTIN_COMMANDS:
-        answer(NOT_A_COMMAND.format(name=esc(lone[1])))
-        return
-    result = ctx.panel.send_text(session_id, text)
-    if result == "sent":
-        actions.typed(ctx, session_id)
-    if result == "dialog_open":  # the agent saw a dialog core did not know of yet
-        answer(dialog_answer)
-        return
+    result = ctx.panel.prompt(session_id, text)
     machine = _machine_name(ctx, session_id) if result == "offline" else MACHINE_FALLBACK
     answer(outcome_text(result, session_id, machine))

@@ -1,27 +1,40 @@
 import Foundation
 
-/// One cswap account as Settings > Accounts shows it.
+/// One account of one agent as Settings > Accounts shows it.
 public struct AccountRow: Equatable, Sendable {
+    public let agent: String
+    /// cswap's number for Claude, the place in `codex_homes` for Codex.
+    public let id: Int
     public let name: String
+    /// cswap's email for a Claude account whose label is its alias.
     public let email: String?
     public let active: Bool
-    public let number: Int?
+    public let signedIn: Bool
     /// Percent used of each window, for the rings.
     public let fiveHourPct: Double?
     public let sevenDayPct: Double?
-    /// "5 hours: 40 % used, resets 14:00", one per window cswap reported.
+    /// "5 hours: 40 % used, resets 14:00", one per window the agent reported.
     public let windows: [String]
     /// "5-hour window: 40 % used, 7-day window: 72 % used", for the rings.
     public let ringDescription: String
     public let loginExpires: String?
+    /// Only cswap switches the account of the whole Mac, so only Claude's inactive rows switch.
+    public let canSwitch: Bool
 }
 
 public enum AccountsDisplay {
-    /// The alias, else the part of the email before the @.
-    public static func name(_ account: Account) -> String {
-        if let alias = account.alias, !alias.isEmpty { return alias }
-        if let local = account.email?.split(separator: "@").first, !local.isEmpty { return String(local) }
-        return account.number.map { "Account \($0)" } ?? "Account"
+    public static let claude = "claude"
+
+    /// The agent's name as the Tools tab spells it; an agent this app does not know, as is.
+    public static func title(agent: String) -> String {
+        switch agent {
+        case "claude": "Claude Code"
+        case "codex": "Codex"
+        case "hermes": "Hermes Agent"
+        case "agy": "Antigravity CLI"
+        case "opencode": "OpenCode"
+        default: agent
+        }
     }
 
     /// What the rings read to VoiceOver: each window's used percent, or unknown.
@@ -41,29 +54,64 @@ public enum AccountsDisplay {
         return "resets " + Ages.moment(date, now: now, timeZone: timeZone)
     }
 
-    public static func row(_ account: Account, now: Date, timeZone: TimeZone = .current) -> AccountRow {
-        let named = [("5 hours", account.usage?.fiveHour), ("7 days", account.usage?.sevenDay)]
+    /// One account's row; `cswap` is cswap's own record of a Claude account, for its email and
+    /// login expiry.
+    public static func row(
+        _ entry: AccountEntry, cswap: Account? = nil, now: Date, timeZone: TimeZone = .current
+    ) -> AccountRow {
+        let named = [("5 hours", entry.usage?.fiveHour), ("7 days", entry.usage?.sevenDay)]
         let windows = named.compactMap { name, window -> String? in
             guard let pct = window?.pct else { return nil }
             let reset = window?.resetsAt
                 .map { ", resets " + Ages.moment($0, now: now, timeZone: timeZone) } ?? ""
             return "\(name): \(UsageRing.used(pct: pct)) % used" + reset
         }
+        let name = entry.label.flatMap { $0.isEmpty ? nil : $0 } ?? "\(title(agent: entry.agent)) \(entry.id)"
         return AccountRow(
-            name: name(account),
-            email: account.email,
-            active: account.active,
-            number: account.number,
-            fiveHourPct: account.usage?.fiveHour?.pct,
-            sevenDayPct: account.usage?.sevenDay?.pct,
+            agent: entry.agent,
+            id: entry.id,
+            name: name,
+            email: cswap?.email.flatMap { $0 == name ? nil : $0 },
+            active: entry.active,
+            signedIn: entry.signedIn,
+            fiveHourPct: entry.usage?.fiveHour?.pct,
+            sevenDayPct: entry.usage?.sevenDay?.pct,
             windows: windows,
             ringDescription: ringDescription(
-                fiveHour: account.usage?.fiveHour?.pct, sevenDay: account.usage?.sevenDay?.pct
+                fiveHour: entry.usage?.fiveHour?.pct, sevenDay: entry.usage?.sevenDay?.pct
             ),
-            loginExpires: account.loginExpiresAt.map {
+            loginExpires: cswap?.loginExpiresAt.map {
                 "Login expires " + Ages.moment($0, now: now, timeZone: timeZone)
-            }
+            },
+            canSwitch: entry.agent == claude && !entry.active
         )
+    }
+
+    /// The agents in the order the app lists them: Claude first, then the rest in the order of
+    /// `agents`, then any other agent with accounts in the order of `accounts`.
+    public static func agentOrder(_ status: AgentStatus) -> [String] {
+        var seen: Set<String> = [claude]
+        var order = [claude]
+        for agent in status.agents.map(\.agent) + status.accounts.map(\.agent) where seen.insert(agent).inserted {
+            order.append(agent)
+        }
+        return order
+    }
+
+    /// One group per agent that has accounts, in `agentOrder`.
+    public static func groups(
+        _ status: AgentStatus, now: Date = Date(), timeZone: TimeZone = .current
+    ) -> [(agent: String, title: String, rows: [AccountRow])] {
+        let cswap = status.cswap?.accounts ?? []
+        return agentOrder(status).compactMap { agent in
+            let rows = status.accounts.filter { $0.agent == agent }.map { entry in
+                row(
+                    entry, cswap: agent == claude ? cswap.first { $0.number == entry.id } : nil,
+                    now: now, timeZone: timeZone
+                )
+            }
+            return rows.isEmpty ? nil : (agent, title(agent: agent), rows)
+        }
     }
 
     public static func lastRead(_ readAt: Date?, now: Date) -> String {
@@ -72,12 +120,13 @@ public enum AccountsDisplay {
 }
 
 extension StatusStore {
-    /// The accounts the agent last read, with the store's clock.
-    public var accountRows: [AccountRow] {
-        agent?.accounts?.accounts.map { AccountsDisplay.row($0, now: now()) } ?? []
+    /// Every agent's accounts, with the store's clock.
+    public var accountGroups: [(agent: String, title: String, rows: [AccountRow])] {
+        agent.map { AccountsDisplay.groups($0, now: now()) } ?? []
     }
 
+    /// When the agent last read cswap.
     public var accountsLastRead: String {
-        AccountsDisplay.lastRead(agent?.accounts?.readAt, now: now())
+        AccountsDisplay.lastRead(agent?.cswap?.readAt, now: now())
     }
 }

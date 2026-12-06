@@ -26,14 +26,10 @@ How to use, run, deploy and develop Tether, which runs and watches Claude Code s
 - [CLI](reference/cli.md): every `tether` command and its options.
 - [Configuration](reference/configuration.md): every environment variable, the agent's `config.toml` and the files on a Mac.
 - [Protocol](reference/protocol.md): the agent's socket and HTTP contract with core, and the JSON contract between the CLI and the Mac app.
+- [Chat items](reference/chat-items.md): the neutral item format the panel's chat renders: updates, fields per kind, facts, limits and ids.
 - [Claude Code behaviour](reference/claude-code.md): the hook, transcript and flag behaviour of Claude Code that Tether relies on.
-- [Dialog keys](reference/dialog-keys.md): the keys that answer each Claude Code dialog.
+- [Agents](reference/agent-clis.md): what Codex and the ACP agents send and accept headless, the versions it was recorded at, and how to record a new one.
 
 ## Development
 
 - [Development](development.md): prerequisites, a local run, the test database, the web app against a backend, and issues and labels.
-
-## Specs in progress
-
-- [Agent engine: the agent contract](specs/agent-engine.md): how Tether drives Claude Code, Codex and ACP agents through one contract: the bridge, commands, events, answers, capabilities, modes, data and tests.
-- [Agent engine: findings](specs/agent-engine-findings.md): what Claude Code, Codex and ACP agents send and accept headless, the base for the agent contract.

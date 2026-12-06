@@ -1,0 +1,12 @@
+# Records turn-failed.jsonl: a turn that fails on a model the provider no longer serves (bad_model: a model the agent lists that its provider refuses)
+# Set: cwd, model_id, bad_model.
+# model_id: the id of the agent's config option for the model (category model) in its session/new answer (model for hermes, unless a first run shows another).
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"tether","version":"0.12.0"}}}
+{"$wait":{"id":1}}
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"${cwd}","mcpServers":[]}}
+{"$wait":{"id":2},"$save":{"session":"result.sessionId"}}
+{"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{"sessionId":"${session}","configId":"${model_id}","value":"${bad_model}"}}
+{"$wait":{"id":3}}
+{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"${session}","prompt":[{"type":"text","text":"Say hello."}]}}
+{"$wait":{"id":4},"$timeout":300}
+{"$sleep":1}

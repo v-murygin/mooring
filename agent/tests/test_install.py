@@ -490,37 +490,14 @@ def test_install_watchdog_refusal_exits_1(ready, core, capsys):
     assert "machine removed" in capsys.readouterr().err
 
 
-def test_alias_added_once(ready, agent_env):
+def test_install_has_no_alias_and_leaves_zshrc_alone(ready, agent_env):
     zshrc = agent_env.home / ".zshrc"
-    zshrc.write_text("export A=1")
-    assert install.main(["--alias"]) == 0
-    assert install.main(["--alias"]) == 0
-    assert zshrc.read_text().splitlines() == ["export A=1", "alias claude='tether run'"]
-
-
-def test_alias_replaces_the_old_wm_line_in_place(ready, agent_env, capsys):
-    zshrc = agent_env.home / ".zshrc"
-    zshrc.write_text("export A=1\nalias claude='wm run'\nexport B=2\n")
-    assert install.main(["--alias"]) == 0
-    assert zshrc.read_text() == "export A=1\nalias claude='tether run'\nexport B=2\n"
-    assert (f"{zshrc}: replaced alias claude='wm run' with alias claude='tether run'"
-            in capsys.readouterr().out)
-    assert install.main(["--alias"]) == 0
-    assert zshrc.read_text() == "export A=1\nalias claude='tether run'\nexport B=2\n"
-
-
-def test_alias_replaces_every_old_wm_line_with_one_line(ready, agent_env):
-    zshrc = agent_env.home / ".zshrc"
-    zshrc.write_text("alias claude='wm run'\nexport A=1\nalias claude='wm run'\n")
-    assert install.main(["--alias"]) == 0
-    assert zshrc.read_text() == "alias claude='tether run'\nexport A=1\n"
-
-
-def test_alias_already_present_drops_an_old_wm_line_after_it(ready, agent_env):
-    zshrc = agent_env.home / ".zshrc"
-    zshrc.write_text("alias claude='tether run'\nexport A=1\nalias claude='wm run'\n")
-    assert install.main(["--alias"]) == 0
-    assert zshrc.read_text() == "alias claude='tether run'\nexport A=1\n"
+    zshrc.write_text("export A=1\n")
+    with pytest.raises(SystemExit) as caught:
+        install.main(["--alias"])
+    assert caught.value.code == 2
+    assert install.main([]) == 0
+    assert zshrc.read_text() == "export A=1\n"
 
 
 def test_plists_name_the_cli_found(ready, agent_env):

@@ -3,13 +3,12 @@ import { ContextGauge } from '@/components/composer/ContextGauge'
 import { TodoBar } from '@/components/composer/TodoBar'
 import { cn } from '@/lib/utils'
 
-/** Above the dock's status row: the todo bar, and the context
- *  gauge when `gauge` - there is no composer action row to carry it, because
- *  this tab is not the writer or the session is external (the writer's gauge
- *  sits in ComposerChips). It renders outside a composer too (the external
- *  session's dock area), so it reads only `useLiveFacts()`, never
- *  `useComposer()` - and so the window is the live model's alone. Nothing at
- *  all when neither has anything to show, so the dock keeps no empty gap. */
+/** Above the dock's status row: the todo bar, and the context gauge when `gauge` - there is no
+ *  composer action row to carry it, because the session is external (a composer's gauge sits
+ *  in ComposerChips). It renders outside a composer too (the external session's dock area), so
+ *  it reads only `useLiveFacts()`, never `useComposer()` - and so the window is the live
+ *  model's alone. Nothing at all when neither has anything to show, so the dock keeps no empty
+ *  gap. */
 export function ComposerAbove({ gauge }: { gauge: boolean }) {
   const { todos, contextTokens, model } = useLiveFacts()
   const bar = hasOpenTodos(todos)

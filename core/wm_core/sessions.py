@@ -18,10 +18,10 @@ from . import answers, commands, http, machines, notify, prs, remote, states
 
 log = logging.getLogger("wm-core")
 
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
-PERMISSION_MODES = ("acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")
-ORIGINS = ("platform", "local", "external")
+PERMISSION_MODES = states.PERMISSION_MODES
+ORIGINS = ("platform", "external")
 STATES = ("starting", "running", "needs_input", "idle", "ended")
+RUNS_IN = ("terminal", "desktop", "ide")
 LIST_LIMIT = 200
 EVENTS_SHOWN = 100
 OFFLINE_STATE = "unknown - machine offline"
@@ -33,16 +33,20 @@ FAILED_START = "The start failed."
 # a removal that got no answer (machine asleep, no result) is offered again after the retry.
 WORKTREE_CLEANUP_AFTER = timedelta(hours=24)
 WORKTREE_CLEANUP_RETRY = timedelta(hours=1)
+# A hook of a hand-started process that a Continue in panel stopped still finds that row this
+# long after the resume's result; the agent stops the process before it answers.
+CONTINUED_WINDOW = timedelta(minutes=5)
 
 _STARTS = ("start", "resume")
 _LIVE = ("running", "needs_input", "idle")
 _NOT_DONE = ("stop", "switch_account", "worktree_remove")
-_ID_MAX = 2**31 - 1
+ID_MAX = 2**31 - 1
 # The list carries no report bodies (up to 64 KB each, attachments more); the detail route does.
 _LIST_OMITS = ("report", "report_attachments")
 _TEXT_MAX = 4096
 _WORKTREE_KEYS = ("path", "branch", "repo")
-_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
+UUID = states.UUID_RX
+AGENT_SESSION_ID_RX = states.AGENT_SESSION_ID_RX
 
 # (session_id, generation) -> consecutive non-null snapshots that omitted it.
 _absences: dict[tuple[int, int], int] = {}
@@ -52,7 +56,7 @@ _absences_lock = threading.Lock()
 # --- body checks ------------------------------------------------------------------------------
 
 
-def _is_int(value) -> bool:
+def is_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
@@ -80,19 +84,52 @@ def _choice(body: dict, key: str, allowed: tuple[str, ...], *, required: bool) -
     return value
 
 
-def _account(body: dict) -> int | None:
-    value = body.get("switch_to")
-    if value is None:
+EFFORT_SHAPE = "effort must be a short token (A-Z, a-z, 0-9, ., _, -; at most 32)"
+
+
+def _effort(body: dict, *, required: bool) -> str | None:
+    """The effort a body names: a token of the shape `states.EFFORT_RX`; whether the model takes
+    it is `machines.check_catalog`'s call."""
+    value = body.get("effort")
+    if value is None and not required:
         return None
-    if not _is_int(value) or value < 1:
-        raise http.HttpError(400, "switch_to must be an integer >= 1")
+    if not isinstance(value, str) or not states.EFFORT_RX.fullmatch(value):
+        raise http.HttpError(400, EFFORT_SHAPE)
     return value
 
 
-def _resume_from(body: dict) -> str | None:
+def _agent(body: dict, *, required: bool) -> str | None:
+    """The agent a body names: a name by the shape agents have, which the Mac's report then has
+    to list (`machines.check_catalog`). Core holds no list of agents of its own."""
+    value = body.get("agent")
+    if value is None and not required:
+        return None
+    if not isinstance(value, str) or not states.AGENT_RX.fullmatch(value):
+        raise http.HttpError(400, "agent must be an agent name (a-z, 0-9, -, from a letter)")
+    return value
+
+
+def _account(body: dict) -> int | None:
+    if "switch_to" in body:
+        raise http.HttpError(400, "switch_to is not a field; use account")
+    value = body.get("account")
+    if value is None:
+        return None
+    if not is_int(value) or not 1 <= value <= ID_MAX:
+        raise http.HttpError(400, "account must be an integer >= 1")
+    return value
+
+
+def _resume_from(body: dict, agent: str) -> str | None:
+    """The conversation a start continues: a UUID for Claude, an id of AGENT_SESSION_ID_RX for
+    any other agent."""
     value = body.get("resume_from")
     if value is None:
         return None
+    if agent != "claude":
+        if not isinstance(value, str) or not AGENT_SESSION_ID_RX.fullmatch(value):
+            raise http.HttpError(400, "resume_from must be a conversation id")
+        return value
     try:
         return str(uuid.UUID(value))
     except (TypeError, ValueError, AttributeError):
@@ -101,7 +138,7 @@ def _resume_from(body: dict) -> str | None:
 
 def _fork_from(body: dict) -> int | None:
     value = body.get("fork_from")
-    if value is not None and not _is_int(value):
+    if value is not None and not is_int(value):
         raise http.HttpError(400, "fork_from must be an integer")
     return value
 
@@ -112,7 +149,7 @@ def _fork_at(body: dict) -> str | None:
     value = body.get("fork_at")
     if value is None:
         return None
-    if not isinstance(value, str) or not _UUID.fullmatch(value):
+    if not isinstance(value, str) or not UUID.fullmatch(value):
         raise http.HttpError(400, "fork_at must be a UUID")
     return value.lower()
 
@@ -128,7 +165,7 @@ def _worktree_flag(body: dict) -> bool:
 
 def _pid(value) -> int | None:
     """A process id Postgres can store, or None."""
-    return value if _is_int(value) and 0 < value <= _ID_MAX else None
+    return value if is_int(value) and 0 < value <= ID_MAX else None
 
 
 def _iso_time(body: dict, key: str) -> datetime:
@@ -144,23 +181,40 @@ def _iso_time(body: dict, key: str) -> datetime:
 # --- rows and views ---------------------------------------------------------------------------
 
 
+def stop_after_start(session: str, statuses: tuple[str, ...]) -> str:
+    """SQL selecting a `stop` `c` of `session` (an SQL expression for its id) queued after its
+    newest start/resume, with one of `statuses` or claimed and never answered (`failed` with no
+    result), which most likely ran. A stop that expired unclaimed or that the agent answered
+    `failed` stopped nothing."""
+    listed = ", ".join(f"'{status}'" for status in statuses)
+    return (
+        "SELECT 1 FROM machine_commands c "
+        f" WHERE c.session_id = {session} AND c.type = 'stop' "
+        f"   AND (c.status IN ({listed}) OR (c.status = 'failed' AND c.result IS NULL)) "
+        "   AND c.created_at > COALESCE((SELECT max(b.created_at) FROM machine_commands b "
+        f"                                 WHERE b.session_id = {session} "
+        "                                   AND b.type IN ('start', 'resume')), '-infinity')"
+    )
+
+
+# A stop counts only once the agent took it.
+_STOP_COUNTS = stop_after_start("s.id", ("claimed", "done"))
+# a stop still waiting for its Mac counts too
+_STOPPING = stop_after_start("%(sid)s", ("pending", "claimed", "done"))
+
 _VIEW_SQL = (
     "SELECT s.*, m.name AS machine_name, "
-    # a stop counts only once the agent took it, and only against the newest start/resume:
-    # a stop that expired unclaimed or that the agent answered `failed` stopped nothing, while
-    # one claimed and never answered (`failed` with no result) most likely ran
-    "  EXISTS (SELECT 1 FROM machine_commands c "
-    "           WHERE c.session_id = s.id AND c.type = 'stop' "
-    "             AND (c.status IN ('claimed', 'done') "
-    "                  OR (c.status = 'failed' AND c.result IS NULL)) "
-    "             AND c.created_at > COALESCE((SELECT max(b.created_at) FROM machine_commands b "
-    "                                           WHERE b.session_id = s.id "
-    "                                             AND b.type IN ('start', 'resume')), "
-    "                                         '-infinity')) AS stop_requested, "
+    f"  EXISTS ({_STOP_COUNTS}) AS stop_requested, "
+    # the stop that counts was Continue on the Mac's
+    f"  EXISTS ({_STOP_COUNTS} AND c.args ? 'handoff') AS handoff_requested, "
     "  EXISTS (SELECT 1 FROM session_events e "
     "           WHERE e.session_id = s.id "
-    "             AND NOT starts_with(e.type, 'wm.') AND NOT starts_with(e.type, 'core.') "
-    "             AND e.payload->>'generation' = s.generation::text) AS saw_hook "
+    "             AND NOT starts_with(e.type, 'wm.') AND NOT starts_with(e.type, 'agent.') "
+    "             AND NOT starts_with(e.type, 'core.') "
+    "             AND e.payload->>'generation' = s.generation::text) AS saw_hook, "
+    "  EXISTS (SELECT 1 FROM session_events e "
+    "           WHERE e.session_id = s.id AND e.type = 'agent.identified' "
+    "             AND e.payload->>'generation' = s.generation::text) AS saw_identified "
     "FROM sessions s JOIN machines m ON m.id = s.machine_id WHERE s.id = %s"
 )
 
@@ -172,7 +226,9 @@ def _view(row: dict) -> states.SessionView:
         markers=states.markers_from_rows(row["markers"]), generation=row["generation"],
         prompted=row["prompted"], title=row["title"], machine_name=row.get("machine_name") or "",
         last_error=row["last_error"], stop_requested=bool(row.get("stop_requested")),
-        marker_seq=row["marker_seq"], saw_hook=bool(row.get("saw_hook")),
+        handoff_requested=bool(row.get("handoff_requested")), marker_seq=row["marker_seq"],
+        saw_hook=bool(row.get("saw_hook")), saw_identified=bool(row.get("saw_identified")),
+        agent=row["agent"],
     )
 
 
@@ -185,7 +241,7 @@ def load_view(conn, session_id: int, *, lock: bool) -> tuple[dict, states.Sessio
     return row, _view(row)
 
 
-def _machine_name(conn, machine_id: int) -> str:
+def machine_name(conn, machine_id: int) -> str:
     row = conn.execute("SELECT name FROM machines WHERE id = %s", (machine_id,)).fetchone()
     return row["name"] if row else ""
 
@@ -204,11 +260,11 @@ def _switch_target(conn, command: dict) -> str | None:
     row = conn.execute(
         "SELECT accounts FROM machines WHERE id = %s", (command["machine_id"],)
     ).fetchone()
-    accounts = (row["accounts"] or {}).get("accounts") if row else None
+    accounts = row["accounts"] if row else None
     return notify.account_name(accounts, command["args"]["account"])
 
 
-def _record(conn, session_id: int, type_: str, payload: dict, now: datetime) -> None:
+def record(conn, session_id: int, type_: str, payload: dict, now: datetime) -> None:
     """One `core.*` row in `session_events`: a change core made on its own."""
     conn.execute(
         "INSERT INTO session_events (event_id, session_id, type, at, payload) "
@@ -217,29 +273,30 @@ def _record(conn, session_id: int, type_: str, payload: dict, now: datetime) -> 
     )
 
 
-def _locked_row(conn, session_id: int) -> dict:
+def locked_row(conn, session_id: int) -> dict:
     row = conn.execute("SELECT * FROM sessions WHERE id = %s FOR UPDATE", (session_id,)).fetchone()
     if row is None:
         raise http.HttpError(404, "not found")
     return row
 
 
-def _insert(conn, machine_id: int, origin: str, cwd: str, claude_session_id: str, *,
-            created_by: str, now: datetime, title: str | None = None, model: str | None = None,
+def _insert(conn, machine_id: int, origin: str, cwd: str, agent_session_id: str, *,
+            agent: str, created_by: str, now: datetime, title: str | None = None,
+            model: str | None = None,
             effort: str | None = None, permission_mode: str | None = None,
             prompted: bool = False, forked_from: int | None = None,
             schedule_id: int | None = None) -> int:
-    """A `starting` platform or local row in platform tmux as `cs-<id>`."""
+    """A `starting` platform row in platform tmux as `cs-<id>`."""
     session_id = conn.execute(
         "SELECT nextval(pg_get_serial_sequence('sessions', 'id')) AS id"
     ).fetchone()["id"]
     conn.execute(
         "INSERT INTO sessions (id, machine_id, origin, title, cwd, model, effort, "
-        "permission_mode, claude_session_id, tmux_name, generation, state, prompted, created_by, "
-        "last_activity_at, forked_from, schedule_id) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 'starting', %s, %s, %s, %s, %s)",
-        (session_id, machine_id, origin, title, cwd, model, effort, permission_mode,
-         claude_session_id, f"cs-{session_id}", prompted, created_by, now, forked_from,
+        "permission_mode, agent, agent_session_id, tmux_name, generation, state, prompted, "
+        "created_by, last_activity_at, forked_from, schedule_id) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 'starting', %s, %s, %s, %s, %s)",
+        (session_id, machine_id, origin, title, cwd, model, effort, permission_mode, agent,
+         agent_session_id, f"cs-{session_id}", prompted, created_by, now, forked_from,
          schedule_id),
     )
     return session_id
@@ -268,9 +325,16 @@ def end_session(conn, session_id: int, reason: str, *, exit_status: int | None, 
     if row is None:
         return False
     _forget(session_id)
-    _record(conn, session_id, "core.ended",
-            {"generation": row["generation"], "reason": reason, "exit_status": exit_status}, now)
-    view = _view({**row, "machine_name": _machine_name(conn, row["machine_id"])})
+    # a stop still pending has nothing left to stop; the agent never gets it
+    conn.execute(
+        "UPDATE machine_commands SET status = 'expired', finished_at = %s, "
+        "detail = 'the session ended' "
+        "WHERE session_id = %s AND type = 'stop' AND status = 'pending'",
+        (now, session_id),
+    )
+    record(conn, session_id, "core.ended",
+           {"generation": row["generation"], "reason": reason, "exit_status": exit_status}, now)
+    view = _view({**row, "machine_name": machine_name(conn, row["machine_id"])})
     notice = notify.ended(view, reason, detail if detail is not None else exit_status)
     if notice is not None:
         notify.write(conn, notice, session_id=session_id)
@@ -290,10 +354,15 @@ def apply_effect(conn, session_id: int, effect: states.Effect, event_id: str | N
     if effect.state == "ended":
         end_session(conn, session_id, effect.end_reason, exit_status=effect.exit_status, now=now)
     else:
+        identity = effect.identity or {}
         conn.execute(
             "UPDATE sessions SET state = %(state)s, needs_input_kind = %(kind)s, "
             "markers = %(markers)s, marker_seq = %(seq)s, last_error = %(error)s, "
-            "claude_session_id = COALESCE(%(csid)s, claude_session_id), "
+            "agent_session_id = COALESCE(%(agent_sid)s, agent_session_id), "
+            "agent = COALESCE(%(agent)s, agent), model = COALESCE(%(model)s, model), "
+            "effort = COALESCE(%(effort)s, effort), "
+            "permission_mode = COALESCE(%(mode)s, permission_mode), "
+            "capabilities = COALESCE(%(capabilities)s, capabilities), "
             "start_result_at = CASE WHEN %(started)s THEN COALESCE(start_result_at, %(now)s) "
             "                       ELSE start_result_at END, "
             "last_activity_at = CASE WHEN %(activity)s THEN %(now)s ELSE last_activity_at END "
@@ -302,10 +371,22 @@ def apply_effect(conn, session_id: int, effect: states.Effect, event_id: str | N
                 "state": effect.state, "kind": effect.needs_input_kind,
                 "markers": Jsonb(states.markers_to_rows(effect.markers)),
                 "seq": effect.marker_seq, "error": effect.last_error,
-                "csid": effect.claude_session_id, "started": effect.start_result, "now": now,
+                "agent_sid": effect.agent_session_id, "started": effect.start_result, "now": now,
                 "activity": effect.activity, "id": session_id,
+                "agent": identity.get("agent"), "model": identity.get("model"),
+                "effort": identity.get("effort"), "mode": identity.get("permission_mode"),
+                "capabilities": (Jsonb(identity["capabilities"])
+                                 if "capabilities" in identity else None),
             },
         )
+    if effect.usage:
+        # a reading for the account the session runs on, of the session's own agent: its pinned
+        # one, else that agent's active one on the Mac
+        row = conn.execute("SELECT machine_id, agent, account FROM sessions WHERE id = %s",
+                           (session_id,)).fetchone()
+        if row is not None:
+            machines.apply_usage(conn, row["machine_id"], row["agent"], row["account"],
+                                 list(effect.usage))
     for notice in effect.notices:
         notify.write(conn, notice, session_id=session_id)
 
@@ -330,14 +411,14 @@ def _fork_source(conn, source_id: int, machine_id: int) -> dict:
     """The row a fork copies its folder and conversation from; 409 when that folder was in a
     worktree that is removed, which the fork could not start in."""
     row = conn.execute(
-        "SELECT id, machine_id, cwd, title, claude_session_id FROM sessions WHERE id = %s",
+        "SELECT id, machine_id, cwd, title, agent, agent_session_id FROM sessions WHERE id = %s",
         (source_id,),
-    ).fetchone() if 0 < source_id <= _ID_MAX else None
+    ).fetchone() if 0 < source_id <= ID_MAX else None
     if row is None:
         raise http.HttpError(404, "not found")
     if row["machine_id"] != machine_id:
         raise http.HttpError(400, "fork_from is a session of another machine")
-    if not row["claude_session_id"]:
+    if not row["agent_session_id"]:
         raise http.HttpError(409, "This session has no conversation to fork")
     _refuse_removed_worktree(conn, machine_id, row["cwd"])
     return row
@@ -355,7 +436,7 @@ def create(conn, body: dict, actor: str, now: datetime, *,
     `schedule_id` links a run of a schedule (schedules.tick) to the row."""
     http.refuse_nul(body)
     machine_id = body.get("machine_id")
-    if not _is_int(machine_id):
+    if not is_int(machine_id):
         raise http.HttpError(400, "machine_id must be an integer")
     fork_from = _fork_from(body)
     fork_at = _fork_at(body)
@@ -364,47 +445,63 @@ def create(conn, body: dict, actor: str, now: datetime, *,
     worktree = _worktree_flag(body)
     cwd = _required_text(body, "cwd") if fork_from is None else None
     model = _required_text(body, "model")
-    effort = _choice(body, "effort", EFFORTS, required=True)
+    effort = _effort(body, required=True)
     mode = _choice(body, "permission_mode", PERMISSION_MODES, required=True)
+    # a fork takes its agent from its source, so it may leave the agent out
+    agent = _agent(body, required=fork_from is None)
     prompt = _optional_text(body, "prompt")
     http.refuse_model_command(prompt)
     title = _optional_text(body, "title")
-    switch_to = _account(body)
-    resume_from = _resume_from(body)
-    if fork_from is not None and resume_from is not None:
+    account = _account(body)
+    if fork_from is not None and body.get("resume_from") is not None:
         raise http.HttpError(400, "fork_from cannot be combined with resume_from")
-    active = 0 < machine_id <= _ID_MAX and conn.execute(
-        "SELECT 1 FROM machines WHERE id = %s AND state = 'active'", (machine_id,)
-    ).fetchone()
-    if not active:
+    resume_from = _resume_from(body, agent) if fork_from is None else None
+    active = conn.execute(
+        "SELECT name, agents, accounts FROM machines WHERE id = %s AND state = 'active'",
+        (machine_id,),
+    ).fetchone() if 0 < machine_id <= ID_MAX else None
+    if active is None:
         raise http.HttpError(404, "not found")
     source = _fork_source(conn, fork_from, machine_id) if fork_from is not None else None
     if source is not None:
+        # a fork continues its source's conversation, which only that agent can read
+        if agent is not None and agent != source["agent"]:
+            raise http.HttpError(400, "A fork keeps its agent")
+        agent = source["agent"]
         cwd = source["cwd"]
         if title is None:
             title = f"{source['title'] or 'cs-' + str(source['id'])} (fork)"
+    entry = machines.check_catalog(active["agents"], active["name"], agent, model, effort, mode)
+    machines.check_account(active["accounts"], active["name"], agent, account)
+    if fork_at is not None and not machines.can(entry, "fork_at"):
+        raise http.HttpError(400, f"fork_at_unsupported: {agent} on {active['name']} cannot "
+                                  f"fork from a chosen message")
     # the newest version a start needs is the one the refusal names
     if fork_at is not None:
         require_features(conn, machine_id, machines.FORK_AT_VERSION)
     elif source is not None or worktree:
         require_features(conn, machine_id)
-    claude_session_id = resume_from or str(uuid.uuid4())
+    # an agent that picks its own session id is sent none: the row gets it from `agent.identified`
+    chosen = machines.can(entry, "chosen_session_id")
+    agent_session_id = (resume_from or str(uuid.uuid4())) if chosen else resume_from
     session_id = _insert(
-        conn, machine_id, "platform", cwd, claude_session_id, created_by=actor, now=now,
-        title=title, model=model, effort=effort, permission_mode=mode, prompted=bool(prompt),
-        forked_from=fork_from, schedule_id=schedule_id,
+        conn, machine_id, "platform", cwd, agent_session_id, agent=agent, created_by=actor,
+        now=now, title=title, model=model, effort=effort, permission_mode=mode,
+        prompted=bool(prompt), forked_from=fork_from, schedule_id=schedule_id,
     )
     args = {
         "session_id": session_id, "generation": 0, "origin": "platform", "cwd": cwd,
-        "model": model, "effort": effort, "permission_mode": mode, "prompt": prompt,
-        "title": title, "claude_session_id": claude_session_id,
+        "agent": agent, "model": model, "effort": effort, "permission_mode": mode,
+        "prompt": prompt, "title": title,
     }
-    if switch_to is not None:
-        args["switch_to"] = switch_to
+    if chosen:
+        args["agent_session_id"] = agent_session_id
+    if account is not None:
+        args["account"] = account
     if resume_from is not None:
         args["resume_from"] = resume_from
     if source is not None:
-        args["fork_from"] = source["claude_session_id"]
+        args["fork_from"] = source["agent_session_id"]
     if fork_at is not None:
         args["fork_at"] = fork_at
     if worktree:
@@ -415,7 +512,7 @@ def create(conn, body: dict, actor: str, now: datetime, *,
 
 
 def stop(conn, session_id: int, actor: str, now: datetime) -> dict:
-    row = _locked_row(conn, session_id)
+    row = locked_row(conn, session_id)
     if row["origin"] == "external":
         raise http.HttpError(
             409, "A session started outside the platform cannot be stopped from here")
@@ -435,61 +532,104 @@ def first_prompt(conn, session_id: int) -> str | None:
     return row["prompt"] if row else None
 
 
-def resume(conn, session_id: int, body: dict, actor: str, now: datetime) -> dict:
-    """A new generation of an ended session; an ended external row becomes a platform one
-    ("Resume in platform").
+def _offered_model(agents: list | None, agent: str, stored: str | None) -> str | None:
+    """The session's own model, or the Mac's default for the agent when its report no longer
+    offers the stored one (Claude can report a model id outside its table)."""
+    entry = next((a for a in agents or [] if a["agent"] == agent), None)
+    if entry is None or stored is None or not entry.get("default_model"):
+        return stored
+    if any(m["value"] == stored for m in entry["models"]):
+        return stored
+    return entry["default_model"]
 
-    The report fields stay: they hold the newest report until a later generation stores its
-    own. When the ended generation never reported a start and no message is given, the command
-    carries the session's first prompt: the agent starts the conversation fresh with it when
-    no transcript was ever written."""
+
+def resume(conn, session_id: int, body: dict, actor: str, now: datetime) -> dict:
+    """A new generation of an ended session; an external row becomes a platform one
+    ("Continue in panel").
+
+    A live external row is resumed only while it is idle with no dialog open: the command then
+    carries `stop_external`, the hand-started process's pid and start time, read before the
+    UPDATE clears them, and the agent stops that process first. The report fields stay: they
+    hold the newest report until a later generation stores its own. When the ended generation
+    never reported a start and no message is given, the command carries the session's first
+    prompt: the agent starts the conversation fresh with it when no transcript was ever
+    written."""
     http.refuse_nul(body)
     model = _optional_text(body, "model")
-    effort = _choice(body, "effort", EFFORTS, required=False)
+    effort = _effort(body, required=False)
     mode = _choice(body, "permission_mode", PERMISSION_MODES, required=False)
+    agent = _agent(body, required=False)
     message = _optional_text(body, "message")
     http.refuse_model_command(message)
-    switch_to = _account(body)
-    row = _locked_row(conn, session_id)
+    account = _account(body)
+    row = locked_row(conn, session_id)
+    held = conn.execute("SELECT name, agents, accounts FROM machines WHERE id = %s",
+                        (row["machine_id"],)).fetchone()
+    stop_external = None
     if row["state"] != "ended":
-        raise http.HttpError(409, "The session is still running")
+        if row["origin"] != "external":
+            raise http.HttpError(409, "The session is still running")
+        # an open dialog turns the row `needs_input`, so the markers are checked first
+        if row["state"] in ("idle", "needs_input") and row["markers"]:
+            raise http.HttpError(409, f"A dialog is open in the terminal on {held['name']}")
+        if row["state"] != "idle":
+            raise http.HttpError(
+                409, f"It is in a turn on {held['name']} - continue once it ends")
+        stop_external = {"agent_pid": row["agent_pid"],
+                         "agent_pid_start": row["agent_pid_start"].isoformat()}
+    if agent is not None and agent != row["agent"]:
+        raise http.HttpError(400, "A session keeps its agent")
     if row["worktree"] and "removed_at" in row["worktree"]:
         raise http.HttpError(409, "Its worktree was removed - Duplicate it instead")
     _refuse_removed_worktree(conn, row["machine_id"], row["cwd"])
     if _removal_open(conn, session_id):
         raise http.HttpError(409, "Its worktree is being removed - try again in a minute")
-    model, effort, mode = model or row["model"], effort or row["effort"], mode or row["permission_mode"]
+    if model is None:
+        model = _offered_model(held["agents"], row["agent"], row["model"])
+    effort, mode = effort or row["effort"], mode or row["permission_mode"]
     if not (model and effort and mode):
-        # an external or `wm run` row has none of its own; the agent refuses a resume without
+        # an external row has none of its own; the agent refuses a resume without
         raise http.HttpError(400, "model, effort and permission_mode are required for this session")
+    machines.check_catalog(held["agents"], held["name"], row["agent"], model, effort, mode)
+    # no `account` keeps the session's pin; an explicit null unpins; a number pins to it, and
+    # must be an account of the session's agent on this Mac
+    if "account" not in body:
+        account = row["account"]
+    else:
+        machines.check_account(held["accounts"], held["name"], row["agent"], account)
     prompt = (first_prompt(conn, session_id)
               if message is None and row["start_result_at"] is None else None)
     row = conn.execute(
         "UPDATE sessions SET generation = generation + 1, state = 'starting', end_reason = NULL, "
         "exit_status = NULL, ended_at = NULL, start_result_at = NULL, last_error = NULL, "
         "needs_input_kind = NULL, markers = '[]', prompted = %s, model = %s, effort = %s, "
-        "permission_mode = %s, origin = CASE WHEN origin = 'external' THEN 'platform' "
-        "ELSE origin END, tmux_name = 'cs-' || id, claude_pid = NULL, claude_pid_start = NULL, "
+        "permission_mode = %s, account = %s, "
+        "origin = CASE WHEN origin = 'external' THEN 'platform' "
+        "ELSE origin END, tmux_name = 'cs-' || id, agent_pid = NULL, agent_pid_start = NULL, "
         # back in the lists; a worktree kept by the automatic cleanup is checked again later
         "archived_at = NULL, worktree = worktree - 'kept_at' - 'has_changes', "
         "last_activity_at = %s WHERE id = %s RETURNING *",
         # the agent starts claude with the message, else the first prompt: either is input
-        (bool(message or prompt), model, effort, mode, now, session_id),
+        (bool(message or prompt), model, effort, mode, account, now, session_id),
     ).fetchone()
     args = {
         "session_id": session_id, "generation": row["generation"], "cwd": row["cwd"],
-        "model": model, "effort": effort, "permission_mode": mode,
-        "claude_session_id": row["claude_session_id"],
+        "agent": row["agent"], "model": model, "effort": effort, "permission_mode": mode,
     }
+    # the conversation to go on with; a row whose agent never named one starts a new one
+    if row["agent_session_id"] is not None:
+        args["agent_session_id"] = row["agent_session_id"]
     if message is not None:
         args["message"] = message
     if prompt is not None:
         args["prompt"] = prompt
-    if switch_to is not None:
-        args["switch_to"] = switch_to
+    if account is not None:
+        args["account"] = account
+    if stop_external is not None:
+        args["stop_external"] = stop_external
     command_id = commands.insert(conn, row["machine_id"], "resume", args, session_id=session_id,
                                  requested_by=actor)
-    _record(conn, session_id, "core.resumed", {"generation": row["generation"]}, now)
+    record(conn, session_id, "core.resumed", {"generation": row["generation"]}, now)
     return {"session_id": session_id, "command_id": command_id}
 
 
@@ -502,24 +642,24 @@ def _with_machine(conn, row: dict, now: datetime) -> dict:
 
 def archive(conn, session_id: int, now: datetime) -> dict:
     """Hide an ended session from the lists; archiving it again keeps the first time."""
-    row = _locked_row(conn, session_id)
+    row = locked_row(conn, session_id)
     if row["state"] != "ended":
         raise http.HttpError(409, "A running session cannot be archived")
     if row["archived_at"] is None:
         row = conn.execute(
             "UPDATE sessions SET archived_at = %s WHERE id = %s RETURNING *", (now, session_id)
         ).fetchone()
-        _record(conn, session_id, "core.archived", {}, now)
+        record(conn, session_id, "core.archived", {}, now)
     return {"session": _with_machine(conn, row, now)}
 
 
 def unarchive(conn, session_id: int, now: datetime) -> dict:
-    row = _locked_row(conn, session_id)
+    row = locked_row(conn, session_id)
     if row["archived_at"] is not None:
         row = conn.execute(
             "UPDATE sessions SET archived_at = NULL WHERE id = %s RETURNING *", (session_id,)
         ).fetchone()
-        _record(conn, session_id, "core.unarchived", {}, now)
+        record(conn, session_id, "core.unarchived", {}, now)
     return {"session": _with_machine(conn, row, now)}
 
 
@@ -527,11 +667,11 @@ def archive_ended(conn, body: dict, now: datetime) -> dict:
     """Archive every ended, not yet archived session (of one machine when `machine_id` is
     given); one `core.archived` event per row."""
     machine_id = body.get("machine_id")
-    if machine_id is not None and not _is_int(machine_id):
+    if machine_id is not None and not is_int(machine_id):
         raise http.HttpError(400, "machine_id must be an integer")
     where, params = "state = 'ended' AND archived_at IS NULL", []
     if machine_id is not None:
-        if not 0 < machine_id <= _ID_MAX:
+        if not 0 < machine_id <= ID_MAX:
             return {"archived": 0}
         where += " AND machine_id = %s"
         params.append(machine_id)
@@ -541,7 +681,7 @@ def archive_ended(conn, body: dict, now: datetime) -> dict:
     if ids:
         conn.execute("UPDATE sessions SET archived_at = %s WHERE id = ANY(%s)", (now, ids))
     for session_id in ids:
-        _record(conn, session_id, "core.archived", {}, now)
+        record(conn, session_id, "core.archived", {}, now)
     return {"archived": len(ids)}
 
 
@@ -613,7 +753,7 @@ def _removal_args(session_id: int, worktree: dict, *, auto: bool) -> dict:
 
 def request_worktree_remove(conn, session_id: int, actor: str, now: datetime) -> dict:
     """Queue the owner's removal of an ended session's worktree; the branch stays."""
-    row = _locked_row(conn, session_id)
+    row = locked_row(conn, session_id)
     worktree = row["worktree"]
     if row["state"] != "ended":
         raise http.HttpError(409, "The session is still running")
@@ -674,60 +814,108 @@ def queue_worktree_cleanup(conn, now: datetime) -> int:
     return queued
 
 
-def register(conn, machine_id: int, body: dict, now: datetime) -> dict:
-    """A session this machine started itself: `wm run` (local, then started through a `start`
-    command, so the agent stays the only owner of its pane map) or a hand-started `claude`
-    (external, idempotent by `(machine_id, claude_pid, claude_pid_start)`)."""
-    http.refuse_nul(body)
-    origin = body.get("origin")
-    if origin not in ("local", "external"):
-        raise http.HttpError(400, "origin must be local or external")
-    cwd = _required_text(body, "cwd")
-    actor = f"machine:{machine_id}"
-    if origin == "local":
-        extra = body.get("extra_args", [])
-        if not isinstance(extra, list) or not all(isinstance(a, str) for a in extra):
-            raise http.HttpError(400, "extra_args must be a list of strings")
-        claude_session_id = str(uuid.uuid4())
-        session_id = _insert(conn, machine_id, "local", cwd, claude_session_id, created_by=actor,
-                             now=now)
-        args = {"session_id": session_id, "generation": 0, "origin": "local", "cwd": cwd,
-                "claude_session_id": claude_session_id, "extra_args": extra}
-        commands.insert(conn, machine_id, "start", args, session_id=session_id,
-                        requested_by=actor)
-        return {"session_id": session_id}
-    pid = _pid(body.get("claude_pid"))
-    if pid is None:
-        raise http.HttpError(400, "claude_pid must be a process id")
-    pid_start = _iso_time(body, "claude_pid_start")
-    claude_session_id = _required_text(body, "claude_session_id")
-    keys = {"mid": machine_id, "pid": pid, "start": pid_start}
+def _registered(conn, keys: dict) -> dict | None:
+    """The answer for the external row of `(machine, pid, pid start)`, if there is one:
+    `attached` when this generation began by attaching (so a repeated registration of the same
+    process gets the same answer)."""
     row = conn.execute(
-        "INSERT INTO sessions (machine_id, origin, cwd, claude_session_id, claude_pid, "
-        "claude_pid_start, generation, state, created_by, last_activity_at) "
-        "VALUES (%(mid)s, 'external', %(cwd)s, %(csid)s, %(pid)s, %(start)s, 0, 'running', "
-        "%(actor)s, %(now)s) "
-        "ON CONFLICT (machine_id, claude_pid, claude_pid_start) WHERE origin = 'external' "
-        "DO NOTHING RETURNING id",
-        {**keys, "cwd": cwd, "csid": claude_session_id, "actor": actor, "now": now},
+        "SELECT s.id, s.generation, EXISTS (SELECT 1 FROM session_events e "
+        "  WHERE e.session_id = s.id AND e.type = 'core.attached' "
+        "    AND e.payload->>'generation' = s.generation::text) AS attached "
+        "FROM sessions s WHERE s.machine_id = %(mid)s AND s.origin = 'external' "
+        "AND s.agent_pid = %(pid)s AND s.agent_pid_start = %(start)s",
+        keys,
     ).fetchone()
     if row is None:
-        row = conn.execute(
-            "SELECT id FROM sessions WHERE machine_id = %(mid)s AND origin = 'external' "
-            "AND claude_pid = %(pid)s AND claude_pid_start = %(start)s",
-            keys,
-        ).fetchone()
-    return {"session_id": row["id"]}
+        return None
+    return {"session_id": row["id"], "generation": row["generation"],
+            "attached": row["attached"]}
+
+
+def _continued(conn, keys: dict, now: datetime) -> dict | None:
+    """The row a hand-started process left for Continue in panel (its resume's `stop_external`
+    names the process), with the generation that process ran under: a hook of it that comes
+    while it is being stopped (an agent restarted in that window has forgotten it) stays on that
+    row, as an older generation's event, and never makes a new row. Only a resume pending,
+    claimed or done within `CONTINUED_WINDOW` counts: a failed or expired one put the row back
+    as the process's external row, and the scan stays short."""
+    row = conn.execute(
+        "SELECT session_id, (args->>'generation')::int - 1 AS generation FROM machine_commands "
+        "WHERE machine_id = %(mid)s AND type = 'resume' AND session_id IS NOT NULL "
+        "AND (status IN ('pending', 'claimed') "
+        "     OR (status = 'done' AND finished_at > %(since)s)) "
+        "AND args->'stop_external'->>'agent_pid' = %(pid)s::text "
+        "AND (args->'stop_external'->>'agent_pid_start')::timestamptz = %(start)s "
+        "ORDER BY created_at DESC, id DESC LIMIT 1",
+        {**keys, "since": now - CONTINUED_WINDOW},
+    ).fetchone()
+    if row is None:
+        return None
+    return {"session_id": row["session_id"], "generation": row["generation"],
+            "attached": False}
+
+
+def register(conn, machine_id: int, body: dict, now: datetime) -> dict:
+    """A session this machine did not start: a hand-started agent. In order: the external row
+    of the same `(machine_id, agent_pid, agent_pid_start)` (idempotent); else the row whose
+    Continue in panel stops that process, at the process's old generation; else the newest row of
+    this machine whose conversation (`agent_session_id`) was handed over to it (`handed_off`),
+    which gets the next generation as an external row; else a new row."""
+    http.refuse_nul(body)
+    if body.get("origin") != "external":
+        raise http.HttpError(400, "origin must be external")
+    cwd = _required_text(body, "cwd")
+    actor = f"machine:{machine_id}"
+    pid = _pid(body.get("agent_pid"))
+    if pid is None:
+        raise http.HttpError(400, "agent_pid must be a process id")
+    pid_start = _iso_time(body, "agent_pid_start")
+    agent_session_id = _required_text(body, "agent_session_id")
+    keys = {"mid": machine_id, "pid": pid, "start": pid_start}
+    found = _registered(conn, keys) or _continued(conn, keys, now)
+    if found is not None:
+        return found
+    attached = conn.execute(
+        "UPDATE sessions SET generation = generation + 1, origin = 'external', "
+        "state = 'running', agent_pid = %(pid)s, agent_pid_start = %(start)s, cwd = %(cwd)s, "
+        "end_reason = NULL, exit_status = NULL, ended_at = NULL, start_result_at = NULL, "
+        "last_error = NULL, needs_input_kind = NULL, markers = '[]', prompted = false, "
+        "tmux_name = NULL, pane_pid = NULL, archived_at = NULL, last_activity_at = %(now)s "
+        "WHERE id = (SELECT id FROM sessions WHERE machine_id = %(mid)s "
+        "            AND agent_session_id = %(agent_sid)s AND state = 'ended' "
+        "            AND end_reason = 'handed_off' "
+        "            ORDER BY ended_at DESC NULLS LAST, id DESC LIMIT 1 FOR UPDATE) "
+        "AND state = 'ended' RETURNING id, generation",
+        {**keys, "cwd": cwd, "agent_sid": agent_session_id, "now": now},
+    ).fetchone()
+    if attached is not None:
+        record(conn, attached["id"], "core.attached", {"generation": attached["generation"]},
+               now)
+        return {"session_id": attached["id"], "generation": attached["generation"],
+                "attached": True}
+    row = conn.execute(
+        "INSERT INTO sessions (machine_id, origin, cwd, agent_session_id, agent_pid, "
+        "agent_pid_start, generation, state, created_by, last_activity_at) "
+        "VALUES (%(mid)s, 'external', %(cwd)s, %(agent_sid)s, %(pid)s, %(start)s, 0, 'running', "
+        "%(actor)s, %(now)s) "
+        "ON CONFLICT (machine_id, agent_pid, agent_pid_start) WHERE origin = 'external' "
+        "DO NOTHING RETURNING id",
+        {**keys, "cwd": cwd, "agent_sid": agent_session_id, "actor": actor, "now": now},
+    ).fetchone()
+    if row is None:
+        # a registration of the same process that committed in between
+        return _registered(conn, keys)
+    return {"session_id": row["id"], "generation": 0, "attached": False}
 
 
 def external_rows(conn, machine_id: int) -> list[dict]:
     rows = conn.execute(
-        "SELECT id, claude_pid, claude_pid_start FROM sessions "
+        "SELECT id, generation, agent_pid, agent_pid_start FROM sessions "
         "WHERE machine_id = %s AND origin = 'external' AND state <> 'ended' ORDER BY id",
         (machine_id,),
     ).fetchall()
-    return [{"session_id": r["id"], "claude_pid": r["claude_pid"],
-             "claude_pid_start": r["claude_pid_start"]} for r in rows]
+    return [{"session_id": r["id"], "generation": r["generation"], "agent_pid": r["agent_pid"],
+             "agent_pid_start": r["agent_pid_start"]} for r in rows]
 
 
 # --- machine commands -------------------------------------------------------------------------
@@ -745,7 +933,7 @@ def _command_not_done(conn, command: dict) -> None:
     if session_id is not None:
         conn.execute("SELECT 1 FROM sessions WHERE id = %s FOR UPDATE", (session_id,))
     notice = notify.command_not_done(
-        _machine_name(conn, command["machine_id"]), command, _session_title(conn, session_id),
+        machine_name(conn, command["machine_id"]), command, _session_title(conn, session_id),
         _switch_target(conn, command),
     )
     if notice is not None:
@@ -814,21 +1002,55 @@ def on_command_result(conn, command: dict, now: datetime) -> None:
         # a worktree start reports the folder claude runs in and the worktree it made
         fresh = command["type"] == "start"
         worktree = _result_worktree(data.get("worktree")) if fresh else None
+        # the row mirrors the account the agent ran on: null is plain `claude -p`, the Mac's active
+        account = data.get("account")
         conn.execute(
             "UPDATE sessions SET pane_pid = COALESCE(%s, pane_pid), "
             "start_result_at = COALESCE(start_result_at, %s), "
             "state = CASE WHEN state = 'starting' THEN 'running' ELSE state END, "
             "cwd = COALESCE(%s, cwd), worktree = COALESCE(%s, worktree), "
-            "last_activity_at = %s WHERE id = %s",
+            "account = %s, last_activity_at = %s WHERE id = %s",
             (_pid(data.get("pane_pid")), now, _text(data.get("cwd")) if fresh else None,
-             Jsonb(worktree) if worktree is not None else None, now, row["id"]),
+             Jsonb(worktree) if worktree is not None else None,
+             account if is_int(account) and 1 <= account <= ID_MAX else None, now,
+             row["id"]),
         )
         if row["state"] == "starting":
-            _record(conn, row["id"], "core.running",
-                    {"generation": row["generation"], "via": "start_result"}, now)
-    elif row["state"] == "starting":
+            record(conn, row["id"], "core.running",
+                   {"generation": row["generation"], "via": "start_result"}, now)
+    else:
+        data = (command.get("result") or {}).get("data") or {}
+        if _stops_external(command) and data.get("external_stopped") is not True:
+            _continue_not_taken(conn, row, command, now)
+            return
+        # The agent reports a failed start only after it killed the pane, so a heartbeat's pane
+        # list or an event that made the row live first does not save it. A result applies once,
+        # to the command's own generation: a late or duplicate one never gets here.
         end_session(conn, row["id"], "start_failed", exit_status=None, now=now,
                     detail=command.get("detail") or FAILED_START)
+
+
+def _stops_external(command: dict) -> bool:
+    return command["type"] == "resume" and "stop_external" in (command.get("args") or {})
+
+
+def _continue_not_taken(conn, row: dict, command: dict, now: datetime) -> None:
+    """A Continue in panel whose resume left the hand-started process running (answered
+    `failed` without `external_stopped`, expired unclaimed, or unanswered with its pane absent
+    from two heartbeats): the row is that process's live external row again, at its current generation,
+    `idle` as core found it, so a retry is taken. Nothing ended, so no end is written; the
+    owner gets the not-done notice."""
+    held = command["args"]["stop_external"]
+    conn.execute(
+        "UPDATE sessions SET origin = 'external', state = 'idle', agent_pid = %s, "
+        "agent_pid_start = %s::timestamptz, tmux_name = NULL, pane_pid = NULL, "
+        "start_result_at = NULL, needs_input_kind = NULL, markers = '[]', prompted = false, "
+        "last_activity_at = %s WHERE id = %s",
+        (held["agent_pid"], held["agent_pid_start"], now, row["id"]),
+    )
+    record(conn, row["id"], "core.continue_failed",
+           {"generation": row["generation"], "command_id": command["id"]}, now)
+    _command_not_done(conn, command)
 
 
 def on_command_expired(conn, command: dict, now: datetime) -> None:
@@ -837,21 +1059,27 @@ def on_command_expired(conn, command: dict, now: datetime) -> None:
         _command_not_done(conn, command)
         return
     row = _current_start(conn, command)
-    if row is not None and row["state"] == "starting":
+    if row is None or row["state"] != "starting":
+        return
+    if _stops_external(command):
+        _continue_not_taken(conn, row, command, now)
+    else:
         end_session(conn, row["id"], "start_failed", exit_status=None, now=now,
                     detail=EXPIRED_START)
 
 
 def on_command_timeout(conn, command: dict, now: datetime) -> None:
     """The hook for a claimed command with no result in time. A start or resume then leaves
-    `starting` only by its events or the snapshot; the timeout is recorded."""
+    `starting` only by its events or the snapshot; the timeout is recorded. A Continue in panel
+    included: the resume may have run while core was down, so the next heartbeats decide it
+    (`reconcile`), never the timeout itself."""
     if command["type"] in _NOT_DONE:
         _command_not_done(conn, command)
         return
     if command["type"] in _STARTS and command.get("session_id") is not None:
-        _record(conn, command["session_id"], "core.start_timeout",
-                {"generation": (command.get("args") or {}).get("generation"),
-                 "command_id": command["id"]}, now)
+        record(conn, command["session_id"], "core.start_timeout",
+               {"generation": (command.get("args") or {}).get("generation"),
+                "command_id": command["id"]}, now)
 
 
 # --- reconciliation ---------------------------------------------------------------------------
@@ -860,20 +1088,24 @@ def on_command_timeout(conn, command: dict, now: datetime) -> None:
 def _snapshot_items(snapshot: list[dict]) -> dict[int, dict]:
     items = {}
     for entry in snapshot:
-        if isinstance(entry, dict) and _is_int(entry.get("session_id")) \
-                and _is_int(entry.get("generation")):
+        if isinstance(entry, dict) and is_int(entry.get("session_id")) \
+                and is_int(entry.get("generation")):
             items[entry["session_id"]] = entry
     return items
 
 
-def _start_lost(conn, session_id: int) -> bool:
-    """The newest start/resume was claimed and never answered (`failed` with no result)."""
+def _lost_start(conn, session_id: int) -> dict | None:
+    """The newest start/resume when it was claimed and never answered (`failed` with no
+    result), else None."""
     row = conn.execute(
-        "SELECT status, result FROM machine_commands WHERE session_id = %s "
+        "SELECT * FROM machine_commands WHERE session_id = %s "
         "AND type IN ('start', 'resume') ORDER BY created_at DESC, id DESC LIMIT 1",
         (session_id,),
     ).fetchone()
-    return row is not None and row["status"] == "failed" and row["result"] is None
+    if row is None or row["status"] != "failed" or row["result"] is not None:
+        return None
+    row["id"] = str(row["id"])
+    return row
 
 
 def _absent(key: tuple[int, int]) -> int:
@@ -887,17 +1119,28 @@ def _listed(key: tuple[int, int]) -> None:
         _absences.pop(key, None)
 
 
+def _handed_off(conn, session_id: int) -> bool:
+    """The agent took this generation's Continue on the Mac `stop`: any end then reads
+    `handed_off`, and the agent may hold the handoff record already."""
+    _, view = load_view(conn, session_id, lock=False)
+    return view.handoff_requested
+
+
 def _rebooted(conn, machine_id: int, rows: list[dict], boot_time: datetime, now: datetime) -> set:
-    ended = set()
+    ended, restarted = set(), 0
     for row in rows:
         if row["origin"] == "external":
-            before = row["claude_pid_start"] is not None and row["claude_pid_start"] < boot_time
+            before = row["agent_pid_start"] is not None and row["agent_pid_start"] < boot_time
         else:
             before = row["start_result_at"] is not None and row["start_result_at"] < boot_time
-        if before and end_session(conn, row["id"], "rebooted", exit_status=None, now=now):
+        if not before:
+            continue
+        reason = "handed_off" if _handed_off(conn, row["id"]) else "rebooted"
+        if end_session(conn, row["id"], reason, exit_status=None, now=now):
             ended.add(row["id"])
-    if ended:
-        notice = notify.restarted(_machine_name(conn, machine_id), len(ended), machine_id,
+            restarted += reason == "rebooted"
+    if restarted:
+        notice = notify.restarted(machine_name(conn, machine_id), restarted, machine_id,
                                   boot_time)
         notify.write(conn, notice, session_id=None)
     return ended
@@ -906,7 +1149,7 @@ def _rebooted(conn, machine_id: int, rows: list[dict], boot_time: datetime, now:
 def reconcile(conn, machine_id: int, snapshot: list[dict] | None, boot_time: datetime | None,
               now: datetime) -> None:
     """The heartbeat hook. The boot rule runs on every beat, a null snapshot included; only a
-    non-null snapshot moves platform and local rows. Silence moves nothing."""
+    non-null snapshot moves platform rows. Silence moves nothing."""
     rows = conn.execute(
         "SELECT * FROM sessions WHERE machine_id = %s AND state <> 'ended' ORDER BY id FOR UPDATE",
         (machine_id,),
@@ -926,12 +1169,21 @@ def reconcile(conn, machine_id: int, snapshot: list[dict] | None, boot_time: dat
             continue
         if row["state"] in _LIVE:
             counts = row["start_result_at"] is not None and row["start_result_at"] < now
-            reason, detail = "vanished", None
+            reason, detail, lost = "vanished", None, None
+            if counts and _handed_off(conn, row["id"]):
+                reason = "handed_off"  # a handoff stop that found no pane
         else:
-            counts = _start_lost(conn, row["id"])
+            lost = _lost_start(conn, row["id"])
+            counts = lost is not None
             reason, detail = "start_failed", LOST_START
         if counts and _absent(key) >= 2:
-            end_session(conn, row["id"], reason, exit_status=None, now=now, detail=detail)
+            if lost is not None and _stops_external(lost):
+                # a Continue in panel whose pane two beats did not list: the hand-started
+                # process was not taken over, so the row is its external row again
+                _listed(key)
+                _continue_not_taken(conn, row, lost, now)
+            else:
+                end_session(conn, row["id"], reason, exit_status=None, now=now, detail=detail)
 
 
 def _apply_listed(conn, row: dict, entry: dict, now: datetime) -> None:
@@ -939,10 +1191,10 @@ def _apply_listed(conn, row: dict, entry: dict, now: datetime) -> None:
     moves `starting` to `running`, and gives a live row whose start result was lost its
     `start_result_at`, so the absence and boot rules apply to it."""
     if entry.get("pane_dead") is True:
-        exit_status = entry.get("exit_status") if _is_int(entry.get("exit_status")) else None
+        exit_status = entry.get("exit_status") if is_int(entry.get("exit_status")) else None
         _, view = load_view(conn, row["id"], lock=False)
-        end_session(conn, row["id"], states.end_reason_for(exit_status, view.stop_requested),
-                    exit_status=exit_status, now=now)
+        reason = states.end_reason_for(exit_status, view.stop_requested, view.handoff_requested)
+        end_session(conn, row["id"], reason, exit_status=exit_status, now=now)
     elif row["state"] in _LIVE and row["start_result_at"] is None:
         conn.execute("UPDATE sessions SET start_result_at = %s WHERE id = %s", (now, row["id"]))
     elif row["state"] == "starting":
@@ -951,8 +1203,8 @@ def _apply_listed(conn, row: dict, entry: dict, now: datetime) -> None:
             "pane_pid = COALESCE(%s, pane_pid), last_activity_at = %s WHERE id = %s",
             (now, _pid(entry.get("pane_pid")), now, row["id"]),
         )
-        _record(conn, row["id"], "core.running",
-                {"generation": row["generation"], "via": "snapshot"}, now)
+        record(conn, row["id"], "core.running",
+               {"generation": row["generation"], "via": "snapshot"}, now)
 
 
 # --- reads ------------------------------------------------------------------------------------
@@ -975,7 +1227,6 @@ def serialize_session(row: dict, machine_row: dict, now: datetime) -> dict:
     out["online"] = online
     out["asleep"] = asleep
     out["machine_name"] = machine_row["name"]
-    out["account"] = (machine_row["accounts"] or {}).get("active")
     out["display_state"] = display_state(row["state"], online, asleep)
     out["pr_status"] = prs.status(row.get("pr"))
     return out
@@ -1006,7 +1257,7 @@ def _list_route(ctx):
             machine_id = int(ctx.query["machine_id"])
         except ValueError:
             raise http.HttpError(400, "machine_id must be an integer") from None
-        if not 0 < machine_id <= _ID_MAX:
+        if not 0 < machine_id <= ID_MAX:
             return 200, {"sessions": [], "archived_count": 0}
         where.append("s.machine_id = %s")
         params.append(machine_id)
@@ -1032,6 +1283,19 @@ def _list_route(ctx):
                               for r in listed], "archived_count": archived_count}
 
 
+def _runs_in(conn, row: dict) -> str | None:
+    """Which app runs a hand-started process, from the newest `SessionStart` of the row's
+    generation (the hook adds `runs_in`); null for any other value or none."""
+    found = conn.execute(
+        "SELECT payload->'fields'->>'runs_in' AS runs_in FROM session_events "
+        "WHERE session_id = %s AND type = 'SessionStart' AND payload->>'generation' = %s "
+        "ORDER BY at DESC, id DESC LIMIT 1",
+        (row["id"], str(row["generation"])),
+    ).fetchone()
+    value = found["runs_in"] if found else None
+    return value if value in RUNS_IN else None
+
+
 def _get_route(ctx):
     session_id = http.path_id(ctx.params["id"])
     row = ctx.conn.execute("SELECT * FROM sessions WHERE id = %s", (session_id,)).fetchone()
@@ -1047,6 +1311,15 @@ def _get_route(ctx):
     # what a Duplicate prefills; null for a row no `start` with a prompt began
     out["start_prompt"] = first_prompt(ctx.conn, session_id)
     out["in_worktree"] = in_worktree(ctx.conn, row)
+    from . import handoff  # imported here: handoff builds on this module
+
+    out["handoff_pending"] = (row["state"] != "ended"
+                              and handoff.pending(ctx.conn, session_id, row["generation"]))
+    out["stopping"] = (row["state"] != "ended"
+                       and ctx.conn.execute(_STOPPING, {"sid": session_id}).fetchone()
+                       is not None)
+    out["continue_command"] = handoff.continue_command(row)
+    out["runs_in"] = _runs_in(ctx.conn, row)
     return 200, {
         "session": out,
         "events": list(reversed(recent)),

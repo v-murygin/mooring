@@ -42,6 +42,7 @@ struct ConfigStoreTests {
         #expect(config.lastSet?.key == "roots")
         #expect(config.problem == nil)
         #expect(config.config?.config.rootsEffective == ["/Users/owner"])
+        #expect(config.config?.config.codexHomes == ["/Users/owner/.codex"])
         #expect(status.wm != nil)
         let sets = fake.calls().filter { $0.hasPrefix("config|set|") }
         #expect(sets == [
@@ -49,6 +50,19 @@ struct ConfigStoreTests {
             #"config|set|keep_awake.when|"off"|--json|"#,
         ])
         #expect(fake.calls().prefix(3) == [sets[0], "config|get|--json|", "status|--json|"])
+    }
+
+    @Test func writesCodexHomes() async throws {
+        let fake = try configWm(setAnswer: ContractFiles.text("wm-config-set-v1.json"))
+        let (_, config) = stores(fake)
+
+        let answer = await config.setCodexHomes(["/Users/owner/.codex", "/Users/owner/codex-work"])
+
+        #expect(answer != nil)
+        #expect(config.problem == nil)
+        #expect(fake.calls().filter { $0.hasPrefix("config|set|") } == [
+            #"config|set|codex_homes|["/Users/owner/.codex","/Users/owner/codex-work"]|--json|"#,
+        ])
     }
 
     @Test func aSetHoldsTheControlsUntilTheConfigIsReadBack() async throws {
@@ -99,5 +113,27 @@ struct ConfigStoreTests {
             when: .sessions, power: .ac, display: .allow, lid: .off, batteryFloor: .twenty
         )
         #expect(config.config?.config.keepAwake == defaults)
+    }
+
+    /// The modes a Mac forbids are Tether's mode names, not Claude's flag values.
+    @Test func forbiddenModesAreTetherModeNames() async throws {
+        let fake = try configWm(setAnswer: "{}")
+        let (_, config) = stores(fake)
+
+        await config.load()
+
+        #expect(config.config?.config.forbiddenModes == ["full"])
+    }
+
+    /// The models come from the agent's heartbeat, not from the config; the API key switch does.
+    @Test func theConfigHasTheApiKeySwitchAndNoModels() async throws {
+        let fake = try configWm(setAnswer: "{}")
+        let (_, config) = stores(fake)
+
+        await config.load()
+
+        #expect(config.config?.config.claudeApiKey == false)
+        let values = try ContractFiles.object("wm-config-v1.json")["config"] as? [String: Any]
+        #expect(values?["models"] == nil)
     }
 }

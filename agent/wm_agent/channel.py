@@ -1,18 +1,13 @@
 """The outbound channel: one websocket from this daemon to the panel.
 
 The channel is a window, never a control path: the daemon's loop never awaits, slows down for
-or fails because of this socket. The socket lives in its own thread; `send_frame` only appends
-to a bounded deque that drops the OLDEST and says what it dropped, in the stream. Reconnect is
-exponential with jitter and a cap.
+or fails because of this socket. The socket lives in its own thread; `send_control` only appends
+to a bounded deque that drops the OLDEST. Reconnect is exponential with jitter and a cap.
 
-Frames are JSON with base64: terminal output is arbitrary bytes, and the panel forwards the
-frame verbatim. Up: `out` (to every viewer, or to one with `viewer`), `ack` and other control
-frames, and `chat` / `history` through `send_reliable`, which never drops. Down: `keys`,
-`resize`, and the panel's `attach` (the moment to replay a session's tail to that viewer).
-Down frames dispatch by `t` to the function registered with `handle`; frame contents are never
-logged.
+Frames are JSON. Up: `ack` and other control frames through `send_control`, and `chat` /
+`history` through `send_reliable`, which never drops. Down frames dispatch by `t` to the
+function registered with `handle`; frame contents are never logged.
 """
-import base64
 import collections
 import json
 import logging
@@ -38,17 +33,11 @@ BACKOFF_JITTER_FLOOR = 0.75
 # drops at once is met with a reconnect every second. Sized at the cap.
 HEALTHY_SECONDS = BACKOFF_CAP_SECONDS
 
-# The batch timer: a frame per chunk would be a message per keystroke echo, and 100ms still
-# reads as live.
+# The receive timeout of the socket loop, and so how long a queued frame may wait to be sent.
 FRAME_INTERVAL_SECONDS = 0.1
 
-# The ceiling on ONE frame: a browser handed megabytes in one message stalls. The tail
-# survives (`elide`); the whole output is in the pane log.
-FRAME_MAX_BYTES = 65536
-
-# How many chunks may wait for the socket before the oldest is dropped (the byte ceiling is per
-# frame): a few seconds of a flooding build.
-QUEUE_MAX_CHUNKS = 512
+# How many control frames may wait for the socket before the oldest is dropped.
+QUEUE_MAX_FRAMES = 512
 
 # Handshake and shutdown timeouts: the thread must stay responsive to `stop()`.
 OPEN_TIMEOUT_SECONDS = 10
@@ -62,7 +51,7 @@ NO_PANEL = ("no panel channel configured; sessions run but are not watchable "
 TOKEN_HEADER = "X-WM-Machine-Token"
 
 # The longest the socket thread goes without calling its progress function: the
-# receive timeout is the batch interval, and every backoff sleep is cut into steps
+# receive timeout is the frame interval, and every backoff sleep is cut into steps
 # of at most this.
 PROGRESS_STEP_SECONDS = 5.0
 
@@ -72,34 +61,6 @@ PROGRESS_STEP_SECONDS = 5.0
 # many small frames of a replay leave in one flush. An empty queue takes any one frame.
 CHAT_QUEUE_MAX_FRAMES = 64
 CHAT_QUEUE_MAX_BYTES = 1024 * 1024
-
-
-def encode_out(session, data, viewer=None):
-    """One `out` frame: base64 inside JSON. `viewer` addresses ONE browser and is only ever the
-    id the panel sent in an `attach` frame, so a replay never repaints another viewer's screen."""
-    frame = {"t": "out", "session": session,
-             "b64": base64.b64encode(data).decode()}
-    if viewer is not None:
-        frame["viewer"] = viewer
-    return json.dumps(frame)
-
-
-def marker(text):
-    """An in-stream note that bytes are missing here, on a line of its own: a silent splice
-    would read as continuous output."""
-    return b"\r\n...[" + text + b"]...\r\n"
-
-
-def elide(data, limit=FRAME_MAX_BYTES):
-    """`data` capped to `limit` bytes, keeping the TAIL and saying what it cut. The marker's
-    length comes out of the budget, so the result is within `limit`."""
-    if len(data) <= limit:
-        return data
-    keep = limit - len(marker(b"%d bytes elided" % len(data)))
-    if keep < 1:
-        # a limit smaller than the marker itself (only a test's tiny limit): the marker wins
-        return marker(b"%d bytes elided" % len(data))
-    return marker(b"%d bytes elided" % (len(data) - keep)) + data[-keep:]
 
 
 def backoff_delays(start=BACKOFF_START_SECONDS, cap=BACKOFF_CAP_SECONDS,
@@ -127,20 +88,16 @@ class Channel:
     thread-safe and only `send_reliable` blocks; the socket is touched only by `_run`."""
 
     def __init__(self, url, token, connect=None, interval=FRAME_INTERVAL_SECONDS,
-                 queue_limit=QUEUE_MAX_CHUNKS, frame_max=FRAME_MAX_BYTES):
+                 queue_limit=QUEUE_MAX_FRAMES):
         self.url = url or ""
         self.interval = interval
         self.queue_limit = queue_limit
-        self.frame_max = frame_max
         self._token = token or ""
         # injected by the tests: any object with send/recv/close
         self._connect = connect or _connect
         self._lock = threading.Lock()
-        # (session, bytes) in arrival order; a deque because the bound must drop the OLDEST,
-        # and the caller must never block
-        self._pending = collections.deque()
-        # already-encoded frames for ONE viewer (replays): never batched with the stream,
-        # dropped oldest-first like the other queue
+        # already-encoded control frames in arrival order; a deque because the bound must drop
+        # the OLDEST, and the caller must never block
         self._direct = collections.deque()
         # already-encoded frames that must not be lost (chat, history): a full queue blocks
         # `send_reliable`; cleared on every new connection, whose `on_open` restarts the producer
@@ -150,8 +107,6 @@ class Channel:
         self._open_fn = None
         self._state_fn = None
         self._state_failed = False
-        # session -> bytes the bound cost it, until the next frame says so.
-        self._dropped = {}
         self._handlers = {}
         self._progress = None
         self._progress_failed = False
@@ -165,34 +120,10 @@ class Channel:
 
     # --- what the rest of the daemon calls -----------------------------------
 
-    def send_frame(self, session, data):
-        """Queue a session's bytes. NEVER BLOCKS, NEVER RAISES, MAY DROP; no return value, so
-        no caller can grow a retry queue on it."""
-        if not self.url or not data:
-            return
-        with self._lock:
-            while len(self._pending) >= self.queue_limit:
-                lost_session, lost = self._pending.popleft()
-                self._dropped[lost_session] = (
-                    self._dropped.get(lost_session, 0) + len(lost))
-            self._pending.append((session, data))
-
-    def send_replay(self, session, viewer, data):
-        """Queue one session's tail for ONE viewer (the id from the panel's `attach`). Same
-        contract as `send_frame`; sent whole, so the per-session coalescing never merges a
-        replay into every viewer's live output."""
-        if not self.url or not data:
-            return
-        frame = encode_out(session, elide(data, self.frame_max), viewer)
-        with self._lock:
-            while len(self._direct) >= self.queue_limit:
-                self._direct.popleft()
-            self._direct.append(frame)
-
     def send_control(self, frame):
-        """Queue one control frame (an ack) up. Same contract as `send_frame`: never
-        blocks, never raises, may drop. It goes on the direct queue, so it is sent
-        before the next batch of output. A frame that does not encode is dropped."""
+        """Queue one control frame (an ack) up. NEVER BLOCKS, NEVER RAISES, MAY DROP; no
+        return value, so no caller can grow a retry queue on it. A frame that does not encode
+        is dropped."""
         if not self.url or not isinstance(frame, dict):
             return
         try:
@@ -248,8 +179,8 @@ class Channel:
     def handle(self, kind, fn):
         """Register the function for down frames whose `t` is `kind`; a second
         registration for the same kind replaces the first. Called on this class's
-        own thread, so it must not block for long: it delays the next batch of
-        output, though nothing else in the daemon."""
+        own thread, so it must not block for long: it delays the frames queued up,
+        though nothing else in the daemon."""
         self._handlers[kind] = fn
 
     def on_progress(self, fn):
@@ -349,14 +280,14 @@ class Channel:
 
     def _pump(self, conn):
         """Send what is queued, then wait for a command, and repeat. The receive timeout is the
-        batch timer, so one thread serves both directions without a lock."""
+        frame interval, so one thread serves both directions without a lock."""
         while not self._stopping.is_set():
             self._tick()
             self._flush(conn)
             try:
                 raw = conn.recv(timeout=self.interval)
             except TimeoutError:
-                # nothing was said in that window: the panel speaks only when a human types
+                # nothing was said in that window
                 continue
             self._deliver(raw)
 
@@ -364,11 +295,8 @@ class Channel:
         # Reliable frames first: their producer is blocked until there is room.
         for frame in self._reliable_batch():
             conn.send(frame)
-        # the replays next, so an attaching viewer gets the tail BEFORE the live bytes
         for frame in self._direct_batch():
             conn.send(frame)
-        for session, data in self._batch():
-            conn.send(encode_out(session, data))
 
     def _reliable_batch(self):
         with self._reliable_room:
@@ -383,27 +311,6 @@ class Channel:
             frames = list(self._direct)
             self._direct.clear()
         return frames
-
-    def _batch(self):
-        """Everything queued, coalesced into one frame per session in arrival order. The queue
-        is emptied under the lock and encoded outside it."""
-        with self._lock:
-            pending = list(self._pending)
-            self._pending.clear()
-            dropped, self._dropped = self._dropped, {}
-        merged = {}
-        for session, chunk in pending:
-            merged.setdefault(session, []).append(chunk)
-        for session in dropped:
-            # a session whose only news this tick is lost bytes still says so
-            merged.setdefault(session, [])
-        batch = []
-        for session, chunks in merged.items():
-            lost = dropped.get(session, 0)
-            note = marker(b"%d bytes dropped" % lost) if lost else b""
-            data = elide(b"".join(chunks), max(self.frame_max - len(note), 1))
-            batch.append((session, note + data))
-        return batch
 
     def _deliver(self, raw):
         """Hand one down frame to the function registered for its kind. An unparseable frame is

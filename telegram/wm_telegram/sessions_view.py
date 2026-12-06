@@ -3,9 +3,11 @@
 Every press re-reads core; a card carries its back token. A Stop confirm posts once per ask on a
 card message (`ui.once`): asking again may post again, since core's stop is a command the Mac may
 never take. Resume posts only for an ended session, so a double tap reads the next generation and
-re-renders the card. Resume of a session with no model of its own asks Opus or Sonnet first.
-[Schedule] offers the presets, Telegram's only way to create a schedule; a preset posts
-`{from_session, recurrence}` once per message.
+re-renders the card. Resume of a session with no model of its own uses the Mac's default model.
+Continue in panel (a hand-started session, idle: asks first) and Continue on the Mac (a live
+platform session; in a turn: after the turn, or interrupt through the panel first) post once per
+card message. [Schedule] offers the presets, Telegram's only way to create a schedule; a preset
+posts `{from_session, recurrence}` once per message.
 """
 
 import posixpath
@@ -15,19 +17,27 @@ from .core import CoreDown, CoreRefused
 from .tgapi import esc, topic_gone, unwrap
 
 PAGE_ROWS = 8
+OPTION_CHARS = 40
 OFFLINE_STATE = "unknown - machine offline"
 ASLEEP_STATE = "unknown - machine asleep"
 DIALOG_KINDS = frozenset({"permission", "question", "elicitation", "notify"})
-TERMINAL_KINDS = frozenset({"startup", "quota"})
+TERMINAL_KINDS = frozenset({"startup"})
 # The needs-input kind as a list line reads it, and as a card's state line does.
 KIND_WORDS = {"permission": "permission", "question": "question", "elicitation": "MCP input",
               "notify": "waiting", "ask": "ask", "startup": "startup", "quota": "usage limit"}
 CARD_KIND_WORDS = {**KIND_WORDS, "permission": "permission request",
                    "startup": "waiting at startup"}
-TERMINAL_NOTE = "Open the terminal in the panel to answer this one."
-EXTERNAL_NOTE = "Started outside the platform - read-only"
+NOT_STARTED_NOTE = "The agent did not start - stop this session and start it again."
+# a hand-started session reads "read-only" only while no Continue in panel is offered
+EXTERNAL_NOTE = "Started outside the platform"
+READ_ONLY_NOTE = f"{EXTERNAL_NOTE} - read-only"
 ALREADY_SENT = "Already sent"
 ALREADY_RESUMED = "Already resumed"
+IN_A_TURN = "It is in a turn - continue once it ends"
+# `runs_in` of a hand-started session -> where Continue in panel stops it; none reads "your
+# terminal".
+RUNS_IN_WORDS = {"terminal": "your terminal", "desktop": "Claude Code Desktop",
+                 "ide": "your IDE"}
 REPORT_CHARS = 300
 CWD_CHARS = 1000  # a whole card stays far below Telegram's 4096
 
@@ -212,6 +222,8 @@ def _worktree_line(row: dict) -> str | None:
 
 def _card_text(row: dict, answer: dict) -> str:
     where = [ui.short(row.get("machine_name"), 60)]
+    if row.get("agent") not in (None, actions.CLAUDE):
+        where.append(actions.agent_label(row["agent"]))
     if row.get("account") is not None:
         where.append(f"account #{row['account']}")
     where += [row[key] for key in ("model", "effort", "permission_mode") if row.get(key)]
@@ -236,14 +248,24 @@ def _card_text(row: dict, answer: dict) -> str:
 
 
 def _notes(row: dict, answer: dict) -> list[str]:
-    """The card's notes: read-only, answer in the terminal, or why no answer buttons."""
+    """The card's notes: an agent that runs shell commands without asking, read-only, a handoff
+    waiting or done, the agent did not start, or why no answer buttons."""
     notes = []
+    mac = esc(ui.short(row.get("machine_name"), 60))
+    label = actions.agent_label(row.get("agent") or actions.CLAUDE)
+    if warning := ui.gates_warning(label, row.get("capabilities")):
+        notes.append(esc(warning))
     if row.get("origin") == "external":
-        notes.append(EXTERNAL_NOTE)
+        offered = row.get("state") == "ended" or _can_continue_in_panel(row)
+        notes.append(EXTERNAL_NOTE if offered else READ_ONLY_NOTE)
+    if row.get("handoff_pending") and row.get("state") != "ended":
+        notes.append(f"Continues on {mac} once this turn ends")
+    if row.get("state") == "ended" and row.get("end_reason") == "handed_off":
+        notes.append(f"Continued on {mac}: <code>tether continue {esc(row['id'])}</code>")
     if row.get("state") == "needs_input" and row.get("origin") != "external":
         kind = _kind(row)
         if kind in TERMINAL_KINDS:
-            notes.append(TERMINAL_NOTE)
+            notes.append(NOT_STARTED_NOTE)
         elif kind in DIALOG_KINDS and not ((answer.get("buttons") or answer.get("questions"))
                                            and _open_marker(row)):
             notes.append(esc(answer.get("reason") or "Answer in the panel"))
@@ -255,6 +277,8 @@ def _card_rich(row: dict, answer: dict) -> str:
     details."""
     state = _state_line(row) + (" · archived" if row.get("archived_at") else "")
     fields = [("State", state), ("Machine", esc(ui.short(row.get("machine_name"), 60)))]
+    if row.get("agent") not in (None, actions.CLAUDE):
+        fields.append(("Agent", esc(actions.agent_label(row["agent"]))))
     if row.get("account") is not None:
         fields.append(("Account", f"#{esc(row['account'])}"))
     setup = [row[key] for key in ("model", "effort", "permission_mode") if row.get(key)]
@@ -285,6 +309,21 @@ def _open_marker(row: dict) -> int | None:
     return markers[0].get("id") if len(markers) == 1 else None
 
 
+def _can_continue_in_panel(row: dict) -> bool:
+    """A hand-started session is taken over only between turns, with no dialog open."""
+    return (row.get("origin") == "external" and row.get("state") == "idle"
+            and not row.get("markers"))
+
+
+def _can_continue_on_mac(row: dict) -> bool:
+    """A live platform session whose agent reopens a conversation on the Mac, with no handoff
+    waiting yet and no stop sent."""
+    return (row.get("origin") == "platform"
+            and row.get("state") in ("running", "idle", "needs_input")
+            and (row.get("capabilities") or {}).get("continue_on_mac") is True
+            and not row.get("handoff_pending") and not row.get("stopping"))
+
+
 def _row_one(row: dict, answer: dict, b: str) -> list[list]:
     s = row["id"]
     stop = ui.button("Stop", nav.stop(s, b))
@@ -292,25 +331,39 @@ def _row_one(row: dict, answer: dict, b: str) -> list[list]:
         keep = (ui.button("Unarchive", nav.unarchive(s, b)) if row.get("archived_at")
                 else ui.button("Archive", nav.archive(s, b)))
         if row.get("origin") == "external":
-            return [[ui.button("Resume in platform", nav.resume_now(s, b)),
+            return [[ui.button("Continue in panel", nav.resume_now(s, b)),
                      ui.button("with message", nav.resume_prompt(s)), keep]]
         return [[ui.button("Resume", nav.resume_now(s, b)),
                  ui.button("Resume with message", nav.resume_prompt(s)), keep]]
     if row.get("origin") == "external":
+        if _can_continue_in_panel(row):
+            return [[ui.button("Continue in panel", nav.continue_in_panel(s, b))]]
         return []
     if row.get("state") == "needs_input":
         kind = _kind(row)
-        if kind == "ask":
+        if kind in ("ask", "quota"):
             return [[ui.button("Reply", nav.type_prompt(s)), stop]]
         if kind in TERMINAL_KINDS:
             return [[stop]]
         marker = _open_marker(row)
         if marker is None:
             return []
-        if answer.get("questions"):
+        questions = answer.get("questions") or []
+        if len(questions) == 1 and not questions[0]["multi"]:
+            # one single-select question: each option answers in one tap
+            return [*[[ui.button(ui.short(option, OPTION_CHARS), f"ans:{s}:{marker}:{i}")]
+                      for i, option in enumerate(questions[0]["options"])],
+                    [ui.button("Other...", f"aq:{s}:{marker}:go")]]
+        if questions:
             return [[ui.button("Answer", f"aq:{s}:{marker}:go", style="primary")]]
-        return [[ui.button(button["label"], f"ans:{s}:{marker}:{button['choice']}")]
-                for button in answer.get("buttons") or []]
+        offered = answer.get("buttons") or []
+        tool = row["markers"][0].get("tool_name")
+        rows = [[ui.button(ui.decision_label(button["decision"], tool),
+                           f"ans:{s}:{marker}:{button['decision']}")]
+                for button in offered]
+        if any(button["decision"] == "deny" for button in offered):  # deny, then say why
+            rows.append([ui.button("Other...", f"ans:{s}:{marker}:other")])
+        return rows
     return [[ui.button("Type", nav.type_prompt(s)), stop]]
 
 
@@ -318,11 +371,13 @@ def _card_markup(ctx, row: dict, answer: dict, b: str) -> dict:
     s = row["id"]
     two = [ui.url_button("Open in panel", ui.session_url(ctx, s)),
            ui.button("Refresh", nav.card(s, b))]
-    if row.get("origin") in ("platform", "local"):
+    if row.get("origin") == "platform":
         two.append(ui.button("Schedule", nav.schedule_presets(s, b)))
     if ctx.topics and not row.get("archived_at"):
         two.append(ui.button("Topic", nav.topic(s)))
-    return ui.keyboard(_row_one(row, answer, b) + [
+    move = ([[ui.button("Continue on the Mac", nav.continue_on_mac(s, b))]]
+            if _can_continue_on_mac(row) else [])
+    return ui.keyboard(_row_one(row, answer, b) + move + [
         two,
         [ui.button("Back", nav.back_target(b)), ui.button("Machine", nav.machine(row["machine_id"])),
          ui.button("Home", nav.home())],
@@ -413,27 +468,9 @@ def _release(ctx, callback: dict, action: str, row: dict) -> None:
                callback["message"]["message_id"])
 
 
-def _needs_model(row: dict) -> bool:
-    """An ended external or `wm run` row has no model, effort or mode of its own, and core
-    refuses to resume it without them."""
-    return row.get("state") == "ended" and not (
-        row.get("model") and row.get("effort") and row.get("permission_mode"))
-
-
-def _model_step(row: dict, b: str) -> tuple[str, dict]:
-    """Resume of a session with no model of its own: pick one (effort high, mode auto)."""
-    s = row["id"]
-    text = (f"<b>Resume {esc(ui.short(_name(row), 60))}</b>\n"
-            "Which model? Effort high, mode auto.")
-    return text, ui.keyboard([
-        [ui.button(word.capitalize(), nav.resume_now(s, b, code))
-         for code, word in nav.MODELS.items()],
-        [ui.button("Cancel", nav.card(s, b))]])
-
-
 def _act(ctx, callback: dict, route, action: str) -> None:
-    """`sx`, `sxc` and `rn`: read the session, then ask (the stop confirm, the resume model
-    step), post once, or re-render."""
+    """`sx`, `sxc` and `rn`: read the session, then ask (the stop confirm), post once, or
+    re-render."""
     s, b = route.args["s"], route.args["b"]
     try:
         body = _detail(ctx, s)
@@ -469,15 +506,11 @@ def _act(ctx, callback: dict, route, action: str) -> None:
         # a double tap (core started the next generation) or a stale card: nothing to resume
         ui.show(ctx, callback, *_card_of(ctx, body, b), toast=ALREADY_RESUMED)
         return
-    model = route.args.get("model")
-    if action == "resume" and model is None and _needs_model(row):
-        ui.show(ctx, callback, *_model_step(row, b))
-        return
     if not _guarded(ctx, callback, action, row):
         ctx.tg.answer_callback(callback["id"], ALREADY_SENT)
         return
     ok, toast = (actions.stop(ctx, s) if action == "stop"
-                 else actions.resume(ctx, s, model=model))
+                 else actions.resume_session(ctx, row))
     if not ok:
         # core did nothing (refused, or never reached): a later press may try again
         _release(ctx, callback, action, row)
@@ -486,6 +519,115 @@ def _act(ctx, callback: dict, route, action: str) -> None:
             return
     text, markup = render_card(ctx, s, b)
     ui.show(ctx, callback, text, markup, toast=toast)
+
+
+def _read_press(ctx, callback: dict, s: int, b: str, keep: str | None = None) -> dict | None:
+    """The session's detail for a press of a handoff button; None once the press is answered:
+    the core-down or refused screen, "not found", or, with `keep`, a toast that leaves the
+    screen as it is (nothing was sent)."""
+    try:
+        body = _detail(ctx, s)
+    except CoreDown:
+        if keep is not None:
+            ctx.tg.answer_callback(callback["id"], f"{ui.CORE_DOWN} - {keep}")
+        else:
+            ui.show(ctx, callback, *ui.core_down(nav.card(s, b)))
+        return None
+    except CoreRefused as err:
+        ui.show(ctx, callback, *ui.refused(err.detail, nav.card(s, b)))
+        return None
+    if body is None:
+        ui.show(ctx, callback, *_missing(s, b))
+        return None
+    return body
+
+
+def _continue_in_panel(ctx, callback: dict, route) -> None:
+    """`cp` asks, `cpc` resumes a hand-started session that is idle: the agent stops its
+    process first. A stale card (the session is in a turn, ended, or already ours) posts
+    nothing and re-renders."""
+    s, b = route.args["s"], route.args["b"]
+    confirm = route.prefix == "cpc"
+    body = _read_press(ctx, callback, s, b, keep="not continued" if confirm else None)
+    if body is None:
+        return
+    row = body["session"]
+    if row.get("origin") != "external":
+        ui.show(ctx, callback, *_card_of(ctx, body, b), toast=ALREADY_RESUMED)
+        return
+    if not _can_continue_in_panel(row):
+        toast = None
+        if row.get("markers") and row.get("state") in ("idle", "needs_input"):
+            toast = ui.short(f"A dialog is open in the terminal on "
+                             f"{ui.short(row.get('machine_name'), 60)} - answer it first",
+                             ui.TOAST_CHARS)
+        elif row.get("state") != "ended":
+            toast = IN_A_TURN
+        ui.show(ctx, callback, *_card_of(ctx, body, b), toast=toast)
+        return
+    if not confirm:
+        where = RUNS_IN_WORDS.get(row.get("runs_in"), "your terminal")
+        mac = esc(ui.short(row.get("machine_name"), 60))
+        text = (f"<b>Continue {esc(ui.short(_name(row), 60))} in the panel?</b>\n"
+                f"Stops it in {where} on {mac}, then the conversation goes on here.")
+        ui.show(ctx, callback, text, ui.keyboard([[
+            ui.button("Continue in panel", nav.continue_in_panel(s, b, confirm=True),
+                      style="primary"),
+            ui.button("Cancel", nav.card(s, b))]]))
+        return
+    if not _guarded(ctx, callback, "resume", row):
+        ctx.tg.answer_callback(callback["id"], ALREADY_SENT)
+        return
+    ok, toast = actions.resume_session(ctx, row)
+    if not ok:
+        _release(ctx, callback, "resume", row)
+    ui.show(ctx, callback, *render_card(ctx, s, b), toast=toast)
+
+
+def _interrupt_failed(result: str, row: dict) -> str:
+    if result == "offline":
+        return f"{ui.short(row.get('machine_name'), 60)} is offline - not interrupted"
+    if result == "core_unreachable":
+        return f"{ui.CORE_DOWN} - not interrupted"
+    return f"cs-{row['id']} could not be interrupted - not continued"
+
+
+def _continue_on_mac(ctx, callback: dict, route) -> None:
+    """`mc`, `mca` and `mci`: Continue on the Mac. In a turn `mc` asks which way; `mca` hands
+    off at once (core waits for the turn to end) and `mci` interrupts the turn first, through
+    the panel, then hands off. Core refuses what no longer fits (ended, hand-started, still
+    starting, already waiting), and its words are the toast."""
+    s, b = route.args["s"], route.args["b"]
+    acting = route.prefix != "mc"
+    body = _read_press(ctx, callback, s, b, keep="not continued" if acting else None)
+    if body is None:
+        return
+    row = body["session"]
+    in_turn = row.get("state") in ("running", "needs_input")
+    if route.prefix == "mc" and in_turn and not row.get("handoff_pending"):
+        _release(ctx, callback, "handoff", row)  # a fresh ask: its press is a first one
+        text = (f"<b>Continue {esc(ui.short(_name(row), 60))} on the Mac?</b>\n"
+                f"A turn is running on {esc(ui.short(row.get('machine_name'), 60))}. It can end "
+                "first, or be interrupted now.")
+        ui.show(ctx, callback, text, ui.keyboard([
+            [ui.button("After this turn", nav.continue_on_mac_after(s, b)),
+             ui.button("Interrupt now", nav.continue_on_mac_now(s, b), style="danger")],
+            [ui.button("Cancel", nav.card(s, b))]]))
+        return
+    if not _guarded(ctx, callback, "handoff", row):
+        ctx.tg.answer_callback(callback["id"], ALREADY_SENT)
+        return
+    if route.prefix == "mci" and in_turn:
+        result = ctx.panel.interrupt(s) if ctx.panel is not None else "unreachable"
+        if result != "sent":  # nothing happened: the choice stays, and may be pressed again
+            _release(ctx, callback, "handoff", row)
+            ctx.tg.answer_callback(callback["id"],
+                                   ui.short(_interrupt_failed(result, row), ui.TOAST_CHARS))
+            return
+    ok, toast = actions.handoff(ctx, row)
+    if not ok:
+        _release(ctx, callback, "handoff", row)
+    ui.show(ctx, callback, *render_card(ctx, s, b), toast=toast)
 
 
 def _archive(ctx, callback: dict, route) -> None:
@@ -621,6 +763,10 @@ def handle(ctx, callback: dict, route) -> None:
         _act(ctx, callback, route, "stop")
     elif route.prefix == "rn":
         _act(ctx, callback, route, "resume")
+    elif route.prefix in ("cp", "cpc"):
+        _continue_in_panel(ctx, callback, route)
+    elif route.prefix in ("mc", "mca", "mci"):
+        _continue_on_mac(ctx, callback, route)
     elif route.prefix in ("sa", "su"):
         _archive(ctx, callback, route)
     elif route.prefix == "tp":

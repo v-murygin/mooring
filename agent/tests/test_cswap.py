@@ -121,9 +121,10 @@ def test_version_reads_the_first_semver_or_none():
     assert Cswap(run=Recorder(raises=subprocess.TimeoutExpired(["cswap"], 30.0))).version() is None
 
 
-def test_heartbeat_accounts_is_none_when_cswap_fails_or_is_missing(monkeypatch):
+def test_heartbeat_accounts_is_none_when_cswap_fails_and_raises_when_missing(monkeypatch):
     monkeypatch.setattr(cswap_mod, "_process_cmdlines", list)
-    assert heartbeat_accounts(Cswap(run=Recorder(raises=FileNotFoundError(2, "x")))) is None
+    with pytest.raises(cswap_mod.CswapMissing):
+        heartbeat_accounts(Cswap(run=Recorder(raises=FileNotFoundError(2, "x"))))
     assert heartbeat_accounts(Cswap(run=Recorder("", returncode=1, stderr="bad"))) is None
     assert heartbeat_accounts(Cswap(run=Recorder(json.dumps(OBJECT))))["auto_running"] is False
 
@@ -168,3 +169,12 @@ def test_a_0_29_row_with_no_alias_key_gives_alias_none():
     row = {"number": 4, "email": "d@example.com", "active": True, "usage": None}
     accounts = Cswap(run=Recorder(json.dumps({"activeAccountNumber": 4, "accounts": [row]}))).list()
     assert accounts.items[0].alias is None and accounts.active == 4
+
+
+def test_run_prefix_runs_one_account_with_the_shared_history():
+    assert cswap_mod.run_prefix("/x/cswap", 2) == ["/x/cswap", "run", "2", "--share-history",
+                                                   "--"]
+    for bad in (0, -1, True, "2"):
+        with pytest.raises(ValueError):
+            cswap_mod.run_prefix("/x/cswap", bad)
+

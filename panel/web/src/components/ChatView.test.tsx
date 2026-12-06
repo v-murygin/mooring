@@ -1,28 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
+import { subagentRun, TURN_UPDATES } from '@/chat/__fixtures__/items'
+import { COMMON_FIELDS, ItemStore, KIND_FIELDS, type ItemUpdate } from '@/chat/items'
 import type { ChatFrame, SessionSocket } from '@/lib/sessionSocket'
 
 // jsdom has no layout, so the real virtualizer would draw nothing. This one
 // hands back every item and records what it was asked for.
-const { virtualizerCalls, builds, paints, windowed } = vi.hoisted(() => ({
+const { virtualizerCalls, paints, windowed } = vi.hoisted(() => ({
   virtualizerCalls: [] as Array<{ count: number; measureElement?: unknown }>,
-  builds: { count: 0 },
   // The rows drawn, as the indexes the virtualizer would keep mounted; null draws all.
   windowed: { from: null as number | null },
   // Animation frames, run only when a test says the browser painted.
   paints: [] as Array<() => void>,
 }))
-vi.mock('@/chat/model', async (importOriginal) => {
-  const real = await importOriginal<typeof import('@/chat/model')>()
-  return {
-    ...real,
-    buildConversation: (...args: Parameters<typeof real.buildConversation>) => {
-      builds.count += 1
-      return real.buildConversation(...args)
-    },
-  }
-})
 vi.mock('@tanstack/react-virtual', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-virtual')>()),
   useVirtualizer: (opts: { count: number; measureElement?: unknown; getItemKey?: (i: number) => unknown }) => {
@@ -34,15 +25,12 @@ vi.mock('@tanstack/react-virtual', async (importOriginal) => ({
       getVirtualItems: () => items,
       getTotalSize: () => opts.count * 40,
       measureElement: () => {},
-      // Every row ever drawn is 40 high, as the real cache keeps a size per key.
       itemSizeCache: { get: () => 40 },
     }
   },
 }))
 
 import { ChatView } from './ChatView'
-
-const MAIN = { main: 's1' }
 
 /** A SessionSocket with only the chat half live. */
 function fakeSocket(opts: { connection?: 'open' | 'closed'; online?: boolean } = {}) {
@@ -59,21 +47,6 @@ function fakeSocket(opts: { connection?: 'open' | 'closed'; online?: boolean } =
     onConnection: (cb: (c: 'open' | 'closed') => void) => { cb(opts.connection ?? 'open'); return () => {} },
     onAgent: (cb: (online: boolean) => void) => { cb(opts.online ?? true); return () => {} },
   } as unknown as SessionSocket
-  // Each file's lines laid end to end, as the agent sends them.
-  const offsets = new Map<string, number>()
-  const push = (lines: unknown[], file: unknown = MAIN) => {
-    const f = file as { main?: string; subagent?: string }
-    const key = f.main !== undefined ? `main:${f.main}` : `subagent:${f.subagent}`
-    let offset = offsets.get(key) ?? 0
-    const entries = lines.map((l) => {
-      const line = JSON.stringify(l)
-      const entry = { start: offset, end: offset + line.length + 1, line }
-      offset = entry.end
-      return entry
-    })
-    offsets.set(key, offset)
-    deliver({ t: 'chat', file, entries })
-  }
   function receive(frame: ChatFrame) {
     act(() => { for (const cb of [...chat]) cb(frame) })
   }
@@ -81,6 +54,9 @@ function fakeSocket(opts: { connection?: 'open' | 'closed'; online?: boolean } =
     receive(frame)
     paint()
   }
+  /** Updates in one frame, the replay done, painted. */
+  const push = (items: ItemUpdate[], extra: Partial<ChatFrame> = {}) =>
+    deliver({ t: 'chat', items, replay_done: true, ...extra })
   const refuse = () => { act(() => { for (const cb of [...errors]) cb() }) }
   return { socket, push, deliver, receive, refuse, state, resumes }
 }
@@ -89,27 +65,12 @@ function paint() {
   act(() => { for (const cb of paints.splice(0)) cb() })
 }
 
-const user = (uuid: string, content: string) => ({ type: 'user', uuid, message: { role: 'user', content } })
-const toolUse = (uuid: string, id: string, name: string, input: unknown) => ({
-  type: 'assistant', uuid, message: { id: `m-${uuid}`, role: 'assistant', content: [{ type: 'tool_use', id, name, input }] },
+const user = (id: string, text: string): ItemUpdate => ({ op: 'started', id, kind: 'user', text })
+const reply = (id: string, text: string): ItemUpdate => ({ op: 'started', id, kind: 'message', text })
+const bash = (id: string, command: string): ItemUpdate => ({
+  op: 'started', id, kind: 'tool', name: 'Bash', tool_kind: 'command', title: command,
+  input: { command }, detail: { command }, status: 'running',
 })
-const toolResult = (uuid: string, id: string, isError = false) => ({
-  type: 'user', uuid, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok', is_error: isError }] },
-})
-const TASK_FILE = { subagent: 'a1', tool_use_id: 'toolu_task', agent_type: 'Explore' }
-/** A Task call and its subagent's `steps` Read calls, the last one still running. */
-function taskRun(push: (lines: unknown[], file?: unknown) => void, steps: number) {
-  push([
-    user('u0', 'look around'),
-    toolUse('t0', 'toolu_task', 'Task', { description: 'Explore the repo', prompt: 'Read the files', subagent_type: 'Explore' }),
-  ])
-  const lines: unknown[] = [user('s-u', 'Read the files')]
-  for (let n = 1; n <= steps; n++) {
-    lines.push(toolUse(`s${n}`, `toolu_r${n}`, 'Read', { file_path: `/repo/file${n}.ts` }))
-    if (n < steps) lines.push(toolResult(`s${n}r`, `toolu_r${n}`, n === 2))
-  }
-  push(lines, TASK_FILE)
-}
 /** jsdom has no layout: the box's geometry is the test's. */
 function geometry(box: HTMLElement, at: { height: number; top: number }) {
   Object.defineProperty(box, 'scrollHeight', { get: () => at.height })
@@ -123,9 +84,6 @@ function setOpen(details: HTMLDetailsElement, open: boolean) {
     fireEvent(details, new Event('toggle'))
   })
 }
-const reply = (uuid: string, text: string) => ({
-  type: 'assistant', uuid, message: { id: `m-${uuid}`, role: 'assistant', content: [{ type: 'text', text }] },
-})
 
 beforeEach(() => {
   virtualizerCalls.length = 0
@@ -144,6 +102,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 describe('ChatView', () => {
@@ -175,110 +134,102 @@ describe('ChatView', () => {
     const { socket, push } = fakeSocket()
     render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
     const box = screen.getByRole('region', { name: 'Conversation' })
-    // jsdom has no layout: the box's geometry is the test's.
-    let height = 1000
-    let top = 0
-    Object.defineProperty(box, 'scrollHeight', { get: () => height })
-    Object.defineProperty(box, 'clientHeight', { get: () => 300 })
-    Object.defineProperty(box, 'scrollTop', { get: () => top, set: (v: number) => { top = v } })
+    const at = { height: 1000, top: 0 }
+    geometry(box, at)
 
     push([user('u1', 'one')])
-    expect(top).toBe(1000)
-    height = 1400
+    expect(at.top).toBe(1000)
+    at.height = 1400
     push([user('u2', 'two')])
-    expect(top).toBe(1400)
+    expect(at.top).toBe(1400)
 
-    // The reader scrolls up: new lines no longer move the box.
-    top = 200
+    // The reader scrolls up: new items no longer move the box.
+    at.top = 200
     fireEvent.scroll(box)
-    height = 1800
+    at.height = 1800
     push([user('u3', 'three')])
-    expect(top).toBe(200)
+    expect(at.top).toBe(200)
 
     // Back at the end, it follows again.
-    top = 1800 - 300
+    at.top = 1800 - 300
     fireEvent.scroll(box)
-    height = 2200
+    at.height = 2200
     push([user('u4', 'four')])
-    expect(top).toBe(2200)
+    expect(at.top).toBe(2200)
   })
 
   it('jump to latest shows after scrolling up and re-pins on press', () => {
     const { socket, push } = fakeSocket()
     render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
     const box = screen.getByRole('region', { name: 'Conversation' })
-    let height = 1000
-    let top = 0
-    Object.defineProperty(box, 'scrollHeight', { get: () => height })
-    Object.defineProperty(box, 'clientHeight', { get: () => 300 })
-    Object.defineProperty(box, 'scrollTop', { get: () => top, set: (v: number) => { top = v } })
+    const at = { height: 1000, top: 0 }
+    geometry(box, at)
     const jump = () => screen.queryByRole('button', { name: 'Jump to latest' })
 
     push([user('u1', 'one')])
-    expect(top).toBe(1000)
+    expect(at.top).toBe(1000)
     expect(jump()).toBeNull()
 
-    // The reader scrolls up: the button shows, and new lines leave the box be.
-    top = 200
+    at.top = 200
     fireEvent.scroll(box)
     expect(jump()).not.toBeNull()
-    height = 1400
+    at.height = 1400
     push([user('u2', 'two')])
-    expect(top).toBe(200)
+    expect(at.top).toBe(200)
 
-    // Pressed: at the end, the button gone, and following again.
     fireEvent.click(jump()!)
-    expect(top).toBe(1400)
+    expect(at.top).toBe(1400)
     expect(jump()).toBeNull()
     expect(document.activeElement).toBe(box)
-    height = 1800
+    at.height = 1800
     push([user('u3', 'three')])
-    expect(top).toBe(1800)
+    expect(at.top).toBe(1800)
   })
 
-  it('renders frames as conversation items', () => {
+  it('renders frames as chat items, and resumes from the last since', () => {
     const { socket, push, state, resumes } = fakeSocket()
     render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
     // It asks for the stream on mount, from an empty since.
     expect(resumes).toEqual([{}])
-    expect(screen.getByText('Loading conversation…')).toBeInTheDocument()
-    push([user('u1', 'hello there'), reply('a1', 'general kenobi')])
-    expect(screen.getByText('hello there')).toBeInTheDocument()
-    expect(screen.getByText('general kenobi')).toBeInTheDocument()
+    push(TURN_UPDATES, { since: { 'main:s1': 900 } })
+    expect(screen.getByText('run the tests')).toBeInTheDocument()
+    expect(screen.getByText('the suite')).toBeInTheDocument()
+    expect(screen.getByText('Grep')).toBeInTheDocument()
     expect(screen.queryByText('No conversation yet')).toBeNull()
-    // The socket reads the view's own since.
-    expect(Object.keys(state.since())).toEqual(['main:s1'])
+    // The socket reads the view's own since for its next chat-resume.
+    expect(state.since()).toEqual({ 'main:s1': 900 })
   })
 
-  it('a gap re-attaches from the view', () => {
-    const { socket, push, deliver, resumes } = fakeSocket()
-    render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
-    push([user('u1', 'one')])
-    const end = JSON.stringify(user('u1', 'one')).length + 1
-    expect(resumes).toEqual([{}])
-    // A frame that starts past the end of what was taken.
-    deliver({ t: 'chat', file: MAIN, entries: [{ start: end + 50, end: end + 90, line: JSON.stringify(user('u9', 'later')) }] })
-    expect(resumes).toEqual([{}, { 'main:s1': end }])
-    expect(screen.queryByText('later')).toBeNull()
-  })
-
-  it('the debug toggle shows hidden entries', () => {
+  it("a subagent's steps stay inside its row", () => {
     const { socket, push } = fakeSocket()
-    const { unmount } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
-    push([
-      { type: 'api-request', id: 'r1', sessionId: 's1' },
-      user('u1', 'visible'),
-      { type: 'attachment', uuid: 'att1', attachment: { type: 'skill_listing' } },
-    ])
+    const { container } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    push([user('u1', 'look around'), ...subagentRun(4)])
+    expect(container.querySelectorAll('[data-index]')).toHaveLength(2)
+    expect(screen.getByText('4 steps')).toBeInTheDocument()
+  })
+
+  it('the debug toggle shows each item as JSON', () => {
+    const { socket, push } = fakeSocket()
+    const { container, unmount } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    push([user('u1', 'visible'), bash('toolu_1', 'ls -la'),
+      { op: 'started', id: 'n1', kind: 'notice', notice_kind: 'attachment', text: 'file notes.md' }])
     expect(screen.getByText('visible')).toBeInTheDocument()
-    expect(screen.queryByText('api-request')).toBeNull()
-    expect(screen.queryByText('skill_listing')).toBeNull()
+    // An attachment notice is context, not conversation: only in debug.
+    expect(screen.queryByText('file notes.md')).toBeNull()
     const toggle = screen.getByRole('button', { name: 'Debug' })
     expect(toggle).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByText('api-request')).toBeInTheDocument()
-    expect(screen.getByText('skill_listing')).toBeInTheDocument()
+    expect(screen.getByText('file notes.md')).toBeInTheDocument()
+
+    const json = [...container.querySelectorAll<HTMLDetailsElement>('details')]
+      .find((d) => d.querySelector('summary')?.textContent === 'tool - toolu_1')!
+    setOpen(json, true)
+    const shown = JSON.parse(json.querySelector('pre')!.textContent!)
+    expect(shown).toMatchObject({ id: 'toolu_1', kind: 'tool', detail: { command: 'ls -la' } })
+    // Only the item's own fields, never a line of the agent's own format.
+    const fields = new Set<string>(['id', 'kind', ...COMMON_FIELDS, ...KIND_FIELDS.tool])
+    expect(Object.keys(shown).filter((key) => !fields.has(key))).toEqual([])
     unmount()
 
     // Remembered for the next view.
@@ -287,84 +238,68 @@ describe('ChatView', () => {
     expect(screen.getByRole('button', { name: 'Debug' })).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('a slash command is one divider, not its raw tags', () => {
+  it('an empty thinking item is no row, and the same divider twice in a row is one', () => {
     const { socket, push } = fakeSocket()
     const { container } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
     push([
-      user('u1', '<command-name>/compact</command-name>\n  <command-message>compact</command-message>\n  <command-args></command-args>'),
-      user('u2', '<local-command-stdout>\u001b[2mCompacted\u001b[22m</local-command-stdout>'),
-      user('u3', '<command-name>/clear</command-name>\n  <command-message>clear</command-message>\n  <command-args></command-args>'),
-      { type: 'system', subtype: 'local_command', uuid: 'd3', content: '<local-command-stdout></local-command-stdout>',
-        level: 'info', commandRun: { command: 'clear', args: '' } },
+      user('u1', 'hi'),
+      { op: 'started', id: 'm1/0', kind: 'thinking', text: '' },
+      { op: 'started', id: 'd1', kind: 'notice', notice_kind: 'divider', text: '/clear' },
+      { op: 'started', id: 'd2', kind: 'notice', notice_kind: 'divider', text: '/clear' },
     ])
-    expect(container.textContent).not.toMatch(/command-name|local-command/)
-    expect(container.textContent).not.toContain('\u001b')
-    expect(screen.getByText('/compact')).toBeInTheDocument()
-    expect(screen.getByText('Compacted')).toBeInTheDocument()
+    expect(container.querySelectorAll('[data-index]')).toHaveLength(2)
     expect(screen.getAllByText('/clear')).toHaveLength(1)
   })
 
-  it('a prompt that only quotes a command tag stays a prompt', () => {
+  it('the run sheet hides attachment notices outside debug and shows each row as JSON in debug', () => {
     const { socket, push } = fakeSocket()
-    render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
-    push([
-      user('u1', 'why does the log show <command-name>/x</command-name> here?'),
-      user('u2', '<command-message>review is running</command-message>\n<command-name>/review</command-name>\n<command-args>42</command-args>'),
-    ])
-    expect(screen.getByText('why does the log show <command-name>/x</command-name> here?')).toBeInTheDocument()
-    expect(screen.queryByText('/x')).toBeNull()
-    expect(screen.getByText('/review 42')).toBeInTheDocument()
-  })
+    const { container } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    push([...subagentRun(1),
+      { op: 'started', id: 'n-in', kind: 'notice', notice_kind: 'attachment', parent: 'toolu_task', text: 'file inner.md' }])
+    const openSheet = () => fireEvent.click(within(container.querySelector<HTMLElement>('[data-slot="run-summary"]')!)
+      .getByRole('button', { name: 'Show full run' }))
+    openSheet()
+    let list = within(screen.getByRole('dialog')).getByRole('region', { name: 'Subagent run' })
+    expect(within(list).queryByText('file inner.md')).toBeNull()
+    expect([...list.querySelectorAll('summary')].map((s) => s.textContent)).not.toContain('tool - toolu_task-r1')
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }))
 
-  it('the slash-command check is linear: 200 repeated tags and text render at once', () => {
-    const { socket, push } = fakeSocket()
-    render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
-    const text = '<li>a</li>'.repeat(200) + ' and then some text'
-    const started = performance.now()
-    push([
-      user('u1', text),
-      user('u2', '<command-name>/compact</command-name>\n  <command-message>compact</command-message>\n  <command-args></command-args>'),
-      user('u3', 'see <command-name>/y</command-name> in the log'),
-    ])
-    expect(performance.now() - started).toBeLessThan(100)
-    expect(screen.getByText('/compact')).toBeInTheDocument()
-    expect(screen.getByText('see <command-name>/y</command-name> in the log')).toBeInTheDocument()
-    expect(screen.queryByText('/y')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Debug' }))
+    openSheet()
+    list = within(screen.getByRole('dialog')).getByRole('region', { name: 'Subagent run' })
+    expect(within(list).getByText('file inner.md')).toBeInTheDocument()
+    expect([...list.querySelectorAll('summary')].map((s) => s.textContent)).toContain('tool - toolu_task-r1')
   })
 
   it('frames arriving together cause one rebuild, and the view is the same', () => {
-    const lines = Array.from({ length: 50 }, (_, i) => user(`u${i}`, `message ${i}`))
+    const top = vi.spyOn(ItemStore.prototype, 'top')
+    const updates = Array.from({ length: 50 }, (_, i) => user(`u${i}`, `message ${i}`))
     const batched = fakeSocket()
     const { container } = render(<ChatView socket={batched.socket} origin="platform" onTitle={() => {}} />)
-    const before = builds.count
-    let offset = 0
-    for (const line of lines) {
-      const text = JSON.stringify(line)
-      batched.receive({ t: 'chat', file: MAIN, entries: [{ start: offset, end: offset + text.length + 1, line: text }] })
-      offset += text.length + 1
-    }
-    expect(builds.count).toBe(before)                   // nothing drawn before the paint
+    const before = top.mock.calls.length
+    for (const update of updates) batched.receive({ t: 'chat', items: [update] })
+    expect(top.mock.calls.length).toBe(before)             // nothing drawn before the paint
     paint()
-    expect(builds.count).toBe(before + 1)
+    expect(top.mock.calls.length).toBe(before + 1)
     const drawn = container.textContent
     cleanup()
 
     const single = fakeSocket()
     const again = render(<ChatView socket={single.socket} origin="platform" onTitle={() => {}} />)
-    single.push(lines)
+    single.push(updates)
     expect(again.container.textContent).toBe(drawn)
     expect(drawn).toContain('message 49')
   })
 
   it('draws the conversation in a hidden tab, where no frame is painted', () => {
     // A draw that waits for a paint would leave a hidden tab on "Loading conversation".
-    // Only the timeouts are faked: the
-    // animation frames stay the stub's, which runs none until `paint()`.
+    // Only the timeouts are faked: the animation frames stay the stub's, which runs none
+    // until `paint()`.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const fake = fakeSocket()
       render(<ChatView socket={fake.socket} origin="platform" onTitle={() => {}} />)
-      fake.receive({ t: 'chat', file: MAIN, entries: [{ start: 0, end: 40, line: JSON.stringify(user('u1', 'hidden hello')) }] })
+      fake.receive({ t: 'chat', items: [user('u1', 'hidden hello')], replay_done: true })
       expect(screen.getByText('Loading conversation…')).toBeInTheDocument()
       act(() => { vi.advanceTimersByTime(250) })
       expect(screen.getByText('hidden hello')).toBeInTheDocument()
@@ -386,15 +321,25 @@ describe('ChatView', () => {
     expect(screen.queryByText(note)).toBeNull()
   })
 
-  it('ai-title reaches onTitle', () => {
+  it('a refused resume ends Loading conversation', () => {
+    const { socket, refuse } = fakeSocket()
+    render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
+    expect(screen.getByText('Loading conversation…')).toBeInTheDocument()
+    refuse()
+    expect(screen.queryByText('Loading conversation…')).toBeNull()
+    expect(screen.getByText('No conversation yet')).toBeInTheDocument()
+  })
+
+  it('title from facts reaches onTitle', () => {
     const onTitle = vi.fn()
     const { socket, push } = fakeSocket()
     render(<ChatView socket={socket} origin="platform" onTitle={onTitle} />)
-    push([user('u1', 'hi'), { type: 'ai-title', aiTitle: 'Fix the build', sessionId: 's1' }])
+    push([user('u1', 'hi')], { facts: { title: 'Fix the build', model: 'claude-opus-5-5' } })
     expect(onTitle).toHaveBeenLastCalledWith('Fix the build')
     push([reply('a1', 'on it')])
+    push([], { facts: { context_tokens: 100 } })
     expect(onTitle).toHaveBeenCalledTimes(1)
-    push([{ type: 'ai-title', aiTitle: 'Fix the flaky build', sessionId: 's1' }])
+    push([], { facts: { title: 'Fix the flaky build' } })
     expect(onTitle).toHaveBeenLastCalledWith('Fix the flaky build')
     expect(onTitle).toHaveBeenCalledTimes(2)
   })
@@ -404,8 +349,7 @@ describe('ChatView', () => {
     const { container, unmount } = render(<ChatView socket={socket} origin="external" onTitle={() => {}} />)
     const note = [...container.querySelectorAll('p')].find((p) => p.textContent?.startsWith('Started outside'))
     expect(note?.textContent).toBe(
-      'Started outside the platform - read-only. Use tether run or Resume in platform to type here.')
-    expect(note?.querySelector('code')?.textContent).toBe('tether run')
+      'Started outside the platform - read-only. Use Continue in panel to type here.')
     unmount()
 
     const platform = fakeSocket()
@@ -413,88 +357,59 @@ describe('ChatView', () => {
     expect(screen.queryByText(/Started outside the platform/)).toBeNull()
   })
 
-  it('shows Loading until the first frame, and the empty replay-done frame means empty', () => {
+  it('loading until replay_done', () => {
     const { socket, deliver } = fakeSocket()
     render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
     expect(screen.getByRole('status')).toHaveTextContent('Loading conversation…')
+    // A replay frame that holds nothing yet: still loading.
+    deliver({ t: 'chat', items: [], since: { 'main:s1': 0 } })
+    expect(screen.getByRole('status')).toHaveTextContent('Loading conversation…')
     expect(screen.queryByText('No conversation yet')).toBeNull()
-    deliver({ t: 'chat', file: MAIN, entries: [] })
+    deliver({ t: 'chat', items: [], replay_done: true })
     expect(screen.getByText('No conversation yet')).toBeInTheDocument()
     expect(screen.queryByText('Loading conversation…')).toBeNull()
   })
 
-  it('an agent that sends no replay-done frame is empty 5 s after the socket opens, and a new socket loads again', () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      const first = fakeSocket()
-      const view = render(<ChatView socket={first.socket} origin="platform" onTitle={() => {}} />)
-      act(() => { vi.advanceTimersByTime(4900) })
-      expect(screen.getByText('Loading conversation…')).toBeInTheDocument()
-      act(() => { vi.advanceTimersByTime(100) })
-      expect(screen.getByText('No conversation yet')).toBeInTheDocument()
-
-      const second = fakeSocket()
-      view.rerender(<ChatView socket={second.socket} origin="platform" onTitle={() => {}} />)
-      expect(screen.getByText('Loading conversation…')).toBeInTheDocument()
-      act(() => { vi.advanceTimersByTime(5000) })
-      expect(screen.getByText('No conversation yet')).toBeInTheDocument()
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('subagent runs whose call is not loaded are one row at the top, opened as a compact list', () => {
-    const { socket, push } = fakeSocket()
-    const { container } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
-    push([user('u1', 'hello'), reply('a1', 'hi')])
-    for (let n = 0; n < 30; n++) {
-      push([user(`o${n}`, `old work ${n}`)], { subagent: `old${n}`, tool_use_id: `toolu_gone${n}`, agent_type: 'Explore' })
-    }
-    const rows = container.querySelectorAll('[data-index]')
-    expect(rows).toHaveLength(3)
-    const earlier = rows[0].querySelector('details')!
-    expect(within(earlier.querySelector('summary')!).getByText('30 subagent runs not linked to a call')).toBeInTheDocument()
-    expect(screen.queryByText('old work 0')).toBeNull()
-
-    setOpen(earlier, true)
-    const lines = within(earlier).getAllByRole('button', { name: /^Subagent Explore/ })
-    expect(lines).toHaveLength(30)
-    // A line opens its run in the sheet.
-    fireEvent.click(lines[3])
-    const sheet = screen.getByRole('dialog')
-    expect(within(sheet).getByText('old work 3')).toBeInTheDocument()
+  it('a new socket loads again', () => {
+    const first = fakeSocket()
+    const view = render(<ChatView socket={first.socket} origin="platform" onTitle={() => {}} />)
+    first.push([])
+    expect(screen.getByText('No conversation yet')).toBeInTheDocument()
+    const second = fakeSocket()
+    view.rerender(<ChatView socket={second.socket} origin="platform" onTitle={() => {}} />)
+    expect(screen.getByText('Loading conversation…')).toBeInTheDocument()
   })
 
   it('the full run opens in the run sheet, with its own list', () => {
     const { socket, push } = fakeSocket()
     const { container } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
-    taskRun(push, 12)
+    push([user('u0', 'look around'), ...subagentRun(12)])
     const summary = container.querySelector<HTMLElement>('[data-slot="run-summary"]')!
     expect(within(summary).getAllByRole('listitem')).toHaveLength(3)
     expect(screen.queryByText('/repo/file1.ts')).toBeNull()
     fireEvent.click(within(summary).getByRole('button', { name: 'Show full run' }))
     const sheet = screen.getByRole('dialog')
-    expect(within(sheet).getByRole('heading')).toHaveTextContent('Task Explore the repo')
+    expect(within(sheet).getByRole('heading')).toHaveTextContent('Explore Explore the repo')
     expect(within(sheet).getByText('Explore - 12 steps')).toBeInTheDocument()
     const list = within(sheet).getByRole('region', { name: 'Subagent run' })
     expect(within(list).getByText('/repo/file1.ts')).toBeInTheDocument()
-    expect(within(list).getByText('/repo/file12.ts')).toBeInTheDocument()
     // The sheet's list is its own virtualized one.
-    expect(virtualizerCalls.at(-1)!.count).toBe(13)
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }))
+    expect(virtualizerCalls.at(-1)!.count).toBe(12)
+    // It follows the run as it grows.
+    push([{ op: 'completed', id: 'toolu_task-r12', status: 'done' },
+      { op: 'started', id: 'toolu_task-r13', kind: 'tool', parent: 'toolu_task', name: 'Read', tool_kind: 'read', title: '/repo/file13.ts' }])
+    expect(within(screen.getByRole('dialog')).getByText('Explore - 13 steps')).toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('Collapse all closes every fold, and a fold stays open across its row remounting', () => {
     const { socket, push } = fakeSocket()
     const { container } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
-    push([
-      toolUse('t1', 'toolu_a', 'Bash', { command: 'ls' }),
-      toolUse('t2', 'toolu_b', 'Bash', { command: 'pwd' }),
-    ])
+    push([bash('toolu_a', 'ls'), bash('toolu_b', 'pwd')])
     const collapse = screen.getByRole('button', { name: 'Collapse all' })
     expect(collapse).toBeDisabled()
-    const folds = () => [...container.querySelectorAll<HTMLDetailsElement>('[data-index] > div > div > div details')]
+    const folds = () => [...container.querySelectorAll<HTMLDetailsElement>('[data-index] details')]
     const [first, second] = folds()
     setOpen(first, true)
     setOpen(second, true)
@@ -517,39 +432,13 @@ describe('ChatView', () => {
     expect(collapse).toBeDisabled()
   })
 
-  it('the unlinked runs row appearing above, or leaving, a reader scrolled up keeps their place', () => {
-    const { socket, push } = fakeSocket()
-    const { container } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
-    const box = screen.getByRole('region', { name: 'Conversation' })
-    const at = { height: 1000, top: 0 }
-    geometry(box, at)
-    push([user('u1', 'one'), reply('a1', 'hi'), user('u2', 'two')])
-    at.top = 200
-    fireEvent.scroll(box)
-    push([user('o1', 'old work')], { subagent: 'old1', tool_use_id: 'toolu_gone', agent_type: 'Explore' })
-    expect(at.top).toBe(240)                                // the new row's height
-    push([user('o2', 'more old work')], { subagent: 'old2', tool_use_id: 'toolu_gone2', agent_type: null })
-    expect(at.top).toBe(240)                                // the row was there already
-    push([user('u3', 'three')])
-    expect(at.top).toBe(240)
-
-    // The runs' calls arrive: once the last is loaded the row leaves the top, and the
-    // box moves back up by its height.
-    push([toolUse('t1', 'toolu_gone', 'Task', { description: 'one' })])
-    expect(container.querySelector('[data-index="0"]')!.textContent).toContain('1 subagent run not linked')
-    expect(at.top).toBe(240)
-    push([toolUse('t2', 'toolu_gone2', 'Task', { description: 'two' })])
-    expect(container.querySelector('[data-index="0"]')!.textContent).not.toContain('not linked')
-    expect(at.top).toBe(200)
-  })
-
   it('a fold opened in a chat that fits the screen keeps following the end', () => {
     const { socket, push } = fakeSocket()
     const { container } = render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
     const box = screen.getByRole('region', { name: 'Conversation' })
     const at = { height: 200, top: 0 }
     geometry(box, at)
-    push([user('u1', 'one'), toolUse('t1', 'toolu_a', 'Bash', { command: 'ls' })])
+    push([user('u1', 'one'), bash('toolu_a', 'ls')])
     setOpen(container.querySelector('[data-index="1"] details') as HTMLDetailsElement, true)
     expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull()
     at.height = 1600
@@ -563,7 +452,7 @@ describe('ChatView', () => {
     const box = screen.getByRole('region', { name: 'Conversation' })
     const at = { height: 1000, top: 0 }
     geometry(box, at)
-    push([user('u1', 'one'), toolUse('t1', 'toolu_a', 'Bash', { command: 'ls' })])
+    push([user('u1', 'one'), bash('toolu_a', 'ls')])
     expect(at.top).toBe(1000)
 
     // The reader opens the last row at the end: the card grows under it.

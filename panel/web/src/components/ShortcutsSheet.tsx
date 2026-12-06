@@ -12,7 +12,7 @@ export function ShortcutsSheet() {
         <DialogHeader>
           <DialogTitle>Keyboard shortcuts</DialogTitle>
           <DialogDescription>
-            The single keys work when you are not typing in a field or the terminal.
+            The single keys work when you are not typing in a field.
           </DialogDescription>
         </DialogHeader>
         <dl className="flex flex-col gap-2">

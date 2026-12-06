@@ -13,19 +13,20 @@ import { ChangesView } from '@/components/ChangesView'
 import { ChatView } from '@/components/ChatView'
 import { ComposerAbove } from '@/components/composer/ComposerAbove'
 import { ControlStrip } from '@/components/ControlStrip'
+import { CopyLine } from '@/components/CopyLine'
 import { ForkDialog } from '@/components/ForkDialog'
 import { Loading } from '@/components/Loading'
 import { Notice } from '@/components/Notice'
 import { ReportView } from '@/components/ReportView'
-import { CommandNote, EndedDockExtras, ResumeDialog } from '@/components/SessionActions'
+import { CommandNote, EndedDockExtras, PausedNotice, ResumeDialog } from '@/components/SessionActions'
 import { SessionHeader } from '@/components/SessionHeader'
 import { SessionInfo } from '@/components/SessionInfo'
 import { publishSessionTabs, type SessionTab } from '@/components/SessionTabs'
-import { Terminal } from '@/components/Terminal'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { useCommandFollow } from '@/components/useCommandFollow'
+import { useCommandFollow, type CommandFollow } from '@/components/useCommandFollow'
+import { canSession } from '@/lib/agents'
 import { FORK_AT_VERSION, supportsFeatures } from '@/lib/agentVersion'
 import { clearRestart, useModelRestart } from '@/lib/modelRestart'
 import { markSeen } from '@/lib/seen'
@@ -39,9 +40,8 @@ import { usePoll } from '@/usePoll'
 const DETAIL_INTERVAL_MS = 3000
 
 type Tab = SessionTab
-const TABS: readonly string[] = ['chat', 'terminal', 'changes']
+const TABS: readonly string[] = ['chat', 'changes']
 const TAB_KEY = 'wm.session.tab'
-const PHONE = '(max-width: 767px)'
 /** From here Session info is a column beside the session, open by default. */
 const COLUMN = '(min-width: 1280px)'
 
@@ -60,15 +60,13 @@ function writeTab(tab: Tab): void {
   } catch { /* storage blocked: the choice is not remembered */ }
 }
 
-/** The viewer's last choice, else Chat on a phone - a terminal at 375px is a
- *  keyhole - and Terminal on a desktop. */
+/** The viewer's last choice, else Chat. */
 function firstTab(): Tab {
-  return readTab() ?? (window.matchMedia(PHONE).matches ? 'chat' : 'terminal')
+  return readTab() ?? 'chat'
 }
 
-/** One session. The list is the shell's sidebar now, so this is
- *  the frame alone, keyed by the id: a new id is a new frame - its poll,
- *  socket, tab, chat and Session info start clean. */
+/** One session. The list is the shell's sidebar now, so this is the frame alone, keyed by the
+ *  id: a new id is a new frame - its poll, socket, tab, chat and Session info start clean. */
 export function Session() {
   const { id = '' } = useParams()
   // `/sessions/new` and the like name no session: nothing to ask core for.
@@ -89,13 +87,13 @@ function Refusal({ text }: { text: string }) {
 /** The frame (Happy's SessionView): an `h-dvh` grid (head, stale, main, dock; plus an info
  *  column from 1280 while info is open), so the dock rides above the iOS keyboard and the
  *  page never scrolls. The grid is the Tabs root, so the header's TabsList and the panels
- *  share one context. Both main tabs stay mounted (xterm attaches on mount, the chat keeps
- *  its lines); Changes, for an agent of 0.4.0 or later, mounts only while open.
+ *  share one context. The chat stays mounted under a tab switch, as it keeps its lines;
+ *  Changes, for an agent of 0.4.0 or later, mounts only while open.
  *
- *  ONE socket per screen: chat always, `terminal` only where a pane exists, so the dock
- *  works under either tab, and says whether the owner is watching (`usePresence`). Opening
- *  the session marks it read, and each detail poll moves the mark. Session info is a column
- *  from 1280 (open by default) and a sheet below. */
+ *  ONE socket per screen: chat always, so the dock works under either tab, and it says
+ *  whether the owner is watching (`usePresence`). Opening the session marks it read, and each
+ *  detail poll moves the mark. Session info is a column from 1280 (open by default) and a
+ *  sheet below. */
 function SessionFrame({ id }: { id: string }) {
   const sessionId = Number(id)
   const detail = usePoll(() => getSession(sessionId), [sessionId])
@@ -124,27 +122,26 @@ function SessionFrame({ id }: { id: string }) {
 
   const origin = detail.data?.session.origin
   const known = origin !== undefined
-  const terminal = origin === 'platform' || origin === 'local'
   const [socket, setSocket] = useState<SessionSocket | null>(null)
   useEffect(() => {
     if (!known) return
-    const opened = openSessionSocket(id, { terminal, chat: true })
+    const opened = openSessionSocket(id, { chat: true })
     setSocket(opened)
     return () => {
       opened.close()
       setSocket(null)
     }
-  }, [id, known, terminal])
+  }, [id, known])
   usePresence(socket)
 
   // What the tabs are, for the parts outside this frame (SessionTabs). Read
   // from the detail once it is there; before that, none are offered.
   const session0 = detail.data?.session
   const machine0 = machines.data?.find((m) => m.id === session0?.machine_id) ?? null
-  const live0 = terminal && session0 !== undefined && session0.state !== 'ended'
+  const live0 = origin === 'platform' && session0 !== undefined && session0.state !== 'ended'
   const features0 = supportsFeatures(machine0?.agent_version)
   const available: Tab[] = session0 === undefined ? []
-    : ['chat', ...(live0 ? ['terminal' as const] : []), ...(features0 ? ['changes' as const] : [])]
+    : ['chat', ...(features0 ? ['changes' as const] : [])]
   const shown0: Tab = available.includes(tab) ? tab : 'chat'
   const availableKey = available.join(',')
   useEffect(() => {
@@ -173,7 +170,12 @@ function SessionFrame({ id }: { id: string }) {
   // header whenever Session info is shut - a sheet closed while the machine
   // answers must not swallow "unreachable - not done".
   const stop = useCommandFollow(detail.data?.session.machine_name ?? '', changed)
-  // A model or effort restart from the composer's chip: its row
+  // A dock's Resume or Continue in panel: core makes the row a live platform one as the
+  // resume is posted, so the dock goes at the next poll; its follow-up lives here so
+  // "Continuing..." and a failure stay said under the header once the dock is gone.
+  const resume = useCommandFollow(detail.data?.session.machine_name ?? '', changed)
+  // An effort restart from the composer's chip, or a pinned session going on as
+  // another account from the paused notice: its row
   // ends partway through, which takes the composer away, so it is said here
   // - and every step re-reads the detail, so the dock follows it at once.
   const restart = useModelRestart(sessionId)
@@ -184,13 +186,12 @@ function SessionFrame({ id }: { id: string }) {
     void refresh()
   }, [restart.step, refresh])
   useEffect(() => () => clearRestart(sessionId), [sessionId])
-  // "Fork from here" on a prompt of the session's conversation opens the Fork dialog with
-  // that prompt's uuid, as Session info's Fork does for the whole conversation. Only for an
-  // agent that cuts a fork (0.8.0); an older one gets no key, as with the 0.4.0 features.
+  // "Fork from here" on a prompt with a `fork_at` opens the Fork dialog with it, as Session
+  // info's Fork does for the whole conversation. Only for a session whose agent forks at a
+  // message (`fork_at`) on a Tether agent that cuts a fork (0.8.0); otherwise no key.
   const [forkAt, setForkAt] = useState<string | null>(null)
-  const cuts = supportsFeatures(machine0?.agent_version, FORK_AT_VERSION)
-  const conversation = cuts ? detail.data?.session.claude_session_id ?? null : null
-  const forkFromChat = useMemo(() => (conversation ? { conversation, fork: setForkAt } : null), [conversation])
+  const cuts = supportsFeatures(machine0?.agent_version, FORK_AT_VERSION) && detail.data != null && canSession(detail.data.session, machine0, 'fork_at')
+  const forkFromChat = useMemo(() => (cuts ? { fork: setForkAt } : null), [cuts])
   // A finished restart's note is about the generation it failed on: once the
   // row is a newer generation (a Resume or a start went through), it is about
   // nothing and goes. A dock Resume clears it as it is pressed, too. Not keyed
@@ -230,6 +231,9 @@ function SessionFrame({ id }: { id: string }) {
   const features = features0
   const column = wide && infoOpen
   const shownTab = shown0
+  // the docks say the resume's note while they are shown
+  const resumeInDock = ended || session.origin === 'external'
+  const resumeNote = !resumeInDock && (resume.busy || resume.outcome)
 
   return (
     <LiveFactsProvider>
@@ -252,27 +256,29 @@ function SessionFrame({ id }: { id: string }) {
           onOpenInfo={() => setInfoOpen(true)}
           onToggleInfo={() => setInfoOpen((was) => !was)}
           infoRef={infoButton}
-          oneTab={!live && !features}
+          oneTab={!features}
           tabs={socket && (
             <TabsList>
               <TabsTrigger value="chat">Chat</TabsTrigger>
-              {live && <TabsTrigger value="terminal">Terminal</TabsTrigger>}
               {features && <TabsTrigger value="changes">Changes</TabsTrigger>}
             </TabsList>
           )}
         />
-        {(detail.stale || (!infoOpen && (stop.busy || stop.outcome)) || restart.busy || restart.outcome) && (
+        {(detail.stale || session.handoff_pending || (!infoOpen && (stop.busy || stop.outcome)) || restart.busy || restart.outcome || resumeNote) && (
           <div className="flex flex-col gap-2 px-4 pt-3 [grid-area:stale] md:px-6">
             {detail.stale && <Banner kind="stale" />}
+            {session.handoff_pending && (
+              <Notice tone="idle">{`Continues on ${session.machine_name} once this turn ends`}</Notice>
+            )}
             {!infoOpen && <CommandNote busy={stop.busy} outcome={stop.outcome} />}
             <CommandNote busy={restart.busy} outcome={restart.outcome} />
+            {!resumeInDock && <CommandNote busy={resume.busy} outcome={resume.outcome} />}
           </div>
         )}
         {socket && (
           <>
-            {/* forceMount on both: xterm attaches to its container on mount,
-                and the chat's stream lives in its view, so neither is
-                unmounted by a tab switch. */}
+            {/* forceMount: the chat's stream lives in its view, so a tab
+                switch does not unmount it. */}
             <TabsContent
               value="chat"
               forceMount
@@ -283,18 +289,6 @@ function SessionFrame({ id }: { id: string }) {
                 <ChatView socket={socket} origin={session.origin} onTitle={setChatTitle} forkAt={forkFromChat} />
               </SessionRunningContext.Provider>
             </TabsContent>
-            {live && (
-              // The dock carries the claim, so the pane does not repeat it.
-              // Clipped, so a pane that cannot shrink further never draws under
-              // the dock.
-              <TabsContent
-                value="terminal"
-                forceMount
-                className="mt-0 min-h-0 min-w-0 overflow-hidden px-4 pb-3 pt-3 [grid-area:main] focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=inactive]:hidden md:px-6"
-              >
-                <Terminal socket={socket} claimStrip={false} />
-              </TabsContent>
-            )}
             {features && (
               // Not forceMount: the Changes view asks the Mac when it opens.
               <TabsContent
@@ -309,6 +303,11 @@ function SessionFrame({ id }: { id: string }) {
         {socket && live && (
           <div className="min-w-0 pb-safe [grid-area:dock]">
             <div className="mx-auto w-full max-w-[800px]">
+              {session.last_error === 'usage_limit' && machine && (
+                <div className="px-3 pt-2">
+                  <PausedNotice session={session} machine={machine} onChanged={changed} />
+                </div>
+              )}
               <ControlStrip socket={socket} detail={data} onAnswered={changed} features={features} machine={machine} />
             </div>
           </div>
@@ -319,15 +318,17 @@ function SessionFrame({ id }: { id: string }) {
           <div className="min-w-0 pb-safe [grid-area:dock]">
             <div className="mx-auto w-full max-w-[800px] px-3 pb-2">
               <ComposerAbove gauge />
+              <ExternalDock session={session} machine={machine} resume={resume} />
             </div>
           </div>
         )}
-        {ended && <EndedDock session={session} machine={machine} onChanged={changed} restarting={restart.busy !== null} />}
+        {ended && <EndedDock session={session} machine={machine} onChanged={changed} resume={resume} restarting={restart.busy !== null} />}
         <SessionInfo
           detail={shown}
           machine={machine}
           onChanged={changed}
           stop={stop}
+          socket={socket}
           placement={wide ? 'column' : 'sheet'}
           open={infoOpen}
           onOpenChange={setInfoOpen}
@@ -340,21 +341,26 @@ function SessionFrame({ id }: { id: string }) {
 }
 
 /** An ended session's dock (Happy's InactiveArchivedHint): the ended line,
- *  ONE Resume - "Resume in platform" for a session started outside it - which
+ *  ONE Resume - "Continue in panel" for a session started outside it - which
  *  opens the resume dialog, the command's follow-up, then the report's
- *  three-line preview. Resume lives only here; Session info has no Resume. */
-function EndedDock({ session, machine, onChanged, restarting }: {
+ *  three-line preview. A session handed to its Mac (end `handed_off`) says "Continued on
+ *  <Mac>" with the folder and the two commands to copy, ids only. Resume lives only here;
+ *  Session info has no Resume. */
+function EndedDock({ session, machine, onChanged, resume, restarting }: {
   session: SessionDetail['session']
   machine: Machine | null
   onChanged: () => unknown
+  /** The Resume's follow-up, held by SessionFrame. */
+  resume: CommandFollow
   /** A model restart has ended the row and is about to resume it: a second
    *  Resume now would race it. */
   restarting: boolean
 }) {
   const [resuming, setResuming] = useState(false)
-  const { busy, outcome, follow } = useCommandFollow(session.machine_name, onChanged)
+  const { busy, outcome, follow } = resume
   const endedId = useId()
-  const label = session.origin === 'external' ? 'Resume in platform' : 'Resume'
+  const external = session.origin === 'external'
+  const label = external ? 'Continue in panel' : 'Resume'
 
   return (
     <section aria-labelledby={endedId} className="min-w-0 pb-safe [grid-area:dock]">
@@ -374,6 +380,7 @@ function EndedDock({ session, machine, onChanged, restarting }: {
             </>
           )}
         </h2>
+        {session.end_reason === 'handed_off' && <HandedOff session={session} />}
         <div className="flex min-w-0 items-center gap-2">
           <Button variant="pill" className="w-full min-w-0 flex-1" disabled={busy !== null || restarting} onClick={() => setResuming(true)}>
             {label}
@@ -392,10 +399,69 @@ function EndedDock({ session, machine, onChanged, restarting }: {
           onSubmit={(body) => {
             setResuming(false)
             clearRestart(session.id)
-            void follow('Resuming', () => resumeSession(session.id, body))
+            void follow(external ? 'Continuing' : 'Resuming', () => resumeSession(session.id, body))
           }}
         />
       )}
     </section>
+  )
+}
+
+/** A session handed to its Mac: where it went, its folder, and what to type there. The
+ *  commands hold ids only; the folder is shown beside them, never inside one. */
+function HandedOff({ session }: { session: SessionDetail['session'] }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-2 px-2">
+      <p className="text-body">{`Continued on ${session.machine_name}`}</p>
+      <p className="machine break-all text-meta text-muted-foreground" translate="no">{session.cwd}</p>
+      <CopyLine block value={`tether continue ${session.id}`} label="tether continue" />
+      {session.continue_command && (
+        <CopyLine block value={session.continue_command} label="continue command" />
+      )}
+    </div>
+  )
+}
+
+/** A session started outside the platform and still running: Continue in panel, which
+ *  stops it on its Mac and resumes it here. Core takes it only when the session is idle
+ *  with no dialog open; otherwise the button is off and says what it waits for. */
+function ExternalDock({ session, machine, resume }: {
+  session: SessionDetail['session']
+  machine: Machine | null
+  /** The Continue's follow-up, held by SessionFrame. */
+  resume: CommandFollow
+}) {
+  const [continuing, setContinuing] = useState(false)
+  const { busy, outcome, follow } = resume
+  // an open dialog turns the session needs_input, so the markers decide first
+  const dialog = session.markers.length > 0
+  const ready = session.state === 'idle' && !dialog
+  const wait = ready ? null
+    : dialog ? `A dialog is open in the terminal on ${session.machine_name}` : 'Once this turn ends'
+
+  return (
+    <div className="flex min-w-0 flex-col gap-2 pt-2">
+      <div className="flex min-w-0 items-center gap-3">
+        <Button variant="pill" className="min-w-0 flex-1" disabled={!ready || busy !== null}
+          onClick={() => setContinuing(true)}>
+          Continue in panel
+        </Button>
+        {wait && <p className="min-w-0 text-meta text-muted-foreground">{wait}</p>}
+      </div>
+      <CommandNote busy={busy} outcome={outcome} />
+      {continuing && (
+        <ResumeDialog
+          session={session}
+          machine={machine}
+          title="Continue in panel"
+          onCancel={() => setContinuing(false)}
+          onSubmit={(body) => {
+            setContinuing(false)
+            clearRestart(session.id)
+            void follow('Continuing', () => resumeSession(session.id, body))
+          }}
+        />
+      )}
+    </div>
   )
 }

@@ -1,8 +1,7 @@
 import SwiftUI
 import WMKit
 
-/// Live sessions, newest first: a click opens one in the panel, its right-click menu also
-/// attaches to it in Terminal.
+/// Live sessions, newest first: a click opens one in the panel.
 struct MenuSessions: View {
     let agent: AgentStatus
     let now: Date
@@ -30,8 +29,6 @@ struct MenuSessions: View {
             .buttonStyle(MenuRowStyle())
             .contextMenu {
                 Button("Open in Panel") { commands.openSession(session.id) }
-                Button("Attach in Terminal") { commands.attach(session.id) }
-                    .disabled(commands.tmuxPath == nil)
             }
         }
         if rows.more > 0 {

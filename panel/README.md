@@ -78,7 +78,8 @@ docker build -f panel/Dockerfile -t tether-panel .
 | `wm_panel/main.py` | the app, the enumerated SPA routes, both listeners |
 | `wm_panel/access.py` | Cloudflare Access verification |
 | `wm_panel/shim.py`, `telegram_shim.py`, `upstream.py` | browser API proxy to core |
-| `wm_panel/ws.py`, `relay.py` | sockets between browser and agents |
+| `wm_panel/ws.py`, `relay.py` | sockets between browser and agents; a `chat` frame of chat items goes to its one viewer as the agent sent it, read only for `t`, `session` and `viewer` |
+| `wm_panel/shell.py` | the machine shell's socket: one tab per machine, relayed to its agent |
 | `wm_panel/presence.py` | reports the sessions the owner is watching to core |
 | `wm_panel/internal.py` | the internal listener |
 | `wm_panel/push.py`, `webpush.py` | web push |

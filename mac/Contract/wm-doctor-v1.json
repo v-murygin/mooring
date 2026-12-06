@@ -165,6 +165,149 @@
       "fix": null
     },
     {
+      "id": "agent_version_claude",
+      "ok": true,
+      "severity": "warn",
+      "title": "Claude Code is new enough",
+      "detail": "2.1.330; no minimum",
+      "fix": null
+    },
+    {
+      "id": "signed_in_claude",
+      "ok": true,
+      "severity": "warn",
+      "title": "Claude Code is signed in",
+      "detail": "Signed in",
+      "fix": null
+    },
+    {
+      "id": "tool_codex",
+      "ok": true,
+      "severity": "info",
+      "title": "Codex is installed",
+      "detail": "0.151.0",
+      "fix": null
+    },
+    {
+      "id": "agent_version_codex",
+      "ok": true,
+      "severity": "warn",
+      "title": "Codex is new enough",
+      "detail": "0.151.0; no minimum",
+      "fix": null
+    },
+    {
+      "id": "signed_in_codex",
+      "ok": true,
+      "severity": "warn",
+      "title": "Codex is signed in",
+      "detail": "The Codex folders check judges each folder",
+      "fix": null
+    },
+    {
+      "id": "tool_hermes",
+      "ok": true,
+      "severity": "info",
+      "title": "Hermes Agent is installed",
+      "detail": "0.23.1",
+      "fix": null
+    },
+    {
+      "id": "agent_version_hermes",
+      "ok": false,
+      "severity": "warn",
+      "title": "Hermes Agent is new enough",
+      "detail": "0.23.1 is older than 0.23.4",
+      "fix": {
+        "kind": "action",
+        "action": "tool:hermes:update",
+        "label": "Update Hermes Agent",
+        "text": null
+      }
+    },
+    {
+      "id": "signed_in_hermes",
+      "ok": true,
+      "severity": "warn",
+      "title": "Hermes Agent is signed in",
+      "detail": "Unknown: Hermes Agent is older than its minimum version",
+      "fix": null
+    },
+    {
+      "id": "tool_agy",
+      "ok": true,
+      "severity": "info",
+      "title": "Antigravity CLI is installed",
+      "detail": "1.5.25",
+      "fix": null
+    },
+    {
+      "id": "agent_version_agy",
+      "ok": true,
+      "severity": "warn",
+      "title": "Antigravity CLI is new enough",
+      "detail": "1.5.25, 1.5.0 or newer is needed",
+      "fix": null
+    },
+    {
+      "id": "signed_in_agy",
+      "ok": false,
+      "severity": "warn",
+      "title": "Antigravity CLI is signed in",
+      "detail": "Not signed in",
+      "fix": {
+        "kind": "action",
+        "action": "signin:agy:1",
+        "label": "Sign In",
+        "text": null
+      }
+    },
+    {
+      "id": "tool_opencode",
+      "ok": true,
+      "severity": "info",
+      "title": "OpenCode is installed",
+      "detail": "Not installed: OpenCode sessions are not offered",
+      "fix": null
+    },
+    {
+      "id": "agent_version_opencode",
+      "ok": true,
+      "severity": "warn",
+      "title": "OpenCode is new enough",
+      "detail": "Not installed",
+      "fix": null
+    },
+    {
+      "id": "signed_in_opencode",
+      "ok": true,
+      "severity": "warn",
+      "title": "OpenCode is signed in",
+      "detail": "Not installed",
+      "fix": null
+    },
+    {
+      "id": "codex_homes",
+      "ok": true,
+      "severity": "error",
+      "title": "Every Codex folder is readable",
+      "detail": "/Users/owner/.codex, /Users/owner/.codex-work",
+      "fix": null
+    },
+    {
+      "id": "codex_signed_in",
+      "ok": false,
+      "severity": "warn",
+      "title": "Every Codex folder is signed in",
+      "detail": "Not signed in: Codex 2 (/Users/owner/.codex-work)",
+      "fix": {
+        "kind": "action",
+        "action": "signin:codex:2",
+        "label": "Sign In",
+        "text": null
+      }
+    },
+    {
       "id": "tool_tmux",
       "ok": true,
       "severity": "error",

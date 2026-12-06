@@ -1,0 +1,18 @@
+# Records turn-steer.jsonl: a steer into the running turn, then one sent after the turn ended
+# Set: cwd, model.
+{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tether","version":"0.12.0"},"capabilities":{"experimentalApi":true}}}
+{"$wait":{"id":1}}
+{"method":"initialized"}
+{"$auto":{"item/commandExecution/requestApproval":{"decision":"decline"},"item/fileChange/requestApproval":{"decision":"decline"}}}
+{"id":2,"method":"thread/start","params":{"cwd":"${cwd}","approvalPolicy":"on-request","sandbox":"workspace-write","model":"${model}"}}
+{"$wait":{"id":2},"$save":{"thread":"result.thread.id"}}
+{"id":3,"method":"turn/start","params":{"threadId":"${thread}","input":[{"type":"text","text":"Count from 1 to 40, one number per line, and think briefly about each number before writing it."}]}}
+{"$wait":{"method":"turn/started"},"$save":{"turn":"params.turn.id"}}
+{"$sleep":2}
+{"id":4,"method":"turn/steer","params":{"threadId":"${thread}","expectedTurnId":"${turn}","input":[{"type":"text","text":"Stop at 5."}]}}
+{"$wait":{"id":4}}
+{"$wait":{"method":"turn/completed"},"$timeout":300}
+{"$sleep":1}
+{"id":5,"method":"turn/steer","params":{"threadId":"${thread}","expectedTurnId":"${turn}","input":[{"type":"text","text":"And 6."}]}}
+{"$wait":{"id":5}}
+{"$sleep":1}

@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  accountsOf, agentEntry, agentLabel, agentsOf, can, canSession, defaultMode, gatesWarning, modesOf, signInLine,
+} from './agents'
+
+const CLAUDE_CAPS = {
+  live_mode: true, live_model: true, live_effort: false, questions: true, plan_mode: true, resume: true,
+  fork: true, fork_at: true, chosen_session_id: true, gates_commands: true, usage_windows: true,
+  slash_commands: true, continue_on_mac: true,
+}
+const CODEX_CAPS = { ...CLAUDE_CAPS, live_effort: true, plan_mode: false, fork_at: false, chosen_session_id: false, slash_commands: false }
+
+const machine = {
+  agents: [
+    {
+      agent: 'claude', version: '2.1.0', signed_in: true, default_model: 'opus',
+      models: [{ value: 'opus', label: 'Opus', efforts: ['low', 'high'] }],
+      modes: ['full', 'ask', 'auto_edit', 'plan', 'auto', 'allowed_only'],
+      capabilities: CLAUDE_CAPS,
+      min_version: null, below_min: false,
+    },
+    {
+      agent: 'codex', version: '0.151.0', signed_in: false, default_model: 'gpt-5.5-codex',
+      models: [{ value: 'gpt-5.5-codex', label: 'GPT-5.5 Codex', efforts: ['low', 'medium', 'high'] }],
+      modes: ['ask', 'auto_edit', 'allowed_only', 'full'],
+      capabilities: CODEX_CAPS,
+      min_version: null, below_min: false,
+    },
+  ],
+  accounts: [
+    { agent: 'claude', id: 1, label: 'work', active: true, signed_in: true, usage: null },
+    { agent: 'claude', id: 2, label: 'home', active: false, signed_in: true, usage: null },
+    { agent: 'codex', id: 1, label: 'me@example.com', active: true, signed_in: false, usage: null },
+  ],
+}
+
+describe('agents', () => {
+  it("lists the Mac's agents in its order and finds one by name", () => {
+    expect(agentsOf(machine).map((a) => a.agent)).toEqual(['claude', 'codex'])
+    expect(agentEntry(machine, 'codex')?.version).toBe('0.151.0')
+    expect(agentEntry(machine, 'hermes')).toBeNull()
+    expect(agentsOf(null)).toEqual([])
+    expect(agentsOf({ agents: null })).toEqual([])
+  })
+
+  it("gives an entry's modes in Tether's order, none without an entry", () => {
+    expect(modesOf(agentEntry(machine, 'claude'))).toEqual(['ask', 'auto_edit', 'plan', 'auto', 'allowed_only', 'full'])
+    expect(modesOf(agentEntry(machine, 'codex'))).toEqual(['ask', 'auto_edit', 'allowed_only', 'full'])
+    expect(modesOf(null)).toEqual([])
+  })
+
+  it('reads a flag from an entry or a session; a flag left out or unknown capabilities read as false', () => {
+    expect(can(agentEntry(machine, 'codex'), 'live_effort')).toBe(true)
+    expect(can(agentEntry(machine, 'codex'), 'plan_mode')).toBe(false)
+    expect(can({ capabilities: { fork_at: true } }, 'fork_at')).toBe(true)
+    expect(can({ capabilities: { fork_at: true } }, 'continue_on_mac')).toBe(false)
+    expect(can({ capabilities: null }, 'resume')).toBe(false)
+    expect(can(null, 'resume')).toBe(false)
+    // a session that has not identified yet reads its agent's capabilities on the Mac
+    expect(canSession({ agent: 'codex', capabilities: null }, machine, 'live_effort')).toBe(true)
+    expect(canSession({ agent: 'codex' }, machine, 'plan_mode')).toBe(false)
+    expect(canSession({ agent: 'codex', capabilities: { plan_mode: true } }, machine, 'plan_mode')).toBe(true)
+    expect(canSession({ agent: 'codex', capabilities: null }, null, 'live_effort')).toBe(false)
+  })
+
+  it("lists one agent's accounts", () => {
+    expect(accountsOf(machine, 'claude').map((a) => a.id)).toEqual([1, 2])
+    expect(accountsOf(machine, 'codex').map((a) => a.label)).toEqual(['me@example.com'])
+    expect(accountsOf(machine, 'hermes')).toEqual([])
+    expect(accountsOf({ accounts: null }, 'claude')).toEqual([])
+  })
+
+  it('names the five agents and any other by its own name', () => {
+    expect(['claude', 'codex', 'hermes', 'agy', 'opencode'].map(agentLabel))
+      .toEqual(['Claude', 'Codex', 'Hermes', 'agy', 'OpenCode'])
+    expect(agentLabel('newcomer')).toBe('newcomer')
+  })
+
+  it("has each agent's sign-in line, none for an unknown one", () => {
+    expect(signInLine('codex')).toBe('codex login')
+    expect(signInLine('newcomer')).toBeNull()
+  })
+
+  it('starts Claude on auto and any other agent on ask, else on its first mode', () => {
+    expect(defaultMode('claude', agentEntry(machine, 'claude'))).toBe('auto')
+    expect(defaultMode('codex', agentEntry(machine, 'codex'))).toBe('ask')
+    expect(defaultMode('hermes', { modes: ['auto_edit', 'full'] })).toBe('auto_edit')
+    // a Mac that has not reported its agents: the agent's own default
+    expect(defaultMode('claude', null)).toBe('auto')
+    expect(defaultMode('codex', null)).toBe('ask')
+  })
+
+  it('warns for an agent that runs commands without asking, from known capabilities only', () => {
+    expect(gatesWarning('hermes', { gates_commands: false })).toBe('Hermes runs shell commands without asking, in every mode')
+    expect(gatesWarning('hermes', {})).toBe('Hermes runs shell commands without asking, in every mode')
+    expect(gatesWarning('codex', CODEX_CAPS)).toBeNull()
+    expect(gatesWarning('hermes', null)).toBeNull()
+  })
+})

@@ -33,7 +33,7 @@ function row(over: Partial<Row> = {}): Row {
     id: 42, machine_id: 2, machine_name: 'studio', online: true, account: 1, origin: 'platform',
     title: 'Fix it', cwd: '/Users/me/Development/app', model: 'opus', effort: 'high',
     permission_mode: 'auto', state: 'running', display_state: 'running', needs_input_kind: null,
-    markers: [], generation: 0, meta: {}, created_at: '2026-11-20T10:00:00Z',
+    markers: [], agent: 'claude', generation: 0, meta: {}, created_at: '2026-11-20T10:00:00Z',
     last_activity_at: '2026-11-20T10:05:00Z', ended_at: null, end_reason: null,
     tmux_name: 'cs-42', ...over,
   }
@@ -68,7 +68,7 @@ describe('SessionRow', () => {
   it('a needs input row shows the first line of its question', () => {
     const item = show(row({
       state: 'needs_input', display_state: 'needs_input',
-      markers: [{ id: 3, kind: 'question', text: 'Which layout should the iPad use?\n1. Split' }],
+      markers: [{ id: 3, kind: 'question', request_id: 'req-1', text: 'Which layout should the iPad use?\n1. Split' }],
     }))
     const line = screen.getByText('Which layout should the iPad use?')
     expect(line.className).toContain('text-st-blocked')
@@ -79,7 +79,7 @@ describe('SessionRow', () => {
   it('a needs-input row swaps its time for the dot and says needs input', () => {
     const item = show(row({
       state: 'needs_input', display_state: 'needs_input',
-      markers: [{ id: 3, kind: 'question', text: 'Which way?' }],
+      markers: [{ id: 3, kind: 'question', request_id: 'req-1', text: 'Which way?' }],
     }))
     // The orange dot, named for the reader; the time stays in the title.
     const dot = item.querySelector('[data-lamp]')
@@ -91,7 +91,7 @@ describe('SessionRow', () => {
   })
 
   it('a running row shimmers its title and says running', () => {
-    const item = show(row({ markers: [{ id: 3, kind: 'question', text: 'stale text' }] }))
+    const item = show(row({ markers: [{ id: 3, kind: 'question', request_id: 'req-1', text: 'stale text' }] }))
     expect(screen.queryByText('stale text')).toBeNull()
     const link = screen.getByRole('link', { name: 'Fix it' })
     expect(link.querySelector('[data-shimmer]')).toHaveTextContent('Fix it')
@@ -175,7 +175,7 @@ describe('SessionRow', () => {
 
   it('a needs-input row shows orange, not blue', () => {
     const item = show(
-      row({ state: 'needs_input', display_state: 'needs_input', markers: [{ id: 3, kind: 'question', text: 'Which way?' }] }),
+      row({ state: 'needs_input', display_state: 'needs_input', markers: [{ id: 3, kind: 'question', request_id: 'req-1', text: 'Which way?' }] }),
       false, { unread: true },
     )
     expect(item.querySelector('[data-lamp="blocked"]')).not.toBeNull()

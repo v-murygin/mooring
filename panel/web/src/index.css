@@ -82,7 +82,7 @@
     --bubble: 48 25% 92%;             /* #F0EEE6 */
     --bubble-foreground: 0 0% 6.7%;   /* #111111 */
 
-    /* xterm and Bash output. The same near-black in both themes: a terminal is
+    /* Bash output. The same near-black in both themes: a terminal is
        dark, and a light terminal would re-colour every ANSI sequence. */
     --terminal: 240 4.3% 4.5%;        /* #0B0B0C */
 

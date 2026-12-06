@@ -1,4 +1,3 @@
-import base64
 import itertools
 import json
 import os
@@ -6,11 +5,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from wm_agent import transcript
-from wm_agent.transcript import FileCursor, Tailer, describe, discover, file_key, shrink
+from wm_agent.transcript import FileCursor, Tailer, describe, discover, file_key, message_start
 
 SID = "0b8e7c52-4f0e-4b5e-9a39-2f1d6c3a7e10"
 SID2 = "5d2a9f61-0c3b-4e7a-8d14-7b9e2c6f0a31"
-FIXTURES = Path(__file__).parent / "fixtures" / "transcripts"
+FIXTURES = Path(__file__).parent / "fixtures" / "claude" / "transcripts"
 # Every `jl` line's time: a subagent file written since then belongs to a replay's lines.
 OLD = "2000-01-01T00:00:00.000Z"
 
@@ -81,7 +80,7 @@ def test_truncation_resets_the_cursor(tmp_path):
     assert got[0].start == 0 and json.loads(got[0].line)["uuid"] == "u10"
 
 
-def test_cut_lines_report_true_offsets(tmp_path):
+def test_lines_leave_as_written_with_true_offsets(tmp_path):
     big = "x" * (40 * 1024)
     first = (json.dumps({"type": "user", "uuid": "a", "message": {"role": "user", "content": [
         {"type": "tool_result", "tool_use_id": "t1", "content": big}]}}) + "\n").encode()
@@ -91,51 +90,109 @@ def test_cut_lines_report_true_offsets(tmp_path):
     [(desc, entries)] = Tailer(lambda: p, ANY).replay(None)
     assert desc == {"main": SID}
     assert [(e.start, e.end) for e in entries] == [(0, len(first)), (len(first), len(first) + len(second))]
-    block = json.loads(entries[0].line)["message"]["content"][0]
-    assert block["truncated"] is True and block["length"] == len(big)
-    assert len(block["content"]) <= 32 * 1024
+    assert [e.line.encode() + b"\n" for e in entries] == [first, second]
 
 
-def test_shrink_keeps_a_small_line_byte_identical():
-    line = json.dumps({"type": "assistant", "uuid": "a", "message": {"role": "assistant", "content": [
-        {"type": "text", "text": "été " + "y" * 1000}]}})
-    assert shrink(line) is line
+def test_positions_follow_reads(tmp_path):
+    main = tmp_path / f"{SID}.jsonl"
+    write_lines(main, 0, 3)
+    subdir = tmp_path / SID / "subagents"
+    subdir.mkdir(parents=True)
+    sub = subdir / "agent-abc.jsonl"
+    write_lines(sub, 0, 2)
+    tailer = Tailer(lambda: main, ANY)
+    assert tailer.positions() == {}
+    tailer.replay(None)
+    assert tailer.positions() == {f"main:{SID}": main.stat().st_size,
+                                  "subagent:abc": sub.stat().st_size}
+    with main.open("ab") as f:
+        f.write(jl(3).encode() + b'{"type":"us')          # a partial line is not a position
+    tailer.poll(1 << 20)
+    assert tailer.positions()[f"main:{SID}"] == line_ends(main)[-1]
+    with main.open("ab") as f:
+        f.write(b'er"}\n')
+    read = main.stat().st_size
+    write_lines(main, 4, 1, mode="a")
+    p2 = tmp_path / f"{SID2}.jsonl"                         # `/clear`: the old file drains
+    write_lines(p2, 0, 1)
+    current = main
+    tailer = Tailer(lambda: current, ANY)
+    tailer.replay(None)
+    write_lines(main, 5, 1, mode="a")
+    current = p2
+    tailer.poll(10)                                         # too little for a whole line
+    assert tailer.positions() == {f"main:{SID}": main.stat().st_size - len(jl(5)),
+                                  f"main:{SID2}": 0}         # a file read whole is let go
+    assert read < main.stat().st_size
 
 
-def test_an_unparsable_line_becomes_unparsed_with_its_first_64kb():
-    line = "not json " + "z" * (100 * 1024)
-    assert json.loads(shrink(line)) == {"unparsed": line[:65536]}
-    multibyte = "{" + "é" * 40000          # 80001 bytes, cut inside a character
-    out = json.loads(shrink(multibyte))["unparsed"]
-    assert out == multibyte.encode()[:65536].decode(errors="replace")
+def text_line(msg: str, uuid: str, text: str) -> str:
+    return json.dumps({"type": "assistant", "uuid": uuid, "timestamp": OLD, "message": {
+        "id": msg, "role": "assistant", "content": [{"type": "text", "text": text}]}}) + "\n"
 
 
-def test_a_base64_image_becomes_a_placeholder_with_its_size():
-    raw = os.urandom(300 * 1024 + 1)
-    data = base64.b64encode(raw).decode()
-    image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}
-    line = json.dumps({"type": "user", "uuid": "a", "message": {"role": "user", "content": [
-        dict(image),
-        {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "shot"}, dict(image)]},
-    ]}})
-    out = shrink(line)
-    assert '"data"' not in out
-    content = json.loads(out)["message"]["content"]
-    placeholder = {"type": "image", "placeholder": True, "media_type": "image/png", "size": len(raw)}
-    assert content[0] == placeholder
-    assert content[1]["content"] == [{"type": "text", "text": "shot"}, placeholder]
-    assert "truncated" not in content[1]
+def test_a_replay_starts_at_the_first_line_of_the_message_its_start_falls_in(tmp_path):
+    main = tmp_path / f"{SID}.jsonl"
+    lines = [jl(0), text_line("m1", "a1", "one"), json.dumps({"type": "system", "uuid": "s"}) + "\n",
+             text_line("m1", "a2", "two"), text_line("m1", "a3", "three"), jl(1),
+             text_line("m2", "b1", "four")]
+    main.write_text("".join(lines))
+    ends = line_ends(main)
+    assert message_start(main, ends[3])[0] == ends[0]       # inside m1, past a system line
+    assert message_start(main, ends[0])[0] == ends[0]       # a user line before it
+    assert message_start(main, ends[4])[0] == ends[4]       # the next line is a user line
+    assert message_start(main, ends[6])[0] == ends[5]       # at the end, inside m2
+    assert message_start(main, ends[0] + 3)[0] == ends[0] + 3  # no line start
+    assert message_start(main, 0) == (0, 0)
+    got = Tailer(lambda: main, ANY).replay({f"main:{SID}": ends[3]})
+    assert uuids(got[0][1]) == ["a1", "s", "a2", "a3", "u1", "b1"]
+    assert got[0][1][0].start == ends[0]
 
 
-def test_a_large_tool_use_result_is_cut():
-    result = {"stdout": "o" * (50 * 1024), "stderr": "", "interrupted": False}
-    line = json.dumps({"type": "user", "uuid": "a", "toolUseResult": result, "message": {
-        "role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}})
-    out = json.loads(shrink(line))
-    compact = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
-    assert out["toolUseResult"] == {"truncated": True, "length": len(compact)}
-    assert out["message"]["content"][0]["content"] == "ok"
-    assert out["uuid"] == "a"
+def test_a_message_that_began_beyond_the_window_keeps_the_offset(tmp_path):
+    main = tmp_path / f"{SID}.jsonl"
+    main.write_text(jl(0) + "".join(text_line("m1", f"a{i}", "x" * 1000) for i in range(6)))
+    ends = line_ends(main)
+    assert message_start(main, ends[-1])[0] == ends[0]       # the whole message in reach
+    # its first line lies more than `limit` bytes back: no line inside it is its start
+    assert message_start(main, ends[-1], limit=ends[-1] - ends[1])[0] == ends[-1]
+    # a message that starts the file is bounded by the file's start
+    head = tmp_path / f"{SID2}.jsonl"
+    head.write_text("".join(text_line("m1", f"a{i}", "y") for i in range(3)))
+    assert message_start(head, line_ends(head)[-1])[0] == 0
+
+
+def test_message_start_reads_small_first(tmp_path):
+    main = tmp_path / f"{SID}.jsonl"
+    main.write_text(jl(0) * 2000 + text_line("m1", "a1", "one") + text_line("m1", "a2", "two"))
+    ends = line_ends(main)
+    start, used = message_start(main, ends[-1])
+    assert start == ends[-3]
+    assert used < 2 * transcript.BACK_BLOCK + 64 < transcript.TAIL_BLOCK
+
+
+def test_a_replay_charges_the_message_search_to_its_pass_budget(tmp_path, monkeypatch):
+    monkeypatch.setattr(transcript, "PASS_MAX_BYTES", 100_000)
+    main = tmp_path / f"{SID}.jsonl"
+    main.write_text(jl(0) + "".join(text_line("m1", f"a{i}", "x" * 30_000) for i in range(10)))
+    read = []
+    real = transcript._read_at
+    monkeypatch.setattr(transcript, "_read_at",
+                        lambda path, offset, size: read.append(size) or real(path, offset, size))
+    Tailer(lambda: main, ANY).replay({f"main:{SID}": line_ends(main)[-2]})
+    assert sum(read) <= 100_000 + transcript.TAIL_BLOCK
+
+
+def test_a_resume_at_the_end_of_a_turn_sends_its_last_message_not_again(tmp_path):
+    main = tmp_path / f"{SID}.jsonl"
+    main.write_text(jl(0) + text_line("m1", "a1", "one") + json.dumps(
+        {"type": "system", "subtype": "turn_duration", "uuid": "s1"}) + "\n")
+    size = main.stat().st_size
+    assert message_start(main, size)[0] == size
+    assert Tailer(lambda: main, ANY).replay({f"main:{SID}": size}) == []
+    # without the end of its turn the message may go on: its blocks come again
+    main.write_text(jl(0) + text_line("m1", "a1", "one"))
+    assert message_start(main, main.stat().st_size)[0] == line_ends(main)[0]
 
 
 def test_subagent_files_are_found_with_their_descriptor(tmp_path):
@@ -409,19 +466,6 @@ def test_poll_reads_a_meta_file_only_with_new_lines_and_until_it_names_the_call(
     [(desc, _)] = tailer.poll(1 << 20)
     assert desc["tool_use_id"] == "toolu_9"
     assert not [r for r in reads if r[0] == meta]                   # kept once complete
-
-
-def test_every_recorded_fixture_line_survives_shrink():
-    files = sorted(FIXTURES.rglob("*.jsonl"))
-    assert len(files) >= 8
-    count = 0
-    for path in files:
-        for line in path.read_text().splitlines():
-            out = shrink(line)
-            json.loads(out)
-            assert out == line                  # every fixture line is under every limit
-            count += 1
-    assert count > 900
 
 
 # --- which subagent files a replay sends ---------------------------------------

@@ -14,9 +14,10 @@ from pathlib import Path
 
 from wm_agent import cliout, install, launcher, statefile
 from wm_agent.config import (
-    DEFAULT_MODELS,
     KEEP_AWAKE_CHOICES,
+    MANAGED_KEYS,
     choices_text,
+    default_codex_homes,
     dump_toml,
     is_protected,
     keep_awake_from,
@@ -24,9 +25,9 @@ from wm_agent.config import (
 )
 from wm_agent.paths import config_path
 
-KEYS = ("roots", *(f"keep_awake.{key}" for key in KEEP_AWAKE_CHOICES))
-MANAGED = ("roots", "models", "forbidden_modes", "keep_awake")
-LISTS = ("roots", "models", "forbidden_modes")
+KEYS = ("roots", "codex_homes", "claude_api_key", *(f"keep_awake.{key}" for key in KEEP_AWAKE_CHOICES))
+MANAGED = MANAGED_KEYS
+LISTS = ("roots", "forbidden_modes", "codex_homes")
 MAX_ROOTS = 20
 _NOT_JSON = object()
 
@@ -70,6 +71,9 @@ def _check_writable(data: dict) -> None:
         if key not in MANAGED:
             raise _Refused("config_unknown_key", key=key)
     _check_lists(data)
+    for key in ("machine_shell", "claude_api_key"):
+        if not isinstance(data.get(key, False), bool):
+            raise _Refused("bad_value", key=key, reason="must be true or false")
     table = data.get("keep_awake", {})
     if not isinstance(table, dict):
         raise _Refused("bad_value", key="keep_awake", reason="must be a table")
@@ -104,6 +108,28 @@ def _roots(value) -> list[str]:
     return roots
 
 
+def _codex_homes(value) -> list[str]:
+    def bad(reason: str) -> _Refused:
+        return _Refused("bad_value", key="codex_homes", reason=reason)
+
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise bad("must be a list of absolute paths")
+    if not value:
+        raise bad("must list at least one folder")
+    homes, seen = [], set()
+    for text in value:
+        path = Path(text).expanduser()
+        if not path.is_absolute():
+            raise bad(f"{text} is not an absolute path")
+        # a folder is the same one through a symlink, so the resolved path is compared; a folder
+        # that is not there yet is allowed, as `doctor` and the sign-in say what it still needs
+        if path.resolve() in seen:
+            raise bad(f"{text} is listed twice")
+        seen.add(path.resolve())
+        homes.append(str(path))
+    return homes
+
+
 def _ordered(data: dict) -> dict:
     """The managed keys in the order wm writes them."""
     out = {key: data[key] for key in MANAGED if key in data and key != "keep_awake"}
@@ -128,11 +154,14 @@ def get() -> dict:
     text, data = _read()
     _check_lists(data)
     roots = [str(Path(root).expanduser()) for root in data.get("roots", [])]
+    homes = [str(Path(home).expanduser()) for home in data["codex_homes"]] \
+        if "codex_homes" in data else [str(home) for home in default_codex_homes()]
     keep_awake = keep_awake_from(data)
     return {"path": str(config_path()), "exists": text is not None,
             "config": {"roots": roots, "roots_effective": roots or [str(Path.home())],
-                       "models": list(data.get("models", DEFAULT_MODELS)),
                        "forbidden_modes": list(data.get("forbidden_modes", [])),
+                       "claude_api_key": data.get("claude_api_key", False) is True,
+                       "codex_homes": homes,
                        "keep_awake": dataclasses.asdict(keep_awake)}}
 
 
@@ -153,6 +182,15 @@ def set_key(key: str, raw: str) -> dict:
         applies = "restart"
         warnings = ([roots_protected_note(_agent_program())]
                     if any(is_protected(Path(r)) for r in value) else [])
+    elif key == "codex_homes":
+        value = _codex_homes(value)
+        data["codex_homes"] = value
+        applies, warnings = "restart", []
+    elif key == "claude_api_key":
+        if not isinstance(value, bool):
+            raise _Refused("bad_value", key=key, reason="must be true or false")
+        data[key] = value
+        applies, warnings = "restart", []
     else:
         name = key.split(".", 1)[1]
         choices = KEEP_AWAKE_CHOICES[name]
@@ -188,15 +226,20 @@ def _print_get(answer: dict) -> None:
     keep = config["keep_awake"]
     print(f"config: {answer['path']}{state}\n"
           f"roots: {roots}\n"
-          f"models: {', '.join(config['models'])}\n"
           f"forbidden modes: {', '.join(config['forbidden_modes']) or 'none'}\n"
+          f"Claude API key: {'used' if config['claude_api_key'] else 'not used'}\n"
+          f"Codex homes: {', '.join(config['codex_homes'])}\n"
           f"keep awake: when {keep['when']}, power {keep['power']}, display {keep['display']}\n"
           f"remote access: {keep['lid']}, battery floor {keep['battery_floor']}%")
 
 
 def _print_set(answer: dict) -> None:
-    then = ("Restart the agent to use the new folders" if answer["applies"] == "restart"
-            else "the agent uses it within 5 s")
+    if answer["applies"] != "restart":
+        then = "the agent uses it within 5 s"
+    elif answer["key"] == "roots":
+        then = "Restart the agent to use the new folders"
+    else:
+        then = "Restart the agent to use it"
     print(f"{answer['key']} = {json.dumps(answer['value'])}: {then}")
     for warning in answer["warnings"]:
         print(warning)

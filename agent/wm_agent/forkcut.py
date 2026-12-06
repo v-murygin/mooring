@@ -55,9 +55,9 @@ def _text(content) -> str | None:
 def is_prompt(entry) -> bool:
     """A prompt the owner sent: a top-level `user` line, not a subagent's (`isSidechain`), not
     Claude Code's own text (`isMeta`, a compaction summary, a task notification, a command's
-    output, an interruption), holding no tool result. The panel marks the same lines
-    (`panel/web/src/chat/model.ts`) and offers "Fork from here" on those it draws as a
-    prompt bubble."""
+    output, an interruption), holding no tool result. The chat converter
+    (`agent/wm_agent/adapters/claude_items.py`) marks the same lines with `fork_at`, and the
+    panel offers "Fork from here" on those it draws as a prompt bubble."""
     if not isinstance(entry, dict) or entry.get("type") != "user":
         return False
     if entry.get("isSidechain") or entry.get("isMeta") or entry.get("isCompactSummary"):

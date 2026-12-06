@@ -4,13 +4,13 @@ from . import (
     answers,
     commands,
     events,
+    handoff,
     health,
     joins,
     machines,
     outbox,
     presence,
     push,
-    remote,
     schedules,
     sessions,
     telegram_bot,
@@ -27,6 +27,7 @@ ROUTES = (
     + joins.ROUTES
     + commands.ROUTES
     + sessions.ROUTES
+    + handoff.ROUTES
     + events.ROUTES
     + answers.ROUTES
     + watchdog.ROUTES
@@ -37,5 +38,4 @@ ROUTES = (
     + push.ROUTES
     + presence.ROUTES
     + schedules.ROUTES
-    + remote.ROUTES
 )

@@ -18,14 +18,9 @@ Files taken (upstream prefix `CL` = `src/web/app/projects/[projectId]/sessions/[
 
 | Upstream | Here |
 |---|---|
-| `src/lib/conversation-schema/index.ts` | `src/chat/schema/index.ts` |
-| `src/lib/conversation-schema/content/*.ts` (non-test) | `src/chat/schema/content/` |
-| `src/lib/conversation-schema/entry/*.ts` (non-test) | `src/chat/schema/entry/` |
-| `src/lib/conversation-schema/message/*.ts` | `src/chat/schema/message/` |
-| `CL/toolVisualizers/{BashVisualizer,EditVisualizer,ReadVisualizer,TodoWriteVisualizer,TaskVisualizer,ToolResultStatusBanner}.tsx` | `src/chat/render/tools/` (`extractOutputInfo` of `ToolResultStatusBanner.tsx` in `outputInfo.ts`) |
+| `CL/toolVisualizers/{BashVisualizer,EditVisualizer,ReadVisualizer,TodoWriteVisualizer,TaskVisualizer,ToolResultStatusBanner}.tsx` | `src/chat/render/tools/` |
 | `CL/toolVisualizers/{types,constants,index}.ts` | `src/chat/render/tools/` |
 | `CL/{ToolInputOneLine,AssistantConversationContent,SummaryConversationContent}.tsx` | `src/chat/render/` |
-| `CL/conversationRows.ts` (row keys) | `src/chat/model.ts` |
 
 ```
 MIT License
@@ -54,17 +49,7 @@ SOFTWARE.
 ## Happy
 
 - Repository: https://github.com/slopus/happy
-- License: MIT (the same `LICENSE` at both commits below; text at the end of this section)
-
-### Test fixtures
-
-- Commit: `8eca0f14ee8833663baa95aab33f57318e35de5e`
-
-Files taken, byte-identical, from `packages/happy-cli/src/claude/utils/__fixtures__/`:
-
-- `task_sdk.jsonl` -> `src/chat/__fixtures__/task_sdk.jsonl`
-- `1-continue-run-ls-tool.jsonl` -> `src/chat/__fixtures__/1-continue-run-ls-tool.jsonl`
-- `duplicate-assistant-response.jsonl` -> `src/chat/__fixtures__/duplicate-assistant-response.jsonl`
+- License: MIT (text at the end of this section)
 
 ### The app's look, layout and flows
 
@@ -109,7 +94,6 @@ Upstream prefix `HA` = `packages/happy-app/sources`.
 | `src/components/UsageMeter.tsx` | `HA/components/usage/UsageBar.tsx` |
 | `src/routes/Settings.tsx` | `HA/components/SettingsView.tsx` |
 | `src/components/ThemeToggle.tsx` | `HA/app/(app)/settings/appearance.tsx` |
-| `src/chat/render/Trace.tsx` | `HA/components/tools/ToolView.tsx` |
 | `src/chat/render/AssistantConversationContent.tsx` (second line, under its claude-code-viewer header) | `HA/components/tools/ToolView.tsx` |
 | `src/chat/render/ConversationItemView.tsx` | `HA/components/MessageView.tsx` |
 | `src/chat/render/Divider.tsx` | `HA/components/MessageView.tsx` |

@@ -47,7 +47,7 @@ This type checks, then writes `dist/`, including the service worker `dist/sw.js`
 | `src/App.tsx` | routes; each one also has an entry in `panel/wm_panel/main.py` |
 | `src/routes/` | screens |
 | `src/components/` | shared components; `ui/` holds the shadcn primitives |
-| `src/chat/` | the session transcript and how each tool call is drawn |
+| `src/chat/` | the chat: the item store (`items.ts`), the live facts (`derive.ts`) and how each kind of item is drawn (`render/`); the stream of `chat` frames is `src/lib/chatStream.ts` |
 | `src/api/` | the panel API client |
 | `src/lib/` | tone mapping, offline help and other helpers |
 | `src/sw.ts` | the service worker (push and notification clicks only) |

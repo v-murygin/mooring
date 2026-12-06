@@ -110,3 +110,8 @@ def test_start_and_boot_time_are_utc():
     assert start.utcoffset() == timedelta(0) and boot.utcoffset() == timedelta(0)
     assert boot < start
     assert procs.start_time(2**22 + 12345) is None
+
+
+def test_runs_claude_reads_the_pid_s_own_argv():
+    assert procs.runs_claude(os.getpid()) is False   # pytest is not a claude
+    assert procs.runs_claude(2**22 + 12345) is False  # no such pid

@@ -53,6 +53,12 @@ def encoded(s=7, mid=3, b="h", f="n", m=0, p=2, h="abcdef0123", c="r", n=1, k="d
         (nav.command_details(t), "wo", {"id": t}),
         (nav.event_details(t), "we", {"id": t}),
         (nav.topic(s), "tt", {"s": s}),
+        (nav.continue_as(s, 3), "pa", {"s": s, "a": 3}),
+        (nav.continue_in_panel(s, b), "cp", {"s": s, "b": b}),
+        (nav.continue_in_panel(s, b, confirm=True), "cpc", {"s": s, "b": b}),
+        (nav.continue_on_mac(s, b), "mc", {"s": s, "b": b}),
+        (nav.continue_on_mac_after(s, b), "mca", {"s": s, "b": b}),
+        (nav.continue_on_mac_now(s, b), "mci", {"s": s, "b": b}),
     ]
 
 
@@ -109,7 +115,7 @@ def test_every_encoder_stays_under_64_bytes_at_the_largest_ids():
     "tl", "tl:", "tl:100", "tl:a", "t:0:0", "t:1", "t:1:0:0", "t:2147483648:0", "te:1:0",
     "te:1:0:2", "te:1:0:", "tr:1", "trc:0:0", "td:1:100", "tdc:1:0:1", "ts:1", "ts:1:x",
     "ts:0:h", "tsp:1", "tsp:1:x", "tsp:1:dd", "tsp:0:d", "tsp:1:d:h",
-    # the resume model step: one known code or none
+    # a resume carries no model
     "rn:1:h:", "rn:1:h:x", "rn:1:h:os", "rn:1:h:O", "rn:1:h:o:o",
     # overlong
     "s:1:h" + "0" * 60, "h" * 64,
@@ -121,16 +127,33 @@ def test_parse_refuses_garbage_overlong_ids_and_unknown_prefixes(data):
         nav.parse(data)
 
 
-def test_resume_now_carries_an_optional_model():
-    for code, word in nav.MODELS.items():
-        for b in BACKS:
-            data = nav.resume_now(7, b, code)
-            assert data == f"rn:7:{b}:{code}"
-            assert nav.parse(data) == nav.Route("rn", {"s": 7, "b": b, "model": word})
-    assert nav.MODELS == {"o": "opus", "s": "sonnet"}
-    longest = nav.resume_now(BIG, nav.back_list("a", BIG, 99), "o")
-    assert len(longest.encode()) == 32 < nav.MAX_BYTES
-    assert nav.parse(nav.resume_now(7, "h")).args == {"s": 7, "b": "h"}  # no model: as before
+def test_resume_now_carries_no_model():
+    assert nav.parse(nav.resume_now(7, "h")).args == {"s": 7, "b": "h"}
+    assert not hasattr(nav, "MODELS")
+    for bad in ("rn:7:h:o", "rn:7:h:s", "rn:7:h:opus"):
+        with pytest.raises(ValueError):
+            nav.parse(bad)
+
+
+def test_continue_as_carries_the_session_and_the_account():
+    longest = nav.continue_as(BIG, 9999)
+    assert len(longest.encode()) < nav.MAX_BYTES
+    assert nav.parse(longest) == nav.Route("pa", {"s": BIG, "a": 9999})
+    for bad in ("pa:7", "pa:7:", "pa:7:0", "pa:0:3", "pa:7:10000", "pa:7:x", "pa:7:3:h",
+                f"pa:{BIG + 1}:3"):
+        with pytest.raises(ValueError):
+            nav.parse(bad)
+
+
+def test_the_mac_switch_warning_of_a_paused_notice_carries_the_session_and_the_account():
+    longest = nav.continue_as_confirm(BIG, 9999)
+    assert len(longest.encode()) < nav.MAX_BYTES
+    assert nav.parse(longest) == nav.Route("pac", {"s": BIG, "a": 9999})
+    assert nav.parse(nav.continue_as_cancel(BIG)) == nav.Route("pax", {"s": BIG})
+    for bad in ("pac:7", "pac:7:0", "pac:0:3", "pac:7:10000", "pax", "pax:", "pax:0", "pax:7:3",
+                f"pax:{BIG + 1}"):
+        with pytest.raises(ValueError):
+            nav.parse(bad)
 
 
 def test_watchdog_is_a_settings_kind():
@@ -186,3 +209,20 @@ def test_schedule_kinds_are_settings_kinds():
     assert nav.KINDS["t"] == "schedule" and nav.KINDS["u"] == "schedule_missed"
     assert nav.parse(nav.settings_kind("u")) == nav.Route("cf", {"k": "u"})
     assert nav.PRESETS == "dwmh"
+
+
+def test_handoff_callbacks_fit_64_bytes():
+    nine = 123456789
+    longest_back = nav.back_list("a", BIG, 99)
+    for s, b in ((nine, longest_back), (BIG, longest_back), (nine, nav.back_machine(BIG))):
+        for data, prefix in ((nav.continue_in_panel(s, b), "cp"),
+                             (nav.continue_in_panel(s, b, confirm=True), "cpc"),
+                             (nav.continue_on_mac(s, b), "mc"),
+                             (nav.continue_on_mac_after(s, b), "mca"),
+                             (nav.continue_on_mac_now(s, b), "mci")):
+            assert len(data.encode()) < nav.MAX_BYTES, data
+            assert nav.parse(data) == nav.Route(prefix, {"s": s, "b": b})
+    for bad in ("cp:7", "cp:7:", "cp:0:h", "cpc:7:x", "mc:7:h:1", "mca:2147483648:h", "mci:7",
+                "mc:7:la.0.100"):
+        with pytest.raises(ValueError):
+            nav.parse(bad)

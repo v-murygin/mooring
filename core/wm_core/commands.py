@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 from psycopg.types.json import Jsonb
 
-from . import db, http, redact, remote, sessions
+from . import db, http, machines, redact, remote, sessions
 
 COMMAND_TYPES = ("start", "stop", "resume", "switch_account", "list_dir", "worktree_remove")
 PENDING_TTL_SECONDS = 60
@@ -288,6 +288,10 @@ def _switch_account_route(ctx):
     if not isinstance(account, int) or isinstance(account, bool) or account < 1:
         raise http.HttpError(400, "account must be an integer >= 1")
     machine_id = _active_machine(ctx.conn, ctx.params["id"])
+    # a switch is cswap's: the account must be a Claude account the Mac reported
+    held = ctx.conn.execute("SELECT name, accounts FROM machines WHERE id = %s",
+                            (machine_id,)).fetchone()
+    machines.check_account(held["accounts"], held["name"], "claude", account)
     command_id = insert(
         ctx.conn, machine_id, "switch_account", {"account": account}, session_id=None,
         requested_by=ctx.principal.actor,

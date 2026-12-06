@@ -27,25 +27,21 @@ export function shortcutHint(id: Shortcut): string {
   return `${s.label} (${s.keys.map((k) => (k === 'mod' ? modKeyName() : k)).join('+')})`
 }
 
-/** Focus where typing is meant for the page: a field, an editable element or
- *  the terminal (xterm keeps a hidden textarea, and its box is `.xterm`). */
+/** Focus where typing is meant for the page: a field or an editable element. */
 export function isTypingTarget(el: Element | null): boolean {
   if (!el) return false
   const tag = el.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
   if (el.closest('[contenteditable]:not([contenteditable="false"])')) return true
-  if (el.closest('.xterm')) return true
   const role = el.getAttribute('role')
   return role === 'textbox' || role === 'combobox' || role === 'searchbox'
 }
 
 /** What a key press means, or null. Pure: whether it may run (typing, an open
- *  dialog, a coarse pointer) is `useShortcuts`'s question, except that Ctrl+K
- *  inside a terminal is the shell's kill-line and Cmd+K is never the terminal's. */
+ *  dialog, a coarse pointer) is `useShortcuts`'s question. */
 export function shortcutOf(e: KeyboardEvent): Shortcut | null {
   const key = e.key
   if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && key.toLowerCase() === 'k') {
-    if (!e.metaKey && e.target instanceof Element && e.target.closest('.xterm')) return null
     return 'palette'
   }
   if (e.metaKey || e.ctrlKey) return null

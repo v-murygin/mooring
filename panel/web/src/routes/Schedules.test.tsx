@@ -10,7 +10,7 @@ const NEXT = '2026-11-23T14:00:00Z'
 function schedule(over: Partial<Schedule> = {}): Schedule {
   return {
     id: 1, name: 'Morning triage', machine_id: 4, cwd: '/work/app', prompt: 'triage the inbox', title: null,
-    model: 'opus', effort: 'high', permission_mode: 'auto', switch_to: null, worktree: false,
+    agent: 'claude', model: 'opus', effort: 'high', permission_mode: 'auto', account: null, worktree: false,
     recurrence: { kind: 'daily', time: '09:00', days: [1, 2, 3, 4, 5] }, tz: 'America/New_York',
     anchor_at: '2026-11-01T00:00:00Z', overlap: 'skip', catch_up_minutes: 720, enabled: true,
     next_run_at: NEXT, created_by: 'panel', created_at: '2026-11-01T00:00:00Z',

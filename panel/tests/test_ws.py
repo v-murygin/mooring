@@ -119,16 +119,9 @@ def session_socket(client, session_id):
     return client.websocket_connect(f"/ws/session/{session_id}")
 
 
-def open_streams(sock, terminal=True, chat=False):
-    sock.send_text(json.dumps({"t": "streams", "terminal": terminal, "chat": chat}))
+def open_streams(sock, chat=True):
+    sock.send_text(json.dumps({"t": "streams", "chat": chat}))
     return json.loads(sock.receive_text())
-
-
-def claim(sock):
-    sock.send_text(json.dumps({"t": "claim"}))
-    reply = json.loads(sock.receive_text())
-    assert reply["t"] == "claim"
-    return reply["writer"]
 
 
 def wait_for(predicate, timeout=2.0):
@@ -163,15 +156,17 @@ def test_agent_socket_resolves_its_machine_through_whoami(core, client, allowed)
         with session_socket(client, "3") as three, session_socket(client, "4") as four:
             assert open_streams(three) == {"t": "agent", "online": True}
             assert open_streams(four) == {"t": "agent", "online": False}
-            attach = json.loads(agent.receive_text())
-            assert attach["t"] == "attach" and attach["session"] == "3"
+            three_id = next(iter(relay.registry.viewers["3"])).viewer_id
+            four_id = next(iter(relay.registry.viewers["4"])).viewer_id
 
-            agent.send_text(json.dumps({"t": "out", "session": "4", "b64": "bm8="}))
-            agent.send_text(json.dumps({"t": "out", "session": "3", "b64": "aGk="}))
-            # Session 3's first output frame is the one addressed to it: session 4
-            # belongs to machine 1, and nothing from machine 7 reached it.
-            assert json.loads(three.receive_text())["b64"] == "aGk="
-            assert claim(four) is True       # four's next frame is its own claim reply
+            for session, viewer_id in (("4", four_id), ("3", three_id)):
+                agent.send_text(json.dumps({"t": "chat", "session": session,
+                                            "viewer": viewer_id, "items": []}))
+            # Session 3's first chat frame is the one addressed to it: session 4 belongs to
+            # machine 1, and nothing from machine 7 reached it.
+            assert json.loads(three.receive_text())["session"] == "3"
+            four.send_text(json.dumps({"t": "keys"}))
+            assert json.loads(four.receive_text()) == {"t": "error", "reason": "unknown_frame"}
 
 
 def test_agent_socket_refuses_an_empty_or_rejected_token(core, client):
@@ -283,29 +278,18 @@ def test_session_socket_answers_1011_when_core_is_down(client, allowed, monkeypa
     assert refused_with(1011, lambda: session_socket(client, "1"))
 
 
-def test_external_sessions_get_no_terminal_stream(core, client, allowed):
+def test_a_session_socket_takes_a_prompt_for_a_platform_session(core, client, allowed):
     core.reply("GET", "/api/machine/whoami", 200, {"machine_id": 1, "name": "studio"})
-    core.session("1", origin="external")
     core.session("2", origin="platform")
     with agent_socket(client) as agent:
         wait_for(lambda: relay.registry.has_agent(1))
-        with session_socket(client, "1") as external:
-            assert open_streams(external, terminal=True, chat=True) == {
-                "t": "agent", "online": True}
-            # No terminal stream, no keyboard.
-            assert claim(external) is False
-            external.send_text(json.dumps({"t": "keys", "text": "ls\r"}))
-            external.send_text(json.dumps({"t": "resize", "cols": 80, "rows": 24}))
-            assert claim(external) is False         # the frames above were handled
-            [v] = relay.registry.viewers["1"]
-            assert v.streams == frozenset({"chat"})
-            with session_socket(client, "2") as platform:
-                open_streams(platform)
-                # The agent's FIRST frame is session 2's attach: no attach, keys or
-                # resize for the external session came before it.
-                assert json.loads(agent.receive_text()) == {
-                    "t": "attach", "session": "2",
-                    "viewer": next(iter(relay.registry.viewers["2"])).viewer_id}
+        with session_socket(client, "2") as platform:
+            assert open_streams(platform, chat=False) == {"t": "agent", "online": True}
+            platform.send_text(json.dumps({"t": "prompt", "text": "hi", "ack": "p1"}))
+            frame = json.loads(agent.receive_text())
+            assert (frame["t"], frame["session"], frame["text"]) == ("prompt", "2", "hi")
+            [v] = relay.registry.viewers["2"]
+            assert v.streams == frozenset()
 
 
 def test_the_first_frame_must_name_the_streams(core, client, allowed, monkeypatch):
@@ -315,9 +299,43 @@ def test_the_first_frame_must_name_the_streams(core, client, allowed, monkeypatc
         return session_socket(client, "1")
 
     assert refused_with(1008, connect, json.dumps({"t": "keys", "text": "ls\r"}))
-    assert refused_with(1008, connect, json.dumps({"t": "streams", "terminal": 1, "chat": False}))
+    assert refused_with(1008, connect, json.dumps({"t": "streams", "chat": 1}))
+    assert refused_with(1008, connect, json.dumps({"t": "streams"}))
+    # The terminal stream is gone: a frame that still names it is not the first frame.
+    assert refused_with(1008, connect, json.dumps({"t": "streams", "terminal": True,
+                                                   "chat": True}))
     assert refused_with(1008, connect, "{not json")
 
     monkeypatch.setattr(ws, "STREAMS_TIMEOUT_SECONDS", 0.1)
     assert refused_with(1008, connect)
     assert not relay.registry.viewers
+
+
+# --- the shell socket --------------------------------------------------------
+
+def test_shell_socket_requires_access(core, client, monkeypatch):
+    from test_access import AUD, BAD, JWKS, TEAM, token
+
+    origin = "https://panel.example.test"
+    monkeypatch.setattr(config, "PUBLIC_URL", origin)
+    monkeypatch.setattr(access, "_verifier", None)
+    access.configure(TEAM, AUD, fetch_jwks=lambda: JWKS)
+    core.machines = {MACHINE_TOKEN: 1}
+    core.reply("POST", "/api/machines/1/shell", 200, {"machine_id": 1, "name": "studio"})
+    good = {"Cf-Access-Jwt-Assertion": token(), "Origin": origin}
+    refusals = [
+        {"Origin": origin},
+        {"Cf-Access-Jwt-Assertion": BAD["foreign_key"](), "Origin": origin},
+        {"Cf-Access-Jwt-Assertion": token(), "Origin": "https://evil.example.test"},
+        {"Cf-Access-Jwt-Assertion": token()},
+    ]
+    with agent_socket(client) as agent:
+        wait_for(lambda: relay.registry.has_agent(1))
+        for headers in refusals:
+            assert refused_with(1008, lambda h=headers: client.websocket_connect(
+                "/ws/shell/1", headers=h)), headers
+        assert [c for c in core.calls if c[1].endswith("/shell")] == []
+        # The agent's first frame is the accepted socket's open: no refused one reached it.
+        with client.websocket_connect("/ws/shell/1", headers=good) as sock:
+            sock.send_text(json.dumps({"t": "open", "cols": 80, "rows": 24}))
+            assert json.loads(agent.receive_text())["t"] == "shell-open"

@@ -4,7 +4,6 @@ import { WifiOff } from 'lucide-react'
 import { ApiError } from '@/api/client'
 import { listCommands, listFiles, type CommandItem, type FileItem } from '@/api/sessions'
 import { useComposer } from '@/components/composer/ComposerContext'
-import { BUILTIN_COMMANDS, INTERACTIVE_LINE } from '@/lib/builtinCommands'
 import { activeToken, applyChoice, loneCommand, type Token } from '@/lib/mentions'
 import { cn } from '@/lib/utils'
 
@@ -52,25 +51,20 @@ function rank(options: Option[], query: string): Option[] {
   return [...prefix, ...rest]
 }
 
-function commandLine(item: CommandItem): string {
-  if (item.description) return item.description
-  if (item.source === 'plugin' && item.plugin) return `${item.kind} from the ${item.plugin} plugin`
-  return `${item.source} ${item.kind}`
+/** The argument hint, then the description. */
+function commandLine(item: CommandItem): string | null {
+  return [item.argument_hint, item.description].filter(Boolean).join(' - ') || null
 }
 
-/** Built-ins and the agent's commands as one list, by name; where both have a
- *  name, the Mac's own file (a user's override) wins. */
-function commandOptions(agent: CommandItem[]): Option[] {
-  const byName = new Map<string, Option>()
-  for (const c of BUILTIN_COMMANDS) {
-    byName.set(c.name, {
-      value: c.name, label: `/${c.name}`, detail: c.interactive ? INTERACTIVE_LINE : c.description, dir: false,
-    })
-  }
-  for (const c of agent) {
-    byName.set(c.name, { value: c.name, label: `/${c.name}`, detail: commandLine(c), dir: false })
-  }
-  return [...byName.values()].sort((a, b) => a.value.localeCompare(b.value))
+/** Typed, these save the Mac's default model: never offered, even when Claude lists them. */
+const NEVER_OFFERED = new Set(['model', 'effort'])
+
+/** The session's own commands, by name. */
+function commandOptions(items: CommandItem[]): Option[] {
+  return items
+    .filter((c) => !NEVER_OFFERED.has(c.name))
+    .map((c) => ({ value: c.name, label: `/${c.name}`, detail: commandLine(c), dir: false }))
+    .sort((a, b) => a.value.localeCompare(b.value))
 }
 
 /** A path with whitespace is left out: unquoted, Claude Code would read
@@ -87,11 +81,12 @@ function fileOptions(items: FileItem[]): Option[] {
   })
 }
 
-/** The `/` and `@` suggestions, anchored to the message box: built-ins plus the Mac's
- *  commands and skills for `/` at the start, the folder's files for `@`. Keys are taken by
- *  a native listener before React sees them. A send asks `commandGate` first: a lone
- *  `/word` goes only when it is a command's exact name, else the highlighted command
- *  replaces it. The options outlive the blur a tap on Send causes. */
+/** The `/` and `@` suggestions, anchored to the message box, for an agent of 0.4.0 or
+ *  later: the live session's slash commands as Claude reported them for `/` at the start,
+ *  the folder's files for `@`. Keys are taken by a native listener before React sees them.
+ *  A send asks `commandGate` first: a lone `/word` goes only when it is a command's exact
+ *  name, else the highlighted command replaces it. The options outlive the blur a tap on
+ *  Send causes. */
 export function ComposerAutocomplete() {
   const { session, text, setText, textareaRef, features, offline, commandGate } = useComposer()
   const [caret, setCaret] = useState(0)
@@ -143,8 +138,7 @@ export function ComposerAutocomplete() {
   const key = token ? `${token.kind}${token.start}` : null
   if (dismissed !== null && dismissed !== key) setDismissed(null)
   // The token the list is for, focused or not; it shows only under a focused box.
-  const listed: Token | null = token !== null && dismissed !== key
-    && (token.kind === '/' || features) ? token : null
+  const listed: Token | null = token !== null && dismissed !== key && features ? token : null
   const shown = focused ? listed : null
   const open = shown !== null
   const kind = shown?.kind ?? null
@@ -200,11 +194,11 @@ export function ComposerAutocomplete() {
   const listKind = listed?.kind ?? null
   const listQuery = listed?.query ?? ''
   const filesFresh = listKind === '@' && files.q === listQuery
-  const commandList = commandOptions(features ? commands.items : [])
+  const commandList = commandOptions(commands.items)
   const options = listKind === '/'
     ? rank(commandList, listQuery)
     : filesFresh ? fileOptions(files.items) : []
-  const load = listKind === '/' ? (features ? commands.status : 'ok') : filesFresh ? files.status : 'loading'
+  const load = listKind === '/' ? commands.status : filesFresh ? files.status : 'loading'
   const index = options.length ? Math.min(active, options.length - 1) : -1
 
   useEffect(() => { setActive(0) }, [listKind, listQuery])
@@ -231,9 +225,10 @@ export function ComposerAutocomplete() {
   useEffect(() => commandGate((message) => {
     const name = loneCommand(message)
     const s = latest.current
-    if (name === null || s.known.has(name)) return 'send'
+    // An agent before 0.4.0 has no list to check a word against.
+    if (name === null || !features || s.known.has(name)) return 'send'
     // Until the list has answered, an unknown word may be a skill: say so, and ask again.
-    if (features && s.status !== 'ok') {
+    if (s.status !== 'ok') {
       if (s.status !== 'loading') setRetry((n) => n + 1)
       return 'loading'
     }

@@ -12,6 +12,8 @@ public struct ToolRow: Decodable, Sendable, Equatable {
     public let id: String
     public let name: String
     public let required: Bool
+    /// `agent`, `accounts`, `system` or `helper`; nil from an agent older than the field.
+    public let group: String?
     public let found: Bool
     public let path: String?
     public let version: String?

@@ -4,21 +4,20 @@ import {
   commandOutcomeText, getSession, resumeSession, stopSession, waitForCommand, type ResumeBody,
 } from '@/api/sessions'
 
-/** A model or effort change: stop the session, wait for its row to end, resume the same
- *  conversation with the new values. The state lives here per session, not in the chip
- *  (which unmounts when the row ends): the Session frame reads it to show progress, to
- *  keep Resume from starting a second restart, and to say the outcome. `step` goes
- *  `stopping`, then `resuming`. */
+/** An effort change, or a pinned session going on as another account: stop the session,
+ *  wait for its row to end, resume the same conversation with the new values. The state
+ *  lives here per session, not in the chip or the notice (which unmount when the row ends):
+ *  the Session frame reads it to show progress, to keep Resume from starting a second
+ *  restart, and to say the outcome. `step` goes `stopping`, then `resuming`. */
 export type ModelRestart = {
   busy: string | null
-  model: string | null
   step: 'stopping' | 'resuming' | null
   outcome: string | null
 }
 
-const IDLE: ModelRestart = { busy: null, model: null, step: null, outcome: null }
+const IDLE: ModelRestart = { busy: null, step: null, outcome: null }
 
-/** After a stop is done, the pane's exit still has to reach core before the
+/** After a stop is done, the agent's exit still has to reach core before the
  *  row is `ended` and a resume is taken. */
 const END_POLL_MS = 1000
 const END_WAIT_MS = 30_000
@@ -49,12 +48,12 @@ export function clearRestart(id: number): void {
 
 const failure = (err: unknown) => (err instanceof Error && err.message ? err.message : 'core did not answer')
 
-/** Runs one restart; a second for the same session while one runs is ignored.
- *  Answers once core has taken the resume (or it failed) - from there the
+/** Runs one restart, saying `busy` while it runs; a second for the same session while one
+ *  runs is ignored. Answers once core has taken the resume (or it failed) - from there the
  *  session starts as any resume does, on screen. */
-export async function restartSession(id: number, machine: string, body: ResumeBody & { model: string }): Promise<void> {
+export async function restartSession(id: number, machine: string, body: ResumeBody, busy: string): Promise<void> {
   if (states.get(id)?.busy) return
-  const running = { busy: `Restarting on ${body.model}...`, model: body.model, outcome: null }
+  const running = { busy, outcome: null }
   set(id, { ...running, step: 'stopping' })
   const end = (outcome: string | null) => set(id, outcome === null ? IDLE : { ...IDLE, outcome })
   try {

@@ -9,6 +9,7 @@ struct DoctorList: View {
     @Environment(StatusStore.self) private var status
     @Environment(ActionRunner.self) private var runner
     @Environment(SettingsRouter.self) private var router
+    @Environment(MenuCommands.self) private var menu
     @State private var showsPassed = false
     @State private var asking: AgentConfirm?
     @State private var askingFor: String?
@@ -160,6 +161,12 @@ struct DoctorList: View {
                     // The tab that owns the action runs it, with its own confirm and lock; the doctor
                     // runs again when this pane shows again.
                     Button(title) { router.open(tab, action: action) }
+                case .signIn(let agent, let id):
+                    // Terminal runs the sign-in; the doctor runs again when this pane shows again.
+                    Button(title) {
+                        fixResult = menu.openSignInInTerminal(agent: agent, id: id)
+                            .map { FixResult(check: check.id, ok: false, text: $0) }
+                    }
                 }
             }
         case .copy(let text, let label)?:

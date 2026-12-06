@@ -8,8 +8,9 @@ from fake_panel import FakePanel
 from wm_telegram.panel_input import PanelInput
 
 TOKEN = "telegram-bearer-secret"
-ITEM = {"claude_session_id": "0b5f0a52-6a43-4c8e-9a1d-1f0e8a7c2d11", "cwd": "/Users/me/dev/foo",
-        "title": "fix flaky tests", "last_at": "2026-11-21T10:00:00+00:00"}
+ITEM = {"agent_session_id": "0b5f0a52-6a43-4c8e-9a1d-1f0e8a7c2d11", "agent": "claude",
+        "cwd": "/Users/me/dev/foo", "title": "fix flaky tests", "last_at": "2026-11-21T10:00:00+00:00",
+        "account": None}
 
 
 @pytest.fixture
@@ -30,9 +31,14 @@ def client(panel):
     (200, {"items": [ITEM]}, ("ok", [ITEM])),
     (200, {"items": []}, ("ok", [])),
     # Items the screens cannot name are dropped; a field that is not a string is None.
-    (200, {"items": [ITEM, "junk", {"cwd": "/x"}, {"claude_session_id": 7},
-                     {"claude_session_id": "abc", "cwd": 3, "title": "", "last_at": None}]},
-     ("ok", [ITEM, {"claude_session_id": "abc", "cwd": None, "title": None, "last_at": None}])),
+    (200, {"items": [ITEM, "junk", {"cwd": "/x"}, {"agent_session_id": 7},
+                     {"agent_session_id": "abc", "cwd": 3, "title": "", "last_at": None}]},
+     ("ok", [ITEM, {"agent_session_id": "abc", "agent": None, "cwd": None, "title": None,
+                    "last_at": None, "account": None}])),
+    # A Codex conversation's account is an int; anything else is None.
+    (200, {"items": [{**ITEM, "account": 3}, {**ITEM, "account": "3"}, {**ITEM, "account": True},
+                     {k: v for k, v in ITEM.items() if k != "account"}]},
+     ("ok", [{**ITEM, "account": 3}, ITEM, ITEM, ITEM])),
     (503, {"reason": "offline"}, ("offline", None)),
     (504, {"reason": "timeout"}, ("timeout", None)),
     (401, {"reason": "unauthorized"}, ("unreachable", None)),

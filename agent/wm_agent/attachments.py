@@ -1,7 +1,7 @@
 """Attachments from the panel: `upload-begin`, `upload-chunk`, `upload-end` down, one ack up
 (`{"ok": true, "path"}` under the end's `ack`, or a refusal reason).
 
-Files land only in `<state>/attachments/cs-<id>` of a mapped session with a typable origin:
+Files land only in `<state>/attachments/cs-<id>` of a mapped platform session:
 folder 0700, files 0600, every open `O_NOFOLLOW` relative to a folder opened `O_NOFOLLOW`, so a
 planted symlink refuses the upload. Chunks append to `.part-<id>`, renamed at the end. Stale
 transfers and files older than KEEP_DAYS are deleted. Bytes and names are never logged.
@@ -21,7 +21,6 @@ from pathlib import Path
 
 from wm_agent import paths
 from wm_agent.session_map import SessionMap
-from wm_agent.terminal import TYPABLE_ORIGINS
 
 log = logging.getLogger("wm.attachments")
 
@@ -126,7 +125,7 @@ class Attachments:
     def _mapped(self, session) -> int:
         if isinstance(session, str) and _SESSION.fullmatch(session):
             entry = self._map.get(int(session))
-            if entry is not None and entry.origin in TYPABLE_ORIGINS:
+            if entry is not None and entry.origin == "platform":
                 return entry.session_id
         raise _Refused("not_mapped")
 

@@ -112,8 +112,8 @@ def test_get_session_reaches_core_with_the_panel_token(client, core):
 
 
 def test_post_sessions_reaches_core_with_the_panel_token(client, core):
-    body = {"machine_id": 1, "cwd": "/w", "model": "m", "effort": "high",
-            "permission_mode": "default", "prompt": "p", "title": "t", "switch_to": 2,
+    body = {"machine_id": 1, "cwd": "/w", "agent": "claude", "model": "m", "effort": "high",
+            "permission_mode": "default", "prompt": "p", "title": "t", "account": 2,
             "resume_from": "abc"}
     client.post("/_api/sessions", json={**body, "evil": True})
     _reaches(core, "POST", "/api/sessions", body)
@@ -125,15 +125,41 @@ def test_post_sessions_stop_reaches_core_with_the_panel_token(client, core):
 
 
 def test_post_sessions_resume_reaches_core_with_the_panel_token(client, core):
-    body = {"model": "m", "effort": "low", "permission_mode": "plan", "message": "go",
-            "switch_to": 3}
+    body = {"agent": "claude", "model": "m", "effort": "low", "permission_mode": "plan",
+            "message": "go", "account": 3}
     client.post("/_api/sessions/7/resume", json={**body, "x": 1})
     _reaches(core, "POST", "/api/sessions/7/resume", body)
 
 
+def test_post_sessions_resume_forwards_an_explicit_null_account_to_unpin(client, core):
+    client.post("/_api/sessions/7/resume", json={"account": None, "model": None})
+    _reaches(core, "POST", "/api/sessions/7/resume", {"account": None})
+
+
+def test_post_sessions_resume_without_account_sends_no_account(client, core):
+    client.post("/_api/sessions/7/resume", json={"message": "go"})
+    _reaches(core, "POST", "/api/sessions/7/resume", {"message": "go"})
+
+
+def test_handoff_is_proxied_without_body(client, core):
+    core.responses[("POST", "/api/sessions/7/handoff")] = (200, {"pending": True})
+    r = client.post("/_api/sessions/7/handoff", json={"evil": 1})
+    assert r.status_code == 200
+    assert r.json() == {"pending": True}
+    _reaches(core, "POST", "/api/sessions/7/handoff", {})
+
+
+def test_handoff_passes_core_refusals_through(client, core):
+    core.responses[("POST", "/api/sessions/7/handoff")] = (
+        409, {"detail": "The session is still starting"})
+    r = client.post("/_api/sessions/7/handoff")
+    assert r.status_code == 409
+    assert r.json() == {"detail": "The session is still starting"}
+
+
 def test_post_sessions_answers_reaches_core_with_the_panel_token(client, core):
-    body = {"marker_id": 3, "choice": "yes", "generation": 1}
-    client.post("/_api/sessions/7/answers", json=body)
+    body = {"marker_id": 3, "decision": "allow", "generation": 1}
+    client.post("/_api/sessions/7/answers", json={**body, "choice": "yes", "x": 1})
     _reaches(core, "POST", "/api/sessions/7/answers", body)
 
 
@@ -265,7 +291,7 @@ def test_core_status_codes_pass_through(client, core):
     core.responses[("POST", "/api/sessions/7/answers")] = (409, {"detail": "not open"})
     core.responses[("GET", "/api/machines/4/folders")] = (504, {"detail": "machine unreachable"})
     r = client.post("/_api/sessions/7/answers",
-                    json={"marker_id": 1, "choice": "yes", "generation": 0})
+                    json={"marker_id": 1, "decision": "allow", "generation": 0})
     assert r.status_code == 409 and r.json() == {"detail": "not open"}
     assert client.get("/_api/machines/4/folders?path=/x").status_code == 504
 
@@ -279,10 +305,16 @@ def test_a_folder_list_core_holds_past_the_usual_timeout_still_answers_504(clien
     assert (r.status_code, r.json()) == (504, {"detail": "machine unreachable"})
 
 
-def test_answers_forward_the_other_text(client, core):
-    body = {"marker_id": 3, "choice": "other", "generation": 1, "text": "blue"}
-    client.post("/_api/sessions/7/answers", json=body)
+def test_answers_forward_a_whole_answer(client, core):
+    body = {"marker_id": 3, "generation": 1,
+            "answers": [{"picks": [1], "other": None}, {"picks": [], "other": "blue"}]}
+    client.post("/_api/sessions/7/answers", json={**body, "text": "x"})
     assert _only(core)[2] == body
+    core.calls.clear()
+    for bad in ({"decision": 1}, {"answers": {"picks": [1]}}):
+        r = client.post("/_api/sessions/7/answers", json={"marker_id": 3, "generation": 1, **bad})
+        assert r.status_code == 400
+    assert core.calls == []
 
 
 def test_a_command_status_is_proxied_and_a_bad_id_never_reaches_core(client, core):
@@ -338,6 +370,16 @@ def test_worktree_remove_reaches_core(client, core):
 def test_view_archived_passes_through(client, core):
     client.get("/_api/sessions?view=archived&machine_id=2")
     _reaches(core, "GET", "/api/sessions?view=archived&machine_id=2")
+
+
+def test_new_session_forwards_the_agent(client, core):
+    body = {"machine_id": 1, "cwd": "/w", "agent": "codex", "model": "m", "effort": "high",
+            "permission_mode": "default"}
+    client.post("/_api/sessions", json=body)
+    _reaches(core, "POST", "/api/sessions", body)
+    core.calls.clear()
+    assert client.post("/_api/sessions", json={"agent": 1}).status_code == 400
+    assert core.calls == []
 
 
 def test_new_session_forwards_fork_from_and_worktree(client, core):
@@ -606,13 +648,14 @@ def test_attachment_415_bad_type_and_magic_mismatch(client, core, uploads):
 
 def test_attachment_409_for_external_or_ended(client, core, uploads):
     calls, outcome = uploads
-    for row in ({**SESSION, "origin": "external"}, {**SESSION, "state": "ended"}):
+    for row in ({**SESSION, "origin": "external"}, {**SESSION, "origin": "local"},
+                {**SESSION, "state": "ended"}):
         core.responses[("GET", "/api/sessions/7")] = (200, {"session": row})
         r = _attach(client, PNG)
         assert (r.status_code, r.json()) == (409, {"detail": "this session cannot take attachments"})
     assert calls == []
 
-    core.responses[("GET", "/api/sessions/7")] = (200, {"session": {**SESSION, "origin": "local"}})
+    core.responses[("GET", "/api/sessions/7")] = (200, {"session": SESSION})
     for raised, status, detail in (
             (relay.QueryRefused("quota"), 409, "quota"),
             (relay.QueryUnavailable("offline"), 503, "machine offline"),
@@ -634,8 +677,10 @@ def test_schedules_list_and_get_reach_core(client, core):
 
 def test_schedule_create_forwards_named_fields_and_passes_201_through(client, core):
     core.responses[("POST", "/api/schedules")] = (201, {"schedule": {"id": 5}})
-    body = {"name": "n", "machine_id": 2, "cwd": "/r", "prompt": "p", "recurrence": {"kind": "daily"},
-            "worktree": True, "catch_up_minutes": 60, "enabled": False, "from_session": 9}
+    body = {"name": "n", "machine_id": 2, "cwd": "/r", "prompt": "p", "agent": "codex",
+            "recurrence": {"kind": "daily"},
+            "worktree": True, "catch_up_minutes": 60, "enabled": False, "from_session": 9,
+            "account": 1}
     r = client.post("/_api/schedules", json={**body, "evil": 1})
     assert r.status_code == 201 and r.json() == {"schedule": {"id": 5}}
     _reaches(core, "POST", "/api/schedules", body)
@@ -644,6 +689,11 @@ def test_schedule_create_forwards_named_fields_and_passes_201_through(client, co
 def test_schedule_patch_forwards_named_fields(client, core):
     client.patch("/_api/schedules/5", json={"enabled": False, "tz": "UTC", "from_session": 1, "evil": 1})
     _reaches(core, "PATCH", "/api/schedules/5", {"enabled": False, "tz": "UTC"})
+
+
+def test_schedule_patch_forwards_the_agent(client, core):
+    client.patch("/_api/schedules/5", json={"agent": "codex", "model": "m"})
+    _reaches(core, "PATCH", "/api/schedules/5", {"agent": "codex", "model": "m"})
 
 
 def test_schedule_delete_passes_204_through(client, core):
@@ -687,9 +737,12 @@ def test_schedule_wrong_types_are_400_and_reach_nothing(client, core):
     assert core.calls == []
 
 
-def test_schedule_patch_forwards_explicit_null_for_title_and_switch_to_only(client, core):
-    client.patch("/_api/schedules/5", json={"switch_to": None})
-    _reaches(core, "PATCH", "/api/schedules/5", {"switch_to": None})
+def test_schedule_patch_forwards_explicit_null_for_title_and_account_only(client, core):
+    client.patch("/_api/schedules/5", json={"account": None})
+    _reaches(core, "PATCH", "/api/schedules/5", {"account": None})
+    core.calls.clear()
+    client.patch("/_api/schedules/5", json={"account": 2})
+    _reaches(core, "PATCH", "/api/schedules/5", {"account": 2})
     core.calls.clear()
     client.patch("/_api/schedules/5", json={"title": None, "tz": None, "enabled": True})
     _reaches(core, "PATCH", "/api/schedules/5", {"title": None, "enabled": True})

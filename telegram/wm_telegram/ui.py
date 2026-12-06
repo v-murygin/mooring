@@ -5,7 +5,7 @@ screen. A press is answered exactly once on every path; a slow one shows a loadi
 message that can no longer be edited is sent anew; nothing here retries on a timer.
 
 A screen with a rich form (`rich.Screen`) is sent with sendRichMessage and edited with
-editMessageText's `rich_message`. When Telegram refuses that (a 4xx other than 429) the plain
+editMessageText's `rich_message`. When Telegram refuses that (a 4xx other than 401 and 429) the plain
 text goes instead, and a 404 to sendRichMessage turns rich off for the bot. An edit keeps the kind
 of the message it edits: a plain screen over a rich message goes as rich paragraphs.
 """
@@ -29,8 +29,38 @@ CORE_DOWN = "Tether's server is unreachable"
 # a first prompt: either saves the Mac's default model or effort. `\s` and `strip`
 # cover any Unicode whitespace. The one place the rule lives; `replies` re-exports it.
 SAVES_DEFAULT = re.compile(r"/(model|effort)(\s|$)", re.IGNORECASE)
-USE_MODEL_CHIP = ("Change the model with the model chip in the panel - it restarts the session "
-                  "safely")
+USE_MODEL_CHIP = ("Change the model with the model chip in the panel - it changes a running "
+                  "session's model at once")
+# The answer buttons of an approval: core sends the decision only, the bot words it; a plan
+# approval (ExitPlanMode) words two of them for what they do.
+DECISION_LABELS = {"allow": "Allow", "allow_always": "Always allow", "deny": "Deny"}
+PLAN_TOOL = "ExitPlanMode"
+PLAN_LABELS = {"allow": "Approve plan", "deny": "Keep planning"}
+# The line for an agent that runs shell commands without asking, the panel's words.
+GATES_WARNING = "{agent} runs shell commands without asking, in every mode"
+
+
+def gates_warning(label: str, capabilities: dict | None) -> str | None:
+    """The warning for an agent whose capabilities do not say `gates_commands` (a flag left out
+    reads as false); None for one that asks, or while its capabilities are not known."""
+    if capabilities is None or capabilities.get("gates_commands") is True:
+        return None
+    return GATES_WARNING.format(agent=label)
+
+
+def update_text(label: str, machine_name: str, entry: dict | None) -> str | None:
+    """The line for an agent older than its minimum version on the Mac (its entry's
+    `below_min`); None for any other."""
+    if not entry or entry.get("below_min") is not True:
+        return None
+    return f"Update {label} on {machine_name} - it needs {entry.get('min_version')} or later"
+
+
+def decision_label(decision: str, tool_name: str | None = None) -> str:
+    """The button text of one decision of an approval of `tool_name`."""
+    if tool_name == PLAN_TOOL and decision in PLAN_LABELS:
+        return PLAN_LABELS[decision]
+    return DECISION_LABELS.get(decision, decision)
 
 
 def saves_default(text: str) -> bool:

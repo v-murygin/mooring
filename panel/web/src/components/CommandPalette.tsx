@@ -129,7 +129,7 @@ function Palette() {
       actions.push({ id: 'archive', label: 'Archive this session', run: attempt(() => archiveSession(sessionId)) })
     }
     actions.push({ id: 'duplicate', label: 'Duplicate this session', run: () => go(`/new?duplicate=${sessionId}`) })
-    if (detail.claude_session_id) {
+    if (detail.agent_session_id) {
       const source = detail
       actions.push({ id: 'fork', label: 'Fork this session', run: () => {
         forkNext.current = source

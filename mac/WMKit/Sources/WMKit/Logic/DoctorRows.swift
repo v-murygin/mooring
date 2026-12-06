@@ -4,6 +4,8 @@ public enum DoctorFixTarget: Equatable, Sendable {
     case ctl(CtlAction)
     /// A Settings tab, with the action it starts once it shows.
     case open(SettingsTab, SettingsAction?)
+    /// `tether accounts signin <agent> <id>` in a Terminal window, through `SignInTerminalFile`.
+    case signIn(agent: String, id: Int)
 }
 
 public enum DoctorRowStatus: Equatable, Sendable {
@@ -69,12 +71,15 @@ public struct DoctorRows: Equatable, Sendable {
         case .ctl: false
         case .open(_, .pairAgain?), .open(_, .installWatchdog?), .open(_, .runTool?): true
         case .open: false
+        case .signIn: false
         }
         return asks ? label + "…" : label
     }
 
     /// The action behind a check's fix; nil for one this app has no button for. `tool:cswap` is
-    /// the access check on `cswap_reads` and the install on the missing tool.
+    /// the access check on `cswap_reads` and the install on the missing tool; `tool:<id>`
+    /// installs, `tool:<id>:update` updates. `signin:<agent>:<id>` checks only the shape here:
+    /// `SignInTerminalFile` refuses an agent the status does not list.
     public static func target(forFix id: String, check: String) -> DoctorFixTarget? {
         switch id {
         case "start": return .ctl(.start)
@@ -85,9 +90,16 @@ public struct DoctorRows: Equatable, Sendable {
         case "tool:cswap" where check == "cswap_reads": return .open(.tools, .checkCswap)
         default: break
         }
-        if id.hasPrefix("tool:") {
-            let tool = String(id.dropFirst("tool:".count))
-            return tool.isEmpty ? nil : .open(.tools, .runTool(id: tool, action: "install"))
+        let parts = id.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        switch parts.first {
+        case "tool" where parts.count == 2 && !parts[1].isEmpty:
+            return .open(.tools, .runTool(id: parts[1], action: "install"))
+        case "tool" where parts.count == 3 && !parts[1].isEmpty && parts[2] == "update":
+            return .open(.tools, .runTool(id: parts[1], action: "update"))
+        case "signin" where parts.count == 3 && !parts[1].isEmpty:
+            guard let account = Int(parts[2]), account > 0 else { return nil }
+            return .signIn(agent: parts[1], id: account)
+        default: break
         }
         if id.hasPrefix("open_settings:") {
             return SettingsTab(rawValue: String(id.dropFirst("open_settings:".count))).map { .open($0, nil) }

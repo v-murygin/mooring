@@ -26,12 +26,11 @@ afterEach(() => {
 })
 
 describe('isTypingTarget', () => {
-  it('a field, an editable element and the terminal are typing; a button is not', () => {
-    document.body.innerHTML = '<textarea id="t"></textarea><div contenteditable="true"><b id="c"></b></div><div class="xterm"><i id="x"></i></div><button id="b"></button><select id="s"></select>'
+  it('a field and an editable element are typing; a button is not', () => {
+    document.body.innerHTML = '<textarea id="t"></textarea><div contenteditable="true"><b id="c"></b></div><button id="b"></button><select id="s"></select>'
     const el = (id: string) => document.getElementById(id)
     expect(isTypingTarget(el('t'))).toBe(true)
     expect(isTypingTarget(el('c'))).toBe(true)
-    expect(isTypingTarget(el('x'))).toBe(true)
     expect(isTypingTarget(el('s'))).toBe(true)
     expect(isTypingTarget(el('b'))).toBe(false)
     expect(isTypingTarget(null)).toBe(false)

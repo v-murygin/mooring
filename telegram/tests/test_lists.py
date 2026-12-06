@@ -1,6 +1,7 @@
 """The account Switch buttons."""
 
 import pytest
+import worlds
 from fake_core import FakeCore
 
 from wm_telegram import bot, lists
@@ -38,21 +39,20 @@ def press(data):
 
 
 def account(number, email=None, alias=None, active=False):
-    return {"number": number, "email": email, "alias": alias, "active": active,
-            "usage": None, "login_expires_at": None}
+    return {"agent": "claude", "id": number, "label": alias or email or f"Claude {number}",
+            "active": active, "signed_in": True, "usage": None}
 
 
 STUDIO = {"id": 1, "name": "Mac Studio", "online": True, "non_ended_sessions": 3,
-          "cswap_auto": True, "accounts": {
-              "active": 2, "auto_running": True,
-              "accounts": [account(1, "a@example.com"),
-                           account(2, "b@example.com", "work", active=True),
-                           account(3, alias="spare")]}}
+          "agents": worlds.claude_agents(auto_switch=True),
+          "accounts": [account(1, "a@example.com"),
+                       account(2, "b@example.com", "work", active=True),
+                       account(3, alias="spare")]}
 BOOK = {"id": 2, "name": "Mac<Book>", "online": False, "non_ended_sessions": 0,
-        "cswap_auto": None, "accounts": None}
-AIR = {"id": 3, "name": "Air", "online": True, "non_ended_sessions": 0, "cswap_auto": False,
-       "accounts": {"active": 1, "auto_running": False,
-                    "accounts": [account(1, alias="home", active=True), account(2, "c@x.io")]}}
+        "agents": None, "accounts": None}
+AIR = {"id": 3, "name": "Air", "online": True, "non_ended_sessions": 0,
+       "agents": worlds.claude_agents(), "accounts": [account(1, alias="home", active=True),
+                                                      account(2, "c@x.io")]}
 
 
 def every_callback_data(markup):
@@ -121,9 +121,8 @@ def test_a_malformed_switch_button_is_refused(ctx, core, tg):
 
 def test_switch_callback_data_stays_under_64_bytes(ctx, core, tg):
     big = {"id": 2147483647, "name": "M" * 60, "online": True, "non_ended_sessions": 1,
-           "cswap_auto": False, "accounts": {
-               "active": 1, "auto_running": False,
-               "accounts": [account(1, active=True), account(99, "z@example.com")]}}
+           "agents": worlds.claude_agents(),
+           "accounts": [account(1, active=True), account(99, "z@example.com")]}
     core.reply("GET", "/api/machines", 200, {"machines": [big]})
     bot.handle_update(ctx, press("sw:2147483647:99"))
     edit = [kw for name, kw in tg.calls if name == "edit_message"][-1]

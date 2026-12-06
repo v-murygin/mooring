@@ -7,19 +7,23 @@ import { Machines } from './Machines'
 
 const base = {
   online: true, last_seen_at: new Date().toISOString(), agent_version: 'v0.1.0', cswap_version: '0.29.0',
-  cswap_auto: false, roots: ['~/Development'], recent_folders: null, non_ended_sessions: 2,
-  accounts: {
-    active: 1, auto_running: false,
-    accounts: [
-      { number: 1, email: 'a@x', alias: null, active: true, login_expires_at: null,
-        usage: { fiveHour: { pct: 12 }, sevenDay: { pct: 40 } } },
-      { number: 2, email: 'b@x', alias: 'work', active: false, login_expires_at: null, usage: null },
-    ],
-  },
+  roots: ['~/Development'], recent_folders: null, non_ended_sessions: 2,
+  agents: [
+    { agent: 'claude', version: '2.1.0', signed_in: true, models: [], default_model: null, modes: ['ask'],
+      capabilities: {}, auto_switch: { running: false } },
+    { agent: 'codex', version: '0.151.0', signed_in: false, models: [], default_model: null, modes: ['ask'],
+      capabilities: {} },
+  ],
+  accounts: [
+    { agent: 'claude', id: 1, label: 'a@x', active: true, signed_in: true,
+      usage: { fiveHour: { pct: 12 }, sevenDay: { pct: 40 } } },
+    { agent: 'claude', id: 2, label: 'work', active: false, signed_in: true, usage: null },
+    { agent: 'codex', id: 1, label: 'me@example.com', active: true, signed_in: false, usage: null },
+  ],
 }
 const machines = [
   { ...base, id: 4, name: 'studio', has_watchdog: true },
-  { ...base, id: 5, name: 'laptop', has_watchdog: false, cswap_auto: null, accounts: null },
+  { ...base, id: 5, name: 'laptop', has_watchdog: false, agents: null, accounts: null },
 ]
 const wdStatus = { heartbeat: null, commands: [], events: [], pending_ttl_seconds: 600 }
 
@@ -33,7 +37,7 @@ function stub() {
     if (url === '/_api/join-requests') return reply({ requests: [] })
     if (url.endsWith('/watchdog')) return reply(wdStatus)
     if (url === '/_api/machines/4/history') {
-      return reply({ items: [{ claude_session_id: 'c1', cwd: '/work/a', title: 'Old talk', last_at: null }] })
+      return reply({ items: [{ agent: 'claude', agent_session_id: 'c1', cwd: '/work/a', title: 'Old talk', last_at: null }] })
     }
     if (init?.method === 'DELETE') return reply({}, 200)
     return reply({})
@@ -145,17 +149,34 @@ describe('Machines', () => {
     stub()
     renderMachines('/machines?machine=4')
     await screen.findByRole('heading', { level: 1, name: 'studio' })
-    const accounts = screen.getByRole('region', { name: 'Accounts' })
+    const accounts = screen.getByRole('region', { name: 'Claude accounts' })
     expect(within(accounts).getByText('a@x')).toBeInTheDocument()
     expect(within(accounts).getByText('12%')).toBeInTheDocument()
     expect(within(accounts).getByText('40%')).toBeInTheDocument()
     expect(within(accounts).getByText('work')).toBeInTheDocument()
     expect(within(accounts).getByText('cswap 0.29.0 · auto not running')).toBeInTheDocument()
+    const codex = screen.getByRole('region', { name: 'Codex accounts' })
+    expect(within(codex).getByText('me@example.com')).toBeInTheDocument()
+    expect(within(codex).getByText('signed out')).toBeInTheDocument()
+    expect(within(codex).queryByRole('button')).toBeNull()
     cleanup()
     renderMachines('/machines?machine=5')
     await screen.findByRole('heading', { level: 1, name: 'laptop' })
     expect(within(screen.getByRole('region', { name: 'Accounts' })).getByText('No account report yet'))
       .toBeInTheDocument()
+  })
+
+  it('lists the agents the Mac runs, with their versions and sign-in state', async () => {
+    stub()
+    renderMachines('/machines?machine=4')
+    await screen.findByRole('heading', { level: 1, name: 'studio' })
+    const agents = screen.getByRole('region', { name: 'Agents' })
+    expect(within(agents).getByText('Claude').closest('li')).toHaveTextContent('2.1.0')
+    expect(within(agents).getByText('Codex').closest('li')).toHaveTextContent('0.151.0 · signed out')
+    cleanup()
+    renderMachines('/machines?machine=5')
+    await screen.findByRole('heading', { level: 1, name: 'laptop' })
+    expect(within(screen.getByRole('region', { name: 'Agents' })).getByText('No agent report yet')).toBeInTheDocument()
   })
 
   it('remove confirms with the token sentence first, then goes back to the list', async () => {
@@ -270,6 +291,33 @@ describe('Machines', () => {
       await screen.findAllByText('studio')
       expect(screen.queryByText(/is offline/)).toBeNull()
     } finally {
+      machines.pop()
+    }
+  })
+
+  it('a reachable machine has an Open shell row that links to its shell page', async () => {
+    stub()
+    renderMachines('/machines?machine=4')
+    expect(await screen.findByRole('heading', { level: 2, name: 'Shell' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open shell' })).toHaveAttribute('href', '/machines/4/shell')
+  })
+
+  it('an offline or asleep machine has no Open shell row', async () => {
+    machines.push({ ...base, id: 6, name: 'mini', online: false, has_watchdog: false })
+    const dozer = { ...base, id: 7, name: 'dozer', asleep: true, has_watchdog: false }
+    machines.push(dozer)
+    try {
+      stub()
+      renderMachines('/machines?machine=6')
+      await screen.findByText(/mini is offline/)
+      expect(screen.queryByRole('link', { name: 'Open shell' })).toBeNull()
+      expect(screen.queryByRole('heading', { name: 'Shell' })).toBeNull()
+      cleanup()
+      renderMachines('/machines?machine=7')
+      await screen.findByRole('heading', { level: 1, name: 'dozer' })
+      expect(screen.queryByRole('link', { name: 'Open shell' })).toBeNull()
+    } finally {
+      machines.pop()
       machines.pop()
     }
   })

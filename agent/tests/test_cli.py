@@ -18,13 +18,14 @@ def test_commands_name_every_subcommand():
     assert cli.COMMANDS == {
         "pair": "wm_agent.pairing:main", "install": "wm_agent.install:main",
         "hook": "wm_agent.hook:main", "agent": "wm_agent.assemble:main",
-        "watchdog": "wm_agent.watchdog:main", "run": "wm_agent.run:main",
+        "watchdog": "wm_agent.watchdog:main",
         "ask": "wm_agent.session_cli:ask_main", "report": "wm_agent.session_cli:report_main",
         "meta": "wm_agent.session_cli:meta_main",
         "status": "wm_agent.status_cli:main", "doctor": "wm_agent.doctor:main",
         "ctl": "wm_agent.ctl:main", "config": "wm_agent.config_cli:main",
         "tools": "wm_agent.tools:main", "accounts": "wm_agent.accounts_cli:main",
         "machine": "wm_agent.machine_cli:main", "join": "wm_agent.join:main",
+        "continue": "wm_agent.handoff:continue_main", "dev": "wm_agent.devrecord:main",
     }
 
 
@@ -128,7 +129,7 @@ def test_new_subcommands_are_listed_with_usage(capsys):
     assert cli.USAGE["machine"].startswith("tether machine rename <name> [--json]")
     assert cli.USAGE["join"].startswith("tether join --server <url> --name <name> [--json]")
     assert cli.USAGE["install"].startswith(
-        "tether install [--watchdog] [--alias] [--launcher <path> | --no-launcher]")
+        "tether install [--watchdog] [--launcher <path> | --no-launcher]")
     assert cli.main(["--help"]) == 0
     listed = capsys.readouterr().out
     assert all(f"  tether {name} " in listed for name in JSON_COMMANDS)

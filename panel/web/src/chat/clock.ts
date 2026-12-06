@@ -44,3 +44,13 @@ function snapshot(): number {
 export function useNow(): number {
   return useSyncExternalStore(subscribe, snapshot, snapshot)
 }
+
+/** A tool's or a subagent's run time, as the rows print it. */
+export function formatDuration(ms: number): string {
+  if (ms < 1000) return `${ms}ms`
+  // Rounded before it is split, so 59.96 s reads "1m 0s", never "60.0s" or "1m 60s".
+  const tenths = Math.round(ms / 100)
+  if (tenths < 600) return `${(tenths / 10).toFixed(1)}s`
+  const seconds = Math.round(ms / 1000)
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+}

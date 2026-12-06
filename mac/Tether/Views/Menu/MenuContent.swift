@@ -43,9 +43,8 @@ struct MenuContent: View {
                     MenuSeparator()
                     MenuSessions(agent: agent, now: now)
                 }
-                if let accounts = agent.accounts,
-                   let plan = MenuAccountsPlan.make(
-                       accounts: accounts, shown: preferences.menuShowsAccounts,
+                if let plan = MenuAccountsPlan.make(
+                       status: agent, shown: preferences.menuShowsAccounts,
                        canSwitch: commands.canSwitchAccounts, now: now
                    )
                 {

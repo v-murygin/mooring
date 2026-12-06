@@ -4,6 +4,8 @@ import secrets
 import socket
 from collections.abc import Callable
 
+from psycopg.types.json import Jsonb
+
 from wm_core import api, http
 
 PANEL_TOKEN = "panel-test-token"
@@ -21,12 +23,62 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
-def make_machine(conn, name: str, *, has_watchdog: bool = False) -> tuple[int, str]:
+# What a Mac's agent reports for Claude and Codex: the heartbeat's `agents` entries core checks a
+# start against (models, the Tether modes the agent keeps, its capability flags).
+_ALL_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+CLAUDE_CAPABILITIES = {
+    "live_mode": True, "live_model": True, "live_effort": False, "questions": True,
+    "plan_mode": True, "resume": True, "fork": True, "fork_at": True, "chosen_session_id": True,
+    "gates_commands": True, "usage_windows": True, "slash_commands": True,
+    "continue_on_mac": True,
+}
+CODEX_CAPABILITIES = {
+    "live_mode": True, "live_model": True, "live_effort": True, "questions": True,
+    "plan_mode": False, "resume": True, "fork": True, "fork_at": False,
+    "chosen_session_id": False, "gates_commands": True, "usage_windows": True,
+    "slash_commands": False, "continue_on_mac": True,
+}
+CLAUDE_AGENTS = [{
+    "agent": "claude", "version": "2.1.0", "signed_in": True,
+    "models": [
+        {"value": "opus", "label": "Opus", "efforts": _ALL_EFFORTS},
+        {"value": "sonnet", "label": "Sonnet", "efforts": _ALL_EFFORTS},
+        {"value": "haiku", "label": "Haiku", "efforts": []},
+    ],
+    "default_model": "opus",
+    "modes": ["ask", "auto_edit", "plan", "auto", "allowed_only", "full"],
+    "capabilities": CLAUDE_CAPABILITIES, "min_version": None, "below_min": False,
+}]
+CODEX_ENTRY = {
+    "agent": "codex", "version": "0.151.0", "signed_in": True,
+    "models": [{"value": "gpt-5.5-codex", "label": "GPT-5.5 Codex",
+                "efforts": ["low", "medium", "high"]}],
+    "default_model": "gpt-5.5-codex",
+    "modes": ["ask", "auto_edit", "allowed_only", "full"],
+    "capabilities": CODEX_CAPABILITIES, "min_version": None, "below_min": False,
+}
+BOTH_AGENTS = [*CLAUDE_AGENTS, CODEX_ENTRY]
+
+
+def account(agent: str, id_: int, *, label: str | None = None, active: bool = False,
+            signed_in: bool = True, usage: dict | None = None) -> dict:
+    """One entry of the heartbeat's `accounts` list."""
+    return {"agent": agent, "id": id_, "label": label or f"{agent} {id_}", "active": active,
+            "signed_in": signed_in, "usage": usage}
+
+
+def make_machine(conn, name: str, *, has_watchdog: bool = False,
+                 agents: list | None = CLAUDE_AGENTS,
+                 accounts: list | None = None) -> tuple[int, str]:
+    """An active machine that has reported Claude's catalog; `agents=None` leaves it unreported,
+    and `accounts` is the heartbeat's account list (none reported by default)."""
     token = secrets.token_urlsafe(32)
     row = conn.execute(
-        "INSERT INTO machines (name, state, token_sha256, has_watchdog) "
-        "VALUES (%s, 'active', %s, %s) RETURNING id",
-        (name, hashlib.sha256(token.encode()).hexdigest(), has_watchdog),
+        "INSERT INTO machines (name, state, token_sha256, has_watchdog, agents, accounts) "
+        "VALUES (%s, 'active', %s, %s, %s, %s) RETURNING id",
+        (name, hashlib.sha256(token.encode()).hexdigest(), has_watchdog,
+         None if agents is None else Jsonb(agents),
+         None if accounts is None else Jsonb(accounts)),
     ).fetchone()
     conn.commit()
     return row["id"], token

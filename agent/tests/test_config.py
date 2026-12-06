@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from wm_agent.config import (
-    DEFAULT_MODELS,
     Credentials,
     KeepAwakeConfig,
     load_config,
@@ -65,18 +64,42 @@ def test_default_roots_are_home(agent_env):
 
 def test_defaults_without_a_config_file(agent_env):
     config = load_config()
-    assert config.models == DEFAULT_MODELS == ("opus", "fable", "sonnet", "haiku")
     assert config.forbidden_modes == ()
+    assert config.claude_api_key is False
+    assert not hasattr(config, "models")
 
 
 def test_a_config_file_overrides_the_defaults(agent_env):
     config_dir().mkdir(parents=True)
-    config_path().write_text('roots = ["~/code", "/srv"]\nmodels = ["opus"]\n'
-                             'forbidden_modes = ["bypassPermissions"]\n')
+    config_path().write_text('roots = ["~/code", "/srv"]\nforbidden_modes = ["full"]\n'
+                             'claude_api_key = true\n')
     config = load_config()
     assert config.roots == (agent_env.home / "code", Path("/srv"))
-    assert config.models == ("opus",)
-    assert config.forbidden_modes == ("bypassPermissions",)
+    assert config.forbidden_modes == ("full",)
+    assert config.claude_api_key is True
+
+
+@pytest.mark.parametrize("key", ["models", "extra"])
+def test_an_unknown_key_in_config_is_refused_with_its_name(agent_env, key):
+    config_dir().mkdir(parents=True)
+    config_path().write_text(f'roots = []\n{key} = ["opus"]\n')
+    with pytest.raises(ValueError, match=f"unknown key {key}"):
+        load_config()
+
+
+def test_claude_api_key_must_be_a_bool(agent_env):
+    config_dir().mkdir(parents=True)
+    config_path().write_text('claude_api_key = "yes"\n')
+    with pytest.raises(ValueError, match="claude_api_key"):
+        load_config()
+
+
+@pytest.mark.parametrize("mode", ["bypassPermissions", "manual", "default", "Full"])
+def test_a_forbidden_mode_that_is_not_a_tether_mode_is_refused(agent_env, mode):
+    config_dir().mkdir(parents=True)
+    config_path().write_text(f'forbidden_modes = ["ask", "{mode}"]\n')
+    with pytest.raises(ValueError, match=f"forbidden_modes: unknown mode '{mode}'"):
+        load_config()
 
 
 def test_a_wrong_type_in_config_names_the_key(agent_env):
@@ -141,3 +164,26 @@ def test_an_unreadable_file_gives_the_keep_awake_defaults(agent_env):
     config_dir().mkdir(parents=True)
     config_path().write_text("[keep_awake\n")
     assert load_keep_awake() == KeepAwakeConfig()
+
+
+def test_codex_homes_key(agent_env):
+    assert load_config().codex_homes == (agent_env.home / ".codex",)
+    config_dir().mkdir(parents=True)
+    config_path().write_text('codex_homes = ["~/.codex", "/srv/codex-2"]\n')
+    assert load_config().codex_homes == (agent_env.home / ".codex", Path("/srv/codex-2"))
+    for bad in ('"~/.codex"', '["codex"]', "[]", "[1]", '["/srv/a", "/srv/a"]',
+                '["~/.codex", "/srv/b", ' + f'"{agent_env.home}/.codex"]'):
+        config_path().write_text(f"codex_homes = {bad}\n")
+        with pytest.raises(ValueError, match="codex_homes"):
+            load_config()
+
+
+def test_machine_shell_key(agent_env):
+    assert load_config().machine_shell is True
+    config_dir().mkdir(parents=True)
+    config_path().write_text("machine_shell = false\n")
+    assert load_config().machine_shell is False
+    for bad in ('"no"', "0"):
+        config_path().write_text(f"machine_shell = {bad}\n")
+        with pytest.raises(ValueError, match="machine_shell"):
+            load_config()

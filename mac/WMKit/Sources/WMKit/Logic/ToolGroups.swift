@@ -1,40 +1,38 @@
 /// The sections of Settings > Tools, in the order they show.
 public enum ToolSection: Equatable, Sendable, CaseIterable {
-    case neededToRun
+    case agents
     case accounts
+    case system
     case helpers
     /// The hooks and the agent itself: rows that are not `wm tools` entries.
     case thisAgent
 
     public var title: String {
         switch self {
-        case .neededToRun: "Needed to run"
+        case .agents: "Agents"
         case .accounts: "Accounts"
+        case .system: "Needed to run"
         case .helpers: "Helpers"
         case .thisAgent: "This agent"
         }
     }
 }
 
-/// Which section a tool shows in, by its id, so an agent that knows more tools than this app
-/// still lists them.
+/// Which section a tool shows in, by the `group` the agent gives it, so an agent or a tool this
+/// app does not know yet still lists in its place.
 public enum ToolGroups {
-    private static let order: [(ToolSection, [String])] = [
-        (.neededToRun, ["claude", "tmux", "git"]),
-        (.accounts, ["cswap"]),
-        (.helpers, ["uv", "gh", "brew"]),
+    private static let sectionOfGroup: [String: ToolSection] = [
+        "agent": .agents, "accounts": .accounts, "system": .system, "helper": .helpers,
     ]
 
-    /// The sections that have a row, each with its rows in the order of the tab; a tool this app
-    /// does not know goes last in Helpers.
+    /// The sections that have a row, each with its rows in the agent's order; a row of a group
+    /// this app does not know, or of none, goes into Helpers.
     public static func sections(_ rows: [ToolRow]) -> [(ToolSection, [ToolRow])] {
-        let known = Set(order.flatMap(\.1))
-        return order.compactMap { section, ids in
-            var members = ids.compactMap { id in rows.first { $0.id == id } }
-            if section == .helpers {
-                members += rows.filter { !known.contains($0.id) }
-            }
-            return members.isEmpty ? nil : (section, members)
+        let placed = Dictionary(grouping: rows) { row in
+            row.group.flatMap { sectionOfGroup[$0] } ?? .helpers
+        }
+        return ToolSection.allCases.compactMap { section in
+            placed[section].map { (section, $0) }
         }
     }
 }

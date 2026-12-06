@@ -88,8 +88,8 @@ def test_machines_list_one_button_per_machine(ctx, core, tg):
 
 
 def test_machine_card_text(ctx, core, tg):
-    studio = worlds.machine(1, "Mac Studio", cswap_auto=False)
-    studio["accounts"]["accounts"] = [
+    studio = worlds.machine(1, "Mac Studio")
+    studio["accounts"] = [
         worlds.account(1, email="a@x.com", five_hour=34.4, seven_day=12),
         worlds.account(2, email="b@y.com", active=True, five_hour=80, seven_day=40)]
     sessions = [worlds.session(1, 1, state="needs_input"), worlds.session(2, 1),
@@ -114,15 +114,16 @@ def test_machine_card_text(ctx, core, tg):
     assert worlds.untag(text).startswith("<b>Mac Studio</b> · offline · seen 2h ago\n")
     assert "<b>Sessions</b> 4 active, state unknown (offline)" in text
 
-    # no accounts report, no sessions, usage missing, an alias beats the email
-    worlds.serve(core, [worlds.machine(1, "Mac Studio", accounts=None)], [])
+    # no accounts report, no auto-switch entry, no sessions
+    worlds.serve(core, [worlds.machine(1, "Mac Studio", accounts=None,
+                                        agents=worlds.claude_agents(auto_switch=None))], [])
     bot.handle_update(ctx, press("m:1"))
     text = last_edit(tg)["text"]
     assert "<b>Accounts</b> no report yet" in text
     assert "<b>Sessions</b> none active" in text and "cswap auto -" in text
 
     aliased = worlds.machine(1, "Mac Studio")
-    aliased["accounts"]["accounts"][0]["alias"] = "<work>"
+    aliased["accounts"][0]["label"] = "<work>"
     worlds.serve(core, [aliased], [])
     bot.handle_update(ctx, press("m:1"))
     text = last_edit(tg)["text"]
@@ -252,16 +253,58 @@ def test_a_watchdog_refusal_is_toasted(ctx, core, tg):
 
 def test_switch_buttons_name_the_account_as_the_owner_calls_it(ctx, core, tg):
     studio = worlds.machine(1, "Mac Studio", accounts=(1, 2, 3, 4), active=1)
-    others = studio["accounts"]["accounts"]
-    others[1].update(alias=" work ", email="jo@example.com")
-    others[2].update(alias=None, email="sam.lee@example.com")
-    others[3].update(alias="", email=None)
+    others = studio["accounts"]
+    others[1]["label"] = " work "
+    others[2]["label"] = "sam.lee@example.com"
+    others[3]["label"] = ""
     worlds.serve(core, [studio], [])
     bot.handle_update(ctx, press("m:1"))
     markup = last_edit(tg)["reply_markup"]
     assert labels(markup)[1:3] == [["Switch to work", "Switch to sam.lee"],
                                    ["Switch to account 4"]]
     assert data_of(markup)[2:5] == ["sw:1:2", "sw:1:3", "sw:1:4"]
+
+
+def two_agent_studio():
+    studio = worlds.machine(1, "Mac Studio", active=2, accounts=(1, 2))
+    studio["agents"] = [*studio["agents"], worlds.codex_agent()]
+    studio["accounts"] += [worlds.account(1, active=True, alias="work", agent="codex",
+                                          five_hour=10, seven_day=3),
+                           worlds.account(2, alias="spare", agent="codex", signed_in=False)]
+    return studio
+
+
+def test_the_card_lists_the_agents_and_the_accounts_of_each(ctx, core, tg):
+    worlds.serve(core, [two_agent_studio()], [])
+    bot.handle_update(ctx, press("m:1"))
+    text = last_edit(tg)["text"]
+    assert text.split("\n")[1:9] == [
+        "Agent 0.2.1 · cswap 0.29.0 · cswap auto off",
+        "Agents Claude 2.1.329 · Codex 0.151.0",
+        "<b>Accounts</b>",
+        "<b>Claude</b>",
+        "#1 · user1@example.com · 5h - · 7d -",
+        "#2 · user2@example.com · active · 5h - · 7d -",
+        "<b>Codex</b>",
+        "#1 · work · active · 5h 10% · 7d 3%"]
+    assert "#2 · spare · signed out · 5h - · 7d -" in text
+    # only Claude's accounts are switched by cswap
+    assert [d for d in data_of(last_edit(tg)["reply_markup"]) if d.startswith("sw:")] == ["sw:1:1"]
+
+
+def test_a_signed_out_agent_is_marked(ctx, core, tg):
+    studio = two_agent_studio()
+    studio["agents"][1]["signed_in"] = False
+    worlds.serve(core, [studio], [])
+    bot.handle_update(ctx, press("m:1"))
+    assert "Agents Claude 2.1.329 · Codex 0.151.0 (signed out)" in last_edit(tg)["text"]
+
+
+def test_one_agent_is_not_named_on_the_card(ctx, core, tg):
+    worlds.serve(core, [worlds.machine(1, "Mac Studio")], [])
+    bot.handle_update(ctx, press("m:1"))
+    text = last_edit(tg)["text"]
+    assert "Agents " not in text and "<b>Claude</b>" not in text
 
 
 def test_a_confirm_core_cannot_answer_posts_nothing(ctx, core, tg):
@@ -408,3 +451,18 @@ def test_online_card_has_no_help(ctx, core, tg):
     bot.handle_update(ctx, press("m:1"))
     text = last_edit(tg)["text"]
     assert "Asleep or lid closed" not in text and "Watchdog alive" not in text
+
+
+def test_an_empty_accounts_report_is_none_not_no_report(ctx, core, tg):
+    worlds.serve(core, [worlds.machine(1, "Mac Studio", accounts=())], [])
+    text, _ = machines_view.render_card(ctx, 1)
+    assert "<b>Accounts</b> none" in text and "no report yet" not in text
+    assert "<p><b>Accounts</b> none</p>" in text.rich  # the rich form says the same
+
+
+def test_the_rich_card_lists_the_agents_and_marks_a_signed_out_one(ctx, core, tg):
+    studio = two_agent_studio()
+    studio["agents"][1]["signed_in"] = False
+    worlds.serve(core, [studio], [])
+    text, _ = machines_view.render_card(ctx, 1)
+    assert "<p>Agents Claude 2.1.329 · Codex 0.151.0 (signed out)</p>" in text.rich

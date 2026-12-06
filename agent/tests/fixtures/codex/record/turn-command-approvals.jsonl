@@ -1,0 +1,16 @@
+# Records turn-command-approvals.jsonl: one command approved, one declined (ask: untrusted, workspace-write)
+# Set: cwd (a throwaway git repository), model.
+{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tether","version":"0.12.0"},"capabilities":{"experimentalApi":true}}}
+{"$wait":{"id":1}}
+{"method":"initialized"}
+{"$auto":{"item/commandExecution/requestApproval":{"decision":"decline"},"item/fileChange/requestApproval":{"decision":"decline"}}}
+{"id":2,"method":"thread/start","params":{"cwd":"${cwd}","approvalPolicy":"untrusted","sandbox":"workspace-write","model":"${model}"}}
+{"$wait":{"id":2},"$save":{"thread":"result.thread.id"}}
+{"id":3,"method":"turn/start","params":{"threadId":"${thread}","input":[{"type":"text","text":"Run these two shell commands, each as its own command, one after the other: printf hello > hello.txt, then rm hello.txt. Do nothing else. If a command is declined, do not retry it or try another way; say so and stop."}]}}
+{"$wait":{"method":"turn/started"},"$save":{"turn":"params.turn.id"}}
+{"$wait":{"method":"item/commandExecution/requestApproval"},"$save":{"r1":"id"}}
+{"id":"${r1}","result":{"decision":"accept"}}
+{"$wait":{"method":"item/commandExecution/requestApproval"},"$save":{"r2":"id"}}
+{"id":"${r2}","result":{"decision":"decline"}}
+{"$wait":{"method":"turn/completed"},"$timeout":300}
+{"$sleep":1}

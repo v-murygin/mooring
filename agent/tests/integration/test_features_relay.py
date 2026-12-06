@@ -1,7 +1,7 @@
 """Features end to end: a real core on Postgres, the real panel (behind a test Access key) and
-the assembled agent on a private tmux socket, driving the fake `claude`. These pin the
-`query`/`answer`, `mode` and `upload-*` frames, the `fork_from` / `fork_at` / `worktree` start
-args, the automatic `worktree_remove` and its `has_changes` answer, and the version gates.
+the assembled agent on a private tmux socket, driving the fake `claude -p`. These pin the
+`query`/`answer` and `upload-*` frames, the `fork_from` / `fork_at` / `worktree` start args, the
+automatic `worktree_remove` and its `has_changes` answer, and the version gates.
 """
 import json
 import os
@@ -18,7 +18,8 @@ from wm_agent import assemble, cli, paths, worktrees
 from wm_agent.claude_paths import project_dir_for
 
 FEATURES_VERSION = "0.4.0"
-START = {"model": "opus", "effort": "high", "permission_mode": "manual", "title": "it"}
+START = {"agent": "claude", "model": "opus", "effort": "high", "permission_mode": "ask",
+         "title": "it"}
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 8
 GIT_IDENTITY = ["-c", "user.name=it", "-c", "user.email=it@example.invalid"]
 
@@ -86,8 +87,12 @@ def session_of(owner, sid: int) -> dict:
 
 
 def running(owner, sid: int) -> dict:
-    return wait_for(lambda: (s := session_of(owner, sid))["state"] == "running"
-                    and s["pane_pid"] and s, 20, f"session {sid} running")
+    """The session once Claude answered the agent (idle without a prompt, running with one) and
+    its start's result is in: a heartbeat's pane list can make it live before the start, which
+    waits for its first lines to reach the bridge, answers."""
+    return wait_for(lambda: (s := session_of(owner, sid))["state"] in ("idle", "running")
+                    and s["pane_pid"] and (command_of(sid, "start") or {}).get("status") == "done"
+                    and s, 20, f"session {sid} live")
 
 
 def _grant(folder: Path) -> str:
@@ -96,27 +101,15 @@ def _grant(folder: Path) -> str:
                       separators=(",", ":"))
 
 
-def fake_start(fake_claude, pid: int) -> dict:
+def fake_start(fake_claude, pane_pid: int) -> dict:
+    """The start of the fake claude whose parent, the bridge, is the pane's process."""
     def found():
         for raw in fake_claude.log.read_text().splitlines():
             entry = json.loads(raw)
-            if entry["pid"] == pid and entry["kind"] == "start":
+            if entry["ppid"] == pane_pid and entry["kind"] == "start":
                 return entry
         return None
-    return wait_for(found, 20, f"the fake claude start of pid {pid}")
-
-
-def hooked(owner, sid: int) -> None:
-    """Waits until core has the session's SessionStart. The agent marks a session as having seen
-    its first hook before it forwards the hook, so the agent's guards are open by then."""
-    wait_for(lambda: any(e["type"] == "SessionStart"
-                         for e in owner.get(f"/api/sessions/{sid}")["events"]),
-             20, f"session {sid}'s first hook")
-
-
-def fake_modes(fake_claude, pid: int) -> list[str]:
-    return [e["mode"] for e in map(json.loads, fake_claude.log.read_text().splitlines())
-            if e["pid"] == pid and e["kind"] == "footer"]
+    return wait_for(found, 20, f"the fake claude under pane pid {pane_pid}")
 
 
 def ended(owner, sid: int, pane_pid: int) -> dict:
@@ -135,12 +128,6 @@ def command_of(sid: int, kind: str) -> dict | None:
 
 def test_query_commands_and_files_through_relay(panel, features, paired, owner, work,
                                                 scenario, agent_env, core_server):
-    (work / ".claude" / "commands").mkdir(parents=True)
-    (work / ".claude" / "commands" / "ship.md").write_text(
-        "---\ndescription: Ship the branch\n---\nBODY-SENTINEL-77 never leaves the Mac\n")
-    (agent_env.home / ".claude" / "skills" / "tidy").mkdir(parents=True)
-    (agent_env.home / ".claude" / "skills" / "tidy" / "SKILL.md").write_text(
-        "---\ndescription: Tidy up\n---\n")
     (work / "src").mkdir()
     (work / "src" / "parser.py").write_text("x = 1\n")
     (work / "notes.md").write_text("n\n")
@@ -151,11 +138,10 @@ def test_query_commands_and_files_through_relay(panel, features, paired, owner, 
 
     status, body = panel.call("GET", f"sessions/{sid}/commands")
     assert status == 200, body
-    by_name = {item["name"]: item for item in body["items"]}
-    assert by_name["ship"] == {"name": "ship", "kind": "command", "source": "project",
-                               "plugin": None, "description": "Ship the branch"}
-    assert by_name["tidy"]["kind"] == "skill" and by_name["tidy"]["source"] == "user"
-    assert "BODY-SENTINEL-77" not in json.dumps(body)
+    # the live session's commands, as the fake Claude answered `initialize`
+    assert body["items"] == [
+        {"name": "ship", "description": "Ship the branch", "argument_hint": "<branch>"},
+        {"name": "tidy", "description": "Tidy up", "argument_hint": None}]
 
     status, body = panel.call("GET", f"sessions/{sid}/files?q=pars")
     assert (status, body["items"][0]) == (200, {"path": "src/parser.py", "dir": False})
@@ -171,7 +157,7 @@ def test_query_commands_and_files_through_relay(panel, features, paired, owner, 
     # Neither the panel's log nor core's has a file's text or name.
     for log in (panel.log, core_server.log):
         text = log.read_text()
-        assert "BODY-SENTINEL-77" not in text and "parser.py" not in text, log
+        assert "parser.py" not in text, log
 
 
 def test_changes_and_diff_on_a_temp_repo(panel, features, paired, owner, work, scenario):
@@ -229,7 +215,7 @@ def test_upload_lands_0600_and_returns_path(panel, features, paired, owner, work
 
     # The folder claude was started with, so it reads the file unasked.
     argv = fake_start(fake_claude, pane_pid)["argv"]
-    assert argv[-2:] == ["--settings", _grant(folder)] and "--add-dir" not in argv
+    assert argv[argv.index("--settings") + 1] == _grant(folder) and "--add-dir" not in argv
 
     status, body = panel.call("POST", f"sessions/{sid}/attachments", b"x",
                               {"Content-Type": "image/png", "X-WM-Filename": "a.png"})
@@ -237,54 +223,6 @@ def test_upload_lands_0600_and_returns_path(panel, features, paired, owner, work
     status, body = panel.call("POST", f"sessions/{sid}/attachments", b"text\n",
                               {"Content-Type": "text/plain", "X-WM-Filename": "noext"})
     assert (status, body) == (409, {"detail": "bad_name"})   # the agent's allowlist
-
-
-# --- the mode switch ----------------------------------------------------------------------
-
-def frames_until(ws, predicate, timeout: float = 15) -> dict:
-    """The first frame from the relay that `predicate` takes; terminal bytes are skipped."""
-    deadline = time.monotonic() + timeout
-    while True:
-        left = deadline - time.monotonic()
-        assert left > 0, "no such frame from the relay"
-        frame = json.loads(ws.recv(timeout=left))
-        if predicate(frame):
-            return frame
-
-
-def test_mode_switch_cycles_fake_footer_to_plan(panel, features, paired, owner, work, scenario,
-                                               fake_claude):
-    # A real session fires SessionStart before its footer: the switch waits for a first hook.
-    scenario([{"hook": "SessionStart", "payload": {"source": "startup"}}, {"footer": True}])
-    features()
-    sid = start_session(panel, paired, work)
-    # No prompt, so SessionStart takes the row to idle, perhaps before a poll sees it running.
-    hooked(owner, sid)
-    pane_pid = wait_for(lambda: session_of(owner, sid)["pane_pid"], 20, f"session {sid}'s pane")
-    wait_for(lambda: fake_modes(fake_claude, pane_pid) == ["manual"], 10, "the first footer")
-
-    with panel.session_socket(sid) as ws:
-        ws.send(json.dumps({"t": "streams", "terminal": True, "chat": False}))
-        # Without the writer claim the relay drops the frame: nothing is pressed.
-        ws.send(json.dumps({"t": "mode", "target": "plan", "ack": "b-early"}))
-        ws.send(json.dumps({"t": "claim"}))
-        assert frames_until(ws, lambda f: f["t"] == "claim")["writer"] is True
-        ws.send(json.dumps({"t": "mode", "target": "plan", "ack": "b-1"}))
-        ack = frames_until(ws, lambda f: f["t"] == "ack")
-        assert ack == {"t": "ack", "ack": "b-1", "ok": True, "mode": "plan"}
-        # Two presses along the mode cycle, never the early one.
-        assert fake_modes(fake_claude, pane_pid) == ["manual", "acceptEdits", "plan"]
-
-        ws.send(json.dumps({"t": "mode", "target": "plan", "ack": "b-2"}))
-        assert frames_until(ws, lambda f: f["t"] == "ack") == {
-            "t": "ack", "ack": "b-2", "ok": True, "mode": "plan"}             # already there
-        ws.send(json.dumps({"t": "mode", "target": "bypassPermissions", "ack": "b-3"}))
-        refused = frames_until(ws, lambda f: f["t"] == "ack")
-        # Not in this session's cycle (no --allow-dangerously-skip-permissions): the switch
-        # goes round once, says so, and leaves the footer where the cycle stopped.
-        assert (refused["ack"], refused["ok"], refused["reason"]) == (
-            "b-3", False, "mode_unreachable")
-        assert refused["mode"] == fake_modes(fake_claude, pane_pid)[-1]
 
 
 # --- fork, worktree and the version gate --------------------------------------------------
@@ -295,13 +233,13 @@ def test_fork_start_argv_reaches_fake_claude(panel, features, paired, owner, wor
     features()
     source = start_session(panel, paired, work, title="source")
     row = running(owner, source)
-    source_uuid = row["claude_session_id"]
+    source_uuid = row["agent_session_id"]
     wait_for((project_dir_for(str(work)) / f"{source_uuid}.jsonl").exists, 10,
              "the source's transcript")
 
     fork = start_session(panel, paired, None, fork_from=source, prompt="carry on", title=None)
     forked = running(owner, fork)
-    new_uuid = forked["claude_session_id"]
+    new_uuid = forked["agent_session_id"]
     assert new_uuid != source_uuid
     assert (forked["forked_from"], forked["cwd"], forked["title"]) == (
         source, str(work), "source (fork)")
@@ -309,16 +247,16 @@ def test_fork_start_argv_reaches_fake_claude(panel, features, paired, owner, wor
     at = argv.index("--resume")
     assert argv[at:at + 5] == ["--resume", source_uuid, "--fork-session",
                                "--session-id", new_uuid]
-    assert argv[0] == "carry on"
-    assert argv[-2:] == ["--settings", _grant(paths.attachments_dir(fork))]
+    assert "carry on" not in argv
+    assert argv[argv.index("--settings") + 1] == _grant(paths.attachments_dir(fork))
     # The source runs on, untouched.
-    assert session_of(owner, source)["state"] == "running"
+    assert session_of(owner, source)["state"] == "idle"
 
 
 FORK_AT_VERSION = "0.8.0"
 
 
-def _prompt_lines(claude_session_id: str) -> tuple[list[str], list[str]]:
+def _prompt_lines(agent_session_id: str) -> tuple[list[str], list[str]]:
     """Two turns of a transcript, as Claude Code 2.1.332 lays them out; the prompts' uuids."""
     prompts = ["5f0c1d2e-0000-4000-8000-000000000001", "5f0c1d2e-0000-4000-8000-000000000002"]
     lines = []
@@ -328,7 +266,7 @@ def _prompt_lines(claude_session_id: str) -> tuple[list[str], list[str]]:
                   {"type": "user", "uuid": at, "message": {"role": "user", "content": f"p{n}"}},
                   {"type": "assistant", "uuid": f"5f0c1d2e-0000-4000-8000-00000000010{n}",
                    "message": {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}}]
-    return [json.dumps({**line, "sessionId": claude_session_id}) for line in lines], prompts
+    return [json.dumps({**line, "sessionId": agent_session_id}) for line in lines], prompts
 
 
 def test_fork_at_a_prompt_resumes_a_cut_copy(panel, features, paired, owner, work, scenario,
@@ -336,7 +274,7 @@ def test_fork_at_a_prompt_resumes_a_cut_copy(panel, features, paired, owner, wor
     features(FORK_AT_VERSION)
     scenario([])
     source = start_session(panel, paired, work, title="source")
-    source_uuid = running(owner, source)["claude_session_id"]
+    source_uuid = running(owner, source)["agent_session_id"]
     path = project_dir_for(str(work)) / f"{source_uuid}.jsonl"
     wait_for(path.exists, 10, "the source's transcript")
     lines, prompts = _prompt_lines(source_uuid)
@@ -346,7 +284,7 @@ def test_fork_at_a_prompt_resumes_a_cut_copy(panel, features, paired, owner, wor
 
     fork = start_session(panel, paired, None, fork_from=source, fork_at=prompts[0], title=None)
     forked = running(owner, fork)
-    new_uuid = forked["claude_session_id"]
+    new_uuid = forked["agent_session_id"]
     assert forked["forked_from"] == source and new_uuid != source_uuid
     argv = fake_start(fake_claude, forked["pane_pid"])["argv"]
     at = argv.index("--resume")

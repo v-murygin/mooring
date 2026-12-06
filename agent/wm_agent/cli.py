@@ -10,7 +10,6 @@ COMMANDS: dict[str, str] = {
     "hook": "wm_agent.hook:main",
     "agent": "wm_agent.assemble:main",
     "watchdog": "wm_agent.watchdog:main",
-    "run": "wm_agent.run:main",
     "ask": "wm_agent.session_cli:ask_main",
     "report": "wm_agent.session_cli:report_main",
     "meta": "wm_agent.session_cli:meta_main",
@@ -22,13 +21,17 @@ COMMANDS: dict[str, str] = {
     "accounts": "wm_agent.accounts_cli:main",
     "machine": "wm_agent.machine_cli:main",
     "join": "wm_agent.join:main",
+    "continue": "wm_agent.handoff:continue_main",
+    "dev": "wm_agent.devrecord:main",
 }
 
 # The commands added after 0.5.0, as `tether status --json` lists them under `commands`: the app
 # turns a feature on only when its entry is there, so an entry is added only once it runs.
 # Sorted, one per line.
 ADDED_COMMANDS: tuple[str, ...] = (
+    "accounts signin",
     "accounts switch",
+    "continue",
     "install --launcher",
     "join",
     "machine rename",
@@ -38,12 +41,11 @@ ADDED_COMMANDS: tuple[str, ...] = (
 # One line per command, for `wm --help` and each command's own `-h`/`--help`.
 USAGE: dict[str, str] = {
     "pair": "tether pair <code> --server <url>  pair this Mac with the platform, once",
-    "install": "tether install [--watchdog] [--alias] [--launcher <path> | --no-launcher]  "
+    "install": "tether install [--watchdog] [--launcher <path> | --no-launcher]  "
                "install the hooks and the LaunchAgents",
     "hook": "tether hook <event>  run by Claude Code's hooks, not by hand",
     "agent": "tether agent  the agent; launchd runs it",
     "watchdog": "tether watchdog  the watchdog; launchd runs it",
-    "run": "tether run [claude arguments...]  start claude as a tracked session of this Mac",
     "ask": "tether ask <text...>  inside a session: ask the owner a question",
     "report": "tether report --status done|failed --summary-file <file> [--attach <json file>]...",
     "meta": "tether meta key=value...  inside a session: label it",
@@ -53,10 +55,13 @@ USAGE: dict[str, str] = {
     "config": "tether config get|set <key> <json value> [--json]  read or change config.toml",
     "tools": "tether tools [run <tool> <action> | prepare cswap | latest] [--json]  "
              "the tools the agent uses",
-    "accounts": "tether accounts switch <number> [--json]  make a cswap account the active one",
+    "accounts": "tether accounts switch <number> [--json] | signin <agent> <id>  "
+                "make a cswap account the active one, or sign an account in",
     "machine": "tether machine rename <name> [--json]  rename this Mac on the platform",
     "join": "tether join --server <url> --name <name> [--json]  "
             "ask to connect this Mac; approve it in the panel",
+    "continue": "tether continue <session>  open a session handed over to this Mac here",
+    "dev": "tether dev record|redact ...  record an agent CLI's protocol for the tests",
 }
 
 

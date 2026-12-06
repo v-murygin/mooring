@@ -23,6 +23,37 @@ def test_schema_applies_twice(conn):
     assert {"machines", "notifications", "join_requests"} <= set(before)
 
 
+def _origin_check(conn):
+    return conn.execute(
+        "SELECT oid, pg_get_constraintdef(oid) AS definition FROM pg_constraint "
+        "WHERE conrelid = 'sessions'::regclass AND conname = 'sessions_origin_check'"
+    ).fetchone()
+
+
+def test_a_second_apply_does_not_rebuild_the_origin_check(conn):
+    # dropping and adding the constraint rescans the table: a constraint already right stays
+    before = _origin_check(conn)
+    assert "'local'" not in before["definition"] and "'external'" in before["definition"]
+    db.apply_schema(conn)
+    conn.commit()
+    assert _origin_check(conn) == before
+
+
+def test_an_old_origin_check_is_rebuilt_once(conn):
+    conn.execute("ALTER TABLE sessions DROP CONSTRAINT sessions_origin_check")
+    conn.execute("ALTER TABLE sessions ADD CONSTRAINT sessions_origin_check "
+                 "CHECK (origin IN ('platform','local','external'))")
+    conn.commit()
+    old = _origin_check(conn)
+    db.apply_schema(conn)
+    conn.commit()
+    rebuilt = _origin_check(conn)
+    assert rebuilt["oid"] != old["oid"] and "'local'" not in rebuilt["definition"]
+    db.apply_schema(conn)
+    conn.commit()
+    assert _origin_check(conn) == rebuilt
+
+
 def _machine(conn):
     mid = conn.execute(
         "INSERT INTO machines (name, state) VALUES ('m', 'active') RETURNING id"
@@ -33,8 +64,8 @@ def _machine(conn):
 
 def _session(conn, mid, origin):
     conn.execute(
-        "INSERT INTO sessions (machine_id, origin, cwd, state, created_by, claude_pid, "
-        "claude_pid_start) VALUES (%s, %s, '/x', 'running', 't', 42, '2026-01-01T00:00:00Z')",
+        "INSERT INTO sessions (machine_id, origin, cwd, state, created_by, agent_pid, "
+        "agent_pid_start) VALUES (%s, %s, '/x', 'running', 't', 42, '2026-01-01T00:00:00Z')",
         (mid, origin),
     )
 
@@ -289,3 +320,86 @@ def test_deliveries_are_indexed_by_chat(conn):
         "SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_deliveries_chat'"
     ).fetchone()
     assert index is not None and "(chat_id, notification_id)" in index["indexdef"]
+
+
+def test_old_database_is_renamed(conn):
+    # a database as deployed before the neutral names: old columns, the `local` origin and
+    # Claude's mode names in both tables
+    conn.execute("ALTER TABLE sessions DROP COLUMN agent")
+    conn.execute("ALTER TABLE sessions DROP COLUMN capabilities")
+    conn.execute("ALTER TABLE schedules DROP COLUMN agent")
+    conn.execute("ALTER TABLE sessions RENAME COLUMN agent_session_id TO claude_session_id")
+    conn.execute("ALTER TABLE sessions RENAME COLUMN agent_pid TO claude_pid")
+    conn.execute("ALTER TABLE sessions RENAME COLUMN agent_pid_start TO claude_pid_start")
+    conn.execute("ALTER TABLE sessions DROP CONSTRAINT sessions_origin_check")
+    conn.execute("ALTER TABLE sessions ADD CONSTRAINT sessions_origin_check "
+                 "CHECK (origin IN ('platform','local','external'))")
+    mid = _machine(conn)
+    modes = ("manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")
+    origins = ("local", "external", "platform", "platform", "platform", "platform")
+    for origin, mode in zip(origins, modes, strict=True):
+        conn.execute(
+            "INSERT INTO sessions (machine_id, origin, cwd, state, created_by, permission_mode) "
+            "VALUES (%s, %s, '/x', 'running', 't', %s)", (mid, origin, mode))
+        conn.execute(
+            "INSERT INTO schedules (name, machine_id, cwd, prompt, model, effort, "
+            "permission_mode, recurrence, created_by) "
+            "VALUES ('n', %s, '/x', 'p', 'm', 'high', %s, '{}', 't')", (mid, mode))
+    conn.commit()
+
+    for _ in range(2):
+        db.apply_schema(conn)
+        conn.commit()
+
+    columns = {
+        (r["table_name"], r["column_name"]): r for r in conn.execute(
+            "SELECT table_name, column_name, column_default FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name IN ('sessions', 'schedules')"
+        ).fetchall()
+    }
+    for name in ("agent_session_id", "agent_pid", "agent_pid_start", "capabilities"):
+        assert ("sessions", name) in columns
+    for name in ("claude_session_id", "claude_pid", "claude_pid_start"):
+        assert ("sessions", name) not in columns
+    assert columns[("sessions", "agent")]["column_default"] == "'claude'::text"
+    assert columns[("schedules", "agent")]["column_default"] == "'claude'::text"
+    rows = conn.execute("SELECT origin, permission_mode FROM sessions ORDER BY id").fetchall()
+    assert [(r["origin"], r["permission_mode"]) for r in rows] == [
+        ("external", "ask"), ("external", "auto_edit"), ("platform", "plan"),
+        ("platform", "auto"), ("platform", "allowed_only"), ("platform", "full")]
+    modes_now = conn.execute("SELECT permission_mode FROM schedules ORDER BY id").fetchall()
+    assert [r["permission_mode"] for r in modes_now] == [
+        "ask", "auto_edit", "plan", "auto", "allowed_only", "full"]
+    agents = conn.execute("SELECT DISTINCT agent FROM sessions").fetchall()
+    assert [r["agent"] for r in agents] == ["claude"]
+    with pytest.raises(psycopg.errors.CheckViolation):
+        _session(conn, mid, "local")
+    conn.rollback()
+
+
+def test_schedule_account_renamed(conn):
+    # an old database holds `switch_to`; applying the schema renames it once and keeps the value
+    mid = _machine(conn)
+    conn.execute("ALTER TABLE schedules RENAME COLUMN account TO switch_to")
+    conn.execute(
+        "INSERT INTO schedules (name, machine_id, cwd, prompt, model, effort, permission_mode, "
+        "switch_to, recurrence, created_by) VALUES ('s', %s, '/w', 'p', 'opus', 'high', 'ask', 3, "
+        "'{}', 't')", (mid,))
+    conn.commit()
+    for _ in range(2):
+        db.apply_schema(conn)
+        conn.commit()
+        columns = {r["column_name"] for r in conn.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = 'schedules'").fetchall()}
+        assert "account" in columns and "switch_to" not in columns
+        assert conn.execute("SELECT account FROM schedules").fetchone()["account"] == 3
+
+
+def test_agents_and_account_columns(conn):
+    types = {(r["table_name"], r["column_name"]): r["data_type"] for r in conn.execute(
+        "SELECT table_name, column_name, data_type FROM information_schema.columns "
+        "WHERE table_schema = 'public'").fetchall()}
+    assert types[("machines", "agents")] == "jsonb"
+    assert types[("sessions", "account")] == "integer"
+    assert types[("schedules", "account")] == "integer"

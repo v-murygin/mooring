@@ -1,7 +1,9 @@
 """Every agent test runs inside a scratch HOME with fake executables first on PATH,
 so nothing here reaches the real config, state, tmux or `claude`."""
 import os
+import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -47,6 +49,15 @@ def agent_env(tmp_path, monkeypatch) -> AgentEnv:
     monkeypatch.setattr(tools, "GIT", str(tmp_path / "xcode" / "git"))
     monkeypatch.setattr(power, "PMSET", str(env.bin_dir / "pmset"))
     return env
+
+
+@pytest.fixture
+def short_state(agent_env, monkeypatch):
+    """A state folder short enough for a bridge socket path under macOS's 104-byte limit."""
+    path = Path(tempfile.mkdtemp(prefix="wmb-", dir="/tmp"))
+    monkeypatch.setenv("WM_STATE_DIR", str(path))
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
 
 
 @pytest.fixture

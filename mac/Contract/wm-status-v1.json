@@ -3,7 +3,9 @@
   "ok": true,
   "wm_version": "0.5.0",
   "commands": [
+    "accounts signin",
     "accounts switch",
+    "continue",
     "install --launcher",
     "join",
     "machine rename",
@@ -85,7 +87,67 @@
     ],
     "sessions_live": 1,
     "sessions_waiting": 1,
-    "accounts": {
+    "handoffs": [{"session_id": 40, "at": "2026-11-22T04:30:00Z"}],
+    "agents": [
+      {
+        "agent": "claude",
+        "version": "2.1.337",
+        "signed_in": true,
+        "models": 3,
+        "min_version": null,
+        "below_min": false
+      },
+      {
+        "agent": "codex",
+        "version": "0.151.0",
+        "signed_in": true,
+        "models": 4,
+        "min_version": null,
+        "below_min": false
+      },
+      {
+        "agent": "hermes",
+        "version": "0.23.4",
+        "signed_in": true,
+        "models": 2,
+        "min_version": "0.23.4",
+        "below_min": false
+      }
+    ],
+    "accounts": [
+      {
+        "agent": "claude",
+        "id": 1,
+        "label": "work",
+        "active": false,
+        "signed_in": true,
+        "usage": {
+          "fiveHour": {
+            "pct": 40,
+            "resetsAt": "2026-11-22T07:00:00Z"
+          },
+          "sevenDay": {
+            "pct": 72,
+            "resetsAt": "2026-11-25T00:00:00Z"
+          }
+        }
+      },
+      {
+        "agent": "codex",
+        "id": 1,
+        "label": "b@example.com",
+        "active": true,
+        "signed_in": true,
+        "usage": {
+          "fiveHour": {
+            "pct": 12,
+            "resetsAt": "2026-11-22T06:00:00Z"
+          },
+          "sevenDay": null
+        }
+      }
+    ],
+    "cswap": {
       "read_at": "2026-11-22T05:00:40Z",
       "active": 2,
       "auto_running": false,

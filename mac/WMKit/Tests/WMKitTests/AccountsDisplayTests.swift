@@ -6,28 +6,46 @@ struct AccountsDisplayTests {
     private let now = utc("2026-11-22T05:01:20Z")
     private let berlin = TimeZone(identifier: "Europe/Berlin")!
 
+    private func window(_ value: (Double, String)?) -> Any {
+        value.map { ["pct": $0.0, "resetsAt": $0.1] } ?? NSNull()
+    }
+
     private func account(
         alias: String? = nil, email: String? = "a@example.com", number: Int? = 1,
         fiveHour: (Double, String)? = nil, sevenDay: (Double, String)? = nil
     ) throws -> Account {
-        func window(_ value: (Double, String)?) -> Any {
-            value.map { ["pct": $0.0, "resetsAt": $0.1] } ?? NSNull()
-        }
         let object: [String: Any] = [
             "number": number as Any? ?? NSNull(), "email": email as Any? ?? NSNull(),
             "alias": alias as Any? ?? NSNull(), "active": false,
             "usage": ["fiveHour": window(fiveHour), "sevenDay": window(sevenDay)],
-            "login_expires_at": NSNull(),
+            "login_expires_at": "2026-12-20T00:00:00Z",
         ]
-        let data = try JSONSerialization.data(withJSONObject: object)
-        return try ContractDecoder.make().decode(Account.self, from: data)
+        return try ContractDecoder.make().decode(Account.self, from: ContractFiles.json(object))
     }
 
-    @Test func aliasElseTheEmailsLocalPart() throws {
-        #expect(AccountsDisplay.name(try account(alias: "work")) == "work")
-        #expect(AccountsDisplay.name(try account(alias: nil, email: "b.owner@example.com")) == "b.owner")
-        #expect(AccountsDisplay.name(try account(alias: "", email: "c@example.com")) == "c")
-        #expect(AccountsDisplay.name(try account(alias: nil, email: nil, number: 4)) == "Account 4")
+    private func entry(
+        _ agent: String = "claude", id: Int = 1, label: String? = "work", active: Bool = false,
+        signedIn: Bool = true, fiveHour: (Double, String)? = nil, sevenDay: (Double, String)? = nil
+    ) -> [String: Any] {
+        [
+            "agent": agent, "id": id, "label": label as Any? ?? NSNull(), "active": active,
+            "signed_in": signedIn,
+            "usage": ["fiveHour": window(fiveHour), "sevenDay": window(sevenDay)],
+        ]
+    }
+
+    private func decodeEntry(_ object: [String: Any]) throws -> AccountEntry {
+        try ContractDecoder.make().decode(AccountEntry.self, from: ContractFiles.json(object))
+    }
+
+    private func status(agents: [String], accounts: [[String: Any]]) throws -> AgentStatus {
+        try ContractFiles.decode(AgentStatus.self, "status-v1.json") { object in
+            object["agents"] = agents.map {
+                ["agent": $0, "version": "1.0.0", "signed_in": true, "models": 1, "min_version": NSNull(),
+                 "below_min": false] as [String: Any]
+            }
+            object["accounts"] = accounts
+        }
     }
 
     @Test func resetTimeOfTheTighterWindowInLocalTime() throws {
@@ -45,22 +63,38 @@ struct AccountsDisplayTests {
 
     @Test func eachWindowSaysHowMuchIsUsedAndWhenItResets() throws {
         let row = AccountsDisplay.row(
-            try account(
-                alias: "work", fiveHour: (40, "2026-11-22T07:00:00Z"), sevenDay: (72, "2026-11-25T00:00:00Z")
-            ),
-            now: now, timeZone: berlin
+            try decodeEntry(entry(fiveHour: (40, "2026-11-22T07:00:00Z"), sevenDay: (72, "2026-11-25T00:00:00Z"))),
+            cswap: try account(alias: "work"), now: now, timeZone: berlin
         )
 
         #expect(row.windows == [
             "5 hours: 40 % used, resets 08:00",
             "7 days: 72 % used, resets Nov 25, 01:00",
         ])
+        #expect(row.name == "work")
         #expect(row.email == "a@example.com")
+        #expect(row.loginExpires == "Login expires Dec 20, 01:00")
+    }
+
+    @Test func aLabelThatIsTheEmailShowsItOnce() throws {
+        let row = AccountsDisplay.row(
+            try decodeEntry(entry(label: "a@example.com")), cswap: try account(), now: now
+        )
+
+        #expect(row.name == "a@example.com")
+        #expect(row.email == nil)
+    }
+
+    @Test func noLabelNamesTheAgentAndTheNumber() throws {
+        #expect(AccountsDisplay.row(try decodeEntry(entry("codex", id: 2, label: nil)), now: now).name == "Codex 2")
+        #expect(AccountsDisplay.row(try decodeEntry(entry("pi", id: 1, label: "")), now: now).name == "pi 1")
     }
 
     @Test func theRingsReadTheUsedPercentOfEachWindow() throws {
-        let both = try account(fiveHour: (40, "2026-11-22T07:00:00Z"), sevenDay: (72, "2026-11-25T00:00:00Z"))
-        let fiveOnly = try account(fiveHour: (40, "2026-11-22T07:00:00Z"))
+        let both = try decodeEntry(
+            entry(fiveHour: (40, "2026-11-22T07:00:00Z"), sevenDay: (72, "2026-11-25T00:00:00Z"))
+        )
+        let fiveOnly = try decodeEntry(entry(fiveHour: (40, "2026-11-22T07:00:00Z")))
 
         #expect(AccountsDisplay.ringDescription(fiveHour: 40, sevenDay: 72)
             == "5-hour window: 40 % used, 7-day window: 72 % used")
@@ -70,9 +104,56 @@ struct AccountsDisplayTests {
             == "5-hour window: 40 % used, 7-day window: unknown")
     }
 
-    @Test func theRowKeepsTheAccountNumberForSwitching() throws {
-        #expect(AccountsDisplay.row(try account(number: 3), now: now).number == 3)
-        #expect(AccountsDisplay.row(try account(number: nil), now: now).number == nil)
+    @Test func groupsByAgentClaudeFirst() throws {
+        let status = try status(
+            agents: ["codex", "claude", "hermes"],
+            accounts: [entry("codex", id: 1), entry("pi", id: 1), entry("claude", id: 2), entry("claude", id: 1)]
+        )
+
+        let groups = AccountsDisplay.groups(status, now: now)
+
+        #expect(groups.map(\.agent) == ["claude", "codex", "pi"])
+        #expect(groups.map(\.title) == ["Claude Code", "Codex", "pi"])
+        #expect(groups[0].rows.map(\.id) == [2, 1])
+        #expect(AccountsDisplay.agentOrder(status) == ["claude", "codex", "hermes", "pi"])
+    }
+
+    @Test func onlyClaudeSwitches() throws {
+        let status = try status(
+            agents: ["claude", "codex"],
+            accounts: [entry("claude", id: 1, active: true), entry("claude", id: 2),
+                       entry("codex", id: 1, active: true), entry("codex", id: 2)]
+        )
+
+        let groups = AccountsDisplay.groups(status, now: now)
+
+        #expect(groups[0].rows.map(\.canSwitch) == [false, true])
+        #expect(groups[1].rows.map(\.canSwitch) == [false, false])
+    }
+
+    @Test func codexLabelAndRings() throws {
+        let status = try ContractFiles.decode(AgentStatus.self, "status-v1.json")
+
+        let codex = try #require(AccountsDisplay.groups(status, now: now).first { $0.agent == "codex" })
+
+        #expect(codex.title == "Codex")
+        let row = try #require(codex.rows.first)
+        #expect(row.name == "b@example.com")
+        #expect(row.email == nil && row.loginExpires == nil)
+        #expect(row.active && row.signedIn)
+        #expect(row.fiveHourPct == 12 && row.sevenDayPct == nil)
+        #expect(row.ringDescription == "5-hour window: 12 % used, 7-day window: unknown")
+    }
+
+    @Test func theClaudeRowTakesCswapsEmailAndExpiry() throws {
+        let status = try ContractFiles.decode(AgentStatus.self, "status-v1.json")
+
+        let claude = try #require(AccountsDisplay.groups(status, now: now).first)
+
+        #expect(claude.agent == "claude")
+        #expect(claude.rows.map(\.name) == ["work"])
+        #expect(claude.rows[0].email == "a@example.com")
+        #expect(claude.rows[0].loginExpires != nil)
     }
 
     @Test func theAgentsLastReadIsAnAge() {

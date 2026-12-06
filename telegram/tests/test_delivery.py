@@ -11,6 +11,7 @@ import re
 import urllib.error
 
 import pytest
+import worlds
 from fake_core import Topics
 
 from wm_telegram import delivery, tgapi
@@ -1279,8 +1280,9 @@ def test_a_bot_without_rich_messages_turns_rich_off(fake_core, tg):
 
 
 @pytest.mark.parametrize("err", [http_error(429, b'{"parameters":{"retry_after":3}}'),
-                                 urllib.error.URLError("down"), http_error(502)],
-                         ids=["429", "transport", "5xx"])
+                                 urllib.error.URLError("down"), http_error(502),
+                                 http_error(401)],
+                         ids=["429", "transport", "5xx", "401"])
 def test_a_rich_failure_that_is_no_refusal_is_not_retried_plain(fake_core, tg, err):
     serve(fake_core, row(7))
     rich_bot(tg).rich_fail_next(err, 1)
@@ -1454,3 +1456,159 @@ def test_a_notice_with_answer_buttons_stays_plain(fake_core, tg):
           row(8, kind="needs_input", session_id=SID))
     run(fake_core, rich_bot(tg), passes=2)
     assert names(tg) == ["send_message", "send_rich_message"]
+
+
+# --- the paused notice's accounts and the plan approval's labels ---------------------------------
+
+
+def paused_row(session_id=42, **fields):
+    return row(11, kind="paused", session_id=session_id, title="Paused at the usage limit",
+               text="It can go on after the limit resets, or on another account.", **fields)
+
+
+def with_sessions(fake_core, machines, sessions, *rows):
+    """The claim answers `rows`; every other path is the fixture world of `worlds`."""
+    worlds.serve(fake_core, machines, sessions,
+                 details={s["id"]: worlds.detail(s) for s in sessions})
+    serve(fake_core, *rows, fallback=fake_core.router)
+
+
+def keyboard_of(tg):
+    return tg.sent()[0]["reply_markup"]["inline_keyboard"]
+
+
+def test_paused_notice_offers_other_accounts(fake_core, tg):
+    machine = worlds.machine(1, "Mac Studio", active=2, accounts=(1, 2, 3))
+    machine["accounts"][2]["label"] = "work"
+    with_sessions(fake_core, [machine], [worlds.session(42, 1, state="idle")], paused_row())
+    run(fake_core, tg)
+    assert keyboard_of(tg) == [
+        [{"text": "Continue as #1 user1", "callback_data": "pa:42:1"}],
+        [{"text": "Continue as #3 work", "callback_data": "pa:42:3"}],
+        [{"text": "Show session", "callback_data": "sc:42"}]]
+    assert acked(11, 100) in fake_core.calls
+
+
+def test_a_pinned_sessions_paused_notice_leaves_out_its_own_account(fake_core, tg):
+    machine = worlds.machine(1, "Mac Studio", active=2, accounts=(1, 2, 3))
+    with_sessions(fake_core, [machine], [worlds.session(42, 1, state="idle", account=1)],
+                  paused_row())
+    run(fake_core, tg)
+    assert [b["callback_data"] for r in keyboard_of(tg) for b in r] == [
+        "pa:42:2", "pa:42:3", "sc:42"]
+
+
+def test_a_paused_notice_goes_plain_with_its_buttons(fake_core, tg):
+    machine = worlds.machine(1, "Mac Studio", active=2, accounts=(1, 2))
+    with_sessions(fake_core, [machine], [worlds.session(42, 1, state="idle")], paused_row())
+    tg.rich_messages = True  # a rich bot still sends this one plain: the press edits its text
+    run(fake_core, tg, passes=1)
+    assert [name for name, _ in tg.calls if name in ("send_message", "send_rich_message")] == [
+        "send_message"]
+
+
+@pytest.mark.parametrize("accounts", [(2,), None])
+def test_a_machine_with_no_other_account_offers_none(fake_core, tg, accounts):
+    machine = worlds.machine(1, "Mac Studio", active=2, accounts=accounts)
+    with_sessions(fake_core, [machine], [worlds.session(42, 1, state="idle")], paused_row())
+    run(fake_core, tg)
+    assert [b["callback_data"] for r in keyboard_of(tg) for b in r] == ["sc:42"]
+
+
+def test_an_unpinned_session_on_a_mac_with_no_active_account_offers_none(fake_core, tg):
+    machine = worlds.machine(1, "Mac Studio", active=None, accounts=(1, 2, 3))
+    with_sessions(fake_core, [machine], [worlds.session(42, 1, state="idle")], paused_row())
+    run(fake_core, tg)
+    assert [b["callback_data"] for r in keyboard_of(tg) for b in r] == ["sc:42"]
+
+
+def test_a_pinned_session_on_a_mac_with_no_active_account_offers_the_others(fake_core, tg):
+    machine = worlds.machine(1, "Mac Studio", active=None, accounts=(1, 2))
+    with_sessions(fake_core, [machine], [worlds.session(42, 1, state="idle", account=1)],
+                  paused_row())
+    run(fake_core, tg)
+    assert [b["callback_data"] for r in keyboard_of(tg) for b in r] == ["pa:42:2", "sc:42"]
+
+
+def test_a_paused_notice_is_delivered_without_buttons_when_core_cannot_say(fake_core, tg):
+    serve(fake_core, paused_row(), fallback=lambda m, p, b: (500, {"detail": "boom"}))
+    log = []
+    run(fake_core, tg, log=log)
+    assert [b["callback_data"] for r in keyboard_of(tg) for b in r] == ["sc:42"]
+    assert acked(11, 100) in fake_core.calls
+    assert any("cs-42" in line and "CoreRefused" in line for line in log)  # ids and type only
+    assert not any("boom" in line for line in log)
+
+
+def plan_marker(tool):
+    return {"id": 1, "kind": "permission", "call_key": "c", "agent_id": None,
+            "tool_name": tool, "options": ["allow", "allow_always", "deny"], "multi": False,
+            "notified": True, "text": None, "request_id": "r1"}
+
+
+def approval_row(**fields):
+    callbacks = [{"text": "Allow", "data": "ans:42:1:allow", "style": "success"},
+                 {"text": "Always allow", "data": "ans:42:1:allow_always"},
+                 {"text": "Deny", "data": "ans:42:1:deny", "style": "danger"}]
+    return row(12, kind="needs_input", session_id=42, callbacks=callbacks, **fields)
+
+
+def test_a_plan_approval_notice_says_approve_plan_and_keep_planning(fake_core, tg):
+    session = worlds.session(42, 1, state="needs_input", markers=[plan_marker("ExitPlanMode")])
+    with_sessions(fake_core, [worlds.machine(1, "Mac Studio")], [session], approval_row())
+    run(fake_core, tg)
+    assert [(b["text"], b["callback_data"], b.get("style"))
+            for r in keyboard_of(tg) for b in r][:3] == [
+        ("Approve plan", "ans:42:1:allow", "success"),
+        ("Always allow", "ans:42:1:allow_always", None),
+        ("Keep planning", "ans:42:1:deny", "danger")]
+
+
+def test_a_stale_plan_notice_keeps_core_s_labels(fake_core, tg):
+    """The session now waits on a plan (marker 2); the notice asks about marker 1."""
+    marker = {**plan_marker("ExitPlanMode"), "id": 2}
+    session = worlds.session(42, 1, state="needs_input", markers=[marker])
+    with_sessions(fake_core, [worlds.machine(1, "Mac Studio")], [session], approval_row())
+    run(fake_core, tg)
+    assert [b["text"] for r in keyboard_of(tg) for b in r][:3] == ["Allow", "Always allow", "Deny"]
+
+
+def test_another_tools_approval_keeps_core_s_labels(fake_core, tg):
+    session = worlds.session(42, 1, state="needs_input", markers=[plan_marker("Bash")])
+    with_sessions(fake_core, [worlds.machine(1, "Mac Studio")], [session], approval_row())
+    run(fake_core, tg)
+    assert [b["text"] for r in keyboard_of(tg) for b in r][:3] == [
+        "Allow", "Always allow", "Deny"]
+
+
+def test_an_approval_notice_keeps_core_s_labels_when_core_cannot_say(fake_core, tg):
+    serve(fake_core, approval_row(), fallback=lambda m, p, b: (500, {"detail": "boom"}))
+    run(fake_core, tg)
+    assert [b["text"] for r in keyboard_of(tg) for b in r][:3] == ["Allow", "Always allow", "Deny"]
+
+
+def codex_machine():
+    """Claude's accounts 1-3 (2 active) and Codex's 1 (work, active), 2 (spare), 3 (signed out)."""
+    machine = worlds.machine(1, "Mac Studio", active=2, accounts=(1, 2, 3))
+    machine["agents"] = [*machine["agents"], worlds.codex_agent()]
+    machine["accounts"] += [worlds.account(1, active=True, alias="work", agent="codex"),
+                            worlds.account(2, alias="spare", agent="codex"),
+                            worlds.account(3, alias="old", agent="codex", signed_in=False)]
+    return machine
+
+
+def test_paused_notice_offers_the_agents_accounts(fake_core, tg):
+    session = worlds.session(42, 1, state="idle", agent="codex")
+    with_sessions(fake_core, [codex_machine()], [session], paused_row())
+    run(fake_core, tg)
+    # Codex's other signed-in account, not Claude's #1 and #3
+    assert keyboard_of(tg) == [
+        [{"text": "Continue as #2 spare", "callback_data": "pa:42:2"}],
+        [{"text": "Show session", "callback_data": "sc:42"}]]
+
+
+def test_a_pinned_codex_sessions_paused_notice_leaves_out_its_own_account(fake_core, tg):
+    session = worlds.session(42, 1, state="idle", agent="codex", account=2)
+    with_sessions(fake_core, [codex_machine()], [session], paused_row())
+    run(fake_core, tg)
+    assert [b["callback_data"] for r in keyboard_of(tg) for b in r] == ["pa:42:1", "sc:42"]

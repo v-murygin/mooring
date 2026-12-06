@@ -38,8 +38,8 @@ Settled decisions:
    plus raised for floating layers (2.1).
 5. **One status scale, six roles**, chosen by what the reader must do (2.4).
 6. **Type**: the system UI face (SF on Apple devices) for every sentence,
-   label and number; JetBrains Mono only for paths, ids, code and the
-   terminal (3).
+   label and number; JetBrains Mono only for paths, ids, code and Bash
+   output (3).
 7. **Radius has a hierarchy** - 6 / 10 / 16 / 24 - and cards cast no shadow
    (4).
 8. **Motion is small and purposeful**: a pulsing dot, a shimmering working
@@ -81,7 +81,7 @@ round-trips exactly to the hex in 2.1.
 | `--input` | #7C7C80 | #7C7C80 | boundary of every transparent control |
 | `--primary` / `-foreground` | #111111 / #FFFFFF | #FFFFFF / #000000 | the ink pill (New session, Start, Resume), the primary button |
 | `--bubble` / `-foreground` | #F0EEE6 / #111111 | #2C2C2E / #FFFFFF | owner's chat bubble (Happy's values) |
-| `--terminal` | #0B0B0C | #0B0B0C | xterm and Bash output, both themes |
+| `--terminal` | #0B0B0C | #0B0B0C | Bash output, both themes |
 | `--focus` | #0062CC | #0A84FF | focus ring only |
 | `--st-idle` | #636366 | #98989F | idle, ended, labels that are not states |
 | `--st-running` / `-dot` | #0062CC / #1F7AE0 | #0A84FF / #0A84FF | working |
@@ -227,11 +227,9 @@ A role is chosen by **what the reader must do**, never by the word's mood.
 | "asked for" confirmations | `idle` |
 | Banner `unreachable` / `misconfigured` | `bad` |
 | Banner `stale` | `warn` |
-| keyboard `You have the keyboard` | `good` |
-| keyboard `Another viewer took the keyboard` (also a refused claim) | `warn` |
 | socket disconnected / `Reconnecting…` | `bad` |
 | `Mac offline` | `warn` |
-| Controls notes `Not sent - press again`, `Not confirmed ...`, a dialog refusal | `warn` |
+| Controls notes `Not sent - the Mac is offline`, `Not confirmed ...`, a turn-running, too-long, Claude-stopped or `/model` refusal; an answer that was not taken (`The agent no longer waits for this answer`) | `warn` |
 | Controls note `the question is gone` | `bad` |
 | usage meter < 70% / 70-89% / >= 90% | ink (`bg-foreground/70`) / `warn` / `bad` |
 
@@ -310,7 +308,7 @@ nothing.**
   (5.3.0, OFL-1.1, notice in `THIRD_PARTY.md`) and bundled by Vite into
   `dist/assets`. No CDN at runtime; the system mono stack stays behind it and
   `font-display: swap` comes with the package. Paths, session ids (`cs-412`),
-  shas, tool names and arguments, code, diffs, the terminal.
+  shas, tool names and arguments, code, diffs, Bash output.
 
 **The split.** `.machine` (mono + tabular-nums) is for mono values only. Machine
 NAMES, durations, counts, percentages and versions are sans with the `num`
@@ -367,7 +365,7 @@ screen's stack.
 |---|---|---|
 | `rounded-sm` | 6px | chips' inner tokens, keys, inline code |
 | `rounded-md` | 10px | buttons, inputs, a row's press highlight, tool rows, code blocks |
-| `rounded-lg` | 16px | cards, the composer, the answer card, the terminal frame |
+| `rounded-lg` | 16px | cards, the composer, the answer card |
 | `rounded-xl` | 24px | sheets, popovers, dialogs, bubbles |
 | `rounded-full` | - | pills, dots, the bottom bar capsule |
 | `rounded-[28%]` | - | avatars (squircles) |
@@ -439,16 +437,15 @@ lucide-react only, stroke 1.75, `size-4` inline, `size-5` in bars, always
 | New session / Settings / Machines / Health | `SquarePen` / `Settings` / `Monitor` / `HeartPulse` |
 | sidebar toggle / search / filter / info | `PanelLeft` / `Search` / `SlidersHorizontal` / `Info` |
 | folder, permission mode, model, account | `Folder`, `Shield`, `Cpu`, `UserRound` |
-| origin platform / local / external | `Cloud` / `SquareTerminal` / `ExternalLink` |
+| origin platform / external | `Cloud` / `ExternalLink` |
 | offline / stale | `WifiOff` / `History` |
 | asleep | `Moon` |
 | question / permission | `CircleHelp` / `ShieldQuestion` |
 | report done / failed | `CircleCheck` / `CircleX` |
 | warn | `TriangleAlert` |
-| send / interrupt / jump to latest | `ArrowUp` / `Square` / `ArrowDown` |
-| keyboard claim / release | `Keyboard` / `KeyboardOff` |
+| send / stop / jump to latest | `ArrowUp` / `Square` / `ArrowDown` |
 | chevrons, check, copy | `ChevronRight` / `ChevronDown` / `ChevronLeft`, `Check`, `Copy` |
-| tools: Bash, Read, Edit/Write/MultiEdit, Grep/Glob, Task/Agent, TodoWrite, WebFetch/WebSearch, mcp__*, AskUserQuestion, other | `SquareTerminal`, `FileText`, `FilePen`, `Search`, `Bot`, `ListChecks`, `Globe`, `Plug`, `MessageCircleQuestion`, `Wrench` (`ToolIcon.tsx`) |
+| tools by `tool_kind`: command, read, edit, search, fetch, mcp, other (`ToolIcon.tsx`); a subagent, a todo list, a plan | `SquareTerminal`, `FileText`, `FilePen`, `Search`, `Globe`, `Plug`, `Wrench`; `Bot`, `ListChecks`, `ClipboardList` |
 | thinking | `Brain` |
 
 **The mark**: a rounded-square tile with a prompt chevron `>` and a lamp at its
@@ -564,17 +561,17 @@ in the app follows this table.
 | `Sidebar` | `components/Sidebar.tsx` | `SidebarView.tsx`, `SidebarNavigator.tsx` | brand row (link "Sessions home", Hide sidebar), machine switcher (native select), search, Segmented + filter popover, the grouped list, the Primary nav footer |
 | `AppNav` | `components/AppNav.tsx` | `TabBar.tsx`, `SidebarView.tsx` | the one Primary nav (6) |
 | `SessionRow` | `components/SessionRow.tsx` | `FlatSessionRow.tsx`, `flatSessionRowPresentation.ts` | avatar, title (`ShimmerText` while working), one `meta` line, `listTime` top-right swapped for the orange dot on `needs_input`; faded when ended or its Mac is offline or asleep; current row `bg-well rounded-md`, `aria-current="page"` |
-| `SessionHeader` | `components/SessionHeader.tsx` | `ChatHeaderView.tsx` | sticky `bg-ground/80 backdrop-blur-xl` + hairline; back chevron `< 768`; the title button opens Session info; Chat / Terminal pill; `Info` button |
+| `SessionHeader` | `components/SessionHeader.tsx` | `ChatHeaderView.tsx` | sticky `bg-ground/80 backdrop-blur-xl` + hairline; back chevron `< 768`; the title button opens Session info; `Info` button |
 | `SessionInfo` | `components/SessionInfo.tsx` | `session/[id]/info.tsx` | `ItemGroup`s: Actions (Stop session), Account, Report, Session, Dates, Timeline; `aside aria-label="Session details"` at 1280+, a Sheet titled "Session info" below |
-| `ControlStrip`, `AnswerButtons` | as now | `AgentInput.tsx`, `AgentQuestionBanner.tsx`, `PermissionFooter.tsx` | the dock: answer card (`rounded-lg border-st-blocked/40`), status row, key chips, the composer card with the morphing round primary button (`lib/composerAction.ts`) |
-| Composer slots: `ComposerChips`, `ComposerTools`, `ComposerAttachments`, `ComposerAutocomplete`, `ComposerAbove` | `components/composer/` | `AgentInput.tsx` | the parts `ControlStrip` mounts, each reading `ComposerContext` (session, socket, writer, offline, `features` = agent 0.4.0+, caret helpers, the outcome note). Action row, left to right: the mode chip and the model chip (`ModeModelChips`: `h-8 rounded-full bg-card px-2.5 caption muted`, coarse `h-11`, a Radix menu each, a spinner while it works), the `ContextGauge`, then Attach (`ComposerTools`). Above the box: the upload chips, and the autocomplete listbox inside the composer card (`role="combobox"` on the textarea, rows `role="option"`, max 8 visible). Above the dock's status row: the `TodoBar` |
+| `ControlStrip`, `AnswerButtons` | as now | `AgentInput.tsx`, `AgentQuestionBanner.tsx`, `PermissionFooter.tsx` | the dock: answer card (`rounded-lg border-st-blocked/40`, with a details block above its buttons: the command on a `bg-card` fill, an edit's diff, a plan's Markdown with `--well` remapped to the card plane, or the tool's title), status row, key chips, the composer card with the morphing round primary button (`lib/composerAction.ts`) |
+| Composer slots: `ComposerChips`, `ComposerTools`, `ComposerAttachments`, `ComposerAutocomplete`, `ComposerAbove` | `components/composer/` | `AgentInput.tsx` | the parts `ControlStrip` mounts, each reading `ComposerContext` (session, socket, offline, `features` = agent 0.4.0+, caret helpers, the outcome note). Action row, left to right: the mode chip and the model chip (`ModeModelChips`: `h-8 rounded-full bg-card px-2.5 caption muted`, coarse `h-11`, a Radix menu each, a spinner while it works), the `ContextGauge`, then Attach (`ComposerTools`). Above the box: the upload chips, and the autocomplete listbox inside the composer card (`role="combobox"` on the textarea, rows `role="option"`, max 8 visible). Above the dock's status row: the `TodoBar` |
 | `ContextGauge` | `components/composer/ContextGauge.tsx` | `ContextGaugeIcon` | a 16px SVG ring, the percentage as `caption num` from md; muted below 70 %, `st-warn` from 70 %, `st-bad` from 90 %, never orange; the whole sentence in `sr-only` and the title; nothing when the tokens are unknown, and below md nothing under 70 % (a short arc there reads as a spinner) |
 | `TodoBar` | `components/composer/TodoBar.tsx` | `AgentGoalBar` | one `min-h-9` (coarse 11) row in a `rounded-lg border bg-raised` card: `ListChecks`, "3 of 7" (`caption num`), the item in progress truncated, a chevron; opens the list inside `max-h-[40vh]`; absent when nothing is left to do |
 | `CommandPalette`, `ShortcutsSheet` | `components/CommandPalette.tsx`, `components/ShortcutsSheet.tsx` | | a `cmdk` list in the `Dialog`: a 48px input, groups Sessions and Actions, `max-h-[50dvh]`; fine pointers only; focus returns to the opener. `lib/shortcuts.ts` is the one list of keys (the `?` sheet and the tooltips read it). The palette and the schedule screens (the time-zone picker) are the only `cmdk` users and load as their own chunks (`App.tsx`), so the main chunk leaves `cmdk` out. A schedule screen whose chunk fails to load shows the `Notice` "Could not load this screen." and a Reload button; a palette that fails is left out and the screen stays |
 | `ChangesView`, `DiffView` | `components/ChangesView.tsx`, `components/DiffView.tsx` | | the Changes tab: repo and branch (mono), "4 files, +120 -33", one row per file (status letter in a 20px mono cell, path with the folder muted, counts in `--st-good` / `--st-bad` text only); a tap opens the file's unified diff with the chat's diff tints; its empty and failure states are `EmptyState` and `Notice` |
 | `Fold`, `FoldStore` | `chat/render/RawJson.tsx`, `chat/folds.ts` | | a chat row that opens into a card (a native `details`, body mounted only while open); in the chat its open state lives in the `FoldStore` `ChatView` holds per socket, keyed by tool call id or item key |
 | Tool row status | `chat/render/AssistantConversationContent.tsx`, `chat/clock.ts` | `tools/ToolView.tsx` | at the row's right: the call's time as `caption num` muted (a done or error row from 1 s up, entry to result timestamp; a running row counts whole seconds on one shared 1 s tick, only while the session is `running`), then the `st-running` ring and the word `sr-only`, the error alert, the cut-result size |
-| `RunSummary`, `RunSheet` | `chat/render/RunSummary.tsx`, `chat/render/RunSheet.tsx` | `tools/views/TaskView.tsx` | under a Task/Agent row, indented to its text column: the subagent's last 3 steps (tool calls) as `meta` muted lines with a status at the right (`st-running` ring, `st-good` tick, `st-bad` alert, the word `sr-only`), then "+N more steps" and a ghost "Show full run"; the run opens in a `Sheet` (640 wide from 768) with its own virtualized list, and a Task call inside it opens its run in the same sheet. A run sits under its call's row when the agent names the call: the meta's `toolUseId`, or for a teammate the Agent call whose `input.name` is its name. Runs whose call is not loaded (older than the loaded part, or an agent that names none) are one `Bot` fold at the top of the chat, "N subagent runs not linked to a call", opened as one line per run in a box held to `50vh` |
+| `RunSummary`, `RunSheet` | `chat/render/RunSummary.tsx`, `chat/render/RunSheet.tsx` | `tools/views/TaskView.tsx` | under a subagent row, indented to its text column: the subagent's last 3 steps (its tools and subagents) as `meta` muted lines with a status at the right (`st-running` ring, `st-good` tick, `st-bad` alert, the word `sr-only`), then "+N more steps" and a ghost "Show full run"; the run opens in a `Sheet` (640 wide from 768) with its own virtualized list, and a subagent inside it opens its run in the same sheet. A run's steps are the items whose `parent` is the subagent's id |
 | `MermaidBlock` | `components/MermaidBlock.tsx` | | a diagram card `rounded-lg bg-surface p-3`, scrolls sideways, `role="img" aria-label="Diagram"`, with a "Show source" toggle; the libraries load on the first diagram, in their own chunk; the SVG is sanitized and never raw HTML |
 | `OfflineHelp` | `components/OfflineHelp.tsx` | | the numbered steps of `lib/offlineHelp.ts` in a warn `Well` (inline) or a `Sheet` ("What to check"), the commands as `CopyLine`s, the watchdog's Restart / Start behind the same `Confirm` words as the Watchdog section |
 | `PushSettings` | `components/PushSettings.tsx` | | Settings > "Notifications on this device": a switch row, "Send a test" while on, a "Devices" `ItemGroup` with Remove; the unsupported, install-first, denied and not-configured states are `Notice` lines |
@@ -691,36 +688,38 @@ The look of these follows sections 6-7; their behaviour does not move.
   disabled until the exact string is typed (a misclick guard, not a security
   control); `destructive` is stated per call site; the typed field is a form
   so Enter works; Cancel is `ghost`.
-- **`Terminal` / `TerminalKeys`** - one tmux pane over the Session screen's one
-  socket. A drop shows `disconnected` until a retry opens; a reconnect holds no
-  writer claim. Keys and resizes are claim-gated. The container div is never
-  conditionally unmounted or wrapped in a collapsing primitive (xterm attaches
-  on mount). Each key keeps its `aria-label`.
-- **`ControlStrip` / `AnswerButtons`** - the message box sends text and Enter
-  as one acked frame with `guard: "prompt"` and is off while a dialog or menu
-  is open; quick keys stay. core's "Answer in the panel" shows as "Answer in
-  the terminal". An answer press claims first; a refused claim consumes
-  nothing; a press whose keys did not arrive reopens the question.
-  `QuestionForm` answers a dialog of several questions or a multi-select one
-  step by step and submits through the same flow (`lib/deliverAnswer`).
-- **`ChatView`** - the transcript over the same socket, each line once by file
-  and offset, re-attach on a gap at most once per 2s. Virtualized, follows the
-  end while the reader is at the end; opening or closing a fold in a list longer
-  than the screen lets go of the end ("Jump to latest" shows), so the row stays
-  put as it grows. The unlinked runs row appearing above the others, or leaving
-  the top, keeps the reader's place when they are scrolled up. "Loading
-  conversation" shows until the first frame is drawn (the agent's empty `main`
-  frame marks the end of its replay) or 5 s after the socket opens, and only
-  then "No conversation yet". Fold state is one `FoldStore` per socket, so a
-  fold survives its row's remount; "Collapse all" (disabled while nothing is
-  open) closes them. A subagent run is never drawn inline: it opens in the run
-  sheet. Chat opens first on a phone; the last tab is kept in
+- **`ControlStrip` / `AnswerButtons`** - the Session screen has no terminal:
+  the browser sends a prompt, a decision or an interrupt over the Session
+  screen's one socket, each as an acked frame, and shows a refusal (`stale`,
+  `busy`, `too_long`, `bad_decision`, `not_mapped`, `offline`) as a note. The
+  message box is there at once; Stop sends an interrupt. An
+  answer press posts to core, which returns the agent's request id and the
+  decision, then sends `decide` with that value; an ack that is not ok reopens
+  the question. The answer card shows what the request is about, from the chat's
+  item that carries the marker's `request_id` (`LiveFacts.requests`): a command,
+  an edit's diff, a plan or a tool's title, clamped, keyed by the marker; with
+  no chat open it shows the tool name alone. `QuestionForm` answers a dialog of several questions or a
+  multi-select one step by step and submits through the same flow
+  (`lib/decideAnswer`). The mode chip shows Tether's mode names (Ask, Auto
+  edit, Plan, Auto, Allowed only, Full access) and is read-only.
+- **`ChatView`** - the chat items over the same socket
+  ([chat items](../../docs/reference/chat-items.md)), merged by id, so an item
+  sent live and again in a replay is one row. Virtualized, one row per item
+  without a parent, follows the end while the reader is at the end; opening or
+  closing a fold in a list longer than the screen lets go of the end ("Jump to
+  latest" shows), so the row stays put as it grows. "Loading conversation" shows
+  until the frame that ends the replay (`replay_done`) is drawn, and only then
+  "No conversation yet". Fold state is one `FoldStore` per socket, so a fold
+  survives its row's remount; "Collapse all" (disabled while nothing is open)
+  closes them. A subagent run is never drawn inline: it opens in the run sheet.
+  Debug adds each item's JSON under its row and shows attachment notices, in the
+  run sheet too. Chat opens first on a phone; the last tab is kept in
   `wm.session.tab`; Debug is kept in `wm.chat.debug`.
 - **`HistoryTab`** - asked for once when opened, never polled; 503 / 504 read
   as warn Notices with Try again.
 - **Browser storage.** Every key goes through `lib/storage.ts` (a blocked or
   full storage is swallowed, so a screen never fails over a convenience) and
-  is per browser: `wm.session.tab` (chat, terminal or changes), `wm.chat.debug`,
+  is per browser: `wm.session.tab` (chat or changes), `wm.chat.debug`,
   `wm.seen` (unread marker: `{v, since, ids}`, 500 newest ids),
   `wm.draft.<session id>` and `wm.draft.new` (drafts, pruned after 30 days),
   `wm.push` (this device's push subscription: `{id, endpoint}`, to find "this
@@ -730,13 +729,9 @@ The look of these follows sections 6-7; their behaviour does not move.
   (stop, resume with the new values), only while it is idle or waiting;
   `lib/modelRestart.ts` holds the restart because the chip unmounts when the
   row ends.
-- **The mode chip** shows, first that applies: the mode the Mac acked for a pick
-  (`lib/heldMode.ts`, per session for the tab's life, until the transcript's
-  mode moves or the session restarts; facts not loaded yet, as on a Session
-  screen's first render, are no move); the transcript's mode written since the
-  row's `start_result_at` (10 s past it, for a Mac clock ahead of core's); the
-  row's mode. Picking the mode shown asks the Mac too, so a stale chip is
-  corrected by its answer.
+- **The mode chip** is read-only: a session keeps its mode for its generation.
+  It shows the transcript's mode written since the row's `start_result_at` (10 s
+  past it, for a Mac clock ahead of core's), else the row's mode.
 - **Attachments, the `/` and `@` lists, Changes and the mode chip** are hidden
   for a session whose machine's agent is below 0.4.0 (`lib/agentVersion.ts`).
 
@@ -765,7 +760,7 @@ The look of these follows sections 6-7; their behaviour does not move.
    `Disclosure` or `details`.
 3. **Radix `Select` does not answer `fireEvent.change`**; a test that changes a
    select by label needs a native `<select>`.
-4. **`Terminal`'s container div must stay mounted.**
+4. **A socket call on a socket that is not open is refused at once** (`not_connected`), and an unanswered one settles to `not_confirmed` after 10 s; nothing is queued.
 5. **Opacity modifiers**: a tint rendering SOLID lost its `<alpha-value>`; a
    tint rendering as NOTHING is off the by-five scale.
 6. **`ease-out` is the panel's curve**, not Tailwind's default.

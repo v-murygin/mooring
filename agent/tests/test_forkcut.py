@@ -396,7 +396,7 @@ def test_a_snake_case_session_id_of_the_source_is_rewritten_too(dirs):
     assert [line.get("session_id") for line in out] == [None, None, NEW, "someone-else", NEW]
 
 
-RECORDED = sorted((Path(__file__).parent / "fixtures" / "transcripts").glob("*.jsonl"))
+RECORDED = sorted((Path(__file__).parent / "fixtures" / "claude" / "transcripts").glob("*.jsonl"))
 _REFS = ("parentUuid", "leafUuid", "messageId", "logicalParentUuid")
 
 
@@ -431,7 +431,7 @@ def test_every_cut_of_a_recorded_session_is_whole_and_names_only_the_new_id(fixt
 
 
 def test_a_recorded_compact_after_the_turn_stays_out_of_its_copy(tmp_path):
-    source = Path(__file__).parent / "fixtures" / "transcripts" / "full-session.jsonl"
+    source = Path(__file__).parent / "fixtures" / "claude" / "transcripts" / "full-session.jsonl"
     entries = _entries(source)
     [at] = [e["uuid"] for e in entries if is_prompt(e)
             and str(e["message"]["content"]).startswith("Think carefully")]

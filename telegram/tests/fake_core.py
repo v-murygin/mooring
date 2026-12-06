@@ -92,7 +92,7 @@ NO_PROMPT = "This session has no first prompt - create the schedule in the panel
 PASSED = "That time has passed"
 OWNER_TZ = "America/New_York"
 _FIELDS = {"name", "machine_id", "cwd", "prompt", "title", "model", "effort", "permission_mode",
-           "switch_to", "worktree", "recurrence", "tz", "overlap", "catch_up_minutes", "enabled"}
+           "account", "worktree", "recurrence", "tz", "overlap", "catch_up_minutes", "enabled"}
 _DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
@@ -164,7 +164,7 @@ class Schedules:
         view = {
             "id": sid, "name": name, "machine_id": machine_id, "cwd": "/Users/me/dev/proj",
             "prompt": "Summarise yesterday's failures", "title": None, "model": "opus",
-            "effort": "high", "permission_mode": "auto", "switch_to": None, "worktree": False,
+            "effort": "high", "permission_mode": "auto", "account": None, "worktree": False,
             "recurrence": rule, "tz": tz, "anchor_at": in_seconds(-86400), "overlap": "skip",
             "catch_up_minutes": 720, "enabled": enabled, "next_run_at": next_run_at,
             "created_by": "panel", "created_at": in_seconds(-86400),

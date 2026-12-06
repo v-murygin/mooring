@@ -86,6 +86,16 @@ def a_mac_without_homebrew(agent_env) -> None:
     link(home / ".local" / "bin" / "cswap", cswap)
     prints(home / ".local" / "bin" / "uv", "uv 0.12.23 (Homebrew 2026-11-01)")
     prints(launchd_bin(agent_env) / "tmux", "tmux 3.6a")
+    release = prints(home / ".codex" / "packages" / "standalone" / "releases" / "0.174.0" / "codex",
+                     "codex-cli 0.174.0")
+    link(home / ".local" / "bin" / "codex", release)
+
+
+GROUPS = {"claude": "agent", "codex": "agent", "hermes": "agent", "agy": "agent",
+          "opencode": "agent", "cswap": "accounts", "tmux": "system", "uv": "helper", "git": "system", "gh": "helper",
+          "brew": "helper"}
+AGENTS_FIRST = ["claude", "codex", "hermes", "agy", "opencode", "cswap", "tmux", "uv", "git",
+                "gh", "brew"]
 
 
 def test_discover_matches_the_contract(agent_env, monkeypatch, capsys, tmp_path):
@@ -98,14 +108,16 @@ def test_discover_matches_the_contract(agent_env, monkeypatch, capsys, tmp_path)
     contract.assert_shape(answer, fixture)
     assert answer["busy"] is None
     rows, expected = by_id(answer["tools"]), by_id(fixture["tools"])
-    assert list(rows) == ["claude", "cswap", "tmux", "uv", "git", "gh", "brew"] == list(expected)
-    for tool_id in ("claude", "cswap", "uv", "gh", "brew"):
+    assert list(rows) == AGENTS_FIRST == list(expected)
+    for tool_id in ("claude", "codex", "cswap", "uv", "gh", "brew"):
         assert rows[tool_id]["actions"] == expected[tool_id]["actions"], tool_id
-    for tool_id in ("gh", "brew"):
+    for tool_id in ("hermes", "agy", "opencode", "gh", "brew"):
         assert rows[tool_id] == expected[tool_id]
+    assert {row["id"]: row["group"] for row in answer["tools"]} == GROUPS
     keys = ("found", "version", "managed_by")
     assert {k: rows["claude"][k] for k in keys} == {k: expected["claude"][k] for k in keys}
     assert {k: rows["cswap"][k] for k in keys} == {k: expected["cswap"][k] for k in keys}
+    assert {k: rows["codex"][k] for k in keys} == {k: expected["codex"][k] for k in keys}
     assert {k: rows["uv"][k] for k in keys} == {k: expected["uv"][k] for k in keys}
     assert rows["claude"]["path"] == str(agent_env.home / ".local" / "bin" / "claude")
     assert (rows["tmux"]["version"], rows["tmux"]["actions"]) == ("3.6a", [])
@@ -196,6 +208,10 @@ def test_a_hung_cswap_is_one_row_with_version_unknown(agent_env, monkeypatch):
     ("/Library/Developer/CommandLineTools/usr/bin/git", "system"),
     ("/opt/local/bin/tmux", "unknown"),
     ("/Users/owner/.npm-global/bin/claude", "unknown"),
+    ("/Users/owner/.codex/packages/standalone/releases/0.174.0/bin/codex", "native"),
+    ("/Users/owner/.hermes/hermes-agent/.hermes/bin/hermes", "native"),
+    ("/Users/owner/.local/bin/agy", "script"),
+    ("/Users/owner/.opencode/bin/opencode", "native"),
 ])
 def test_managed_by_from_the_path(path, expected):
     assert tools.managed_by(path, Path("/Users/owner")) == expected
@@ -260,6 +276,36 @@ COPY = "copy the command and run it in Terminal"
     pytest.param({"claude": ("/c/claude", "native")}, "claude", "install", 0, None,
                  ("no_action", ("Claude Code: install is not available here - it is already "
                                 "installed")), id="claude-install-when-found"),
+    pytest.param({}, "codex", "install", 0,
+                 ["/bin/sh", "-c", "curl -fsSL https://chatgpt.com/codex/install.sh | sh"], None,
+                 id="codex-install"),
+    pytest.param({"codex": ("/c/codex", "native")}, "codex", "update", 0,
+                 ["/bin/sh", "-c", "curl -fsSL https://chatgpt.com/codex/install.sh | sh"], None,
+                 id="codex-update-native"),
+    pytest.param({"brew": BREW, "codex": ("/opt/homebrew/bin/codex", "brew")}, "codex", "update",
+                 0, None, ("no_action", ("Codex: update is not available here - it was not "
+                                         "installed by the Codex installer")),
+                 id="codex-update-brew"),
+    pytest.param({}, "hermes", "install", 0,
+                 ["/bin/bash", "-c",
+                  "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash"], None,
+                 id="hermes-install"),
+    pytest.param({"hermes": ("/h/hermes", "native")}, "hermes", "update", 0,
+                 ["/h/hermes", "update"], None, id="hermes-update"),
+    pytest.param({}, "agy", "install", 0,
+                 ["/bin/bash", "-c", "curl -fsSL https://antigravity.google/cli/install.sh | bash"],
+                 None, id="agy-install"),
+    pytest.param({"agy": ("/a/agy", "script")}, "agy", "update", 0, ["/a/agy", "update"], None,
+                 id="agy-update"),
+    pytest.param({}, "opencode", "install", 0,
+                 ["/bin/bash", "-c", "curl -fsSL https://opencode.ai/v2/install | bash"], None,
+                 id="opencode-install"),
+    pytest.param({"opencode": ("/o/opencode", "native")}, "opencode", "update", 0,
+                 ["/bin/bash", "-c", "curl -fsSL https://opencode.ai/v2/install | bash"], None,
+                 id="opencode-update-native"),
+    pytest.param({"codex": ("/c/codex", "native")}, "codex", "signin", 0, None,
+                 ("no_action", f"Codex: sign in is not available here - {COPY}"),
+                 id="codex-signin-is-copy-only"),
 ])
 def test_catalog_conditions(monkeypatch, found, tool_id, action_id, live, argv, error):
     rows = mac(**found)
@@ -362,13 +408,13 @@ def test_run_holds_the_lock_while_the_child_runs(tmp_path):
 
 
 def test_run_unknown_tool_and_no_action():
-    assert [t.id for t in tools.TOOLS] == ["claude", "cswap", "tmux", "uv", "git", "gh", "brew"]
+    assert [t.id for t in tools.TOOLS] == AGENTS_FIRST
     code, events = run("vim", "install")
     assert code == 1
     assert events == [{"t": "done", "ok": False, "exit": None, "seconds": 0.0,
                        "error": {"code": "unknown_tool",
-                                 "message": "No tool named vim; known: claude, cswap, tmux, uv, "
-                                            "git, gh"},
+                                 "message": ("No tool named vim; known: claude, codex, hermes, agy, "
+                                            "opencode, cswap, tmux, uv, git, gh, brew")},
                        "tool": None}]
     for action_id, why in (("install", COPY), ("update", "tether has no such action for it"),
                            ("frobnicate", "tether has no such action for it")):
@@ -568,3 +614,76 @@ def test_vendor_sites_are_https():
         if "curl" in text:
             assert re.search(r"curl -[a-zA-Z]*f", entry.display), entry
             assert entry.downloads is not None, entry
+
+
+AGENTS = ("claude", "codex", "hermes", "agy", "opencode")
+
+
+def test_every_tool_has_a_group():
+    assert {tool.id: tool.group for tool in tools.TOOLS} == GROUPS
+    assert list(tools._BY_ID) == AGENTS_FIRST
+    assert {tool.group for tool in tools.TOOLS} == {"agent", "accounts", "helper", "system"}
+
+
+def test_agents_are_optional_but_claude():
+    agents = [tool for tool in tools.TOOLS if tool.group == "agent"]
+    assert [tool.id for tool in agents] == list(AGENTS)
+    assert {tool.id for tool in agents if tool.required} == {"claude"}
+    names = {tool.id: (tool.name, tool.vendor) for tool in agents}
+    assert names["codex"] == ("Codex", "OpenAI")
+    assert names["hermes"] == ("Hermes Agent", "Nous Research")
+    assert names["agy"] == ("Antigravity CLI", "Google")
+    assert names["opencode"] == ("OpenCode", "Anomaly")
+
+
+def test_agent_catalog_entries():
+    known = {tool.id for tool in tools.TOOLS} | {"xcode-select"}
+    for agent in AGENTS:
+        entries = {e.action: e for e in tools.CATALOG if e.tool == agent}
+        assert {"install", "update", "signin"} <= set(entries), agent
+        assert entries["signin"].kind == "copy" and entries["signin"].argv == ()
+        for entry in (e for e in tools.CATALOG if e.tool == agent and e.kind == "run"):
+            first = entry.argv[0]
+            assert first.startswith("/bin/") or first[1:-1] in known, entry
+    signin = {e.tool: e.display for e in tools.CATALOG if e.action == "signin"}
+    assert signin["codex"] == "codex login"
+    assert signin["agy"] == "agy acp --login"
+    assert signin["hermes"] == "hermes model"
+    assert signin["opencode"] == "opencode auth login"
+
+
+def test_an_installer_hermes_is_native_behind_its_local_bin_script(agent_env):
+    real = prints(agent_env.home / ".hermes/hermes-agent/.hermes/bin/hermes", "Hermes Agent v0.23.4")
+    script = agent_env.home / ".local/bin/hermes"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text(f'#!/bin/sh\nexec {real} "$@"\n')
+    script.chmod(0o755)
+    row = by_id(tools.discover(cache=None))["hermes"]
+    assert (row["path"], row["managed_by"]) == (str(real), "native")
+    assert [a["id"] for a in row["actions"]] == ["update", "signin"]
+
+
+@pytest.mark.parametrize(("tool_id", "where", "version", "managed_by"), [
+    ("codex", ".local/bin/codex", "codex-cli 0.174.0", "script"),
+    ("hermes", ".local/bin/hermes", "Hermes Agent v0.23.4", "script"),
+    ("hermes", ".hermes/hermes-agent/.hermes/bin/hermes", "Hermes Agent v0.23.4", "native"),
+    ("agy", ".local/bin/agy", "1.5.25", "script"),
+    ("opencode", ".opencode/bin/opencode", "2.4.5", "native"),
+    ("opencode", ".local/bin/opencode", "2.4.5", "script"),
+])
+def test_discover_finds_agents_in_known_places(agent_env, tool_id, where, version, managed_by):
+    path = prints(agent_env.home / where, version)
+    row = by_id(tools.discover(cache=None))[tool_id]
+    expected = re.search(r"\d+(?:\.\d+)+", version).group(0)
+    assert (row["found"], row["path"], row["version"], row["managed_by"], row["group"]) == (
+        True, str(path), expected, managed_by, "agent")
+    assert [a["id"] for a in row["actions"]] == (
+        ["update", "signin"] if managed_by == "native" or tool_id == "agy" else ["signin"])
+
+
+def test_a_mac_without_agents_offers_each_install(agent_env):
+    rows = by_id(tools.discover(cache=None))
+    for agent in ("codex", "hermes", "agy", "opencode"):
+        assert [a["id"] for a in rows[agent]["actions"]] == ["install"], agent
+        assert rows[agent]["actions"][0]["runnable"] is True
+        assert rows[agent]["actions"][0]["downloads"].startswith("https://")

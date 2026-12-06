@@ -1,4 +1,4 @@
-"""The two socket routes: each machine's agent in, each browser's session out.
+"""The socket routes: each machine's agent in, each browser's session and machine shell out.
 
 Both are authenticated here, before `relay` sees a frame. The agent socket is
 the daemon, not a browser: it sends no Origin and no Access assertion, and is
@@ -7,16 +7,20 @@ and again once the socket is registered: a removal between the two found no
 socket to close.
 The session socket is a browser: Access first, then the session must exist in
 core, and only then is it accepted.
+The shell socket is a browser too: Access first, then an agent must be connected, then core
+must admit the open (it writes the notice), and only then is it handed to `shell`.
 """
 import asyncio
 import json
 import logging
+import time
+import uuid
 
 from fastapi import APIRouter, WebSocket
 from fastapi.concurrency import run_in_threadpool
 from starlette.websockets import WebSocketState
 
-from wm_panel import access, relay, upstream
+from wm_panel import access, relay, shell, upstream
 
 log = logging.getLogger("wm-panel.ws")
 
@@ -25,9 +29,6 @@ router = APIRouter()
 # The browser's first frame names its streams; a socket that says nothing in
 # this long is closed.
 STREAMS_TIMEOUT_SECONDS = 5.0
-
-# Only these origins run in the platform's tmux, so only they have a terminal.
-TERMINAL_ORIGINS = ("platform", "local")
 
 POLICY = 1008     # refused: bad credentials, unknown session, bad first frame
 UNAVAILABLE = 1011  # core did not answer
@@ -101,15 +102,48 @@ async def session_socket(ws: WebSocket, session_id: str) -> None:
         if ws.client_state != WebSocketState.DISCONNECTED:
             await ws.close(code=POLICY)
         return
-    if session.get("origin") not in TERMINAL_ORIGINS:
-        streams.discard("terminal")
     viewer = relay.registry.attach_viewer(ws, session_id, machine_id, frozenset(streams))
     await relay.serve_viewer(ws, viewer)
 
 
+@router.websocket("/ws/shell/{machine_id}")
+async def shell_socket(ws: WebSocket, machine_id: str) -> None:
+    if not await run_in_threadpool(access.verify_websocket, ws):
+        await ws.close(code=POLICY)
+        return
+    if not shell.is_machine_id(machine_id):
+        await ws.close(code=POLICY)
+        return
+    machine = int(machine_id)
+    started = time.monotonic()
+    if not relay.registry.has_agent(machine):
+        await ws.accept()
+        shell.log_line("refused", machine, "offline", started)
+        await shell.close_with(ws, "offline")
+        return
+    viewer_id = uuid.uuid4().hex
+    try:
+        status, _ = await run_in_threadpool(
+            upstream.call, "POST", f"/api/machines/{machine}/shell", {"viewer": viewer_id})
+    except upstream.UpstreamDown:
+        shell.log_line("refused", machine, "core_down", started)
+        await ws.close(code=UNAVAILABLE)
+        return
+    except upstream.UpstreamMisconfigured:
+        log.error("upstream rejected the panel token")
+        await ws.close(code=POLICY)
+        return
+    if status != 200:
+        shell.log_line("refused", machine, f"core_{status}", started)
+        await ws.close(code=POLICY)
+        return
+    await ws.accept()
+    await shell.serve_shell(ws, machine, viewer_id)
+
+
 async def _streams(ws: WebSocket) -> set[str] | None:
-    """The first frame, `{"t": "streams", "terminal": bool, "chat": bool}`, as the
-    set of streams asked for; None for anything else or for silence."""
+    """The first frame, `{"t": "streams", "chat": bool}` and nothing else, as the set of
+    streams asked for; None for anything else or for silence."""
     try:
         message = await asyncio.wait_for(ws.receive(), STREAMS_TIMEOUT_SECONDS)
     except TimeoutError:
@@ -120,9 +154,8 @@ async def _streams(ws: WebSocket) -> set[str] | None:
         frame = json.loads(message["text"])
     except ValueError:
         return None
-    if not isinstance(frame, dict) or frame.get("t") != "streams":
+    if not isinstance(frame, dict) or set(frame) != {"t", "chat"} or frame["t"] != "streams":
         return None
-    terminal, chat = frame.get("terminal"), frame.get("chat")
-    if not isinstance(terminal, bool) or not isinstance(chat, bool):
+    if not isinstance(frame["chat"], bool):
         return None
-    return {name for name, wanted in (("terminal", terminal), ("chat", chat)) if wanted}
+    return {"chat"} if frame["chat"] else set()

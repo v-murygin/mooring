@@ -1,44 +1,52 @@
-"""The `claude` argv a session starts or resumes with, and the validation of the
-command that asks for it.
+"""The `claude -p` argv a session starts, resumes or forks with, Tether's mode names and their
+Claude names, and the validation of the command that asks for a session of any agent
+(`adapters.registry`).
 
-Owner text (prompt, resume message, title) becomes ONE argv item each and is
-never parsed by a shell or by tmux (see `wm_agent.launch`). What remains is
-`claude`'s own parser: a prompt that starts with `-` or IS a subcommand name
-would be read as an option or run that subcommand, so such text is refused.
+Owner text (a prompt, a resume message, a title) is never argv: the prompt and the message go to
+Claude as one JSON string on its stream-json input.
 """
 import json
 import os
 import re
 import uuid
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
 
-from wm_agent.config import AgentConfig
+if TYPE_CHECKING:  # config imports this module's mode names
+    from wm_agent.config import AgentConfig
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
-# Exactly the names `claude --permission-mode` accepts (2.1.329); there is no
-# `default`. Hook payloads report the CLI's `manual` as `permission_mode`
-# `default`. Bypass also needs `--allow-dangerously-skip-permissions`.
-PERMISSION_MODES = ("acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")
+# Tether's mode names, which the panel, the bot, schedules, core and `forbidden_modes` use.
+PERMISSION_MODES = ("ask", "auto_edit", "plan", "auto", "allowed_only", "full")
 
-CLAUDE_SUBCOMMANDS = ("agents", "attach", "auth", "config", "daemon", "doctor", "install", "logs",
-                      "mcp", "migrate-installer", "plugin", "rm", "setup-token", "stop", "update",
-                      "upgrade")
+# Each mode as `claude --permission-mode` names it (2.1.329). `full` also needs a session started
+# with `--allow-dangerously-skip-permissions`, live or at the start.
+CLAUDE_MODE = {"ask": "manual", "auto_edit": "acceptEdits", "plan": "plan", "auto": "auto",
+               "allowed_only": "dontAsk", "full": "bypassPermissions"}
 
-# Measured on 2.1.329: `claude -- "-x"` starts a session with the prompt `-x`,
-# but `claude -- "doctor"` runs the `doctor` subcommand. `--` protects a leading
-# dash, not a subcommand name, so it is not used and both are refused.
-DASH_DASH_ENDS_OPTIONS = False
+# Claude's names back to Tether's. Claude's `init` and `status` messages and its hook payloads
+# report `manual` as `default`.
+TETHER_MODE = {claude: mode for mode, claude in CLAUDE_MODE.items()} | {"default": "ask"}
 
-TITLE_MAX = 120
+# A headless session: stream-json in and out, each prompt echoed back with its transcript uuid
+# (so a live chat item has the transcript's id), and every permission question asked of the
+# client on the protocol instead of on a screen.
+HEADLESS = ("claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+            "--verbose", "--replay-user-messages", "--permission-prompt-tool", "stdio")
 
 SETTINGS_FLAG = "--settings"
 
-# One argv item may not hold a NUL or a lone surrogate (`execvp` refuses both), and the
-# whole argv must fit `ARG_MAX` (1 MiB on macOS, environment included), so owner text is
-# capped well below it.
 TEXT_MAX_BYTES = 256 * 1024
+
+
+class ModelCatalog(Protocol):
+    """The models each agent reports (`agents_probe.Catalog`)."""
+
+    def models(self, agent: str) -> tuple[str, ...]: ...
+    def efforts(self, agent: str, model: str) -> tuple[str, ...]: ...
 
 
 class Refused(Exception):
@@ -65,46 +73,28 @@ def resolve_cwd(raw: str, roots: Sequence[Path]) -> Path:
     raise Refused("cwd is outside the roots")
 
 
+# `/model` and `/effort` as the first word of a prompt: Claude Code runs them and saves the Mac's
+# default model or effort. The platform never sends either; the model chip restarts.
+SAVES_DEFAULT = re.compile(r"/(model|effort)(\s|$)", re.IGNORECASE)
+
+
 def check_text(text: str | None) -> None:
+    """A prompt or a resume message: valid text within `TEXT_MAX_BYTES`, not opening with
+    `/model` or `/effort`. `str.strip` and the regex whitespace class cover any Unicode
+    whitespace."""
     if text is None:
         return
-    if "\x00" in text:
-        raise Refused("contains a NUL byte")
     try:
         size = len(text.encode("utf-8"))
     except UnicodeEncodeError:
         raise Refused("is not valid text") from None
     if size > TEXT_MAX_BYTES:
         raise Refused("is too long")
-    if not DASH_DASH_ENDS_OPTIONS and text.startswith("-"):
-        raise Refused("starts with -")
-    if text.strip() in CLAUDE_SUBCOMMANDS:
-        raise Refused("is a claude subcommand")
-
-
-# `/model` and `/effort` as the first word of a prompt: Claude Code runs them and saves the Mac's
-# default model or effort. The platform never sends either; the model chip restarts.
-_SAVES_DEFAULT = re.compile(r"/(model|effort)(\s|$)", re.IGNORECASE)
-
-
-def check_prompt(text: str | None) -> None:
-    """`check_text` plus the `/model` and `/effort` rule, for a start, resume or fork prompt and
-    a resume message (not a title). `str.strip` and the regex whitespace class cover any Unicode whitespace."""
-    check_text(text)
-    if text is not None and _SAVES_DEFAULT.match(text.strip()):
+    if SAVES_DEFAULT.match(text.strip()):
         raise Refused("must not start with /model or /effort")
 
 
-def _options(model: str, effort: str, permission_mode: str,
-             add_dirs: Sequence[str] = ()) -> list[str]:
-    """The model, effort and mode, then the folders Claude may read (`_add_dirs`)."""
-    options = ["--model", model, "--effort", effort, "--permission-mode", permission_mode]
-    if permission_mode == "bypassPermissions":
-        options.append("--allow-dangerously-skip-permissions")
-    return options + _add_dirs(add_dirs)
-
-
-def _add_dirs(add_dirs: Sequence[str]) -> list[str]:
+def _add_dirs(add_dirs: Sequence[Path]) -> list[str]:
     """`--settings {"permissions": {"additionalDirectories": [...]}}`, not `--add-dir`: since
     Claude Code 2.1.330 an `--add-dir` folder that no trusted folder holds stops the start at
     an "Adding a new directory" dialog; the settings key asks nothing."""
@@ -114,60 +104,28 @@ def _add_dirs(add_dirs: Sequence[str]) -> list[str]:
     return [SETTINGS_FLAG, json.dumps(granted, separators=(",", ":"))]
 
 
-def _names_settings(args: Sequence[str]) -> bool:
-    return any(arg == SETTINGS_FLAG or arg.startswith(SETTINGS_FLAG + "=") for arg in args)
-
-
-def _positional(text: str | None, rest: list[str]) -> list[str]:
-    """`claude <text> <rest>` - the prompt first; after `--` at the end only if
-    `--` ends option parsing."""
-    if not text:
-        return ["claude", *rest]
-    if DASH_DASH_ENDS_OPTIONS:
-        return ["claude", *rest, "--", text]
-    return ["claude", text, *rest]
-
-
-def start_argv(*, prompt: str | None, title: str | None, claude_session_id: str, model: str,
-               effort: str, permission_mode: str, add_dirs: Sequence[str] = ()) -> list[str]:
-    named = ["-n", title] if title else []
-    return _positional(prompt, [*named, "--session-id", claude_session_id,
-                                *_options(model, effort, permission_mode, add_dirs)])
-
-
-def resume_argv(*, message: str | None, claude_session_id: str, model: str, effort: str,
-                permission_mode: str, title: str | None = None,
-                add_dirs: Sequence[str] = ()) -> list[str]:
-    """`claude [message] --resume <id> ...`: keeps `<id>`. No `--session-id` (with
-    `--resume` it exits 1 unless `--fork-session` is also given, which would
-    start a new id) and no `--fork-session`."""
-    named = ["-n", title] if title else []
-    return _positional(message, ["--resume", claude_session_id, *named,
-                                 *_options(model, effort, permission_mode, add_dirs)])
-
-
-def fork_argv(*, prompt: str | None, source_id: str, claude_session_id: str, title: str | None,
-              model: str, effort: str, permission_mode: str,
-              add_dirs: Sequence[str] = ()) -> list[str]:
-    """`claude [prompt] --resume <source> --fork-session --session-id <new> ...`: a copy of
-    the source conversation under the new id; the source's file is not touched, so it may be
-    running."""
-    named = ["-n", title] if title else []
-    return _positional(prompt, ["--resume", source_id, "--fork-session",
-                                "--session-id", claude_session_id, *named,
-                                *_options(model, effort, permission_mode, add_dirs)])
-
-
-def local_argv(extra_args: Sequence[str], add_dirs: Sequence[str] = ()) -> list[str]:
-    """`wm run`'s argv: the owner typed these args at the Mac. The folders go at the end,
-    or before a `--` the owner typed, after which every item is a prompt. Of two
-    `--settings` claude keeps only the last, so when the owner typed one the folders are
-    left out: a Read of an attachment then asks, the owner's settings stay whole."""
-    extra = list(extra_args)
-    cut = extra.index("--") if "--" in extra else len(extra)
-    if _names_settings(extra[:cut]):
-        add_dirs = ()
-    return ["claude", *extra[:cut], *_add_dirs(add_dirs), *extra[cut:]]
+def claude_argv(*, mode: str, model: str, effort: str | None, agent_session_id: str,
+                resume_from: str | None, fork: bool, add_dirs: tuple[Path, ...],
+                allow_full: bool) -> list[str]:
+    """`claude -p ...` for a new conversation (`--session-id <id>`), a resume (`--resume <from>`,
+    which keeps that id; `--session-id` with it exits 1 unless forking) or a fork (`--resume
+    <from> --fork-session --session-id <id>`, a copy under the new id that never writes the
+    source's file). `allow_full` (the Mac does not forbid `full`) passes
+    `--allow-dangerously-skip-permissions`, which only makes `full` available, so a live switch
+    to it works; `--effort` only for a model that has effort levels."""
+    options = ["--permission-mode", CLAUDE_MODE[mode]]
+    if allow_full:
+        options.append("--allow-dangerously-skip-permissions")
+    options += ["--model", model]
+    if effort is not None:
+        options += ["--effort", effort]
+    if fork:
+        session = ["--resume", resume_from, "--fork-session", "--session-id", agent_session_id]
+    elif resume_from is not None:
+        session = ["--resume", resume_from]
+    else:
+        session = ["--session-id", agent_session_id]
+    return [*HEADLESS, *_add_dirs(add_dirs), *options, *session]
 
 
 def _int(args: dict, key: str, *, minimum: int | None = None) -> int:
@@ -185,10 +143,22 @@ def _uuid(args: dict, key: str) -> str:
         raise Refused(f"{key} is not a UUID") from None
 
 
+def _session_id(args: dict, key: str, kind) -> str:
+    """A conversation's id as `kind` names them: a UUID for an agent whose ids Tether picks,
+    else the agent's own id (`AGENT_SESSION_ID_RX`)."""
+    if kind.capabilities["chosen_session_id"]:
+        return _uuid(args, key)
+    from wm_agent.adapters.registry import AGENT_SESSION_ID_RX
+    value = args.get(key)
+    if not isinstance(value, str) or not AGENT_SESSION_ID_RX.fullmatch(value):
+        raise Refused(f"{key} is not a session id")
+    return value
+
+
 def _choice(args: dict, key: str, allowed: Sequence[str]) -> str:
     value = args.get(key)
     if not isinstance(value, str) or value not in allowed:
-        raise Refused(f"{key} {value!r} is not allowed")
+        raise Refused(f"bad_{key}")
     return value
 
 
@@ -197,52 +167,111 @@ def _text(args: dict, key: str) -> str | None:
     if value is not None and not isinstance(value, str):
         raise Refused(f"{key} is not text")
     try:
-        (check_prompt if key in ("prompt", "message") else check_text)(value)
+        check_text(value)
     except Refused as refused:
         raise Refused(f"{key} {refused.reason}") from None
     return value
 
 
-def validate(args: dict, config: AgentConfig) -> dict:
-    """A `start` or `resume` command's args, normalized, or `Refused`. A local start's
-    `extra_args` go to `claude` unchecked: a mode they name is not judged against
-    `forbidden_modes`."""
+def _stop_external(value: object) -> dict:
+    """Continue in panel: the hand-started claude's pid and its start time, an aware ISO time."""
+    if not isinstance(value, dict):
+        raise Refused("stop_external is not an object")
+    pid = value.get("agent_pid")
+    if type(pid) is not int or pid < 1:
+        raise Refused("stop_external agent_pid is not a valid int")
+    try:
+        start = datetime.fromisoformat(value.get("agent_pid_start"))
+    except (TypeError, ValueError):
+        raise Refused("stop_external agent_pid_start is not a time") from None
+    if start.tzinfo is None:
+        raise Refused("stop_external agent_pid_start is not a time")
+    return {"agent_pid": pid, "agent_pid_start": start.astimezone(UTC)}
+
+
+def validate_handoff(value: object) -> dict:
+    """A `stop`'s `handoff` (Continue on the Mac), or `Refused`: the agent, the conversation's
+    id, an absolute folder and an account number of that agent from 1, or None. The folder is never
+    argv: `tether continue` changes into it."""
+    from wm_agent.adapters import registry  # the registry's adapters import this module
+    if not isinstance(value, dict):
+        raise Refused("handoff is not an object")
+    try:
+        kind = registry.kind(value.get("agent"))
+        agent_session_id = _session_id(value, "agent_session_id", kind)
+    except Refused as refused:
+        raise Refused(f"handoff {refused.reason}") from None
+    cwd = value.get("cwd")
+    if not isinstance(cwd, str) or not os.path.isabs(cwd) or "\x00" in cwd:
+        raise Refused("handoff cwd is not an absolute path")
+    account = value.get("account")
+    if account is not None and (type(account) is not int or account < 1):
+        raise Refused("handoff account is not a valid int")
+    return {"agent": value["agent"], "agent_session_id": agent_session_id, "cwd": cwd,
+            "account": account}
+
+
+def validate(args: dict, config: "AgentConfig", catalog: ModelCatalog, *,
+             resume: bool = False) -> dict:
+    """A `start` or `resume` command's args, normalized, or `Refused`; only a `resume` takes
+    `stop_external`. A command without `agent`, or for an agent this Mac does not run
+    (`adapters.registry`), is refused before anything else. `agent_session_id` is a UUID for an
+    agent whose ids Tether picks (`chosen_session_id`); for any other agent a start carries none,
+    and a resume the id the agent named the session with, if it named one; `resume_from` and
+    `fork_from` are ids as the agent names them, and `fork_at` only for an agent that forks at a
+    message. The mode is one the agent keeps and the Mac does not forbid. The model is one the
+    agent reported; the effort is one of the model's levels, or of `EFFORTS` for a model that
+    reports none. `account` is an account number of that agent from 1, or None."""
+    from wm_agent.adapters import registry  # the registry's adapters import this module
+    if "agent" not in args:
+        raise Refused("missing_agent")
+    kind = registry.kind(args["agent"])
     out = dict(args)
     out["session_id"] = _int(args, "session_id")
     out["generation"] = _int(args, "generation", minimum=0)
     out["cwd"] = resolve_cwd(args.get("cwd"), config.roots)
-    out["claude_session_id"] = _uuid(args, "claude_session_id")
+    if kind.capabilities["chosen_session_id"]:
+        out["agent_session_id"] = _uuid(args, "agent_session_id")
+    elif args.get("agent_session_id") is None:
+        out["agent_session_id"] = None
+    elif resume:
+        # the id the agent reported for the session (`agent.identified`), which it resumes
+        out["agent_session_id"] = _session_id(args, "agent_session_id", kind)
+    else:
+        raise Refused("agent_session_id is not taken")
     if args.get("resume_from") is not None:
-        out["resume_from"] = _uuid(args, "resume_from")
+        out["resume_from"] = _session_id(args, "resume_from", kind)
     if args.get("fork_from") is not None:
         if args.get("resume_from") is not None:
             raise Refused("fork_from cannot be combined with resume_from")
-        out["fork_from"] = _uuid(args, "fork_from")
+        out["fork_from"] = _session_id(args, "fork_from", kind)
     if args.get("fork_at") is not None:
+        if not kind.capabilities["fork_at"]:
+            raise Refused("fork_at is not taken")
         if args.get("fork_from") is None:
             raise Refused("fork_at needs fork_from")
         out["fork_at"] = _uuid(args, "fork_at")
     if "worktree" in args and type(args["worktree"]) is not bool:
         raise Refused("worktree is not true or false")
-    if "switch_to" in args and args["switch_to"] is not None:
-        out["switch_to"] = _int(args, "switch_to")
-    for key in ("prompt", "message", "title"):
+    if "switch_to" in args:
+        raise Refused("unknown field 'switch_to'")
+    out["account"] = None if args.get("account") is None \
+        else _int(args, "account", minimum=1)
+    if args.get("stop_external") is not None:
+        if not resume:
+            raise Refused("unknown field 'stop_external'")
+        out["stop_external"] = _stop_external(args["stop_external"])
+    for key in ("prompt", "message"):
         if key in args:
             out[key] = _text(args, key)
-    if out.get("title") is not None and len(out["title"]) > TITLE_MAX:
-        raise Refused(f"title is longer than {TITLE_MAX} characters")
-    local = "extra_args" in args
-    if local:
-        extra = args["extra_args"]
-        if args.get("origin") != "local":
-            raise Refused("extra_args are only for a local session")
-        if not isinstance(extra, list) or not all(isinstance(item, str) for item in extra):
-            raise Refused("extra_args is not a list of strings")
-    if not local or "model" in args:
-        out["model"] = _choice(args, "model", config.models)
-    if not local or "effort" in args:
-        out["effort"] = _choice(args, "effort", EFFORTS)
-    if not local or "permission_mode" in args:
-        modes = [m for m in PERMISSION_MODES if m not in config.forbidden_modes]
-        out["permission_mode"] = _choice(args, "permission_mode", modes)
+    models = catalog.models(args["agent"])
+    if not models:
+        raise Refused("models_unknown")
+    model = args.get("model")
+    if not isinstance(model, str) or model not in models:
+        raise Refused("unknown_model")
+    out["model"] = model
+    out["effort"] = _choice(args, "effort", catalog.efforts(args["agent"], model) or EFFORTS)
+    modes = [m for m in kind.modes if m not in config.forbidden_modes]
+    out["permission_mode"] = _choice(args, "permission_mode", modes)
     return out

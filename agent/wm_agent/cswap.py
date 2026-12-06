@@ -1,7 +1,10 @@
-"""cswap, the account switcher: its account list, a switch, its version, and whether
-an auto-switch runs on this Mac.
+"""cswap, the account switcher: its account list, a switch, its version, the prefix that runs
+one command on one account, and whether an auto-switch runs on this Mac.
 
-`cswap switch` changes the account of every claude on the Mac. Only the fields the
+`cswap switch` changes the account of every claude on the Mac; `cswap run <n> --share-history
+-- claude ...` runs one claude on account <n> and leaves the Mac's active account as it is.
+`--share-history` keeps that claude's transcripts in `~/.claude/projects`, where the chat, the
+history list, resume and the fork cut read them. Only the fields the
 heartbeat sends survive parsing: `unclaimedCredentials`, every `organization*` key
 (which can hold an email) and every other key are dropped here.
 """
@@ -19,6 +22,8 @@ import psutil
 
 log = logging.getLogger("wm.cswap")
 
+# The agent whose accounts cswap switches.
+AGENT = "claude"
 _NAMES = ("cswap", "claude-swap", "claude_swap")
 _WINDOWS = ("fiveHour", "sevenDay")
 _WINDOW_KEYS = ("pct", "resetsAt")
@@ -27,6 +32,17 @@ _VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 class CswapError(Exception):
     pass
+
+
+class CswapMissing(CswapError):
+    """The cswap binary is not installed."""
+
+
+def run_prefix(binary: str, account: int) -> list[str]:
+    """The argv before `claude ...` that runs it on `account`, a number from 1."""
+    if type(account) is not int or account < 1:
+        raise ValueError("account is not a number from 1")
+    return [binary, "run", str(account), "--share-history", "--"]
 
 
 @dataclass(frozen=True)
@@ -154,7 +170,7 @@ class Cswap:
         except subprocess.TimeoutExpired:
             raise CswapError(f"cswap timed out after {self.timeout:g}s") from None
         except FileNotFoundError:
-            raise CswapError("cswap not installed") from None
+            raise CswapMissing("cswap not installed") from None
 
     def list(self) -> Accounts:
         result = self._call("list", "--json")
@@ -200,10 +216,41 @@ class Cswap:
         return menubar and _menubar_auto_enabled()
 
 
+def _window(value) -> dict | None:
+    """A usage window as core keeps it: `{pct, resetsAt}`, each a number or string or null."""
+    if not isinstance(value, dict):
+        return None
+    pct, resets = value.get("pct"), value.get("resetsAt")
+    return {"pct": pct if isinstance(pct, int | float) and not isinstance(pct, bool) else None,
+            "resetsAt": resets if isinstance(resets, str) else None}
+
+
+def account_list(read: dict) -> list[dict]:
+    """Claude's part of the heartbeat's `accounts` from a `heartbeat_accounts` read: `{agent,
+    id, label, active, signed_in, usage}` per cswap account, `id` its number, `label` its alias,
+    else its email, else "Claude <n>". cswap lists the accounts it holds a login for."""
+    out = []
+    for row in read.get("accounts") or ():
+        if not isinstance(row, dict) or type(row.get("number")) is not int or row["number"] < 1:
+            continue
+        number = row["number"]
+        label = next((row[key] for key in ("alias", "email")
+                      if isinstance(row.get(key), str) and row[key]), f"Claude {number}")
+        usage = row.get("usage")
+        out.append({"agent": AGENT, "id": number, "label": label[:200],
+                    "active": row.get("active") is True, "signed_in": True,
+                    "usage": {window: _window(usage.get(window)) for window in _WINDOWS}
+                    if isinstance(usage, dict) else None})
+    return out
+
+
 def heartbeat_accounts(cswap: Cswap) -> dict | None:
-    """`{active, accounts, auto_running}` for the heartbeat, or None when cswap fails."""
+    """`{active, accounts, auto_running}` for the heartbeat, or None when cswap fails; a missing
+    cswap raises `CswapMissing`."""
     try:
         accounts = cswap.list()
+    except CswapMissing:
+        raise
     except CswapError:
         log.info("cswap list failed")
         return None

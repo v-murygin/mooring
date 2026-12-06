@@ -133,9 +133,8 @@ export function JsonBlock({ value }: { value: unknown }) {
   )
 }
 
-/** A transcript line the chat does not draw as a message, titled by its entry
- *  type and why it is raw: an `unknown` type, a `hidden` one (debug only) or
- *  an `unparsed` line. Never toned as an error: it is debris, not a failure. */
+/** A value as a folded JSON row, titled by what it is with an optional note: the chat's
+ *  debug view shows each chat item this way. Never toned as an error. */
 export function RawJson({ id, title, note, value }: { id?: string; title: string; note?: string; value: unknown }) {
   return (
     <Fold

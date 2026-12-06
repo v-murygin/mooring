@@ -3,14 +3,17 @@ import json
 import logging
 import os
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from wm_agent.argv import PERMISSION_MODES
 from wm_agent.paths import config_dir, config_path, credentials_path
 
 log = logging.getLogger("wm.config")
 
-DEFAULT_MODELS = ("opus", "fable", "sonnet", "haiku")
+# Every top-level key config.toml may hold, in the order `tether config` writes them.
+MANAGED_KEYS = ("roots", "forbidden_modes", "machine_shell", "claude_api_key", "codex_homes",
+                "keep_awake")
 # Each `[keep_awake]` key and the values it takes.
 KEEP_AWAKE_CHOICES = {"when": ("off", "sessions", "always"), "power": ("ac", "any"),
                       "display": ("allow", "on"), "lid": ("off", "sessions", "always"),
@@ -48,9 +51,20 @@ class KeepAwakeConfig:
 @dataclass(frozen=True)
 class AgentConfig:
     roots: tuple[Path, ...]
-    models: tuple[str, ...]
     forbidden_modes: tuple[str, ...]
     keep_awake: KeepAwakeConfig = KeepAwakeConfig()
+    # Whether the panel may open this Mac's machine shell (`wm_agent.shell`).
+    machine_shell: bool = True
+    # Whether a Claude child keeps `ANTHROPIC_API_KEY` from the agent's environment and bills
+    # the API; the key itself is never in the config.
+    claude_api_key: bool = False
+    # The Codex accounts, one `CODEX_HOME` folder each, absolute; account `n` is the `n`-th, and
+    # the first is the one a session without an account runs on.
+    codex_homes: tuple[Path, ...] = field(default_factory=lambda: default_codex_homes())
+
+
+def default_codex_homes() -> tuple[Path, ...]:
+    return (Path("~/.codex").expanduser(),)
 
 
 def load_credentials() -> Credentials | None:
@@ -96,6 +110,15 @@ def _strings(data: dict, key: str, default: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(value)
 
 
+def _bool(data: dict, key: str, default: bool) -> bool:
+    if key not in data:
+        return default
+    value = data[key]
+    if value is True or value is False:
+        return value
+    raise ValueError(f"{key} must be true or false")
+
+
 def choices_text(choices: tuple[str, ...]) -> str:
     """`off, sessions or always`."""
     return ", ".join(choices[:-1]) + " or " + choices[-1]
@@ -120,18 +143,49 @@ def keep_awake_from(data: dict) -> KeepAwakeConfig:
     return KeepAwakeConfig(**values)
 
 
+def _modes(data: dict) -> tuple[str, ...]:
+    """`forbidden_modes`, every one of them a Tether mode name."""
+    modes = _strings(data, "forbidden_modes", ())
+    for mode in modes:
+        if mode not in PERMISSION_MODES:
+            raise ValueError(f"forbidden_modes: unknown mode {mode!r}; "
+                             f"known: {', '.join(PERMISSION_MODES)}")
+    return modes
+
+
+def _codex_homes(data: dict) -> tuple[Path, ...]:
+    """`codex_homes`, each an absolute folder once `~` is expanded; at least one."""
+    if "codex_homes" not in data:
+        return default_codex_homes()
+    homes = tuple(Path(text).expanduser() for text in _strings(data, "codex_homes", ()))
+    if not homes:
+        raise ValueError("codex_homes must list at least one folder")
+    for home in homes:
+        if not home.is_absolute():
+            raise ValueError(f"codex_homes: {home} is not an absolute path")
+        if homes.count(home) > 1:
+            raise ValueError(f"codex_homes: {home} is listed twice")
+    return homes
+
+
 def load_config() -> AgentConfig:
-    """`config.toml` with defaults for anything missing; a wrong type names its key."""
+    """`config.toml` with defaults for anything missing; an unknown key, a wrong type or an
+    unknown mode names its key."""
     try:
         data = tomllib.loads(config_path().read_text())
     except FileNotFoundError:
         data = {}
+    for key in data:
+        if key not in MANAGED_KEYS:
+            raise ValueError(f"config.toml: unknown key {key}; known: {', '.join(MANAGED_KEYS)}")
     roots = _strings(data, "roots", ())
     return AgentConfig(
         roots=tuple(Path(root).expanduser() for root in roots) or (Path("~").expanduser(),),
-        models=_strings(data, "models", DEFAULT_MODELS),
-        forbidden_modes=_strings(data, "forbidden_modes", ()),
+        forbidden_modes=_modes(data),
         keep_awake=keep_awake_from(data),
+        machine_shell=_bool(data, "machine_shell", True),
+        claude_api_key=_bool(data, "claude_api_key", False),
+        codex_homes=_codex_homes(data),
     )
 
 
@@ -161,6 +215,8 @@ def is_protected(path: Path) -> bool:
 def _toml_value(value) -> str:
     if isinstance(value, list):
         return "[" + ", ".join(_toml_value(item) for item in value) + "]"
+    if isinstance(value, bool):
+        return "true" if value else "false"
     if not isinstance(value, str):
         raise TypeError(f"no TOML form for {type(value).__name__}")
     # A JSON string is a TOML basic string, except that TOML also escapes DEL.
@@ -168,7 +224,8 @@ def _toml_value(value) -> str:
 
 
 def dump_toml(data: dict) -> str:
-    """Strings and lists of strings at the top, then one table per dict, in the dict's order."""
+    """Strings, booleans and lists of strings at the top, then one table per dict, in the
+    dict's order."""
     lines = [f"{key} = {_toml_value(value)}" for key, value in data.items()
              if not isinstance(value, dict)]
     for name, table in data.items():

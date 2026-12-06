@@ -5,14 +5,17 @@ import io
 import json
 import urllib.error
 import urllib.parse
+from pathlib import Path
 
 import pytest
 import worlds
 from fake_core import Topics
+from fake_panel import FakePanel
 
 from wm_telegram import bot, sessions_view, ui
 from wm_telegram.bot import BotContext
 from wm_telegram.core import Core
+from wm_telegram.panel_input import PanelInput
 
 OWNER = 42
 STUDIO = worlds.machine(1, "Mac Studio", active=2)
@@ -228,7 +231,8 @@ def test_list_core_down_and_refused_offer_retry(ctx, tg, fake_core):
 
 # --- the card ----------------------------------------------------------------------------------
 
-NOTE = "Open the terminal in the panel to answer this one."
+NOTE = "The agent did not start - stop this session and start it again."
+COLOUR = {"text": "Colour?", "options": ["Red", "Blue"], "multi": False}
 EXTERNAL = {"origin": "external", "model": None, "effort": None, "permission_mode": None}
 PLATFORM_ROWS = [["https://panel.example/sessions/42", "s:42:h", "ts:42:h"], ["h", "m:1", "h"]]
 TYPE_STOP = [["tp:42", "sx:42:h"]]
@@ -239,12 +243,18 @@ CASES = {
     "starting": ("starting", None, {}, STUDIO, {}, "Starting", [], TYPE_STOP),
     "idle": ("idle", None, {}, STUDIO, {}, "Idle - at the prompt", [], TYPE_STOP),
     "permission": ("needs_input", "permission", {}, STUDIO,
-                   {"buttons": [("allow", "Yes"), ("deny", "No")]},
+                   {"buttons": ["allow", "deny"]},
                    "Needs input - permission request", [],
-                   [["ans:42:1:allow"], ["ans:42:1:deny"]]),
-    "question": ("needs_input", "question", {}, STUDIO,
-                 {"buttons": [("0", "Red"), ("other", "Other...")]},
-                 "Needs input - question", [], [["ans:42:1:0"], ["ans:42:1:other"]]),
+                   [["ans:42:1:allow"], ["ans:42:1:deny"], ["ans:42:1:other"]]),
+    "question": ("needs_input", "question", {}, STUDIO, {"questions": [COLOUR]},
+                 "Needs input - question", [],
+                 [["ans:42:1:0"], ["ans:42:1:1"], ["aq:42:1:go"]]),
+    "multi question": ("needs_input", "question", {}, STUDIO,
+                       {"questions": [{**COLOUR, "multi": True}]},
+                       "Needs input - question", [], [["aq:42:1:go"]]),
+    "two questions": ("needs_input", "question", {}, STUDIO,
+                      {"questions": [COLOUR, COLOUR]}, "Needs input - question", [],
+                      [["aq:42:1:go"]]),
     "elicitation": ("needs_input", "elicitation", {}, STUDIO, {"reason": "Answer in the panel"},
                     "Needs input - MCP input", ["Answer in the panel"], []),
     "notify": ("needs_input", "notify", {}, STUDIO, {}, "Needs input - waiting",
@@ -254,7 +264,8 @@ CASES = {
     "startup": ("needs_input", "startup", {}, STUDIO, {}, "Needs input - waiting at startup",
                 [NOTE], [["sx:42:h"]]),
     "quota": ("needs_input", "quota", {"last_error": "usage_limit"}, STUDIO, {},
-              "Needs input - usage limit", ["Last error: usage limit", NOTE], [["sx:42:h"]]),
+              "Needs input - usage limit", ["Last error: usage limit"],
+              [["tp:42", "sx:42:h"]]),
     "ended": ("ended", None, {}, STUDIO, {}, "Ended - exited 10m ago", [],
               [["rn:42:h", "rp:42", "sa:42:h"]]),
     "crashed": ("ended", None, {"end_reason": "crashed", "exit_status": 1}, STUDIO, {},
@@ -265,8 +276,9 @@ CASES = {
                              {"reason": "Answer in the terminal"},
                              "Needs input - permission request",
                              ["Started outside the platform - read-only"], []),
+    # Continue in panel is offered: no "read-only"
     "external ended": ("ended", None, EXTERNAL, STUDIO, {}, "Ended - exited 10m ago",
-                       ["Started outside the platform - read-only"],
+                       ["Started outside the platform"],
                        [["rn:42:h", "rp:42", "sa:42:h"]]),
     "offline": ("running", None, {}, AIR, {},
                 "MacBook Air is offline - state unknown", [], TYPE_STOP),
@@ -286,7 +298,7 @@ def test_card_text_by_state(ctx, tg, fake_core, case):
     _, _, extra, mach, _, line2, more, _ = CASES[case]
     row = _card_world(fake_core, case)
     bot.handle_update(ctx, press("s:42:h"))
-    where = [mach["name"], f"account #{mach['accounts']['active']}"]
+    where = [mach["name"]]
     if extra.get("origin") != "external":
         where += ["opus", "high", "auto"]
     assert (f"\nActive {worlds.tg_time(row['last_activity_at'], 'r', '4m ago')} · started "
@@ -317,8 +329,9 @@ def test_card_row_one_by_state(ctx, tg, fake_core, case):
 def test_card_row_one_labels(ctx, tg, fake_core):
     for case, labels in [("running", ["Type", "Stop"]), ("ask", ["Reply", "Stop"]),
                          ("ended", ["Resume", "Resume with message", "Archive"]),
-                         ("external ended", ["Resume in platform", "with message", "Archive"]),
-                         ("permission", ["Yes"])]:
+                         ("external ended", ["Continue in panel", "with message", "Archive"]),
+                         ("permission", ["Allow"]), ("question", ["Red"]),
+                         ("multi question", ["Answer"]), ("two questions", ["Answer"])]:
         tg.calls.clear()
         _card_world(fake_core, case)
         bot.handle_update(ctx, press("s:42:h"))
@@ -336,16 +349,17 @@ def test_card_shows_the_report_excerpt(ctx, tg, fake_core):
 
 
 def test_card_answer_buttons_use_the_open_marker(ctx, tg, fake_core):
-    marker = {"id": 7, "kind": "question", "call_key": "c", "agent_id": None,
-              "tool_name": "AskUserQuestion", "options": ["Red", "Blue"], "multi": False,
+    marker = {"id": 7, "kind": "permission", "call_key": "c", "agent_id": None,
+              "tool_name": "Bash", "options": ["allow", "allow_always", "deny"], "multi": False,
               "notified": True, "text": None}
-    row = worlds.session(42, 1, state="needs_input", kind="question", markers=[marker])
+    row = worlds.session(42, 1, state="needs_input", kind="permission", markers=[marker])
     worlds.serve(fake_core, [STUDIO], [row], details={42: worlds.detail(
-        row, buttons=[("0", "Red"), ("1", "Blue"), ("other", "Other...")])})
+        row, buttons=["allow", "allow_always", "deny"])})
     bot.handle_update(ctx, press("s:42:la.0.0"))
     keyboard = edits(tg)[0]["reply_markup"]["inline_keyboard"]
-    assert keyboard[:3] == [[{"text": "Red", "callback_data": "ans:42:7:0"}],
-                            [{"text": "Blue", "callback_data": "ans:42:7:1"}],
+    assert keyboard[:4] == [[{"text": "Allow", "callback_data": "ans:42:7:allow"}],
+                            [{"text": "Always allow", "callback_data": "ans:42:7:allow_always"}],
+                            [{"text": "Deny", "callback_data": "ans:42:7:deny"}],
                             [{"text": "Other...", "callback_data": "ans:42:7:other"}]]
     # two open markers: core offers no buttons, the card says where to answer
     row["markers"] = [marker, {**marker, "id": 8}]
@@ -359,6 +373,21 @@ def test_card_answer_buttons_use_the_open_marker(ctx, tg, fake_core):
                    if "callback_data" in c)
     # a card's answer button reaches the existing answer handler
     assert bot.CALLBACKS["ans"] is not bot.CALLBACKS["s"]
+
+
+def test_card_plan_approval_says_approve_plan_and_keep_planning(ctx, tg, fake_core):
+    marker = {"id": 7, "kind": "permission", "call_key": "c", "agent_id": None,
+              "tool_name": "ExitPlanMode", "options": ["allow", "allow_always", "deny"],
+              "multi": False, "notified": True, "text": None}
+    row = worlds.session(42, 1, state="needs_input", kind="permission", markers=[marker])
+    worlds.serve(fake_core, [STUDIO], [row], details={42: worlds.detail(
+        row, buttons=["allow", "allow_always", "deny"])})
+    bot.handle_update(ctx, press("s:42:la.0.0"))
+    keyboard = edits(tg)[0]["reply_markup"]["inline_keyboard"]
+    assert keyboard[:4] == [[{"text": "Approve plan", "callback_data": "ans:42:7:allow"}],
+                            [{"text": "Always allow", "callback_data": "ans:42:7:allow_always"}],
+                            [{"text": "Keep planning", "callback_data": "ans:42:7:deny"}],
+                            [{"text": "Other...", "callback_data": "ans:42:7:other"}]]
 
 
 def test_card_back_returns_to_the_same_list_page(ctx, tg, fake_core):
@@ -540,7 +569,7 @@ def test_open_card_from_a_deep_link_backs_to_home(ctx, tg, fake_core):
 # --- Stop and Resume ---------------------------------------------------------------------------
 
 
-def _accepting(fake_core, sessions, refuse=None):
+def _accepting(fake_core, sessions, refuse=None, machines=None):
     """core's stop only queues a command; its resume refuses a row that is not ended, else
     starts the next generation."""
     def extra(method, path, body):
@@ -555,7 +584,7 @@ def _accepting(fake_core, sessions, refuse=None):
                 return 409, {"detail": "The session is still running"}
             row.update(generation=row["generation"] + 1, state="starting", ended_at=None)
         return 201, {"command_id": 1}
-    worlds.serve(fake_core, [STUDIO], sessions, extra=extra)
+    worlds.serve(fake_core, machines or [STUDIO], sessions, extra=extra)
 
 
 def test_stop_asks_then_stops_once(ctx, tg, fake_core):
@@ -661,30 +690,28 @@ def test_resume_now_posts_once_and_re_renders(ctx, tg, fake_core):
     assert row["generation"] == 3
 
 
-@pytest.mark.parametrize("origin", ["external", "local"])
-def test_resume_of_a_session_without_a_model_asks_which_model(ctx, tg, fake_core, origin):
-    row = worlds.session(42, 1, state="ended", title="fix flaky tests", origin=origin,
+def test_resume_of_a_session_without_a_model_takes_the_machines_default(ctx, tg, fake_core):
+    row = worlds.session(42, 1, state="ended", title="fix flaky tests", origin="external",
                          model=None, effort=None, permission_mode=None)
     _accepting(fake_core, [row])
     bot.handle_update(ctx, press("rn:42:la.0.0"))
-    assert posts(fake_core) == []
-    assert tg.calls == [
-        ("edit_message", {"chat_id": OWNER, "message_id": 9,
-                          "text": "<b>Resume cs-42 fix flaky tests</b>\n"
-                                  "Which model? Effort high, mode auto.",
-                          "reply_markup": {"inline_keyboard": [
-                              [{"text": "Opus", "callback_data": "rn:42:la.0.0:o"},
-                               {"text": "Sonnet", "callback_data": "rn:42:la.0.0:s"}],
-                              [{"text": "Cancel", "callback_data": "s:42:la.0.0"}]]}}),
-        ("answer_callback", {"callback_id": "cb1", "text": None}),
-    ]
-    tg.calls.clear()
-    bot.handle_update(ctx, press("rn:42:la.0.0:s", cb_id="cb2"))
-    bot.handle_update(ctx, press("rn:42:la.0.0:o", cb_id="cb3"))  # a second pick: one post
+    bot.handle_update(ctx, press("rn:42:la.0.0", cb_id="cb2"))  # a second press: one post
     assert posts(fake_core) == [("/api/sessions/42/resume", {
-        "model": "sonnet", "effort": "high", "permission_mode": "auto"})]
+        "model": "opus", "effort": "high", "permission_mode": "auto"})]
     assert edits(tg)[0]["text"].startswith("<b>cs-42 fix flaky tests</b>\nStarting")
     assert answers(tg) == ["Resume sent", "Already resumed"]
+
+
+def test_resume_of_a_session_without_a_model_on_a_machine_with_no_models(ctx, tg, fake_core):
+    row = worlds.session(42, 1, state="ended", title="fix flaky tests", origin="external",
+                         model=None, effort=None, permission_mode=None)
+    silent = worlds.machine(1, "Mac Studio", agents=None)
+    _accepting(fake_core, [row], machines=[silent])
+    bot.handle_update(ctx, press("rn:42:la.0.0"))
+    assert posts(fake_core) == []
+    assert answers(tg) == ["Mac Studio has not reported its models - not resumed"]
+    bot.handle_update(ctx, press("rn:42:la.0.0", cb_id="cb2"))  # the guard was released
+    assert answers(tg)[-1] == "Mac Studio has not reported its models - not resumed"
 
 
 def test_a_refused_resume_is_toasted_and_the_card_re_rendered(ctx, tg, fake_core):
@@ -765,7 +792,7 @@ def test_hostile_titles_and_paths_are_escaped(ctx, tg, fake_core):
     listing, card = edits(tg)[0]["text"], edits(tg)[1]["text"]
     assert "cs-42 &lt;b&gt;x&lt;/b&gt; &amp; y\n&lt;crash&gt; · &lt;i&gt;M&amp;M&lt;/i&gt;" in listing
     assert card.startswith("<b>cs-42 &lt;b&gt;x&lt;/b&gt; &amp; y</b>\nEnded - &lt;crash&gt;")
-    assert "&lt;i&gt;M&amp;M&lt;/i&gt; · account #2" in card
+    assert "&lt;i&gt;M&amp;M&lt;/i&gt; · opus" in card
     assert "<code>/tmp/&lt;script&gt;</code>" in card
     assert "Last error: &lt;e&gt;" in card
     assert "<b>Last report - &lt;done&gt;</b>\n&lt;a href='x'&gt;r&lt;/a&gt;" in card
@@ -934,7 +961,332 @@ def test_card_worktree_line(ctx, tg, fake_core, case):
     sent = edits(tg)[0]
     assert worlds.untag(sent["text"]) == "\n".join([
         "<b>cs-42 fix flaky tests</b>", "Ended - exited 10m ago",
-        "Mac Studio · account #2 · opus · high · auto",
+        "Mac Studio · opus · high · auto",
         "<code>/Users/me/dev/proj42</code>",
         "Active 4m ago · started 2h ago · generation 1", *([line] if line else [])])
     assert data_rows(sent["reply_markup"])[0] == ["rn:42:h", "rp:42", "sa:42:h"]
+
+
+def test_no_local_origin(ctx, tg, fake_core):
+    """`local` is gone: such a row is not a platform one, so its card offers no Schedule."""
+    row = worlds.session(42, 1, state="idle", title="fix flaky tests", origin="local")
+    worlds.serve(fake_core, [STUDIO], [row], details={42: worlds.detail(row)})
+    bot.handle_update(ctx, press("s:42:h"))
+    labels = [c["text"] for r in edits(tg)[0]["reply_markup"]["inline_keyboard"] for c in r]
+    assert "Schedule" not in labels
+
+
+# --- Continue in panel and Continue on the Mac -------------------------------------------------
+
+MAC = {"continue_on_mac": True, "gates_commands": True}
+
+
+@pytest.fixture
+def moves(fake_core):
+    """core's two moves over `rows`: `moves(rows, ...)` serves them and returns the POST log."""
+    def make(rows, refuse=None, machines=None, details=None):
+        log = []
+        worlds.serve(fake_core, machines or [STUDIO], rows, details=details,
+                     extra=worlds.core_moves(rows, refuse=refuse, log=log))
+        return log
+    return make
+
+
+def labels(markup):
+    return [[cell["text"] for cell in row] for row in markup["inline_keyboard"]]
+
+
+def external(state="idle", **extra):
+    return worlds.session(42, 1, state=state, title="fix flaky tests", **{**EXTERNAL, **extra})
+
+
+def test_external_idle_continue_asks_then_resumes(ctx, tg, fake_core, moves):
+    row = external()
+    log = moves([row])
+    bot.handle_update(ctx, press("s:42:h"))
+    assert labels(edits(tg)[0]["reply_markup"])[0] == ["Continue in panel"]
+    assert data_rows(edits(tg)[0]["reply_markup"])[0] == ["cp:42:h"]
+    tg.calls.clear()
+    bot.handle_update(ctx, press("cp:42:h", cb_id="cb2"))
+    assert log == []  # asking posts nothing
+    assert edits(tg)[0]["text"] == ("<b>Continue cs-42 fix flaky tests in the panel?</b>\n"
+                                    "Stops it in your terminal on Mac Studio, then the "
+                                    "conversation goes on here.")
+    assert edits(tg)[0]["reply_markup"] == {"inline_keyboard": [[
+        {"text": "Continue in panel", "callback_data": "cpc:42:h", "style": "primary"},
+        {"text": "Cancel", "callback_data": "s:42:h"}]]}
+    assert answers(tg) == [None]
+    tg.calls.clear()
+    bot.handle_update(ctx, press("cpc:42:h", cb_id="cb3"))
+    # no account key: the row's pin (a hand-started row has none) stays; the model is the Mac's
+    assert log == [("/api/sessions/42/resume", {
+        "model": "opus", "effort": "high", "permission_mode": "auto"})]
+    assert edits(tg)[0]["text"].startswith("<b>cs-42 fix flaky tests</b>\nStarting")
+    assert answers(tg) == ["Resume sent"]
+    # a double tap, or a stale confirm, reads a session that is no longer external
+    bot.handle_update(ctx, press("cpc:42:h", cb_id="cb4"))
+    assert len(log) == 1 and answers(tg)[-1] == "Already resumed"
+
+
+@pytest.mark.parametrize("runs_in, where", [
+    ("terminal", "your terminal"), ("desktop", "Claude Code Desktop"), ("ide", "your IDE"),
+    (None, "your terminal")])
+def test_continue_in_panel_confirm_names_the_app_that_runs_it(ctx, tg, fake_core, moves,
+                                                              runs_in, where):
+    moves([external(runs_in=runs_in)])
+    bot.handle_update(ctx, press("cp:42:h"))
+    assert f"Stops it in {where} on Mac Studio" in edits(tg)[0]["text"]
+
+
+def test_external_ended_continues_in_one_press_without_the_ask(ctx, tg, fake_core, moves):
+    log = moves([external(state="ended")])
+    bot.handle_update(ctx, press("rn:42:h"))
+    assert log == [("/api/sessions/42/resume", {
+        "model": "opus", "effort": "high", "permission_mode": "auto"})]
+
+
+DIALOG_OPEN = "A dialog is open in the terminal on Mac Studio - answer it first"
+
+
+@pytest.mark.parametrize("state, line, why", [
+    ("running", "Running", "It is in a turn - continue once it ends"),
+    ("needs_input", "Needs input - permission request", DIALOG_OPEN),
+    ("idle", "Idle", DIALOG_OPEN)])
+def test_external_busy_has_no_continue(ctx, tg, fake_core, moves, state, line, why):
+    extra = {"markers": [{"id": 1}]} if state != "running" else {}
+    log = moves([external(state=state, **extra)])
+    bot.handle_update(ctx, press("s:42:h"))
+    assert not any(text.startswith("Continue") for r in labels(edits(tg)[0]["reply_markup"])
+                   for text in r)
+    assert "Started outside the platform - read-only" in edits(tg)[0]["text"]
+    # a stale card's Continue posts nothing and says why
+    bot.handle_update(ctx, press("cp:42:h", cb_id="cb2"))
+    bot.handle_update(ctx, press("cpc:42:h", cb_id="cb3"))
+    assert log == []
+    assert answers(tg)[1:] == [why] * 2
+    assert edits(tg)[-1]["text"].split("\n")[1].startswith(line)
+
+
+def test_external_idle_note_is_not_read_only(ctx, tg, fake_core, moves):
+    moves([external()])
+    bot.handle_update(ctx, press("s:42:h"))
+    text = edits(tg)[0]["text"]
+    assert "Started outside the platform" in text and "read-only" not in text
+
+
+def test_a_refused_continue_in_panel_is_toasted_and_may_be_tried_again(ctx, tg, fake_core,
+                                                                      moves):
+    refusal = "A dialog is open in the terminal on Mac Studio"
+    log = moves([external()], refuse={"/api/sessions/42/resume": refusal})
+    bot.handle_update(ctx, press("cpc:42:h"))
+    assert answers(tg) == [refusal]
+    bot.handle_update(ctx, press("cpc:42:h", cb_id="cb2"))
+    assert len(log) == 2  # core did nothing: the guard was released
+
+
+def test_continue_in_panel_with_core_down_keeps_the_ask(ctx, tg, fake_core, moves):
+    moves([external()])
+    fake_core.stop()
+    bot.handle_update(ctx, press("cp:42:h"))
+    assert edits(tg)[0]["text"] == "Tether's server is unreachable"
+    # the confirm stays on the screen: nothing was sent
+    bot.handle_update(ctx, press("cpc:42:h", cb_id="cb2"))
+    assert len(edits(tg)) == 1
+    assert answers(tg)[-1] == "Tether's server is unreachable - not continued"
+
+
+def test_platform_continue_on_mac_idle(ctx, tg, fake_core, moves):
+    row = worlds.session(42, 1, state="idle", title="fix flaky tests", capabilities=MAC)
+    log = moves([row])
+    bot.handle_update(ctx, press("s:42:h"))
+    assert labels(edits(tg)[0]["reply_markup"])[:2] == [["Type", "Stop"],
+                                                       ["Continue on the Mac"]]
+    assert data_rows(edits(tg)[0]["reply_markup"])[1] == ["mc:42:h"]
+    tg.calls.clear()
+    bot.handle_update(ctx, press("mc:42:h", cb_id="cb2"))
+    assert log == [("/api/sessions/42/handoff", {})]
+    assert answers(tg) == ["Continues on Mac Studio now"]
+    assert names(tg) == ["edit_message", "answer_callback"]
+    bot.handle_update(ctx, press("mc:42:h", cb_id="cb3"))  # a double tap
+    assert len(log) == 1 and answers(tg)[-1] == "Already sent"
+
+
+def test_codex_card_names_agent_and_continue_on_mac(ctx, tg, fake_core, moves):
+    row = worlds.session(42, 1, state="idle", title="fix flaky tests", agent="codex",
+                         model="gpt-5.5-codex", permission_mode="auto_edit", capabilities=MAC)
+    log = moves([row])
+    bot.handle_update(ctx, press("s:42:h"))
+    shown = edits(tg)[0]
+    assert shown["text"].split("\n")[2] == "Mac Studio · Codex · gpt-5.5-codex · high · auto_edit"
+    assert labels(shown["reply_markup"])[1] == ["Continue on the Mac"]
+    bot.handle_update(ctx, press("mc:42:h", cb_id="cb2"))
+    assert log == [("/api/sessions/42/handoff", {})]
+    # an agent that cannot reopen a conversation on the Mac gets no such button
+    row = worlds.session(42, 1, state="idle", title="fix flaky tests", agent="hermes",
+                         capabilities={"continue_on_mac": False, "resume": True})
+    moves([row])
+    tg.calls.clear()
+    bot.handle_update(ctx, press("s:42:h", cb_id="cb3"))
+    assert ["Continue on the Mac"] not in labels(edits(tg)[0]["reply_markup"])
+    assert "Hermes" in edits(tg)[0]["text"]
+
+
+def test_card_warns(ctx, tg, fake_core, moves):
+    row = worlds.session(42, 1, state="idle", title="fix flaky tests", agent="hermes",
+                         permission_mode="full",
+                         capabilities={"gates_commands": False, "resume": True})
+    moves([row])
+    bot.handle_update(ctx, press("s:42:h"))
+    assert "Hermes runs shell commands without asking, in every mode" in edits(tg)[0]["text"]
+    # a flag left out reads as false
+    moves([{**row, "capabilities": {}}])
+    tg.calls.clear()
+    bot.handle_update(ctx, press("s:42:h", cb_id="cb1"))
+    assert "Hermes runs shell commands without asking, in every mode" in edits(tg)[0]["text"]
+    # one that gates commands, or whose capabilities are not known yet, is not warned of
+    for caps in ({"gates_commands": True}, None):
+        moves([{**row, "capabilities": caps}])
+        tg.calls.clear()
+        bot.handle_update(ctx, press("s:42:h", cb_id="cb2"))
+        assert "without asking" not in edits(tg)[0]["text"]
+
+
+def test_a_claude_card_does_not_name_its_agent(ctx, tg, fake_core, moves):
+    moves([worlds.session(42, 1, state="idle", title="fix flaky tests")])
+    bot.handle_update(ctx, press("s:42:h"))
+    assert "Claude" not in edits(tg)[0]["text"]
+
+
+@pytest.mark.parametrize("extra", [
+    {"capabilities": None}, {"capabilities": {"continue_on_mac": False}}, {"state": "starting"},
+    {"state": "ended"}, {"handoff_pending": True}, {"stopping": True}])
+def test_continue_on_mac_is_not_offered_without_the_capability_or_after_a_stop(
+        ctx, tg, fake_core, moves, extra):
+    row = worlds.session(42, 1, title="fix flaky tests", **{
+        "state": "idle", "capabilities": MAC, **extra})
+    moves([row])
+    bot.handle_update(ctx, press("s:42:h"))
+    assert not any("Continue on the Mac" in text for r in labels(edits(tg)[0]["reply_markup"])
+                   for text in r)
+
+
+def test_platform_continue_on_mac_in_turn_offers_interrupt(ctx, tg, fake_core, moves):
+    row = worlds.session(42, 1, state="running", title="fix flaky tests", capabilities=MAC)
+    log = moves([row])
+    bot.handle_update(ctx, press("mc:42:ln.0.0"))
+    assert log == []  # a turn: asks which way first
+    assert edits(tg)[0]["text"] == ("<b>Continue cs-42 fix flaky tests on the Mac?</b>\n"
+                                    "A turn is running on Mac Studio. It can end first, or be "
+                                    "interrupted now.")
+    assert edits(tg)[0]["reply_markup"] == {"inline_keyboard": [
+        [{"text": "After this turn", "callback_data": "mca:42:ln.0.0"},
+         {"text": "Interrupt now", "callback_data": "mci:42:ln.0.0", "style": "danger"}],
+        [{"text": "Cancel", "callback_data": "s:42:ln.0.0"}]]}
+    tg.calls.clear()
+    bot.handle_update(ctx, press("mca:42:ln.0.0", cb_id="cb2"))
+    assert log == [("/api/sessions/42/handoff", {})]
+    assert answers(tg) == ["Continues on Mac Studio after this turn"]
+    # the card now says it waits, and offers nothing more
+    assert "Continues on Mac Studio once this turn ends" in edits(tg)[0]["text"]
+    assert not any("Continue on the Mac" in t for r in labels(edits(tg)[0]["reply_markup"])
+                   for t in r)
+
+
+@pytest.fixture
+def panel_ctx(fake_core, tg):
+    fake = FakePanel().start()
+    try:
+        yield (BotContext(core=Core(fake_core.url, "t", timeout=2), tg=tg, chat_id=OWNER,
+                          panel=PanelInput(fake.url, "tok", timeout=2),
+                          panel_url="https://panel.example"), fake)
+    finally:
+        fake.stop()
+
+
+def test_interrupt_now_interrupts_before_handoff(panel_ctx, tg, fake_core, moves):
+    pctx, panel = panel_ctx
+    row = worlds.session(42, 1, state="running", title="fix flaky tests", capabilities=MAC)
+    order = []
+    log = moves([row])
+    inner = fake_core.router
+    fake_core.router = lambda method, path, body: (
+        order.append("handoff") if path.endswith("/handoff") else None,
+        inner(method, path, body))[1]
+    panel.router = lambda method, path, body: (order.append("interrupt"), (200, {}))[1]
+    bot.handle_update(pctx, press("mci:42:h"))
+    assert order == ["interrupt", "handoff"]
+    assert panel.calls == [("POST", "/internal/sessions/42/interrupt", None)]
+    assert log == [("/api/sessions/42/handoff", {})]
+    assert answers(tg) == ["Continues on Mac Studio after this turn"]
+
+
+@pytest.mark.parametrize("status, reason, toast", [
+    (503, "offline", "Mac Studio is offline - not interrupted"),
+    (409, "busy", "cs-42 could not be interrupted - not continued"),
+    (500, "x", "cs-42 could not be interrupted - not continued"),
+    (502, "core_unreachable", "Tether's server is unreachable - not interrupted")])
+def test_a_failed_interrupt_posts_no_handoff(panel_ctx, tg, fake_core, moves, status, reason,
+                                             toast):
+    pctx, panel = panel_ctx
+    row = worlds.session(42, 1, state="running", title="fix flaky tests", capabilities=MAC)
+    log = moves([row])
+    panel.router = lambda method, path, body: (status, {"reason": reason})
+    bot.handle_update(pctx, press("mci:42:h"))
+    assert log == []
+    assert answers(tg) == [toast]
+    bot.handle_update(pctx, press("mci:42:h", cb_id="cb2"))  # nothing was spent: again
+    assert len(panel.calls) == 2 and answers(tg)[-1] == toast
+
+
+def test_interrupt_now_of_a_session_whose_turn_ended_just_hands_off(panel_ctx, tg, fake_core,
+                                                                    moves):
+    pctx, panel = panel_ctx
+    row = worlds.session(42, 1, state="idle", title="fix flaky tests", capabilities=MAC)
+    log = moves([row])
+    bot.handle_update(pctx, press("mci:42:h"))
+    assert panel.calls == []  # nothing to interrupt
+    assert log == [("/api/sessions/42/handoff", {})]
+    assert answers(tg) == ["Continues on Mac Studio now"]
+
+
+def test_a_refused_handoff_is_toasted_and_may_be_tried_again(ctx, tg, fake_core, moves):
+    refusal = "The session is stopping"
+    row = worlds.session(42, 1, state="idle", title="fix flaky tests", capabilities=MAC)
+    log = moves([row], refuse={"/api/sessions/42/handoff": refusal})
+    bot.handle_update(ctx, press("mc:42:h"))
+    assert answers(tg) == [refusal]
+    bot.handle_update(ctx, press("mc:42:h", cb_id="cb2"))
+    assert len(log) == 2
+
+
+def test_handed_off_card_note(ctx, tg, fake_core, moves):
+    row = worlds.session(42, 1, state="ended", title="fix flaky tests", end_reason="handed_off",
+                         capabilities=MAC)
+    moves([row])
+    bot.handle_update(ctx, press("s:42:h"))
+    text = worlds.untag(edits(tg)[0]["text"])
+    assert text.split("\n")[1] == "Ended - handed_off 10m ago"
+    assert "Continued on Mac Studio: <code>tether continue 42</code>" in text.split("\n")
+    assert "claude" not in text  # the command holds the session number only
+    row["end_reason"] = "exited"  # an ended row that was not handed off has no such note
+    bot.handle_update(ctx, press("s:42:h", cb_id="cb2"))
+    assert "Continued on" not in edits(tg)[1]["text"]
+
+
+def test_pending_handoff_card_note(ctx, tg, fake_core, moves):
+    row = worlds.session(42, 1, state="running", title="fix flaky tests", capabilities=MAC,
+                         handoff_pending=True)
+    moves([row])
+    bot.handle_update(ctx, press("s:42:h"))
+    assert worlds.untag(edits(tg)[0]["text"]).split("\n")[-1] == (
+        "Continues on Mac Studio once this turn ends")
+
+
+def test_no_resume_in_platform_label(ctx, tg, fake_core):
+    for case in CASES:
+        tg.calls.clear()
+        _card_world(fake_core, case)
+        bot.handle_update(ctx, press("s:42:h"))
+        for row in labels(edits(tg)[0]["reply_markup"]):
+            assert not any("platform" in text for text in row), (case, row)
+    assert "Resume in platform" not in Path(sessions_view.__file__).read_text()

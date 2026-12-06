@@ -9,8 +9,11 @@ public struct ConfigAnswer: Decodable, Sendable, Equatable {
         public let roots: [String]
         /// What the agent uses.
         public let rootsEffective: [String]
-        public let models: [String]
         public let forbiddenModes: [String]
+        /// Whether a Claude session keeps `ANTHROPIC_API_KEY` from the agent's environment.
+        public let claudeApiKey: Bool
+        /// The Codex accounts, one `CODEX_HOME` folder each; the first is the default.
+        public let codexHomes: [String]
         public let keepAwake: KeepAwakeSettings
     }
 }

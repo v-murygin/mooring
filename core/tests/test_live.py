@@ -90,6 +90,21 @@ def test_a_turn_is_one_thread_first_progress_and_done(conn):
     assert (again["thread_key"], again["thread_step"]) == (f"live:{sid}", "first")
 
 
+def test_a_progress_row_keeps_the_start_time_its_first_row_showed(conn):
+    # the start is read once, from the first row's own text: a second read of the clock (the
+    # stored created_at) puts "Since" into another minute whenever a minute boundary falls between
+    live_on(conn)
+    mid, token = machine(conn)
+    sid = add_session(conn, mid, state="idle")
+    prompt(conn, token, sid)
+    [first] = rows(conn)
+    age_last(conn, 3600)  # an hour earlier: always another minute than the text shows
+    post_events(conn, token, item(sid, "PostToolUse", tool_name="Read", call_key="k1"))
+    progress = rows(conn)[-1]
+    assert progress["thread_step"] == "progress"
+    assert progress["text"] == f"{first['text']} · last tool Read"
+
+
 def test_an_end_closes_an_open_turn(conn):
     live_on(conn)
     mid, token = machine(conn)
@@ -138,3 +153,14 @@ def test_a_new_turn_in_a_backlog_still_restarts_the_message(conn):
     assert (claimed["id"], claimed["thread_step"], claimed["thread_message_id"]) == (
         progress, "first", 50)
     assert _stored(conn, first)["suppressed_at"] is not None
+
+
+def test_a_usage_reading_writes_no_live_row(conn):
+    live_on(conn)
+    mid, token = machine(conn)
+    sid = add_session(conn, mid, state="running")
+    windows = [{"kind": "five_hour", "used_percent": 5, "resets_at": None}]
+    event = {**item(sid, "agent.usage", windows=windows),
+             "event_id": "6f1c1c0e-2b1d-4f5e-9a55-3f0c1f3d5a11"}
+    assert post_events(conn, token, event)[1]["accepted"] == 1
+    assert rows(conn) == []

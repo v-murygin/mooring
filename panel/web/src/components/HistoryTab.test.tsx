@@ -41,9 +41,12 @@ describe('HistoryTab', () => {
   it('history continue prefills the form', async () => {
     const fetchMock = stub(() => reply({
       items: [
-        { claude_session_id: ID, cwd: '/work/video production', title: 'Cut the trailer',
+        { agent: 'claude', agent_session_id: ID, cwd: '/work/video production', title: 'Cut the trailer',
           last_at: new Date(Date.now() - 5 * 60_000).toISOString() },
-        { claude_session_id: 'b', cwd: null, title: null, last_at: null },
+        { agent: 'codex', agent_session_id: 'b', cwd: null, title: null, last_at: null },
+        { agent: 'codex', agent_session_id: 'c', cwd: '/work/b', title: 'Codex one', last_at: null, account: 2 },
+        // a row that names no agent cannot be resumed: it would start the wrong one
+        { agent_session_id: 'd', cwd: '/work/c', title: 'No agent', last_at: null },
       ],
     }))
     renderTab()
@@ -54,12 +57,21 @@ describe('HistoryTab', () => {
     expect(screen.getByText('Untitled')).toBeInTheDocument()
     // A conversation with no folder cannot be resumed from here: no button, a reason.
     const buttons = screen.getAllByRole('button', { name: /^Continue/ })
-    expect(buttons).toHaveLength(1)
-    expect(buttons[0]).toHaveAccessibleName('Continue Cut the trailer')
+    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Continue Cut the trailer', 'Continue Codex one'])
     expect(screen.getByText('No folder recorded')).toBeInTheDocument()
     fireEvent.click(buttons[0])
     expect(await screen.findByText(
-      `at /new?machine=1&cwd=%2Fwork%2Fvideo%20production&resume_from=${ID}`)).toBeInTheDocument()
+      `at /new?machine=1&cwd=%2Fwork%2Fvideo%20production&agent=claude&resume_from=${ID}`)).toBeInTheDocument()
+  })
+
+  it("a Codex row's account goes on the resume link", async () => {
+    stub(() => reply({
+      items: [{ agent: 'codex', agent_session_id: 'c', cwd: '/work/b', title: 'Codex one', last_at: null, account: 2 }],
+    }))
+    renderTab()
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue Codex one' }))
+    expect(await screen.findByText('at /new?machine=1&cwd=%2Fwork%2Fb&agent=codex&resume_from=c&account=2'))
+      .toBeInTheDocument()
   })
 
   it('an offline machine shows Machine offline', async () => {

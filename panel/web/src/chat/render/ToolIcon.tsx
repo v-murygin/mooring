@@ -1,37 +1,30 @@
 import {
-  Bot, FilePen, FileText, Globe, ListChecks, MessageCircleQuestion, Plug, Search, SquareTerminal, Wrench,
+  FilePen, FileText, Globe, Plug, Search, SquareTerminal, Wrench,
   type LucideIcon,
 } from 'lucide-react'
 
-/** A tool's icon in the trace (DESIGN.md, icons). A tool this map has never
- *  heard of gets the wrench, and every MCP tool the plug. */
-const ICONS: Record<string, LucideIcon> = {
-  Bash: SquareTerminal,
-  Read: FileText,
-  Edit: FilePen,
-  Write: FilePen,
-  MultiEdit: FilePen,
-  Grep: Search,
-  Glob: Search,
-  Task: Bot,
-  Agent: Bot,
-  TodoWrite: ListChecks,
-  WebFetch: Globe,
-  WebSearch: Globe,
-  AskUserQuestion: MessageCircleQuestion,
+import type { ToolItem, ToolKind } from '../items'
+
+/** A tool's icon in the trace by its `tool_kind` (DESIGN.md, icons): any other tool gets
+ *  the wrench. */
+const ICONS: Record<ToolKind, LucideIcon> = {
+  command: SquareTerminal,
+  read: FileText,
+  edit: FilePen,
+  search: Search,
+  fetch: Globe,
+  mcp: Plug,
+  other: Wrench,
 }
 
-const MCP = /^mcp__(.+?)__(.+)$/
-
-export function toolIcon(name: string): LucideIcon {
-  if (MCP.test(name)) return Plug
-  return ICONS[name] ?? Wrench
+export function toolIcon(kind: ToolKind): LucideIcon {
+  return ICONS[kind] ?? Wrench
 }
 
-/** The name the trace prints: `mcp__<server>__<tool>` reads as
- *  `<server>/<tool>`, every other name as it is. The full name goes in the
- *  row's `title`. */
-export function toolLabel(name: string): string {
-  const mcp = MCP.exec(name)
-  return mcp ? `${mcp[1]}/${mcp[2]}` : name
+/** The name the trace prints: an MCP tool as `<server>/<tool>`, every other tool by its
+ *  own name. The full name goes in the row's `title`. */
+export function toolLabel(item: ToolItem): string {
+  const server = item.detail?.server
+  const tool = item.detail?.tool
+  return item.tool_kind === 'mcp' && server && tool ? `${server}/${tool}` : item.name
 }

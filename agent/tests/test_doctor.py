@@ -11,7 +11,8 @@ import pytest
 
 from tests import contract
 from tests.test_wm_status import NOW, TOKEN, Mac
-from wm_agent import config, doctor, fuse, install, launcher, paths, status_cli, tools
+from wm_agent import agents_probe, config, doctor, fuse, install, launcher, paths, status_cli, tools
+from wm_agent.adapters import registry
 
 
 def protected_note(who: str) -> str:
@@ -27,15 +28,19 @@ class Doctor:
     def __init__(self, mac: Mac):
         self.mac = mac
         self.missing: set[str] = set()
+        # Each agent with a minimum version is at it.
+        self.versions = {"hermes": "0.23.4", "agy": "1.5.0"}
         self.health = (200, "200")
         self.health_calls: list[str] = []
+        (mac.env.home / ".codex").mkdir()
 
     def tools(self, *, run):
         assert run is self.mac
         return [{"id": tool.id, "name": tool.name, "required": tool.required,
-                 "found": tool.id not in self.missing,
+                 "group": tool.group, "found": tool.id not in self.missing,
                  "path": None if tool.id in self.missing else f"/opt/homebrew/bin/{tool.id}",
-                 "version": None if tool.id in self.missing else "1.2.3",
+                 "version": None if tool.id in self.missing
+                 else self.versions.get(tool.id, "1.2.3"),
                  "managed_by": "brew", "actions": []} for tool in tools.TOOLS]
 
     def read_health(self, server):
@@ -104,13 +109,21 @@ BREAKS = {
         "open": False, "since": "2026-11-22T04:55:00Z", "last_error": "TimeoutError"}),
     "hooks": lambda d: (d.mac.env.home / ".claude" / "settings.json").write_text("{}"),
     "fast_hook": lambda d: d.mac.fast_hook().unlink(),
-    "tool_claude": lambda d: d.missing.add("claude"),
+    **{f"tool_{agent}": functools.partial(lambda agent, d: _agent_missing(d, agent), agent)
+       for agent in registry.AGENTS},
+    **{f"agent_version_{agent}": functools.partial(lambda agent, d: _agent_old(d, agent), agent)
+       for agent in registry.AGENTS if agents_probe.min_version(agent)},
+    **{f"signed_in_{agent}": functools.partial(lambda agent, d: _signed_out(d.mac, agent), agent)
+       for agent in registry.AGENTS},
+    "codex_homes": lambda d: _codex_homes(d.mac, "/nonexistent/wm-test-codex"),
+    "codex_signed_in": lambda d: d.mac.write_status(accounts=[
+        {**row, "signed_in": False} for row in contract.load("status-v1.json")["accounts"]]),
     "tool_tmux": lambda d: d.missing.add("tmux"),
     "tool_uv": lambda d: d.missing.add("uv"),
     "tool_git": lambda d: d.missing.add("git"),
     "tool_cswap": lambda d: d.missing.add("cswap"),
-    "cswap_reads": lambda d: d.mac.write_status(accounts={
-        **contract.load("status-v1.json")["accounts"], "read_at": "2026-11-22T04:52:00Z"}),
+    "cswap_reads": lambda d: d.mac.write_status(cswap={
+        **contract.load("status-v1.json")["cswap"], "read_at": "2026-11-22T04:52:00Z"}),
     "roots": lambda d: paths.config_path().write_text('roots = ["/nonexistent/wm-test"]\n'),
     "roots_protected": lambda d: _protected_root(d.mac),
     "console": lambda d: setattr(d.mac, "managername", "Background"),
@@ -118,6 +131,36 @@ BREAKS = {
         **contract.load("status-v1.json")["keep_awake"], "active": False, "pid": None,
         "reason": "failed: caffeinate not found"}),
 }
+
+
+def _catalog(mac, agent: str, **changes) -> list[dict]:
+    """The contract's `agents`, with `agent` in it and `changes` on its row."""
+    rows = [row for row in contract.load("status-v1.json")["agents"] if row["agent"] != agent]
+    row = {"agent": agent, "version": "1.2.3", "signed_in": True, "models": 1,
+           "min_version": agents_probe.min_version(agent), "below_min": False}
+    return [*rows, {**row, **changes}]
+
+
+def _agent_missing(d, agent: str) -> None:
+    """An agent the running agent offers, which tether no longer finds."""
+    d.missing.add(agent)
+    d.mac.write_status(agents=_catalog(d.mac, agent))
+
+
+def _agent_old(d, agent: str) -> None:
+    d.versions[agent] = "0.0.1"
+
+
+def _signed_out(mac, agent: str) -> None:
+    """The catalog says `agent` is signed out; for Codex, with no folder rows, so the Codex
+    folders check has nothing to say and this check is the one that judges."""
+    changes = {"accounts": []} if agent == "codex" else {}
+    mac.write_status(agents=_catalog(mac, agent, signed_in=False), **changes)
+
+
+def _codex_homes(mac, *homes: str) -> None:
+    paths.config_path().write_text(paths.config_path().read_text()
+                                   + f"codex_homes = {json.dumps(list(homes))}\n")
 
 
 def _protected_root(mac):
@@ -146,10 +189,20 @@ CASES = [
      ("info", "Check the network, then the server in Coolify")),
     ("core_token", "core_token", "error", ("action", "pair")),
     ("panel_link", "panel_link", "warn",
-     ("info", "Sessions run; the panel's Terminal and Chat tabs are dead until it reconnects")),
+     ("info", "Sessions run; the panel's Chat tab is dead until it reconnects")),
     ("hooks", "hooks", "error", ("action", "repair")),
     ("fast_hook", "fast_hook", "error", ("action", "repair")),
-    ("tool_claude", "tool_claude", "error", ("action", "tool:claude")),
+    *((f"tool_{agent}", f"tool_{agent}", "error" if agent == "claude" else "info",
+       ("action", f"tool:{agent}")) for agent in registry.AGENTS),
+    *((f"agent_version_{agent}", f"agent_version_{agent}", "warn",
+      ("action", f"tool:{agent}:update"))
+      for agent in registry.AGENTS if agents_probe.min_version(agent)),
+    # Claude's Sign In is for cswap's active account, 2 in the contract
+    *((f"signed_in_{agent}", f"signed_in_{agent}", "warn",
+       ("action", f"signin:{agent}:{2 if agent == 'claude' else 1}"))
+      for agent in registry.AGENTS),
+    ("codex_homes", "codex_homes", "error", ("action", "open_settings:accounts")),
+    ("codex_signed_in", "codex_signed_in", "warn", ("action", "signin:codex:1")),
     ("tool_tmux", "tool_tmux", "error", ("action", "tool:tmux")),
     ("tool_uv", "tool_uv", "error", ("action", "tool:uv")),
     ("tool_git", "tool_git", "error", ("action", "tool:git")),
@@ -162,8 +215,13 @@ CASES = [
 ]
 
 
+# An agent with no minimum version is always new enough.
+NEVER_FAIL = {f"agent_version_{agent}" for agent in registry.AGENTS
+              if agents_probe.min_version(agent) is None}
+
+
 def test_every_check_has_a_failing_case():
-    assert sorted({case[0] for case in CASES}) == sorted(doctor.CHECK_IDS)
+    assert sorted({case[0] for case in CASES} | NEVER_FAIL) == sorted(doctor.CHECK_IDS)
 
 
 @pytest.mark.parametrize(("check_id", "case", "severity", "fix"), CASES,
@@ -221,8 +279,9 @@ def test_a_running_job_the_owner_disabled_reads_its_pid(doc, mac):
 
 
 LAUNCHD_CHECKS = ("agent_loaded", "agent_running", "agent_alive", "agent_status",
-                  "stuck_threads", "version_match", "watchdog", "panel_link", "cswap_reads",
-                  "keep_awake")
+                  "stuck_threads", "version_match", "watchdog", "panel_link",
+                  *(f"signed_in_{agent}" for agent in registry.AGENTS), "codex_signed_in",
+                  "cswap_reads", "keep_awake")
 
 
 def test_an_unanswered_launchctl_is_unknown_never_a_verdict(doc, mac, capsys, monkeypatch):
@@ -504,3 +563,114 @@ def test_doctor_never_runs_launchctl_changes(doc, mac):
     doc.results()
     verbs = {call[1] for call in mac.calls if call[0] == "launchctl"}
     assert verbs == {"print", "print-disabled", "managername"}
+
+
+# --- the agents ---------------------------------------------------------------------------
+
+def _agent_results(results: dict[str, dict]) -> dict[str, dict]:
+    ids = {check.id for check in doctor._agent_checks()}
+    return {check_id: result for check_id, result in results.items() if check_id in ids}
+
+
+def test_only_claude_installed_is_healthy(doc, mac):
+    doc.missing |= {"codex", "hermes", "agy", "opencode"}
+    mac.write_status(agents=[row for row in contract.load("status-v1.json")["agents"]
+                             if row["agent"] == "claude"],
+                     accounts=[row for row in contract.load("status-v1.json")["accounts"]
+                               if row["agent"] == "claude"])
+    (mac.env.home / ".codex").rmdir()
+    results = doc.results()
+    agents = _agent_results(results)
+    assert [check_id for check_id, r in agents.items() if not r["ok"]] == []
+    assert all(r["fix"] is None for r in agents.values())
+    assert agents["tool_codex"]["detail"] == "Not installed: Codex sessions are not offered"
+    assert agents["codex_homes"]["detail"] == "Codex is not installed"
+    assert doctor.healthy(list(results.values()))
+
+
+def test_claude_missing_is_error(doc):
+    doc.missing.add("claude")
+    result = doc.results()["tool_claude"]
+    assert (result["ok"], result["severity"], result["detail"]) == (False, "error", "Not found")
+    assert result["fix"] == doctor.action("tool:claude", "Install Claude Code")
+    assert not doctor.healthy(list(doc.results().values()))
+
+
+def test_codex_below_min_version_warns_with_update(doc, monkeypatch):
+    minimum = agents_probe.min_version
+    monkeypatch.setattr(doctor.agents_probe, "min_version",
+                        lambda agent: "0.151.0" if agent == "codex" else minimum(agent))
+    assert doc.results()["agent_version_codex"]["ok"] is True
+    doc.versions["codex"] = "0.150.2"
+    result = doc.results()["agent_version_codex"]
+    assert (result["ok"], result["severity"], result["detail"]) == (
+        False, "warn", "0.150.2 is older than 0.151.0")
+    assert result["fix"] == doctor.action("tool:codex:update", "Update Codex")
+
+
+def test_signed_out_agent_warns_with_signin(doc, mac):
+    _signed_out(mac, "agy")
+    result = doc.results()["signed_in_agy"]
+    assert (result["ok"], result["severity"], result["detail"]) == (False, "warn", "Not signed in")
+    assert result["fix"] == doctor.action("signin:agy:1", "Sign In")
+    mac.write_status(agents=_catalog(mac, "agy", signed_in=False, below_min=True))
+    result = doc.results()["signed_in_agy"]
+    assert result["ok"] is True and "older than its minimum" in result["detail"]
+    mac.write_status(agents=[])
+    assert doc.results()["signed_in_agy"]["detail"] == (
+        "Unknown: the agent has not asked Antigravity CLI yet")
+
+
+def test_codex_home_not_a_folder_is_error(doc, mac):
+    file = mac.env.home / "codex-file"
+    file.write_text("")
+    _codex_homes(mac, str(mac.env.home / ".codex"), str(file))
+    result = doc.results()["codex_homes"]
+    assert (result["ok"], result["severity"], result["detail"]) == (
+        False, "error", f"Not a readable folder: {file}")
+    assert result["fix"] == doctor.action("open_settings:accounts", "Open Accounts Settings")
+
+
+def test_codex_home_signed_out_names_it(doc, mac):
+    work = mac.env.home / ".codex-work"
+    work.mkdir()
+    _codex_homes(mac, str(mac.env.home / ".codex"), str(work))
+    accounts = contract.load("status-v1.json")["accounts"]
+    mac.write_status(accounts=[*accounts, {"agent": "codex", "id": 2, "label": "Codex 2",
+                                           "active": False, "signed_in": False,
+                                           "usage": None}])
+    result = doc.results()["codex_signed_in"]
+    assert (result["ok"], result["severity"], result["detail"]) == (
+        False, "warn", f"Not signed in: Codex 2 ({work})")
+    assert result["fix"] == doctor.action("signin:codex:2", "Sign In")
+    assert doc.results()["codex_homes"]["ok"] is True
+
+
+def test_one_signed_out_codex_folder_gives_one_warning(doc, mac):
+    accounts = [{**row, "signed_in": False} if row["agent"] == "codex" else row
+                for row in contract.load("status-v1.json")["accounts"]]
+    mac.write_status(agents=_catalog(mac, "codex", signed_in=False), accounts=accounts)
+    results = doc.results()
+    warned = [r["id"] for r in results.values() if not r["ok"] and r["severity"] == "warn"]
+    assert warned == ["codex_signed_in"]
+    assert results["signed_in_codex"]["detail"] == "The Codex folders check judges each folder"
+    assert results["codex_signed_in"]["fix"] == doctor.action("signin:codex:1", "Sign In")
+
+
+def test_signed_in_codex_judges_when_no_folder_rows_exist(doc, mac):
+    _signed_out(mac, "codex")
+    results = doc.results()
+    assert results["signed_in_codex"]["fix"] == doctor.action("signin:codex:1", "Sign In")
+    assert results["codex_signed_in"]["ok"] is True
+
+
+def test_checks_follow_the_registry_order():
+    ids = [check.id for check in doctor._agent_checks()]
+    expected = [f"{kind}_{agent}" for agent in registry.AGENTS
+                for kind in ("tool", "agent_version", "signed_in")]
+    assert ids == [*expected, "codex_homes", "codex_signed_in"]
+    start = doctor.CHECK_IDS.index("tool_claude")
+    assert list(doctor.CHECK_IDS[start:start + len(ids)]) == ids
+    severities = {check.id: check.severity for check in doctor._agent_checks()}
+    assert [severities[f"tool_{agent}"] for agent in registry.AGENTS] == [
+        "error", *["info"] * (len(registry.AGENTS) - 1)]

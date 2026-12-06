@@ -12,7 +12,7 @@ from itertools import pairwise
 
 import psycopg
 import pytest
-from helpers import PANEL_TOKEN, TELEGRAM_TOKEN, call
+from helpers import BOTH_AGENTS, CLAUDE_AGENTS, PANEL_TOKEN, TELEGRAM_TOKEN, account, call
 from psycopg.types.json import Jsonb
 from test_fork import current_agent
 from test_sessions import (  # noqa: F401 - fresh_absences is an autouse fixture
@@ -34,8 +34,8 @@ PATH = "/api/schedules"
 def sbody(mid: int, **over) -> dict:
     base = {
         "name": "Nightly", "machine_id": mid, "cwd": "/Users/owner/work",
-        "prompt": "run the checks", "model": "opus", "effort": "high",
-        "permission_mode": "acceptEdits", "recurrence": {"kind": "daily", "time": "09:00"},
+        "prompt": "run the checks", "agent": "claude", "model": "opus", "effort": "high",
+        "permission_mode": "auto_edit", "recurrence": {"kind": "daily", "time": "09:00"},
     }
     base.update(over)
     return base
@@ -115,11 +115,11 @@ def test_create_and_validation(conn):
     assert "deleted_at" not in schedule
     assert {k: schedule[k] for k in (
         "name", "machine_id", "machine_name", "cwd", "prompt", "title", "model", "effort",
-        "permission_mode", "switch_to", "worktree", "recurrence", "tz", "overlap",
+        "permission_mode", "account", "worktree", "recurrence", "tz", "overlap",
         "catch_up_minutes", "enabled", "created_by", "describe", "last_run")} == {
         "name": "Nightly", "machine_id": mid, "machine_name": "studio",
         "cwd": "/Users/owner/work", "prompt": "run the checks", "title": None, "model": "opus",
-        "effort": "high", "permission_mode": "acceptEdits", "switch_to": None,
+        "effort": "high", "permission_mode": "auto_edit", "account": None,
         "worktree": False, "recurrence": {"kind": "daily", "time": "09:00", "days": []},
         "tz": "America/New_York", "overlap": "skip", "catch_up_minutes": 720, "enabled": True,
         "created_by": "panel", "describe": "Every day at 09:00", "last_run": None,
@@ -151,10 +151,16 @@ def test_create_and_validation(conn):
         ({"prompt": "x" * 8193}, "prompt must be 1 to 8192 characters"),
         ({"prompt": "a\x00b"}, "prompt must not contain a NUL byte"),
         ({"title": "t" * 121}, "title must be null or a string of at most 120 characters"),
-        ({"effort": "huge"}, "effort must be one of low, medium, high, xhigh, max"),
+        ({"effort": "two words"},
+         "effort must be a short token (A-Z, a-z, 0-9, ., _, -; at most 32)"),
         ({"overlap": "queue"}, "overlap must be one of skip, wait, parallel"),
         ({"catch_up_minutes": 2881}, "catch_up_minutes must be an integer from 0 to 2880"),
-        ({"switch_to": 0}, "switch_to must be null or an integer >= 1"),
+        ({"account": 0}, "account must be null or an integer >= 1"),
+        ({"account": "2"}, "account must be null or an integer >= 1"),
+        ({"account": True}, "account must be null or an integer >= 1"),
+        ({"account": 2**31}, "account must be null or an integer >= 1"),
+        ({"switch_to": 2}, "unknown field 'switch_to'"),
+        ({"switch_to": None}, "unknown field 'switch_to'"),
         ({"worktree": "yes"}, "worktree must be true or false"),
         ({"tz": "Mars/Base"}, "tz must be an IANA time zone name"),
         ({"recurrence": {"kind": "interval", "every_minutes": 10}},
@@ -171,16 +177,44 @@ def test_create_and_validation(conn):
         400, {"detail": "recurrence is required"})
     assert call(conn, "POST", PATH, PANEL_TOKEN, sbody(99999))[0] == 404
     # every field a body may carry is stored as given
-    full = create(conn, mid, title="checks", switch_to=2, tz="Europe/Berlin", overlap="wait",
+    full = create(conn, mid, title="checks", account=2, tz="Europe/Berlin", overlap="wait",
                   catch_up_minutes=0, enabled=False,
                   recurrence={"kind": "monthly", "day": -1, "time": "07:15"})
-    assert (full["title"], full["switch_to"], full["tz"], full["overlap"],
+    assert (full["title"], full["account"], full["tz"], full["overlap"],
             full["catch_up_minutes"], full["enabled"], full["next_run_at"]) == (
         "checks", 2, "Europe/Berlin", "wait", 0, False, None)
     assert full["describe"] == "Monthly on the last day at 07:15 (Berlin)"
     count = conn.execute("SELECT count(*) AS n FROM schedules").fetchone()["n"]
     conn.commit()
     assert count == 3
+
+
+def test_schedule_takes_tether_mode_names_and_a_reported_agent(conn):
+    mid, _ = machine(conn)
+    modes = "permission_mode must be one of ask, auto_edit, plan, auto, allowed_only, full"
+    agent = "agent must be an agent name (a-z, 0-9, -, from a letter)"
+    for over, detail in (
+        ({"permission_mode": "manual"}, modes),
+        ({"permission_mode": "bypassPermissions"}, modes),
+        ({"agent": "Claude"}, agent), ({"agent": ""}, agent), ({"agent": None}, agent),
+        ({"agent": 3}, agent),
+    ):
+        status, out = call(conn, "POST", PATH, PANEL_TOKEN, sbody(mid, **over))
+        assert (status, out["detail"]) == (400, detail), over
+    # a well-formed name the Mac does not report is the report's 409, not a list of core's own
+    status, out = call(conn, "POST", PATH, PANEL_TOKEN, sbody(mid, agent="codex"))
+    assert status == 409 and out["detail"].startswith("agent_not_reported")
+    # the agent is required, as is each of the others
+    nameless = {k: v for k, v in sbody(mid).items() if k != "agent"}
+    assert call(conn, "POST", PATH, PANEL_TOKEN, nameless) == (400, {"detail": "agent is required"})
+    assert create(conn, mid)["agent"] == "claude"
+    assert create(conn, mid, permission_mode="full", agent="claude")["permission_mode"] == "full"
+    sid = scheduled(conn, mid, agent="claude")
+    beat(conn, mid, NOW)
+    tick(conn, NOW + timedelta(seconds=10))
+    [session] = sessions_of(conn, sid)
+    args = start_args(conn, session["id"])
+    assert (args["agent"], session["agent"]) == ("claude", "claude")
 
 
 def test_create_from_session_copies_settings(conn):
@@ -339,8 +373,8 @@ def test_prompt_opening_with_model_or_effort_400(conn):
 
 
 def test_tick_starts_due_schedule(conn):
-    mid, _ = machine(conn)
-    sid = scheduled(conn, mid, switch_to=2)
+    mid, _ = machine(conn, accounts=[account("claude", 2, active=True)])
+    sid = scheduled(conn, mid, account=2)
     beat(conn, mid, NOW)
     tick(conn, NOW + timedelta(seconds=10))
     [session] = sessions_of(conn, sid)
@@ -350,9 +384,9 @@ def test_tick_starts_due_schedule(conn):
         "/Users/owner/work")
     args = start_args(conn, session["id"])
     assert {k: args[k] for k in ("cwd", "model", "effort", "permission_mode", "prompt",
-                                 "switch_to")} == {
+                                 "account")} == {
         "cwd": "/Users/owner/work", "model": "opus", "effort": "high",
-        "permission_mode": "acceptEdits", "prompt": "run the checks", "switch_to": 2}
+        "permission_mode": "auto_edit", "prompt": "run the checks", "account": 2}
     assert "worktree" not in args
     [run] = runs(conn, sid)
     assert (run["status"], run["session_id"], run["due_at"], run["manual"], run["reason"]) == (
@@ -1010,15 +1044,142 @@ def test_from_session_names_from_the_body_prompt(conn):
     assert out["schedule"]["name"] == "check the nightly backups and report any"
 
 
-def test_patch_null_clears_switch_to_and_title(conn):
+def report(conn, mid: int, *models) -> None:
+    """The Mac's report: Claude with these `(value, efforts)` models; none at all for `None`."""
+    agents = None if models == (None,) else Jsonb([{
+        **CLAUDE_AGENTS[0], "version": None, "default_model": None,
+        "models": [{"value": v, "label": v, "efforts": e} for v, e in models]}])
+    conn.execute("UPDATE machines SET agents = %s WHERE id = %s", (agents, mid))
+    conn.commit()
+
+
+def test_saving_a_schedule_checks_the_model_against_the_macs_report(conn):
     mid, _ = machine(conn)
-    sid = create(conn, mid, switch_to=2, title="checks")["id"]
+    status, out = call(conn, "POST", PATH, PANEL_TOKEN, sbody(mid, model="gpt-5"))
+    assert status == 400 and out["detail"].startswith("unknown_model")
+    create(conn, mid, model="haiku")
+    report(conn, mid, ("opus", ["low"]))
+    status, out = call(conn, "POST", PATH, PANEL_TOKEN, sbody(mid, effort="max"))
+    assert status == 400 and out["detail"].startswith("bad_effort")
+    # nothing listed for the agent
+    conn.execute("UPDATE machines SET agents = '[]' WHERE id = %s", (mid,))
+    conn.commit()
+    status, out = call(conn, "POST", PATH, PANEL_TOKEN, sbody(mid))
+    assert status == 409 and out["detail"].startswith("agent_not_reported")
+    # a Mac that has not reported at all: nothing to check against, the run refuses later
+    report(conn, mid, None)
+    create(conn, mid, model="anything")
+    n = conn.execute("SELECT count(*) AS n FROM schedules").fetchone()["n"]
+    conn.commit()
+    assert n == 2
+
+
+def test_a_schedule_takes_an_effort_the_model_lists(conn):
+    mid, _ = machine(conn)
+    report(conn, mid, ("opus", ["minimal", "default"]), ("haiku", []))
+    sid = scheduled(conn, mid, effort="minimal")
+    for model, effort in (("opus", "high"), ("haiku", "default")):
+        status, out = call(conn, "POST", PATH, PANEL_TOKEN,
+                           sbody(mid, model=model, effort=effort))
+        assert status == 400 and out["detail"].startswith("bad_effort"), (model, effort)
+    beat(conn, mid, NOW)
+    tick(conn, NOW + timedelta(seconds=10))
+    [session] = sessions_of(conn, sid)
+    assert (session["effort"], start_args(conn, session["id"])["effort"]) == ("minimal", "minimal")
+
+
+def test_saving_from_a_session_checks_the_model(conn):
+    mid, _ = machine(conn)
+    sid, _ = start(conn, mid, model="sonnet")
+    report(conn, mid, ("opus", []))
+    daily = {"kind": "daily", "time": "09:00"}
+    status, out = call(conn, "POST", PATH, PANEL_TOKEN, {"from_session": sid, "recurrence": daily})
+    assert status == 400 and out["detail"].startswith("unknown_model")
+    status, out = call(conn, "POST", PATH, PANEL_TOKEN,
+                       {"from_session": sid, "recurrence": daily, "model": "opus"})
+    assert status == 201, out
+
+
+def test_patch_checks_the_catalog_only_when_it_touches_what_the_catalog_decides(conn):
+    mid, _ = machine(conn)
+    other, _ = machine(conn, "book")
+    sid = create(conn, mid)["id"]
+    url = f"{PATH}/{sid}"
+    # the Mac drops opus after the schedule was saved
+    report(conn, mid, ("sonnet", []))
+    for body in ({"enabled": False}, {"enabled": True}, {"name": "Renamed"},
+                 {"recurrence": {"kind": "daily", "time": "10:00"}}, {"account": 2}):
+        assert call(conn, "PATCH", url, PANEL_TOKEN, body)[0] == 200, body
+    # the stored model is checked when the model, effort, agent or machine is touched
+    for body in ({"effort": "low"}, {"agent": "claude"}, {"model": "gpt-5"}):
+        status, out = call(conn, "PATCH", url, PANEL_TOKEN, body)
+        assert status == 400 and out["detail"].startswith("unknown_model"), body
+    assert call(conn, "PATCH", url, PANEL_TOKEN, {"model": "sonnet"})[0] == 200
+    # a new machine is checked with the stored model against that machine's report
+    report(conn, other, ("opus", []))
+    status, out = call(conn, "PATCH", url, PANEL_TOKEN, {"machine_id": other})
+    assert status == 400 and out["detail"].startswith("unknown_model")
+    assert call(conn, "PATCH", url, PANEL_TOKEN, {"machine_id": other, "model": "opus"})[0] == 200
+    # a Mac that has not reported: the save passes
+    report(conn, other, None)
+    assert call(conn, "PATCH", url, PANEL_TOKEN, {"model": "whatever"})[0] == 200
+    assert schedule_row(conn, sid)["model"] == "whatever"
+
+
+def test_tick_fails_the_run_when_the_mac_no_longer_offers_the_model(conn):
+    mid, _ = machine(conn)
+    sid = scheduled(conn, mid, account=2)
+    conn.execute("UPDATE machines SET agents = '[]' WHERE id = %s", (mid,))
+    conn.commit()
+    beat(conn, mid, NOW)
+    tick(conn, NOW + timedelta(seconds=5))
+    [run] = runs(conn, sid)
+    assert (run["status"], run["session_id"]) == ("failed", None)
+    assert run["reason"].startswith("agent_not_reported")
+    assert sessions_of(conn, sid) == []
+
+
+def test_schedule_agent_must_be_reported_at_fire_time(conn):
+    mid, _ = machine(conn)
+    conn.execute("UPDATE machines SET agents = %s WHERE id = %s", (Jsonb(BOTH_AGENTS), mid))
+    conn.commit()
+    over = {"agent": "codex", "model": "gpt-5.5-codex", "effort": "medium",
+            "permission_mode": "ask", "overlap": "parallel"}
+    sid = scheduled(conn, mid, **over)
+    # saved while the Mac reports codex; a mode codex lacks is refused at save
+    status, out = call(conn, "POST", PATH, PANEL_TOKEN,
+                       sbody(mid, **{**over, "permission_mode": "plan"}))
+    assert status == 400 and out["detail"].startswith("bad_mode")
+    beat(conn, mid, NOW)
+    # a run started while it is reported carries the Codex start: no chosen session id
+    tick(conn, NOW + timedelta(seconds=5))
+    [session] = sessions_of(conn, sid)
+    args = start_args(conn, session["id"])
+    assert (args["agent"], "agent_session_id" in args) == ("codex", False)
+    # the Mac stops reporting codex: the next run writes the failed notice and starts nothing
+    conn.execute("UPDATE machines SET agents = %s WHERE id = %s", (Jsonb(CLAUDE_AGENTS), mid))
+    conn.execute("UPDATE schedules SET next_run_at = %s WHERE id = %s",
+                 (NOW + timedelta(days=1), sid))
+    conn.commit()
+    beat(conn, mid, NOW + timedelta(days=1))
+    tick(conn, NOW + timedelta(days=1, seconds=5))
+    [first, second] = runs(conn, sid)
+    assert (first["status"], second["status"], second["session_id"]) == ("started", "failed", None)
+    assert second["reason"].startswith("agent_not_reported")
+    assert len(sessions_of(conn, sid)) == 1
+    [missed] = [n for n in notices(conn, "schedule_missed") if "agent_not_reported" in n["text"]]
+    assert missed["title"].startswith("❌ Did not run")
+
+
+def test_patch_null_clears_account_and_title(conn):
+    mid, _ = machine(conn)
+    sid = create(conn, mid, account=2, title="checks")["id"]
     status, out = call(conn, "PATCH", f"{PATH}/{sid}", PANEL_TOKEN,
-                       {"switch_to": None, "title": None})
+                       {"account": None, "title": None})
     assert status == 200, out
-    assert (out["schedule"]["switch_to"], out["schedule"]["title"]) == (None, None)
+    assert (out["schedule"]["account"], out["schedule"]["title"]) == (None, None)
     row = schedule_row(conn, sid)
-    assert (row["switch_to"], row["title"]) == (None, None)
+    assert (row["account"], row["title"]) == (None, None)
 
 
 def test_editing_a_done_once_keeps_its_waiting_run(conn):
