@@ -308,6 +308,19 @@
       }
     },
     {
+      "id": "custom_agents",
+      "ok": false,
+      "severity": "warn",
+      "title": "Your ACP agents can start",
+      "detail": "Goose: goose is not found on this Mac",
+      "fix": {
+        "kind": "action",
+        "action": "open_settings:agents",
+        "label": "Open Agents Settings",
+        "text": null
+      }
+    },
+    {
       "id": "tool_tmux",
       "ok": true,
       "severity": "error",

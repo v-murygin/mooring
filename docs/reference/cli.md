@@ -179,7 +179,7 @@ tether doctor [--json]
 
 Runs the checks of the install and the agent: the executable launchd runs, pairing, the LaunchAgents, the launcher, whether the agent is loaded, running and alive, the fuse, the version, the watchdog, whether core answers and accepts the token, the panel link, the hooks, the fast hook, the agents, the tools, roots, the console session and keep awake. Each has an `id`, a severity (`error`, `warn` or `info`), a `title`, a `detail` and a `fix` (an action the app offers, a line of text, or none).
 
-The agents' checks come three per built-in agent, in the registry's order (`claude`, `codex`, `hermes`, `agy`, `opencode`; the owner's `custom_agents` get none), then two for the Codex folders:
+The agents' checks come three per built-in agent, in the registry's order (`claude`, `codex`, `hermes`, `agy`, `opencode`), then two for the Codex folders and one for the owner's `custom_agents`:
 
 | Check | Severity | Fails when | Fix |
 |---|---|---|---|
@@ -188,6 +188,7 @@ The agents' checks come three per built-in agent, in the registry's order (`clau
 | `signed_in_<agent>` | `warn` | The agent's catalog entry in `status.json` says it is signed out. Unknown while the agent is not running or has not asked it yet. Codex passes with a note while its folders are listed in `accounts`: `codex_signed_in` judges them, so one signed-out folder gives one warning | `signin:<agent>:<id>`, Sign In (Claude's id is cswap's active account) |
 | `codex_homes` | `error` | A folder of `codex_homes` is not an absolute, readable folder (passes when Codex is not installed) | `open_settings:agents:codex` |
 | `codex_signed_in` | `warn` | A Codex folder is signed out; the detail names each one and its folder | `signin:codex:<id>`, Sign In for the first |
+| `custom_agents` | `warn` | An entry of `custom_agents` does not read ("<name> is not used: <reason>"), an agent's command is not found on the agent's PATH, or the agent's last probe of it says it asks to sign in first. One that is off is not judged; one the agent has not asked yet passes as unknown; none added passes | `open_settings:agents` |
 
 The exit code is 0 when no check of severity `error` fails, and 1 otherwise. `--json` prints `{"v": 1, "ok": <bool>, "checks": [...]}` in both cases (see [`wm-doctor-v1.json`](../../mac/Contract/wm-doctor-v1.json)).
 

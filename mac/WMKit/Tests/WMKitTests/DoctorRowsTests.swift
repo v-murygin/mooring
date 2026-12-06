@@ -41,7 +41,7 @@ struct DoctorRowsTests {
         let failing = DoctorRows(try ContractDecoder.make().decode(
             DoctorReport.self, from: ContractFiles.data("wm-doctor-v1.json")
         ))
-        #expect(failing.summary == "2 problems, 4 warnings, 1 unknown")
+        #expect(failing.summary == "2 problems, 5 warnings, 1 unknown")
         let healthy = DoctorRows(try Self.report([Self.check("paired", ok: true, "error")]))
         #expect(healthy.summary == "All checks passed")
         let unknown = DoctorRows(try Self.report([

@@ -118,6 +118,7 @@ BREAKS = {
     "codex_homes": lambda d: _codex_homes(d.mac, "/nonexistent/wm-test-codex"),
     "codex_signed_in": lambda d: d.mac.write_status(accounts=[
         {**row, "signed_in": False} for row in contract.load("status-v1.json")["accounts"]]),
+    "custom_agents": lambda d: _custom(d.mac, command="/nonexistent/wm-test-goose"),
     "tool_tmux": lambda d: d.missing.add("tmux"),
     "tool_uv": lambda d: d.missing.add("uv"),
     "tool_git": lambda d: d.missing.add("git"),
@@ -163,6 +164,22 @@ def _codex_homes(mac, *homes: str) -> None:
                                    + f"codex_homes = {json.dumps(list(homes))}\n")
 
 
+def _custom(mac, *, name="goose", command, extra="") -> None:
+    """One `custom_agents` entry in the config, plus `extra` TOML lines."""
+    paths.config_path().write_text(
+        paths.config_path().read_text()
+        + f'custom_agents = [{{ name = "{name}", label = "Goose", command = {json.dumps(command)}, '
+        + 'args = ["acp"] }]\n' + extra)
+
+
+def _executable(mac) -> str:
+    tool = mac.env.home / "bin" / "goose"
+    tool.parent.mkdir(exist_ok=True)
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o755)
+    return str(tool)
+
+
 def _protected_root(mac):
     root = mac.env.home / "Documents" / "code"
     root.mkdir(parents=True)
@@ -203,6 +220,7 @@ CASES = [
       for agent in registry.AGENTS),
     ("codex_homes", "codex_homes", "error", ("action", "open_settings:agents:codex")),
     ("codex_signed_in", "codex_signed_in", "warn", ("action", "signin:codex:1")),
+    ("custom_agents", "custom_agents", "warn", ("action", "open_settings:agents")),
     ("tool_tmux", "tool_tmux", "error", ("action", "tool:tmux")),
     ("tool_uv", "tool_uv", "error", ("action", "tool:uv")),
     ("tool_git", "tool_git", "error", ("action", "tool:git")),
@@ -668,9 +686,55 @@ def test_checks_follow_the_registry_order():
     ids = [check.id for check in doctor._agent_checks()]
     expected = [f"{kind}_{agent}" for agent in registry.AGENTS
                 for kind in ("tool", "agent_version", "signed_in")]
-    assert ids == [*expected, "codex_homes", "codex_signed_in"]
+    assert ids == [*expected, "codex_homes", "codex_signed_in", "custom_agents"]
     start = doctor.CHECK_IDS.index("tool_claude")
     assert list(doctor.CHECK_IDS[start:start + len(ids)]) == ids
     severities = {check.id: check.severity for check in doctor._agent_checks()}
     assert [severities[f"tool_{agent}"] for agent in registry.AGENTS] == [
         "error", *["info"] * (len(registry.AGENTS) - 1)]
+
+
+def test_no_custom_agent_passes(doc):
+    assert doc.results()["custom_agents"]["detail"] == "None added"
+
+
+def test_a_custom_agent_whose_command_is_missing_is_named(doc, mac):
+    _custom(mac, command="/nonexistent/wm-test-goose")
+    result = doc.results()["custom_agents"]
+    assert result["ok"] is False
+    assert result["detail"] == "Goose: /nonexistent/wm-test-goose is not found on this Mac"
+
+
+def test_a_custom_agent_entry_that_does_not_read_says_why(doc, mac):
+    paths.config_path().write_text(paths.config_path().read_text()
+                                   + 'custom_agents = [{ name = "goose" }]\n')
+    result = doc.results()["custom_agents"]
+    assert result["ok"] is False
+    assert result["detail"] == "goose is not used: command is required"
+    assert result["fix"]["action"] == "open_settings:agents"
+
+
+def test_a_custom_agent_that_answers_signed_in_passes(doc, mac):
+    _custom(mac, command=_executable(mac))
+    mac.write_status(agents=_catalog(mac, "goose"))
+    result = doc.results()["custom_agents"]
+    assert (result["ok"], result["detail"]) == (True, "Goose")
+
+
+def test_a_custom_agent_the_agent_has_not_asked_yet_is_unknown(doc, mac):
+    _custom(mac, command=_executable(mac))
+    result = doc.results()["custom_agents"]
+    assert (result["ok"], result["detail"]) == (True, "Goose: unknown, the agent has not asked it yet")
+
+
+def test_a_custom_agent_that_asks_to_sign_in_fails(doc, mac):
+    _custom(mac, command=_executable(mac))
+    mac.write_status(agents=_catalog(mac, "goose", signed_in=False))
+    result = doc.results()["custom_agents"]
+    assert (result["ok"], result["detail"]) == (False, "Goose: asks to sign in first")
+
+
+def test_a_custom_agent_that_is_off_is_not_judged(doc, mac):
+    _custom(mac, command="/nonexistent/wm-test-goose", extra='disabled_agents = ["goose"]\n')
+    result = doc.results()["custom_agents"]
+    assert (result["ok"], result["detail"]) == (True, "Goose: off")

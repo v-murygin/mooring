@@ -8,6 +8,7 @@ import dataclasses
 import os
 import plistlib
 import shlex
+import shutil
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -19,6 +20,7 @@ import psutil
 from wm_agent import agents_probe, cliout, install, launcher, paths, status_cli, tools, watchdog
 from wm_agent.adapters import registry
 from wm_agent.config import (
+    AgentConfig,
     KeepAwakeConfig,
     is_protected,
     load_config,
@@ -53,6 +55,7 @@ class DoctorContext:
     settings: tuple[dict, bytes | None] | BaseException
     roots: tuple[Path, ...] | BaseException
     codex_homes: tuple[Path, ...] | BaseException
+    config: AgentConfig | BaseException
     keep_awake: KeepAwakeConfig | BaseException
     managername: str | BaseException
     launcher: str | None | BaseException
@@ -106,6 +109,7 @@ def collect_context(*, run=watchdog.run, health=public_health, tools=tools.disco
         "settings": lambda: install._read_settings(install._settings_path()),
         "roots": lambda: load_config().roots,
         "codex_homes": lambda: load_config().codex_homes,
+        "config": load_config,
         "keep_awake": load_keep_awake,
         "managername": lambda: _managername(run),
         "launcher": lambda: _launcher_reason(run),
@@ -569,9 +573,33 @@ def _codex_signed_in(ctx):
     return _passed(f"{len(accounts)} of {len(accounts)} signed in")
 
 
+def _custom_agents(ctx):
+    """The owner's ACP agents: each entry reads, its command is found on the agent's PATH, and
+    the agent's last probe of it answered signed in. One that is off is not judged."""
+    config = _value(ctx.config)
+    if not config.custom_agents and not config.skipped_agents:
+        return _passed("None added")
+    problems = [f"{name} is not used: {reason}" for name, reason in config.skipped_agents]
+    fine = []
+    for agent in config.custom_agents:
+        if agent.name in config.disabled_agents:
+            fine.append(f"{agent.label}: off")
+        elif shutil.which(agent.command, path=install.launchd_path_env()) is None:
+            problems.append(f"{agent.label}: {agent.command} is not found on this Mac")
+        elif not _running(ctx) or (entry := _catalog_entry(ctx, agent.name)) is None:
+            fine.append(f"{agent.label}: unknown, the agent has not asked it yet")
+        elif entry.get("signed_in") is not True:
+            problems.append(f"{agent.label}: asks to sign in first")
+        else:
+            fine.append(agent.label)
+    if problems:
+        return _failed("; ".join(problems), action("open_settings:agents", "Open Agents Settings"))
+    return _passed(", ".join(fine))
+
+
 def _agent_checks() -> tuple[Check, ...]:
     """Per agent of the registry, in its order: installed, new enough, signed in; then each
-    Codex folder."""
+    Codex folder; then the owner's ACP agents."""
     checks: list[Check] = []
     for agent in registry.AGENTS:
         label = _label(agent)
@@ -586,6 +614,7 @@ def _agent_checks() -> tuple[Check, ...]:
         checks += [Check("codex_homes", "error", "Every Codex folder is readable", _codex_homes),
                    Check("codex_signed_in", "warn", "Every Codex folder is signed in",
                          _codex_signed_in)]
+    checks.append(Check("custom_agents", "warn", "Your ACP agents can start", _custom_agents))
     return tuple(checks)
 
 
