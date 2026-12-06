@@ -185,7 +185,7 @@ The agents' checks come three per agent of the registry, in its order (`claude`,
 | `tool_<agent>` | `error` for Claude, `info` for the others | Claude Code is not found, or the running agent offers an agent tether cannot find. Any other agent not installed passes: its sessions are not offered | `tool:<agent>`, Install |
 | `agent_version_<agent>` | `warn` | The installed version is older than the agent's minimum (Hermes 0.23.4, agy 1.5.0); an agent with no minimum passes | `tool:<agent>:update`, Update |
 | `signed_in_<agent>` | `warn` | The agent's catalog entry in `status.json` says it is signed out. Unknown while the agent is not running or has not asked it yet. Codex passes with a note while its folders are listed in `accounts`: `codex_signed_in` judges them, so one signed-out folder gives one warning | `signin:<agent>:<id>`, Sign In (Claude's id is cswap's active account) |
-| `codex_homes` | `error` | A folder of `codex_homes` is not an absolute, readable folder (passes when Codex is not installed) | `open_settings:accounts` |
+| `codex_homes` | `error` | A folder of `codex_homes` is not an absolute, readable folder (passes when Codex is not installed) | `open_settings:agents:codex` |
 | `codex_signed_in` | `warn` | A Codex folder is signed out; the detail names each one and its folder | `signin:codex:<id>`, Sign In for the first |
 
 The exit code is 0 when no check of severity `error` fails, and 1 otherwise. `--json` prints `{"v": 1, "ok": <bool>, "checks": [...]}` in both cases (see [`wm-doctor-v1.json`](../../mac/Contract/wm-doctor-v1.json)).

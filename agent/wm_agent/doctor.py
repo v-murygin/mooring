@@ -542,7 +542,7 @@ def _codex_homes(ctx):
                                                and os.access(home, os.R_OK | os.X_OK))]
     if bad:
         return _failed("Not a readable folder: " + ", ".join(bad),
-                       action("open_settings:accounts", "Open Accounts Settings"))
+                       action("open_settings:agents:codex", "Open Codex Settings"))
     return _passed(", ".join(map(str, homes)))
 
 
