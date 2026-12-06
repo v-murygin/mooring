@@ -105,9 +105,9 @@ struct MenuAccountsTests {
 
     @Test func theFootnoteOnlyPromisesSwitchingHereWhenTheAgentCanDoIt() {
         #expect(AccountSwitchText.menuFootnote(canSwitch: true)
-            == "Accounts stay here; you can switch them here or in the panel.")
+            == "The menu lists each agent's accounts and switches Claude's; so do Claude Code's page and the panel.")
         #expect(AccountSwitchText.menuFootnote(canSwitch: false)
-            == "Accounts stay here; you can switch them in the panel.")
+            == "The menu lists each agent's accounts; switch Claude's in the panel.")
     }
 
     @Test func theConfirmTextWithoutAutoSwitch() {

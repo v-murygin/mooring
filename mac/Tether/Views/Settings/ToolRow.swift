@@ -48,7 +48,7 @@ struct ToolRowView: View {
     let copy: (String, String) -> Void
     /// Shown after the row's buttons: the Agents tab's on/off switch.
     var accessory: AnyView?
-    /// An agent's page header: no copy lines, and the path is in its About.
+    /// On an agent's page: no copy lines, and the path is in its About.
     var isPageHeader = false
 
     @Environment(ToolsStore.self) private var tools
@@ -85,10 +85,6 @@ struct ToolRowView: View {
             }
             ForEach(!isPageHeader ? tool.actions.filter { $0.kind.value == .copy } : [], id: \.id) { action in
                 copyLine(action)
-                    .padding(.leading, 32)
-            }
-            if tool.id == "cswap" {
-                CswapCheckStatus()
                     .padding(.leading, 32)
             }
         }

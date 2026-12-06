@@ -62,7 +62,7 @@ It needs the team's Developer ID Application certificate in the login keychain. 
 |---|---|
 | `Tether/App/` | `TetherApp`, the app delegate, menu commands, the Dock menu, login item |
 | `Tether/Views/Menu/` | the menu bar content |
-| `Tether/Views/Settings/` | the settings tabs: General, Agent, Connection, Accounts, Power, Tools, Diagnostics |
+| `Tether/Views/Settings/` | the settings tabs: General, Service, Agents (with a page per agent), Connection, Power, Tools, Diagnostics |
 | `WMKit/Sources/WMKit/Client/` | how the app finds and runs `tether` |
 | `WMKit/Sources/WMKit/Contract/` | decoders for the `--json` answers |
 | `WMKit/Sources/WMKit/Logic/` | view logic, tested without a UI |

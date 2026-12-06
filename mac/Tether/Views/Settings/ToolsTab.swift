@@ -30,8 +30,9 @@ struct ToolsTab: View {
                 }
             }
             if let report = tools.report {
-                // the agents have a tab of their own
-                ForEach(ToolGroups.sections(report.tools).filter { $0.0 != .agents }, id: \.0) { section, rows in
+                // The agents and cswap, which serves only Claude's accounts, are in the Agents tab.
+                let shown = ToolGroups.sections(report.tools).filter { $0.0 != .agents && $0.0 != .accounts }
+                ForEach(shown, id: \.0) { section, rows in
                     Section(section.title) {
                         ForEach(rows, id: \.id) { tool in
                             row(tool)
@@ -173,9 +174,7 @@ struct ToolsTab: View {
             )
         case .copy(let text):
             copy(text, key: tool.id + action.id)
-        case .check:
-            Task { await tools.checkCswap() }
-        case .refused:
+        case .check, .refused:
             break
         }
     }
@@ -219,16 +218,11 @@ struct ToolsTab: View {
     /// while another action holds the agent the link waits instead of being dropped.
     private func takeRoutedAction() {
         guard let report = tools.report, let pending = router.pendingAction else { return }
-        let target: (tool: String, action: String)
-        switch pending {
-        case .runTool(let id, let action): target = (id, action)
-        case .checkCswap: target = ("cswap", "check")
-        default: return
-        }
+        guard case .runTool(let id, let action) = pending, id != "cswap" else { return }
         guard !tools.locked(by: runner) else { return }
         _ = router.takeAction()
-        guard let tool = report.tools.first(where: { $0.id == target.tool }),
-              let action = tool.actions.first(where: { $0.id == target.action })
+        guard let tool = report.tools.first(where: { $0.id == id }),
+              let action = tool.actions.first(where: { $0.id == action })
         else { return }
         press(tool, action)
     }

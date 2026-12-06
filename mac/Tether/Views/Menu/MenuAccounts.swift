@@ -4,7 +4,7 @@ import WMKit
 
 /// A group per agent, one row per account: its ring of what is used, the percentages and when the
 /// most used window resets. The active account is checked; choosing another Claude account asks
-/// to switch, any other account opens Settings > Accounts.
+/// to switch, any other account opens its agent's page in Settings > Agents.
 struct MenuAccounts: View {
     let plan: MenuAccountsPlan
     @Environment(MenuCommands.self) private var commands

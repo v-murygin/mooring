@@ -1,6 +1,6 @@
 import Foundation
 
-/// One account of one agent as Settings > Accounts shows it.
+/// One account of one agent as its page in Settings > Agents shows it.
 public struct AccountRow: Equatable, Sendable {
     public let agent: String
     /// cswap's number for Claude, the place in `codex_homes` for Codex.

@@ -57,7 +57,8 @@ public enum MenuAccountAction: Equatable, Sendable {
 }
 
 /// The menu's Accounts section: a group per agent with accounts, Claude first, one item per
-/// account, the active one checked. Only Claude's items switch; any other opens Settings > Accounts.
+/// account, the active one checked. Only Claude's items switch; any other opens
+/// its agent's page in Settings > Agents.
 public struct MenuAccountsPlan: Equatable, Sendable {
     public struct Item: Equatable, Sendable {
         public let name: String

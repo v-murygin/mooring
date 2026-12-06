@@ -1,8 +1,8 @@
 import SwiftUI
 import WMKit
 
-/// One agent's page in the Agents tab: its header with Install or Update and the switch, and
-/// About. The tab owns the confirm, the switch and the custom agent's sheet and alert.
+/// One agent's page in the Agents tab: its header with Install or Update and the switch, a
+/// built-in agent's accounts, and About. The tab owns the confirm, the switch and the custom agent's sheet and alert.
 struct AgentPage: View {
     let agent: String
     let problem: String?
@@ -33,6 +33,9 @@ struct AgentPage: View {
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                 }
+            }
+            if tool != nil {
+                AgentAccountsSection(agent: agent, press: press)
             }
             about
         }

@@ -281,8 +281,10 @@ struct AgentsTab: View {
             _ = router.takeAction()
             show(agent)
         case .checkCswap:
-            _ = router.takeAction()
             show(AccountsDisplay.claude)
+            guard !tools.locked(by: runner) else { return }
+            _ = router.takeAction()
+            if tools.refusal == nil { Task { await tools.checkCswap() } }
         case .runTool(let id, let action) where id == "cswap":
             show(AccountsDisplay.claude)
             guard let report = tools.report, !tools.locked(by: runner) else { return }
