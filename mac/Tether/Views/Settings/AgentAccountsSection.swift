@@ -20,7 +20,7 @@ struct AgentAccountsSection: View {
     }
 }
 
-/// Claude's accounts: cswap's when it is installed, else the one Claude reports.
+/// Claude's accounts: cswap's when it has any, else the one Claude reports.
 private struct ClaudeAccountsSection: View {
     let press: (ToolRow, ToolAction) -> Void
 
@@ -33,16 +33,15 @@ private struct ClaudeAccountsSection: View {
 
     var body: some View {
         Section("Accounts") {
-            if rows.isEmpty {
-                Text(status.agent?.cswap == nil
-                    ? "The agent has not read the accounts yet."
-                    : "cswap has no accounts.")
+            if let rows {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    accountRow(row)
+                }
+            } else {
+                Text("The agent has not read the accounts yet.")
                     .foregroundStyle(.secondary)
             }
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                accountRow(row)
-            }
-            if !hasCswap, !rows.isEmpty {
+            if !hasCswap {
                 Text("cswap adds more accounts.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -56,8 +55,8 @@ private struct ClaudeAccountsSection: View {
         CswapGroup(press: press, installed: hasCswap)
     }
 
-    private var rows: [AccountRow] {
-        status.accountGroups.first { $0.agent == AccountsDisplay.claude }?.rows ?? []
+    private var rows: [AccountRow]? {
+        status.pageAccounts(agent: AccountsDisplay.claude)
     }
 
     private var hasCswap: Bool {
@@ -66,7 +65,7 @@ private struct ClaudeAccountsSection: View {
 
     private func accountRow(_ row: AccountRow) -> some View {
         AccountRowView(
-            title: row.name, active: row.active, subtitle: row.email,
+            title: row.signedIn ? row.name : "Not signed in", active: row.active, subtitle: row.email,
             lines: row.windows + [row.loginExpires].compactMap { $0 },
             fiveHour: row.fiveHourPct, sevenDay: row.sevenDayPct
         ) {
@@ -168,13 +167,8 @@ private struct OtherAccountsSection: View {
     @State private var problem: String?
 
     var body: some View {
-        if status.agent == nil {
-            Section("Accounts") {
-                Text("The agent has not read the accounts yet.")
-                    .foregroundStyle(.secondary)
-            }
-        } else if !rows.isEmpty {
-            Section("Accounts") {
+        Section("Accounts") {
+            if let rows {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     AccountRowView(
                         title: row.signedIn ? row.name : "Not signed in", active: row.active, subtitle: nil,
@@ -186,12 +180,15 @@ private struct OtherAccountsSection: View {
                     }
                 }
                 SignInProblem(problem: problem)
+            } else {
+                Text("The agent has not read the accounts yet.")
+                    .foregroundStyle(.secondary)
             }
         }
     }
 
-    private var rows: [AccountRow] {
-        status.accountGroups.first { $0.agent == agent }?.rows ?? []
+    private var rows: [AccountRow]? {
+        status.pageAccounts(agent: agent)
     }
 }
 

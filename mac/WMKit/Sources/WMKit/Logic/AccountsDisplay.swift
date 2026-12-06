@@ -114,6 +114,24 @@ public enum AccountsDisplay {
         }
     }
 
+    /// The accounts on an agent's page: its account entries, else one account (id 1) from its
+    /// catalog entry, since only cswap's and Codex's accounts are entries. Nil before the agent
+    /// has read them: no status, or the agent is not in the catalog.
+    public static func pageRows(
+        agent: String, status: AgentStatus?, now: Date, timeZone: TimeZone = .current
+    ) -> [AccountRow]? {
+        guard let status else { return nil }
+        if let group = groups(status, now: now, timeZone: timeZone).first(where: { $0.agent == agent }) {
+            return group.rows
+        }
+        guard let entry = status.agents.first(where: { $0.agent == agent }) else { return nil }
+        return [AccountRow(
+            agent: agent, id: 1, name: "Signed in", email: nil, active: false, signedIn: entry.signedIn,
+            fiveHourPct: nil, sevenDayPct: nil, windows: [],
+            ringDescription: ringDescription(fiveHour: nil, sevenDay: nil), loginExpires: nil, canSwitch: false
+        )]
+    }
+
     public static func lastRead(_ readAt: Date?, now: Date) -> String {
         readAt.map { "Last read by the agent " + Ages.ago($0, now: now) } ?? "Not read by the agent yet"
     }
@@ -123,6 +141,11 @@ extension StatusStore {
     /// Every agent's accounts, with the store's clock.
     public var accountGroups: [(agent: String, title: String, rows: [AccountRow])] {
         agent.map { AccountsDisplay.groups($0, now: now()) } ?? []
+    }
+
+    /// The accounts on an agent's page, with the store's clock; nil before the agent read them.
+    public func pageAccounts(agent name: String) -> [AccountRow]? {
+        AccountsDisplay.pageRows(agent: name, status: agent, now: now())
     }
 
     /// When the agent last read cswap.

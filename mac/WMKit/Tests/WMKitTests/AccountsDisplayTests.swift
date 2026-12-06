@@ -38,11 +38,13 @@ struct AccountsDisplayTests {
         try ContractDecoder.make().decode(AccountEntry.self, from: ContractFiles.json(object))
     }
 
-    private func status(agents: [String], accounts: [[String: Any]]) throws -> AgentStatus {
+    private func status(
+        agents: [String], accounts: [[String: Any]], signedOut: [String] = []
+    ) throws -> AgentStatus {
         try ContractFiles.decode(AgentStatus.self, "status-v1.json") { object in
             object["agents"] = agents.map {
-                ["agent": $0, "version": "1.0.0", "signed_in": true, "models": 1, "min_version": NSNull(),
-                 "below_min": false] as [String: Any]
+                ["agent": $0, "version": "1.0.0", "signed_in": !signedOut.contains($0), "models": 1,
+                 "min_version": NSNull(), "below_min": false] as [String: Any]
             }
             object["accounts"] = accounts
         }
@@ -160,5 +162,45 @@ struct AccountsDisplayTests {
         #expect(AccountsDisplay.lastRead(utc("2026-11-22T05:00:40Z"), now: now)
             == "Last read by the agent 40 s ago")
         #expect(AccountsDisplay.lastRead(nil, now: now) == "Not read by the agent yet")
+    }
+
+    // MARK: The agent's page
+
+    @Test func anAgentWithoutAccountEntriesShowsOneAccountFromItsCatalogEntry() throws {
+        let read = try status(agents: ["claude", "hermes", "opencode"], accounts: [], signedOut: ["opencode"])
+
+        let hermes = try #require(AccountsDisplay.pageRows(agent: "hermes", status: read, now: now))
+        let opencode = try #require(AccountsDisplay.pageRows(agent: "opencode", status: read, now: now))
+
+        #expect(hermes.map(\.id) == [1])
+        #expect(hermes.map(\.signedIn) == [true])
+        #expect(hermes.map(\.name) == ["Signed in"])
+        #expect(hermes[0].windows.isEmpty && hermes[0].fiveHourPct == nil && !hermes[0].canSwitch)
+        #expect(opencode.map(\.signedIn) == [false])
+    }
+
+    @Test func claudeWithoutCswapShowsTheOneAccountClaudeReports() throws {
+        let read = try status(agents: ["claude"], accounts: [])
+
+        let rows = try #require(AccountsDisplay.pageRows(agent: "claude", status: read, now: now))
+
+        #expect(rows.map(\.id) == [1])
+        #expect(rows.map(\.signedIn) == [true])
+    }
+
+    @Test func accountEntriesComeBeforeTheCatalog() throws {
+        let read = try status(agents: ["claude", "codex"], accounts: [entry("claude", id: 2, label: "work")])
+
+        let rows = try #require(AccountsDisplay.pageRows(agent: "claude", status: read, now: now))
+
+        #expect(rows.map(\.id) == [2])
+        #expect(rows.map(\.name) == ["work"])
+    }
+
+    @Test func notReadYetWithoutAStatusOrACatalogEntry() throws {
+        let read = try status(agents: ["codex"], accounts: [])
+
+        #expect(AccountsDisplay.pageRows(agent: "claude", status: nil, now: now) == nil)
+        #expect(AccountsDisplay.pageRows(agent: "hermes", status: read, now: now) == nil)
     }
 }
