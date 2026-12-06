@@ -17,7 +17,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useArchiveToggle } from '@/components/useArchiveToggle'
 import { effortsFor, fitEffort, modelChoices, modelsFor, pickModel } from '@/lib/agentModels'
 import {
-  accountsOf, activeAccount, agentEntry, agentLabel, defaultMode, hasAccountChoice, modeChoices, switchesAccounts,
+  accountsOf, activeAccount, agentEntry, agentLabel, defaultMode, hasAccountChoice, modeChoices, showsAccountChoice, switchesAccounts,
 } from '@/lib/agents'
 import { restartSession } from '@/lib/modelRestart'
 import { DEFAULT_EFFORT, modeLabel } from '@/lib/sessionOptions'
@@ -117,7 +117,7 @@ export function ResumeDialog({ session, machine, title, onCancel, onSubmit }: {
               {modeChoices(entry, mode).map((m) => <option key={m} value={m}>{modeLabel(m)}</option>)}
             </NativeSelect>
           </Field>
-          {machine && hasAccountChoice(machine, agent) && <AccountSelect machine={machine} agent={agent} value={account} onChange={setAccount} />}
+          {machine && showsAccountChoice(machine, agent, account) && <AccountSelect machine={machine} agent={agent} value={account} onChange={setAccount} />}
           <Field label="Message" htmlFor={ids.message} hint="Optional. Sent as the first prompt.">
             <Textarea
               id={ids.message}

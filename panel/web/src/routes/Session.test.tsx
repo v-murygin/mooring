@@ -319,6 +319,24 @@ describe('Session', () => {
     expect(JSON.parse(posts('/resume')[0][1].body)).toHaveProperty('account', null)
   })
 
+  it('a pin to an account the Mac no longer has shows the choice, so Resume can unpin', async () => {
+    current = detail({ agent: 'hermes', state: 'ended', display_state: 'ended', account: 2 })
+    const answer = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => url === '/_api/machines'
+      ? new Response(JSON.stringify({ machines: [{
+        ...MACHINE,
+        accounts: [{ agent: 'hermes', id: 1, label: 'nous', active: true, signed_in: true, usage: null }],
+        agents: [{ ...MACHINE.agents[0], agent: 'hermes' }],
+      }] }))
+      : answer(url, init))
+    renderSession()
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
+    fireEvent.change(await screen.findByLabelText('Account'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Resume session' }))
+    await waitFor(() => expect(posts('/resume')).toHaveLength(1))
+    expect(JSON.parse(posts('/resume')[0][1].body)).toHaveProperty('account', null)
+  })
+
   it("an unpinned session's Resume dialog starts at the Mac's active account", async () => {
     current = detail({ state: 'ended', display_state: 'ended', account: null })
     renderSession()

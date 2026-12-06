@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  accountsOf, agentEntry, agentLabel, agentsOf, can, canSession, defaultMode, gatesWarning, hasAccountChoice, modesOf,
+  accountsOf, agentEntry, agentLabel, agentsOf, can, canSession, defaultMode, gatesWarning, hasAccountChoice, modesOf, showsAccountChoice,
   offLine, signInLine, startable,
 } from './agents'
 
@@ -75,6 +75,15 @@ describe('agents', () => {
     ] }
     expect(hasAccountChoice(codexTwo, 'codex')).toBe(true)
     expect(hasAccountChoice(null, 'claude')).toBe(false)
+  })
+
+  it('shows the account choice with a choice, or while a pin names an account the Mac no longer has', () => {
+    expect(showsAccountChoice(machine, 'claude', null)).toBe(true)
+    expect(showsAccountChoice(machine, 'codex', null)).toBe(false)
+    expect(showsAccountChoice(machine, 'codex', 1)).toBe(false)
+    expect(showsAccountChoice(machine, 'codex', 2)).toBe(true)
+    expect(showsAccountChoice(machine, 'hermes', 1)).toBe(true)
+    expect(showsAccountChoice(null, 'claude', null)).toBe(false)
   })
 
   it("lists one agent's accounts", () => {

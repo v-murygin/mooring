@@ -32,7 +32,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { FolderRow, Row } from '@/routes/NewSession'
 import { effortsFor, fitEffort, modelChoices, modelsFor, pickModel } from '@/lib/agentModels'
 import {
-  CLAUDE, agentEntry, agentLabel, agentsOf, defaultMode, hasAccountChoice, modeChoices, modesOf, startable,
+  CLAUDE, agentEntry, agentLabel, agentsOf, defaultMode, modeChoices, modesOf, showsAccountChoice, startable,
 } from '@/lib/agents'
 import { canonicalRule, DEFAULT_TZ, nextLine } from '@/lib/schedules'
 import { DEFAULT_EFFORT, modeLabel, withCurrent } from '@/lib/sessionOptions'
@@ -546,7 +546,7 @@ export function ScheduleForm({ schedule, upcoming, onSaved }: {
                   onPick={(path) => { set('cwd', path); setBrowsing(false) }} />
               </li>
             )}
-            {agent !== null && hasAccountChoice(machine, agent) && (
+            {agent !== null && showsAccountChoice(machine, agent, draft.account) && (
               <Row tile={<UserRound aria-hidden="true" strokeWidth={1.75} />} className="py-2.5">
                 <div className="min-w-0 flex-1">
                   <AccountSelect machine={machine} agent={agent} value={draft.account} onChange={(n) => set('account', n)} />

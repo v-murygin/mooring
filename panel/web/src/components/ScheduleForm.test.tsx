@@ -413,6 +413,22 @@ describe('ScheduleForm', () => {
     expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')[0]).toEqual({ account: null })
   })
 
+  it('edit: a pin to an account the Mac no longer has shows the choice, so the owner can clear it', async () => {
+    const one = accounts.filter((a) => !(a.agent === 'claude' && a.id === 2))
+    const fetchMock = stub()
+    const base = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => url === '/_api/machines'
+      ? reply({ machines: machines.map((m) => (m.id === 4 ? { ...m, accounts: one } : m)) })
+      : base(url, init))
+    renderAt('/schedules/1', { ...SCHEDULE, account: 2 })
+    await screen.findByLabelText('Name')
+    expect(screen.getByLabelText('Account')).toHaveTextContent('#2 (no longer on this Mac)')
+    await pick('Account', /^The Mac's active account/)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')).toHaveLength(1))
+    expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')[0]).toEqual({ account: null })
+  })
+
   it("a new schedule runs on the Mac's active account unless pinned, the active one included", async () => {
     const fetchMock = stub()
     renderAt('/schedules/new')

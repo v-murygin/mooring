@@ -53,7 +53,10 @@ export function AccountSelect({
 }) {
   const id = useId()
   const active = activeAccount(machine, agent)
-  if (!active) return null
+  const accounts = accountsOf(machine, agent)
+  // A pin to an account the Mac no longer lists stays visible, so it can be cleared.
+  const stale = value !== null && !accounts.some((a) => a.id === value)
+  if (!active && !stale) return null
   return (
     <Field label="Account" htmlFor={id}>
       <Select value={value === null ? ACTIVE : String(value)}
@@ -62,8 +65,9 @@ export function AccountSelect({
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value={ACTIVE}>The Mac's active account (#{active.id})</SelectItem>
-          {accountsOf(machine, agent).map((a) => (
+          <SelectItem value={ACTIVE}>The Mac's active account{active && ` (#${active.id})`}</SelectItem>
+          {stale && <SelectItem value={String(value)} disabled>#{value} (no longer on this Mac)</SelectItem>}
+          {accounts.map((a) => (
             <SelectItem key={a.id} value={String(a.id)} disabled={!a.signed_in}>
               Pin to {label(a)}{!a.signed_in && ' (signed out)'}
             </SelectItem>
