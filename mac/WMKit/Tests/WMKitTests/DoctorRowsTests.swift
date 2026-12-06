@@ -55,9 +55,14 @@ struct DoctorRowsTests {
         ("restart", "agent_running", .ctl(.restart)),
         ("pair", "paired", .open(.connection, .pairAgain)),
         ("tool:tmux", "tool_tmux", .open(.tools, .runTool(id: "tmux", action: "install"))),
-        ("tool:hermes", "tool_hermes", .open(.tools, .runTool(id: "hermes", action: "install"))),
-        ("tool:hermes:update", "agent_version_hermes", .open(.tools, .runTool(id: "hermes", action: "update"))),
-        ("open_settings:accounts", "codex_homes", .open(.accounts, nil)),
+        ("tool:uv:update", "tool_uv", .open(.tools, .runTool(id: "uv", action: "update"))),
+        ("tool:hermes", "tool_hermes", .open(.agents, .runTool(id: "hermes", action: "install"))),
+        ("tool:hermes:update", "agent_version_hermes", .open(.agents, .runTool(id: "hermes", action: "update"))),
+        ("tool:codex", "tool_codex", .open(.agents, .runTool(id: "codex", action: "install"))),
+        ("tool:claude:update", "agent_version_claude", .open(.agents, .runTool(id: "claude", action: "update"))),
+        ("open_settings:agents:codex", "codex_homes", .open(.agents, .showAgent("codex"))),
+        ("open_settings:agents", "x", .open(.agents, nil)),
+        ("tool:cswap:update", "x", .open(.agents, .runTool(id: "cswap", action: "update"))),
         ("open_settings:agent", "roots", .open(.agent, nil)),
     ])
     func eachFixGoesToItsAction(id: String, check: String, target: DoctorFixTarget) {
@@ -74,8 +79,8 @@ struct DoctorRowsTests {
     /// check access.
     @Test func installCswapInstallsAndCheckCswapAccessChecks() {
         #expect(DoctorRows.target(forFix: "tool:cswap", check: "tool_cswap")
-            == .open(.tools, .runTool(id: "cswap", action: "install")))
-        #expect(DoctorRows.target(forFix: "tool:cswap", check: "cswap_reads") == .open(.tools, .checkCswap))
+            == .open(.agents, .runTool(id: "cswap", action: "install")))
+        #expect(DoctorRows.target(forFix: "tool:cswap", check: "cswap_reads") == .open(.agents, .checkCswap))
     }
 
     @Test func aFixThatAsksFirstEndsInAnEllipsis() {
@@ -84,13 +89,13 @@ struct DoctorRowsTests {
         #expect(DoctorRows.buttonTitle("Install Watchdog", target: .open(.agent, .installWatchdog), restartAsks: false)
             == "Install Watchdog…")
         #expect(DoctorRows.buttonTitle(
-            "Install cswap", target: .open(.tools, .runTool(id: "cswap", action: "install")), restartAsks: false
+            "Install cswap", target: .open(.agents, .runTool(id: "cswap", action: "install")), restartAsks: false
         ) == "Install cswap…")
         #expect(DoctorRows.buttonTitle("Restart Agent", target: .ctl(.restart), restartAsks: true) == "Restart Agent…")
         #expect(DoctorRows.buttonTitle("Restart Agent", target: .ctl(.restart), restartAsks: false) == "Restart Agent")
         #expect(DoctorRows.buttonTitle("Repair Install", target: .open(.agent, .repair), restartAsks: true)
             == "Repair Install")
-        #expect(DoctorRows.buttonTitle("Check cswap Access", target: .open(.tools, .checkCswap), restartAsks: true)
+        #expect(DoctorRows.buttonTitle("Check cswap Access", target: .open(.agents, .checkCswap), restartAsks: true)
             == "Check cswap Access")
     }
 
@@ -104,7 +109,7 @@ struct DoctorRowsTests {
             return DoctorRows.target(forFix: id, check: check.id)
         }
         #expect(fixes.contains(.signIn(agent: "codex", id: 2)))
-        #expect(fixes.contains(.open(.tools, .runTool(id: "hermes", action: "update"))))
+        #expect(fixes.contains(.open(.agents, .runTool(id: "hermes", action: "update"))))
         for bad in ["signin:", "signin:agy", "signin::1", "signin:agy:0", "signin:agy:-1", "signin:agy:x",
                     "signin:agy:1:2", "tool:hermes:remove", "tool::update"] {
             #expect(DoctorRows.target(forFix: bad, check: "x") == nil, "\(bad)")
@@ -114,6 +119,7 @@ struct DoctorRowsTests {
     @Test func anUnknownFixHasNoButton() {
         #expect(DoctorRows.target(forFix: "teleport", check: "x") == nil)
         #expect(DoctorRows.target(forFix: "open_settings:nowhere", check: "x") == nil)
+        #expect(DoctorRows.target(forFix: "open_settings:accounts", check: "x") == nil)
         #expect(DoctorRows.target(forFix: "tool:", check: "x") == nil)
     }
 }

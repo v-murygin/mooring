@@ -1,6 +1,6 @@
 import Foundation
 
-/// One account of one agent as Settings > Accounts shows it.
+/// One account of one agent as its page in Settings > Agents shows it.
 public struct AccountRow: Equatable, Sendable {
     public let agent: String
     /// cswap's number for Claude, the place in `codex_homes` for Codex.
@@ -20,6 +20,15 @@ public struct AccountRow: Equatable, Sendable {
     public let loginExpires: String?
     /// Only cswap switches the account of the whole Mac, so only Claude's inactive rows switch.
     public let canSwitch: Bool
+}
+
+/// What an agent's page shows under Accounts.
+public enum AgentPageAccounts: Equatable, Sendable {
+    /// No status yet, or the agent is not in its catalog.
+    case notRead
+    /// Below its minimum version: an update, not a sign-in, is the next step.
+    case tooOld(String)
+    case rows([AccountRow])
 }
 
 public enum AccountsDisplay {
@@ -114,6 +123,29 @@ public enum AccountsDisplay {
         }
     }
 
+    /// The accounts on an agent's page: its account entries, else one account (id 1) from its
+    /// catalog entry, since only cswap's and Codex's accounts are entries.
+    public static func page(
+        agent: String, status: AgentStatus?, now: Date, timeZone: TimeZone = .current
+    ) -> AgentPageAccounts {
+        guard let status else { return .notRead }
+        if let group = groups(status, now: now, timeZone: timeZone).first(where: { $0.agent == agent }) {
+            return .rows(group.rows)
+        }
+        guard let entry = status.agents.first(where: { $0.agent == agent }) else { return .notRead }
+        // The probe reports an agent below its minimum version as signed out without asking it.
+        if entry.belowMin {
+            return .tooOld(
+                "\(title(agent: agent)) is older than the version Tether needs. Update it, then sign in if it asks."
+            )
+        }
+        return .rows([AccountRow(
+            agent: agent, id: 1, name: "Signed in", email: nil, active: false, signedIn: entry.signedIn,
+            fiveHourPct: nil, sevenDayPct: nil, windows: [],
+            ringDescription: ringDescription(fiveHour: nil, sevenDay: nil), loginExpires: nil, canSwitch: false
+        )])
+    }
+
     public static func lastRead(_ readAt: Date?, now: Date) -> String {
         readAt.map { "Last read by the agent " + Ages.ago($0, now: now) } ?? "Not read by the agent yet"
     }
@@ -123,6 +155,11 @@ extension StatusStore {
     /// Every agent's accounts, with the store's clock.
     public var accountGroups: [(agent: String, title: String, rows: [AccountRow])] {
         agent.map { AccountsDisplay.groups($0, now: now()) } ?? []
+    }
+
+    /// The accounts on an agent's page, with the store's clock.
+    public func pageAccounts(agent name: String) -> AgentPageAccounts {
+        AccountsDisplay.page(agent: name, status: agent, now: now())
     }
 
     /// When the agent last read cswap.

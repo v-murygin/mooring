@@ -12,6 +12,8 @@ public enum SettingsAction: Equatable, Sendable {
     case loginItems
     case checkCswap
     case runTool(id: String, action: String)
+    /// Open this agent's page in the Agents tab.
+    case showAgent(String)
     /// Download the app update on offer, its progress in General.
     case updateApp
 }

@@ -12,6 +12,7 @@ struct GeneralTab: View {
     @Environment(ActionRunner.self) private var runner
     @Environment(LauncherStore.self) private var launcher
     @Environment(LoginItem.self) private var loginItem
+    @Environment(MenuCommands.self) private var commands
 
     @State private var pendingRun: ConfirmedRun?
     @State private var notifications: UNAuthorizationStatus?
@@ -26,6 +27,7 @@ struct GeneralTab: View {
                 setupCard
             }
             icons
+            menuAccounts
             openAtLogin
             notices
             AboutSection()
@@ -178,6 +180,20 @@ struct GeneralTab: View {
             .controlSize(.mini)
             Toggle("Show in Dock", isOn: iconShown(.dock))
                 .controlSize(.mini)
+        }
+    }
+
+    private var menuAccounts: some View {
+        Section {
+            Toggle("Show accounts in the menu", isOn: Binding(
+                get: { preferences.menuShowsAccounts },
+                set: { preferences.menuShowsAccounts = $0 }
+            ))
+            .controlSize(.mini)
+        } footer: {
+            Text(AccountSwitchText.menuFootnote(canSwitch: commands.canSwitchAccounts))
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
     }
 

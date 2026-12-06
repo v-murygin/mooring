@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
-import { accountsOf, activeAccount, switchesAccounts } from '@/lib/agents'
+import { accountsOf, activeAccount, hasAccountChoice, switchesAccounts } from '@/lib/agents'
 import { cn } from '@/lib/utils'
 
 type SwitchMachine = Pick<Machine, 'id' | 'name' | 'accounts' | 'non_ended_sessions'>
@@ -53,7 +53,10 @@ export function AccountSelect({
 }) {
   const id = useId()
   const active = activeAccount(machine, agent)
-  if (!active) return null
+  const accounts = accountsOf(machine, agent)
+  // A pin to an account the Mac no longer lists stays visible, so it can be cleared.
+  const stale = value !== null && !accounts.some((a) => a.id === value)
+  if (!active && !stale) return null
   return (
     <Field label="Account" htmlFor={id}>
       <Select value={value === null ? ACTIVE : String(value)}
@@ -62,8 +65,9 @@ export function AccountSelect({
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value={ACTIVE}>The Mac's active account (#{active.id})</SelectItem>
-          {accountsOf(machine, agent).map((a) => (
+          <SelectItem value={ACTIVE}>The Mac's active account{active && ` (#${active.id})`}</SelectItem>
+          {stale && <SelectItem value={String(value)} disabled>#{value} (no longer on this Mac)</SelectItem>}
+          {accounts.map((a) => (
             <SelectItem key={a.id} value={String(a.id)} disabled={!a.signed_in}>
               Pin to {label(a)}{!a.signed_in && ' (signed out)'}
             </SelectItem>
@@ -79,9 +83,11 @@ export function AccountSelect({
  *  button per non-active account, and a confirmed switch waits for the machine, so an expired
  *  or failed one is said, and `onSwitched` gets the account. With `rows` it is an `ItemGroup`
  *  (a row per account with its meters, and "signed out" for one that is); the button's name
- *  stays "<verb> #n - name" ("Switch to" by default). */
+ *  stays "<verb> #n - name" ("Switch to" by default). `only` limits the rows to one account:
+ *  the information line of a session whose agent has no Mac switch to offer, which has no
+ *  Switch either, however many accounts the agent has. */
 export function AccountSwitch({
-  machine, agent, onSwitched, rows = false, footer, title = 'Accounts', verb = 'Switch to',
+  machine, agent, onSwitched, rows = false, footer, title = 'Accounts', verb = 'Switch to', only,
 }: {
   machine: SwitchMachine
   agent: string
@@ -90,12 +96,14 @@ export function AccountSwitch({
   footer?: ReactNode
   title?: ReactNode
   verb?: string
+  only?: number
 }) {
   const [target, setTarget] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<string | null>(null)
-  const accounts = accountsOf(machine, agent)
-  const switches = switchesAccounts(agent)
+  const all = accountsOf(machine, agent)
+  const accounts = only === undefined ? all : all.filter((a) => a.id === only)
+  const switches = switchesAccounts(agent) && hasAccountChoice(machine, agent) && only === undefined
   if (accounts.length === 0) return null
 
   async function confirm(account: number) {

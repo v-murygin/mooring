@@ -201,7 +201,7 @@ CASES = [
     *((f"signed_in_{agent}", f"signed_in_{agent}", "warn",
        ("action", f"signin:{agent}:{2 if agent == 'claude' else 1}"))
       for agent in registry.AGENTS),
-    ("codex_homes", "codex_homes", "error", ("action", "open_settings:accounts")),
+    ("codex_homes", "codex_homes", "error", ("action", "open_settings:agents:codex")),
     ("codex_signed_in", "codex_signed_in", "warn", ("action", "signin:codex:1")),
     ("tool_tmux", "tool_tmux", "error", ("action", "tool:tmux")),
     ("tool_uv", "tool_uv", "error", ("action", "tool:uv")),
@@ -628,7 +628,7 @@ def test_codex_home_not_a_folder_is_error(doc, mac):
     result = doc.results()["codex_homes"]
     assert (result["ok"], result["severity"], result["detail"]) == (
         False, "error", f"Not a readable folder: {file}")
-    assert result["fix"] == doctor.action("open_settings:accounts", "Open Accounts Settings")
+    assert result["fix"] == doctor.action("open_settings:agents:codex", "Open Codex Settings")
 
 
 def test_codex_home_signed_out_names_it(doc, mac):

@@ -1,39 +1,34 @@
-import AppKit
 import SwiftUI
 import WMKit
 
-/// Every coding agent Tether can run on this Mac. The built-in ones come from `wm tools` with
-/// their Install, Update and Sign In buttons; each but Claude has an on/off switch, written to
+/// Every coding agent Tether can run on this Mac, one line each; a line opens the agent's page.
+/// The built-in ones come from `wm tools`; each but Claude has an on/off switch, written to
 /// `disabled_agents`. The owner's ACP agents (`custom_agents`) are added, edited and removed here.
 struct AgentsTab: View {
+    @Environment(SettingsRouter.self) private var router
     @Environment(StatusStore.self) private var status
     @Environment(ToolsStore.self) private var tools
     @Environment(ConfigStore.self) private var config
     @Environment(ActionRunner.self) private var runner
     @Environment(MenuCommands.self) private var menu
 
+    @State private var path: [String] = []
     @State private var pendingRun: ConfirmedRun?
-    @State private var copied: String?
     /// Why the last switch, edit or Terminal run failed.
     @State private var problem: String?
     @State private var editing: SheetTarget?
     @State private var removing: CustomAgent?
     @State private var restartAsk: AgentConfirm?
+    @State private var route = AgentRoute()
 
     var body: some View {
-        Form {
-            if let problem {
-                Section {
-                    Label(problem, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
+        NavigationStack(path: $path) {
+            list
+                .navigationDestination(for: String.self) { agent in
+                    page(agent)
+                        .navigationBarBackButtonHidden()
                 }
-            }
-            builtInSection
-            customSection
         }
-        .formStyle(.grouped)
-        .settingsPane()
         .confirmsRun($pendingRun, onAlternate: openInTerminal) { run in
             if case .tool(let id, _) = run.key { tools.runStarting(tool: id) }
         }
@@ -68,17 +63,49 @@ struct AgentsTab: View {
         }
         .task { await config.load() }
         .task { await tools.refreshOnOpen() }
+        .onChange(of: router.pendingAction, initial: true) { takeRoutedAction() }
+        .onChange(of: tools.report) { takeRoutedAction() }
+        .onChange(of: tools.locked(by: runner)) { takeRoutedAction() }
+        .onChange(of: rows.map(\.id)) { _, ids in
+            guard tools.report != nil, config.config != nil else { return }
+            path.removeAll { !ids.contains($0) }
+        }
+    }
+
+    private var list: some View {
+        Form {
+            if let problem {
+                Section {
+                    Label(problem, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            }
+            builtInSection
+            customSection
+        }
+        .formStyle(.grouped)
+        .settingsPane()
+    }
+
+    private func page(_ agent: String) -> some View {
+        let row = rows.first { $0.id == agent }
+        return AgentPage(
+            agent: agent, problem: problem,
+            toggle: row.flatMap { $0.hasSwitch ? AnyView(toggle($0.id, name: $0.name)) : nil },
+            editable: editable, press: press,
+            edit: { editing = SheetTarget(agent: $0) }, remove: { removing = $0 },
+            back: { path.removeAll() }
+        )
     }
 
     // MARK: Built-in agents
 
     private var builtInSection: some View {
         Section {
-            if let report = tools.report {
-                ForEach(report.tools.filter { $0.group == "agent" }, id: \.id) { tool in
-                    ToolRowView(tool: tool, copied: $copied, press: press, copy: copy,
-                                accessory: CustomAgentEdit.hasSwitch(agent: tool.id, found: tool.found)
-                                    ? AnyView(toggle(tool.id, name: tool.name)) : nil)
+            if tools.report != nil {
+                ForEach(rows.filter { !$0.isCustom }) { row in
+                    listRow(row)
                 }
             } else {
                 Text(tools.problem ?? "Looking for the agents…")
@@ -96,8 +123,8 @@ struct AgentsTab: View {
 
     private var customSection: some View {
         Section {
-            ForEach(customAgents) { agent in
-                customRow(agent)
+            ForEach(rows.filter(\.isCustom)) { row in
+                listRow(row)
             }
             ForEach(config.config?.config.skippedAgents ?? [], id: \.name) { skipped in
                 Label("\(skipped.name) is not used: \(skipped.reason)", systemImage: "exclamationmark.triangle")
@@ -120,37 +147,29 @@ struct AgentsTab: View {
         }
     }
 
-    private func customRow(_ agent: CustomAgent) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(agent.shownName)
-                Text(CustomAgentEdit.commandLine(agent))
-                    .font(.callout.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(CustomAgentEdit.commandLine(agent))
-            }
-            Spacer(minLength: 12)
-            toggle(agent.name, name: agent.shownName)
-            Menu {
-                Button("Edit…") { editing = SheetTarget(agent: agent) }
-                Button("Remove…", role: .destructive) { removing = agent }
-            } label: {
-                Label("More", systemImage: "ellipsis.circle")
-                    .labelStyle(.iconOnly)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .disabled(!editable)
+    private func listRow(_ row: AgentListRow) -> some View {
+        let custom = customAgents.first { $0.name == row.id && row.isCustom }
+        return AgentListRowView(
+            row: row, status: symbol(of: row), commandLine: custom.map(CustomAgentEdit.commandLine),
+            open: { path = [row.id] }
+        ) {
+            if row.hasSwitch { toggle(row.id, name: row.name) }
         }
         .contextMenu {
-            Button("Edit…") { editing = SheetTarget(agent: agent) }
-                .disabled(!editable)
-            Button("Remove…", role: .destructive) { removing = agent }
-                .disabled(!editable)
+            if let custom {
+                Button("Edit…") { editing = SheetTarget(agent: custom) }
+                    .disabled(!editable)
+                Button("Remove…", role: .destructive) { removing = custom }
+                    .disabled(!editable)
+            }
         }
+    }
+
+    /// Nil while one of the agent's tool runs goes.
+    private func symbol(of row: AgentListRow) -> ToolStatus? {
+        guard !row.isCustom, let tool = tools.report?.tools.first(where: { $0.id == row.id }) else { return .found }
+        if tools.progress(for: tool.id, runner: runner)?.isRunning == true { return nil }
+        return ToolRowDisplay.status(tool)
     }
 
     private func toggle(_ agent: String, name: String) -> some View {
@@ -178,6 +197,12 @@ struct AgentsTab: View {
 
     private var disabled: [String] { config.config?.config.disabledAgents ?? [] }
     private var customAgents: [CustomAgent] { config.config?.config.customAgents ?? [] }
+    private var rows: [AgentListRow] {
+        AgentListRows.make(
+            tools: tools.report?.tools ?? [], status: status.agent, now: status.now(), custom: customAgents,
+            disabled: disabled
+        )
+    }
     private var editable: Bool { config.config != nil && config.saving == nil }
 
     private func takenNames(except agent: CustomAgent?) -> [String] {
@@ -233,22 +258,10 @@ struct AgentsTab: View {
                 confirm: request.confirm, command: request.command, key: .tool(id: tool.id, action: action.id),
                 title: request.title
             )
-        case .copy(let text):
-            copy(text, key: tool.id + action.id)
         case .check:
             Task { await tools.checkCswap() }
-        case .refused:
+        case .copy, .refused:
             break
-        }
-    }
-
-    private func copy(_ text: String, key: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        copied = key
-        Task {
-            try? await Task.sleep(for: .seconds(2))
-            if copied == key { copied = nil }
         }
     }
 
@@ -256,6 +269,46 @@ struct AgentsTab: View {
         guard case .tool(let id, let action) = run.key else { return }
         problem = menu.openToolInTerminal(tool: id, action: action)
         if problem == nil { tools.startFollowingTerminalRun() }
+    }
+
+    // MARK: Routes
+
+    /// A route from the menu or the doctor opens an agent's page once; a tool run there (cswap's
+    /// on Claude Code's page) waits, as in Tools, while another action holds the agent.
+    private func takeRoutedAction() {
+        guard router.tab == .agents, let pending = router.pendingAction else { return }
+        if let agent = route.pageToOpen(for: pending) { show(agent) }
+        switch pending {
+        case .showAgent:
+            take()
+        case .checkCswap:
+            guard !tools.locked(by: runner) else { return }
+            take()
+            if tools.refusal == nil { Task { await tools.checkCswap() } }
+        case .runTool(let id, let action) where AgentRoute.page(for: pending) != nil:
+            guard let report = tools.report, !tools.locked(by: runner) else { return }
+            take()
+            guard let tool = report.tools.first(where: { $0.id == id }),
+                  let action = tool.actions.first(where: { $0.id == action })
+            else { return }
+            press(tool, action)
+        default:
+            return
+        }
+    }
+
+    private func take() {
+        _ = router.takeAction()
+        route.taken()
+    }
+
+    /// An agent the rows do not have opens nothing once they are read; before, the page waits
+    /// for them and closes if its agent is not there.
+    private func show(_ agent: String) {
+        guard tools.report == nil || config.config == nil || rows.contains(where: { $0.id == agent }) else {
+            return
+        }
+        path = [agent]
     }
 }
 

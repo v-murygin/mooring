@@ -199,7 +199,7 @@ Names, not links: search for them. Each component's README has its run and test 
 - `Contract/` holds JSON samples of the CLI's answers, the two status files and `gh release view`. The agent's tests and the Swift tests both read them, so the two sides cannot drift.
 - **Tools by group.** `tether tools` rows carry a `group` (`agent`, `accounts`, `system`, `helper`); `Logic/ToolGroups` sections Settings > Tools by it, so an agent the app does not know yet still lands in Agents. Install, update and sign-in commands come from the agent's fixed catalog, never from the app.
 - **Accounts per agent.** `status.json` carries `agents` (version, signed in, models, minimum version) and `accounts` for every agent, and `cswap` for cswap's own read. `Logic/AccountsDisplay` and `MenuRows` group the accounts by agent, Claude first; only Claude's rows switch. `Logic/CodexHomesEdit` edits `codex_homes`, written through `tether config set`.
-- **Doctor and sign-in.** The doctor's checks per agent come from the registry; a fix is `tool:<agent>` (Install), `tool:<agent>:update`, `signin:<agent>:<id>` or `open_settings:accounts`. Sign In writes `wm-signin-<agent>-<id>.command` (`Logic/SignInTerminalFile`), which holds only the path of `tether`, an agent name from the registry and an integer, and opens it with Terminal.
+- **Doctor and sign-in.** The doctor's checks per agent come from the registry; a fix is `tool:<agent>` (Install), `tool:<agent>:update`, `signin:<agent>:<id>` or `open_settings:agents:<agent>`. Sign In writes `wm-signin-<agent>-<id>.command` (`Logic/SignInTerminalFile`), which holds only the path of `tether`, an agent name from the registry and an integer, and opens it with Terminal.
 
 ### Shared
 

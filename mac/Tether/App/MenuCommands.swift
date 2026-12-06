@@ -113,7 +113,7 @@ final class MenuCommands {
     func choose(_ action: MenuAccountAction) {
         switch action {
         case .switchTo(let number, let name): switchAccount(number: number, name: name)
-        case .openSettings: showSettings(.accounts)
+        case .openAgent(let id): showSettings(.agents, action: .showAgent(id))
         case .nothing: break
         }
     }

@@ -2,7 +2,7 @@
 
 The agent is the `tether` program that runs on each Mac. It runs the Mac's platform sessions headless in tmux, watches the Claude Code sessions you start by hand, and talks to the server. This page installs it, pairs it, updates it and removes it, and lists where its files live. The server side (apps, domain, environment variables) is in [deploy.md](../deploy.md). The menu bar app is in [mac-app.md](mac-app.md). When something fails, see [troubleshooting.md](troubleshooting.md).
 
-Prerequisites: macOS, [uv](https://docs.astral.sh/uv/), tmux, git and Claude Code. The Mac app's Settings > Tools (or `tether tools`) checks and installs them, and also Codex, Hermes Agent, Antigravity CLI and OpenCode, which are optional: `tether tools run <agent> install` or Install in Settings > Tools runs the vendor's own installer line, shown in full first. `tether doctor` (Settings > Diagnostics) then checks each installed agent for its version and its sign-in.
+Prerequisites: macOS, [uv](https://docs.astral.sh/uv/), tmux, git and Claude Code. The Mac app's Settings > Tools and Settings > Agents (or `tether tools`) check and install them, and also Codex, Hermes Agent, Antigravity CLI and OpenCode, which are optional: `tether tools run <agent> install` or Install on the agent's page in Settings > Agents runs the vendor's own installer line, shown in full first. `tether doctor` (Settings > Diagnostics) then checks each installed agent for its version and its sign-in.
 
 ## Install
 
@@ -53,7 +53,7 @@ To take a machine out again, see [Remove a machine](#remove-a-machine).
 
 ## cswap, first use at the console
 
-If the Mac uses cswap for several accounts, check once that the agent can read them: Settings > Accounts > Check cswap Access in the Mac app, or `tether tools prepare cswap` in a Terminal at the Mac. The app shows how many accounts this login session reads and when the agent last read them; the command prints the count and the active account. Over SSH the check refuses ("Run this from the Mac's own screen").
+If the Mac uses cswap for several accounts, check once that the agent can read them: Check cswap Access on Claude Code's page in the Mac app's Settings > Agents, or `tether tools prepare cswap` in a Terminal at the Mac. The app shows how many accounts this login session reads and when the agent last read them; the command prints the count and the active account. Over SSH the check refuses ("Run this from the Mac's own screen").
 
 Only when the check fails, or `tether doctor` reports "The agent reads cswap" as failing, do this once while sitting at the Mac. A Keychain access prompt appears only on the console, never over SSH or from a background job, so a call from the launchd context would block unanswered.
 
@@ -70,7 +70,7 @@ A session runs on the Mac's active account by default and follows it: a `cswap s
 
 To run Codex sessions, install the Codex CLI on the Mac so `codex` is on the agent's PATH, then sign it in once: `codex login` in the machine shell (or a Terminal at the Mac). Tether finds it within a minute while no Codex entry is listed, or at once after an agent restart (once listed, the version is checked hourly); its models then appear in the panel's agent picker, and whether it is signed in follows the account read every 5 minutes. Tether never reads Codex's sign-in file: it asks `codex app-server` for the account and its limits every 5 minutes.
 
-Each Codex account is a `CODEX_HOME` folder listed in `codex_homes` in `config.toml` ([configuration](../reference/configuration.md)); the default is `~/.codex` alone. For a second account, create the folder (Codex refuses a `CODEX_HOME` that does not exist, so `mkdir ~/.codex-work` first), sign it in with `CODEX_HOME=~/.codex-work codex login`, add it with `codex_homes = ["~/.codex", "~/.codex-work"]` (or `tether config set codex_homes '["~/.codex", "~/.codex-work"]'`, or Add Folder... in the Mac app's Settings > Accounts), and restart the agent. `tether accounts signin codex 2` (or Sign In... in the app) runs `codex login` for the second folder. A session started without an account runs in the first folder; one started on account 2 runs in the second.
+Each Codex account is a `CODEX_HOME` folder listed in `codex_homes` in `config.toml` ([configuration](../reference/configuration.md)); the default is `~/.codex` alone. For a second account, create the folder (Codex refuses a `CODEX_HOME` that does not exist, so `mkdir ~/.codex-work` first), sign it in with `CODEX_HOME=~/.codex-work codex login`, add it with `codex_homes = ["~/.codex", "~/.codex-work"]` (or `tether config set codex_homes '["~/.codex", "~/.codex-work"]'`, or Add Account... on Codex's page in the Mac app's Settings > Agents), and restart the agent. `tether accounts signin codex 2` (or Sign In... in the app) runs `codex login` for the second folder. A session started without an account runs in the first folder; one started on account 2 runs in the second.
 
 ## Hermes, agy and OpenCode
 

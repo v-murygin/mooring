@@ -3,7 +3,7 @@ import SwiftUI
 import WMKit
 
 /// Codex's accounts: one `CODEX_HOME` folder each, in the order of `codex_homes`, with Sign In,
-/// Move Up and Remove per folder and Add Folder... below. Each change goes to
+/// Make Default and Remove per folder and Add Account... below. Each change goes to
 /// `tether config set codex_homes`.
 struct CodexHomesSection: View {
     @Environment(StatusStore.self) private var status
@@ -19,7 +19,7 @@ struct CodexHomesSection: View {
     var body: some View {
         Section {
             if homes.isEmpty {
-                Text(config.config == nil ? "Reading the folders…" : "No Codex folders.")
+                Text(config.config == nil ? "Reading the folders…" : "No Codex accounts.")
                     .foregroundStyle(.secondary)
             }
             ForEach(Array(homes.enumerated()), id: \.offset) { index, home in
@@ -32,13 +32,14 @@ struct CodexHomesSection: View {
                     ProgressView()
                         .controlSize(.small)
                 }
-                Button("Add Folder…") { choosing = true }
+                Button("Add Account…") { choosing = true }
                     .disabled(!editable)
             }
         } header: {
-            Text(AccountsDisplay.title(agent: Self.agent))
+            Text("Accounts")
         } footer: {
-            Text("A Codex session without an account uses the first folder. Sign In opens Terminal.")
+            Text("A Codex session without an account uses the default account, the first one. "
+                + "Sign In opens Terminal.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -78,27 +79,15 @@ struct CodexHomesSection: View {
             active: account?.active ?? false, subtitle: home, lines: account?.windows ?? [],
             fiveHour: account?.fiveHourPct, sevenDay: account?.sevenDayPct
         ) {
-            HStack(spacing: 6) {
-                Button("Sign In…") {
-                    problem = commands.openSignInInTerminal(agent: Self.agent, id: index + 1)
-                }
-                .help("Signs this folder in to Codex in a Terminal window")
-                Button {
-                    save(CodexHomesEdit.moveToTop(at: index, in: homes))
-                } label: {
-                    Label("Move Up", systemImage: "arrow.up.to.line")
-                        .labelStyle(.iconOnly)
-                }
-                .help("Move Up: make this the folder a session without an account uses")
-                .disabled(!editable || index == 0)
-                Button {
-                    removing = index
-                } label: {
-                    Label("Remove", systemImage: "minus.circle")
-                        .labelStyle(.iconOnly)
-                }
-                .help("Remove this folder from Tether")
-                .disabled(!editable || homes.count < 2)
+            AccountRowActions(signedIn: signedIn, alwaysShowsMenu: true) {
+                problem = commands.openSignInInTerminal(agent: Self.agent, id: index + 1)
+            } buttons: {
+                EmptyView()
+            } menuItems: {
+                Button("Make Default") { save(CodexHomesEdit.moveToTop(at: index, in: homes)) }
+                    .disabled(!editable || index == 0)
+                Button("Remove…", role: .destructive) { removing = index }
+                    .disabled(!editable || homes.count < 2)
             }
         }
     }

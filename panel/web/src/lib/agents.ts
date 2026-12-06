@@ -92,6 +92,16 @@ export function accountsOf(machine: WithAccounts, agent: string): Account[] {
   return (machine?.accounts ?? []).filter((a) => a.agent === agent)
 }
 
+/** Two or more accounts of the agent on the Mac: only then is there an account to choose. */
+export const hasAccountChoice = (machine: WithAccounts, agent: string): boolean =>
+  accountsOf(machine, agent).length >= 2
+
+/** The Account choice shows with a choice, and also while `value` pins an account the Mac no
+ *  longer lists, so the owner can unpin it: a stale pin is refused as `unknown_account`. */
+export const showsAccountChoice = (machine: WithAccounts, agent: string, value: number | null): boolean =>
+  !!machine && (hasAccountChoice(machine, agent)
+    || (value !== null && !accountsOf(machine, agent).some((a) => a.id === value)))
+
 /** The account a session of `agent` without one runs on; null with none. */
 export function activeAccount(machine: WithAccounts, agent: string): Account | null {
   return accountsOf(machine, agent).find((a) => a.active) ?? null

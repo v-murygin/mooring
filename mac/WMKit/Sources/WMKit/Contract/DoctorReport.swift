@@ -43,7 +43,7 @@ public struct DoctorCheck: Decodable, Sendable, Equatable {
 
 public enum DoctorFix: Decodable, Sendable, Equatable {
     /// A button: `start`, `restart`, `repair`, `install_watchdog`, `pair`, `tool:<id>`,
-    /// `tool:<id>:update`, `signin:<agent>:<id>` or `open_settings:<tab>`.
+    /// `tool:<id>:update`, `signin:<agent>:<id>` or `open_settings:<tab>` or `open_settings:agents:<id>`.
     case action(id: String, label: String)
     case copy(text: String, label: String)
     case info(text: String)

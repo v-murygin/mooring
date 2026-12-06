@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  accountsOf, agentEntry, agentLabel, agentsOf, can, canSession, defaultMode, gatesWarning, modesOf, offLine,
-  signInLine, startable,
+  accountsOf, agentEntry, agentLabel, agentsOf, can, canSession, defaultMode, gatesWarning, hasAccountChoice, modesOf, showsAccountChoice,
+  offLine, signInLine, startable,
 } from './agents'
 
 const CLAUDE_CAPS = {
@@ -63,6 +63,27 @@ describe('agents', () => {
     expect(canSession({ agent: 'codex' }, machine, 'plan_mode')).toBe(false)
     expect(canSession({ agent: 'codex', capabilities: { plan_mode: true } }, machine, 'plan_mode')).toBe(true)
     expect(canSession({ agent: 'codex', capabilities: null }, null, 'live_effort')).toBe(false)
+  })
+
+  it('has an account choice only with two or more accounts of the agent', () => {
+    expect(hasAccountChoice(machine, 'claude')).toBe(true)
+    expect(hasAccountChoice(machine, 'codex')).toBe(false)
+    expect(hasAccountChoice(machine, 'hermes')).toBe(false)
+    const codexTwo = { accounts: [
+      { agent: 'codex', id: 1, label: 'a', active: true, signed_in: true, usage: null },
+      { agent: 'codex', id: 2, label: 'b', active: false, signed_in: true, usage: null },
+    ] }
+    expect(hasAccountChoice(codexTwo, 'codex')).toBe(true)
+    expect(hasAccountChoice(null, 'claude')).toBe(false)
+  })
+
+  it('shows the account choice with a choice, or while a pin names an account the Mac no longer has', () => {
+    expect(showsAccountChoice(machine, 'claude', null)).toBe(true)
+    expect(showsAccountChoice(machine, 'codex', null)).toBe(false)
+    expect(showsAccountChoice(machine, 'codex', 1)).toBe(false)
+    expect(showsAccountChoice(machine, 'codex', 2)).toBe(true)
+    expect(showsAccountChoice(machine, 'hermes', 1)).toBe(true)
+    expect(showsAccountChoice(null, 'claude', null)).toBe(false)
   })
 
   it("lists one agent's accounts", () => {

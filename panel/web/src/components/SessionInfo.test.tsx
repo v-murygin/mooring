@@ -190,12 +190,37 @@ describe('SessionInfo', () => {
     expect(screen.getByText('Hermes runs shell commands without asking, in every mode')).toBeInTheDocument()
   })
 
-  it("a Codex session shows Codex's accounts, which do not switch", () => {
-    renderInfo(detail({ agent: 'codex', account: null }), { machine: MACHINE })
+  const USAGE = { fiveHour: { pct: 12 }, sevenDay: { pct: 34 } }
+
+  it("a Codex session shows its account and limits as information, with no switch", () => {
+    const codex = { agent: 'codex', id: 1, label: 'me@example.com', active: true, signed_in: true, usage: USAGE }
+    renderInfo(detail({ agent: 'codex', account: null }),
+      { machine: { ...MACHINE, accounts: [...MACHINE.accounts!.slice(0, 2), codex] } })
     expect(screen.getByText("#1 - me@example.com, the Mac's active account")).toBeInTheDocument()
     const group = screen.getByRole('region', { name: 'Account' })
     expect(within(group).getByText('me@example.com')).toBeInTheDocument()
     expect(within(group).queryByText('a@x')).toBeNull()
+    expect(within(group).getByRole('meter', { name: '5 h usage' })).toHaveAttribute('aria-valuenow', '12')
+    expect(within(group).getByRole('meter', { name: '7 d usage' })).toHaveAttribute('aria-valuenow', '34')
+    expect(within(group).queryAllByRole('button')).toHaveLength(0)
+  })
+
+  it('a Hermes session shows its account and limits without a switch', () => {
+    const hermes = { agent: 'hermes', id: 1, label: 'nous', active: true, signed_in: true, usage: USAGE }
+    renderInfo(detail({ agent: 'hermes', account: null }),
+      { machine: { ...MACHINE, accounts: [...MACHINE.accounts!, hermes] } })
+    expect(screen.getByText("#1 - nous, the Mac's active account")).toBeInTheDocument()
+    const group = screen.getByRole('region', { name: 'Account' })
+    expect(within(group).getByRole('meter', { name: '5 h usage' })).toHaveAttribute('aria-valuenow', '12')
+    expect(within(group).queryAllByRole('button')).toHaveLength(0)
+  })
+
+  it('a Claude session with one account shows its limits and has no switch', () => {
+    const one = { ...MACHINE.accounts![0], usage: USAGE }
+    renderInfo(detail({ account: null }), { machine: { ...MACHINE, accounts: [one] } })
+    expect(screen.getByText("#1 - a@x, the Mac's active account")).toBeInTheDocument()
+    const group = screen.getByRole('region', { name: 'Account' })
+    expect(within(group).getByRole('meter', { name: '7 d usage' })).toHaveAttribute('aria-valuenow', '34')
     expect(within(group).queryAllByRole('button')).toHaveLength(0)
   })
 

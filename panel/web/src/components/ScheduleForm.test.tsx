@@ -9,6 +9,7 @@ const accounts = [
   { agent: 'claude', id: 1, label: 'a@x', active: true, signed_in: true, usage: null },
   { agent: 'claude', id: 2, label: 'work', active: false, signed_in: true, usage: null },
   { agent: 'codex', id: 1, label: 'me@example.com', active: true, signed_in: true, usage: null },
+  { agent: 'codex', id: 2, label: 'Codex 2', active: false, signed_in: true, usage: null },
 ]
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 const agents = [{
@@ -241,6 +242,21 @@ describe('ScheduleForm', () => {
     expect(await screen.findByText('schedule page')).toBeInTheDocument()
   })
 
+  it('a schedule of a one-account agent has no Account row', async () => {
+    const one = accounts.filter((a) => !(a.agent === 'codex' && a.id === 2))
+    const fetchMock = stub()
+    const base = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => url === '/_api/machines'
+      ? reply({ machines: machines.map((m) => (m.id === 4 ? { ...m, accounts: one } : m)) })
+      : base(url, init))
+    renderAt('/schedules/new')
+    await screen.findByLabelText('Name')
+    fireEvent.click(screen.getByRole('button', { name: '/work/a' }))
+    expect(screen.getByLabelText('Account')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
+    expect(screen.queryByLabelText('Account')).toBeNull()
+  })
+
   it("a Codex schedule takes Codex's models, modes and accounts", async () => {
     const fetchMock = stub()
     renderAt('/schedules/new')
@@ -391,6 +407,22 @@ describe('ScheduleForm', () => {
     renderAt('/schedules/1', { ...SCHEDULE, machine_id: 5, machine_name: 'mini', cwd: '/work/m', account: 2 })
     await screen.findByLabelText('Name')
     expect(screen.getByLabelText('Account')).toHaveTextContent('Pin to #2 - work')
+    await pick('Account', /^The Mac's active account/)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')).toHaveLength(1))
+    expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')[0]).toEqual({ account: null })
+  })
+
+  it('edit: a pin to an account the Mac no longer has shows the choice, so the owner can clear it', async () => {
+    const one = accounts.filter((a) => !(a.agent === 'claude' && a.id === 2))
+    const fetchMock = stub()
+    const base = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => url === '/_api/machines'
+      ? reply({ machines: machines.map((m) => (m.id === 4 ? { ...m, accounts: one } : m)) })
+      : base(url, init))
+    renderAt('/schedules/1', { ...SCHEDULE, account: 2 })
+    await screen.findByLabelText('Name')
+    expect(screen.getByLabelText('Account')).toHaveTextContent('#2 (no longer on this Mac)')
     await pick('Account', /^The Mac's active account/)
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(bodies(fetchMock, '/_api/schedules/1', 'PATCH')).toHaveLength(1))

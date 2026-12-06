@@ -27,8 +27,8 @@ public enum AccountSwitchText {
 
     public static func menuFootnote(canSwitch: Bool) -> String {
         canSwitch
-            ? "Accounts stay here; you can switch them here or in the panel."
-            : "Accounts stay here; you can switch them in the panel."
+            ? "The menu lists each agent's accounts and switches Claude's; so do Claude Code's page and the panel."
+            : "The menu lists each agent's accounts; switch Claude's in the panel."
     }
 
     /// An agent that cannot switch leaves the switching to the panel.

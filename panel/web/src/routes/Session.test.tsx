@@ -300,6 +300,43 @@ describe('Session', () => {
     expect(JSON.parse(posts('/resume')[0][1].body)).toHaveProperty('account', null)
   })
 
+  it('the Resume dialog of a one-account agent has no account choice and still sends the pin', async () => {
+    current = detail({ agent: 'hermes', state: 'ended', display_state: 'ended', account: null })
+    const answer = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => url === '/_api/machines'
+      ? new Response(JSON.stringify({ machines: [{
+        ...MACHINE,
+        accounts: [{ agent: 'hermes', id: 1, label: 'nous', active: true, signed_in: true, usage: null }],
+        agents: [{ ...MACHINE.agents[0], agent: 'hermes' }],
+      }] }))
+      : answer(url, init))
+    renderSession()
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
+    await screen.findByLabelText('Message')
+    expect(screen.queryByLabelText('Account')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Resume session' }))
+    await waitFor(() => expect(posts('/resume')).toHaveLength(1))
+    expect(JSON.parse(posts('/resume')[0][1].body)).toHaveProperty('account', null)
+  })
+
+  it('a pin to an account the Mac no longer has shows the choice, so Resume can unpin', async () => {
+    current = detail({ agent: 'hermes', state: 'ended', display_state: 'ended', account: 2 })
+    const answer = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => url === '/_api/machines'
+      ? new Response(JSON.stringify({ machines: [{
+        ...MACHINE,
+        accounts: [{ agent: 'hermes', id: 1, label: 'nous', active: true, signed_in: true, usage: null }],
+        agents: [{ ...MACHINE.agents[0], agent: 'hermes' }],
+      }] }))
+      : answer(url, init))
+    renderSession()
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
+    fireEvent.change(await screen.findByLabelText('Account'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Resume session' }))
+    await waitFor(() => expect(posts('/resume')).toHaveLength(1))
+    expect(JSON.parse(posts('/resume')[0][1].body)).toHaveProperty('account', null)
+  })
+
   it("an unpinned session's Resume dialog starts at the Mac's active account", async () => {
     current = detail({ state: 'ended', display_state: 'ended', account: null })
     renderSession()
@@ -366,6 +403,22 @@ describe('Session', () => {
       const notice = await screen.findByRole('region', { name: 'Usage limit reached' })
       expect(within(notice).getByRole('button', { name: 'Continue as #1 - a@x' })).toBeInTheDocument()
       expect(within(notice).queryByRole('button', { name: /#3/ })).toBeNull()
+    })
+
+    it('a one-account agent shows no usage-limit choice of accounts', async () => {
+      current = paused({ agent: 'codex', account: 2 })
+      const answer = fetchMock.getMockImplementation()!
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => url === '/_api/machines'
+        ? new Response(JSON.stringify({ machines: [{ ...MACHINE, accounts: [
+          { agent: 'codex', id: 1, label: 'a', active: true, signed_in: true, usage: null },
+        ] }] }))
+        : answer(url, init))
+      renderSession()
+      await screen.findByRole('button', { name: 'Session info' })
+      await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u === '/_api/machines')).toBe(true))
+      await new Promise((r) => setTimeout(r, 50))
+      expect(screen.queryByRole('region', { name: 'Usage limit reached' })).toBeNull()
+      expect(screen.queryByRole('button', { name: /^Continue as/ })).toBeNull()
     })
 
     it('a session with no usage limit shows no such notice', async () => {
