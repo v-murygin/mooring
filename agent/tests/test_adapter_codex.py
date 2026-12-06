@@ -186,7 +186,7 @@ def test_command_approval_round_trip():
     script.run()  # the fixture's own decisions: accept, then decline
     approvals = peer.of("agent.approval")
     assert [a.fields["kind"] for a in approvals] == ["command", "command"]
-    assert approvals[0].fields["tool_name"] == "commandExecution"
+    assert approvals[0].fields["tool_name"] == "Shell"
     assert approvals[0].fields["options"] == ["allow", "allow_always", "deny"]
     assert [r.fields["decision"] for r in peer.of("agent.resolved")] == ["allow", "deny"]
     assert peer.adapter.held() == []
@@ -214,7 +214,7 @@ def test_file_change_approval_is_edit():
     peer = script.peer
     script.run()
     (approval,) = peer.of("agent.approval")
-    assert approval.fields["kind"] == "edit" and approval.fields["tool_name"] == "fileChange"
+    assert approval.fields["kind"] == "edit" and approval.fields["tool_name"] == "Edit"
     item_id = _out("turn-file-change", "item/fileChange/requestApproval")["params"]["itemId"]
     marks = [u for u in peer.items if u["id"] == item_id and "request_id" in u]
     assert [m["request_id"] for m in marks][:1] == [approval.fields["request_id"]]

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { ChevronRight, FileDiff as FileDiffIcon, FolderGit2, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { ChevronRight, FileDiff as FileDiffIcon, FolderGit2, RefreshCw, WifiOff } from 'lucide-react'
 
 import { ApiError } from '@/api/client'
 import {
@@ -34,13 +34,13 @@ export function ChangesSummary({ files }: { files: ChangedFile[] }) {
   return <>{`${files.length} ${files.length === 1 ? 'file' : 'files'}, +${added} -${removed}`}</>
 }
 
-type Failure = { kind: 'empty' | 'notice'; text: string }
+type Failure = { kind: 'empty' | 'notice' | 'offline'; text: string }
 
 /** What a refused agent query says: the relay's 503 and 504,
  *  the agent's reasons as the shim's 409 detail, anything else verbatim. */
 function failure(err: unknown): Failure {
   if (!(err instanceof ApiError)) return { kind: 'notice', text: 'core did not answer' }
-  if (err.status === 503) return { kind: 'notice', text: 'Mac offline' }
+  if (err.status === 503) return { kind: 'offline', text: 'The changes show when the Mac is back' }
   if (err.status === 504) return { kind: 'notice', text: 'No answer from the Mac - Refresh' }
   switch (err.detail) {
     case 'not_a_repo': return { kind: 'empty', text: 'Not a git repository' }
@@ -65,7 +65,11 @@ function failure(err: unknown): Failure {
  *
  *  A row opens its file's diff under it: one at a time on a phone, any
  *  number from 768. An open diff is read again after each new list. */
-export function ChangesView({ session }: { session: SessionRow }) {
+export function ChangesView({ session, offlineHelp = null }: {
+  session: SessionRow
+  /** What to check about the Mac, under the offline state as in the chat. */
+  offlineHelp?: ReactNode
+}) {
   const id = session.id
   const [changes, setChanges] = useState<Changes | null>(null)
   const [error, setError] = useState<Failure | null>(null)
@@ -106,13 +110,16 @@ export function ChangesView({ session }: { session: SessionRow }) {
     if (was !== state && (state === 'idle' || state === 'ended')) void load()
   }, [state, load])
 
+  // While the Mac is offline the tab asks again on the same beat, so it fills in on
+  // its own when the Mac is back.
+  const offline = error?.kind === 'offline'
   useEffect(() => {
-    if (state !== 'running') return
+    if (state !== 'running' && !offline) return
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') void load()
     }, RUNNING_REFRESH_MS)
     return () => window.clearInterval(timer)
-  }, [state, load])
+  }, [state, offline, load])
 
   function toggle(path: string) {
     setOpen((was) => was.includes(path)
@@ -121,6 +128,16 @@ export function ChangesView({ session }: { session: SessionRow }) {
   }
 
   const files = changes?.files ?? []
+
+  // An offline Mac is the chat's empty state, in the middle of the tab; the header says
+  // it too, and there is nothing to refresh.
+  if (error?.kind === 'offline') {
+    return (
+      <div className="mx-auto flex min-h-full w-full max-w-[800px] flex-col items-center justify-center px-4 pb-[12vh] pt-6">
+        <EmptyState icon={WifiOff} action={offlineHelp}>{error.text}</EmptyState>
+      </div>
+    )
+  }
 
   return (
     <div className="mx-auto flex w-full min-w-0 max-w-[800px] flex-col gap-3 px-4 py-4 md:px-6">

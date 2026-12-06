@@ -42,6 +42,12 @@ export interface AgentReport {
   min_version: string | null
   below_min: boolean
   auto_switch?: { running: boolean }
+  /** False when the owner turned the agent off on this Mac: no new session of it starts there,
+   *  its sessions still resume. */
+  enabled?: boolean
+  /** An ACP agent the owner added on the Mac, shown by its `label`. */
+  custom?: boolean
+  label?: string
 }
 
 export interface Machine {

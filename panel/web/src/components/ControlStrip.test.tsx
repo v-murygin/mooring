@@ -6,6 +6,7 @@ import type { Machine } from '@/api/machines'
 import type { ComposerApi } from '@/components/composer/ComposerContext'
 import { openSessionSocket } from '@/lib/sessionSocket'
 import { ControlStrip } from './ControlStrip'
+import { LiveFactsContext, NO_FACTS } from '@/chat/derive'
 
 /** A fresh ControlStrip with some of its parts replaced, for the one test that
  *  needs it: every other test runs the real composer parts. */
@@ -74,7 +75,8 @@ function setup(d = detail()) {
   const socket = openSessionSocket('42', { chat: false })
   const ws = FakeWebSocket.instances[0]
   ws.open()
-  render(<ControlStrip socket={socket} detail={d} onAnswered={() => {}} />)
+  // A chat is on screen, so an offline Mac is said on the status row.
+  render(<LiveFactsContext.Provider value={{ ...NO_FACTS, hasChat: true }}><ControlStrip socket={socket} detail={d} onAnswered={() => {}} /></LiveFactsContext.Provider>)
   return { socket, ws }
 }
 
@@ -120,11 +122,12 @@ describe('ControlStrip', () => {
     expect(prompts(ws)).toEqual([{ t: 'prompt', text: 'go', ack: expect.any(String) }])
   })
 
-  it('is disabled with Mac offline while the agent is offline', () => {
+  it('says Mac offline and drops the box while the agent is offline', () => {
     const { ws } = setup()
     ws.push({ t: 'agent', online: false })
     expect(screen.getByText('Mac offline')).toBeInTheDocument()
-    expect(screen.getByLabelText('Message')).toBeDisabled()
+    // Nothing to type into while the Mac cannot take it.
+    expect(screen.queryByLabelText('Message')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
   })
 
@@ -463,7 +466,9 @@ describe('ControlStrip', () => {
     const socket = open('42', { chat: false })
     const ws = FakeWebSocket.instances[0]
     ws.open()
-    render(<Strip socket={socket} detail={detail()} onAnswered={() => {}} machine={MACHINE} />)
+    // The module the reloaded strip reads its facts from.
+    const facts = await import('@/chat/derive')
+    render(<facts.LiveFactsContext.Provider value={{ ...facts.NO_FACTS, hasChat: true }}><Strip socket={socket} detail={detail()} onAnswered={() => {}} machine={MACHINE} /></facts.LiveFactsContext.Provider>)
     expect(screen.queryByText('help studio sheet')).toBeNull()
     ws.push({ t: 'agent', online: false })
     expect(screen.getByText('help studio sheet')).toBeInTheDocument()

@@ -1513,3 +1513,26 @@ def test_codex_resume_and_fork_go_by_thread_id(lab, agent_env, tmp_path):
     assert entry.agent_session_id == "thread_01:ab" and kwargs["prompt"] == "next"
     assert kwargs["opening"] == {"start": "resume", "source": "thread_01:ab",
                                  "cwd": str(lab.work)}
+
+
+def test_a_start_that_carries_a_conversation_writes_it_and_points_the_first_prompt_at_it(lab):
+    import dataclasses
+
+    from wm_agent.chat_frames import History
+
+    reads = []
+
+    def read_history(agent, account, conversation, after, cwd):
+        reads.append((agent, account, conversation, cwd))
+        return History(items=[{"id": "1", "kind": "user", "text": "Fix the login"}])
+
+    ctx = dataclasses.replace(lab.ctx_with(), read_history=read_history)
+    res = make_handlers(ctx)["start"](lab.start_args(
+        prompt="go on", carry_from={"agent": "hermes", "conversation": "abc", "account": None}))
+    assert res.status == "done", res.detail
+    assert reads == [("hermes", None, "abc", str(lab.work))]
+    path = paths.attachments_dir(9) / "previous-conversation.md"
+    assert "Fix the login" in path.read_text()
+    _, kwargs = lab.runtime.attached[0]
+    assert kwargs["prompt"] == (f"This continues an earlier Hermes conversation in this folder. "
+                                f"It is in {path}; read it first.\n\ngo on")

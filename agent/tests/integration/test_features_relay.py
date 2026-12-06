@@ -333,8 +333,10 @@ def test_worktree_start_updates_core_cwd(panel, features, paired, owner, work, s
     scenario([])
     features()
     sid = start_session(panel, paired, work / "pkg", worktree=True)
-    row = running(owner, sid)
     tree = worktrees.path_for(work, sid)
+    # a heartbeat can mark the row running before the start result brings the worktree's cwd
+    row = wait_for(lambda: (r := running(owner, sid))["cwd"] == str(tree / "pkg") and r, 20,
+                   "core has the worktree's cwd")
 
     assert row["cwd"] == str(tree / "pkg")
     assert row["worktree"] == {"path": str(tree), "branch": f"wm/cs-{sid}", "repo": str(work),

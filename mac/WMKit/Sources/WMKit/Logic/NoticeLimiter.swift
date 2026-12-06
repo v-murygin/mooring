@@ -27,7 +27,7 @@ public struct HealthNotice: Equatable, Sendable {
         case .fuse: (
             "The agent keeps crashing",
             facts.fuseNote.flatMap { $0.split(separator: "\n").first }.map { String($0.prefix(120)) }
-                ?? "Clear and start it in Settings > Agent."
+                ?? "Clear and start it in Settings > Service."
         )
         case .coreUnreachable: (
             "Cannot reach " + (facts.serverHost ?? AppIdentity.builtInServer.host() ?? "the server"),

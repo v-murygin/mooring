@@ -2,6 +2,7 @@
 import json
 import logging
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,7 +14,14 @@ log = logging.getLogger("wm.config")
 
 # Every top-level key config.toml may hold, in the order `tether config` writes them.
 MANAGED_KEYS = ("roots", "forbidden_modes", "machine_shell", "claude_api_key", "codex_homes",
-                "keep_awake")
+                "disabled_agents", "custom_agents", "keep_awake")
+# An agent's id, as the registry and core take it.
+AGENT_ID_RX = re.compile(r"[a-z][a-z0-9-]{0,31}")
+ENV_NAME_RX = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# The agent that cannot be turned off.
+ALWAYS_ON = "claude"
+CUSTOM_KEYS = ("name", "label", "command", "args", "env")
+LABEL_MAX = 40
 # Each `[keep_awake]` key and the values it takes.
 KEEP_AWAKE_CHOICES = {"when": ("off", "sessions", "always"), "power": ("ac", "any"),
                       "display": ("allow", "on"), "lid": ("off", "sessions", "always"),
@@ -49,6 +57,17 @@ class KeepAwakeConfig:
 
 
 @dataclass(frozen=True)
+class CustomAgent:
+    """An ACP agent the owner added on this Mac: its id, the label shown for it, and how it
+    starts. `env` may hold keys, so it never leaves the Mac."""
+    name: str
+    label: str
+    command: str
+    args: tuple[str, ...] = ()
+    env: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
 class AgentConfig:
     roots: tuple[Path, ...]
     forbidden_modes: tuple[str, ...]
@@ -61,6 +80,12 @@ class AgentConfig:
     # The Codex accounts, one `CODEX_HOME` folder each, absolute; account `n` is the `n`-th, and
     # the first is the one a session without an account runs on.
     codex_homes: tuple[Path, ...] = field(default_factory=lambda: default_codex_homes())
+    # The agents turned off on this Mac: no new session of them starts (`claude` never).
+    disabled_agents: tuple[str, ...] = ()
+    custom_agents: tuple[CustomAgent, ...] = ()
+    # A `custom_agents` entry that does not read, as (its name or `#<n>`, the reason): skipped,
+    # so a hand edit never stops the agent.
+    skipped_agents: tuple[tuple[str, str], ...] = ()
 
 
 def default_codex_homes() -> tuple[Path, ...]:
@@ -168,6 +193,96 @@ def _codex_homes(data: dict) -> tuple[Path, ...]:
     return homes
 
 
+def built_in_agents() -> tuple[str, ...]:
+    """The agents Tether ships: Claude, Codex and the ACP profiles."""
+    from wm_agent.adapters.acp_profiles import BUILT_IN
+    return ("claude", "codex", *BUILT_IN)
+
+
+def disabled_from(data: dict) -> tuple[str, ...]:
+    """`disabled_agents`: agent ids; `claude` and a malformed id are dropped with a warning."""
+    try:
+        names = _strings(data, "disabled_agents", ())
+    except ValueError:
+        log.warning("config.toml: disabled_agents must be a list of strings; none is off")
+        return ()
+    kept = []
+    for name in names:
+        if name == ALWAYS_ON or not AGENT_ID_RX.fullmatch(name):
+            log.warning("config.toml: disabled_agents: %r cannot be turned off", name)
+        elif name not in kept:
+            kept.append(name)
+    return tuple(kept)
+
+
+def custom_agent_from(item, taken: set[str]) -> CustomAgent:
+    """One `custom_agents` entry, or ValueError saying what is wrong with it. `taken` holds the
+    names already used (the built-in agents and the entries before it)."""
+    if not isinstance(item, dict):
+        raise ValueError("must be a table")  # noqa: TRY004 - every refusal is a ValueError
+    for key in item:
+        if key not in CUSTOM_KEYS:
+            raise ValueError(f"unknown key {key}")
+    name = item.get("name")
+    if not isinstance(name, str) or not AGENT_ID_RX.fullmatch(name):
+        raise ValueError("name must be lowercase letters, digits and dashes, starting with a "
+                         "letter, at most 32 characters")
+    if name in taken:
+        raise ValueError(f"the name {name} is taken")
+    label = item.get("label", name)
+    if not isinstance(label, str) or not label.strip() or len(label) > LABEL_MAX:
+        raise ValueError(f"label must be text of at most {LABEL_MAX} characters")
+    command = item.get("command")
+    if not isinstance(command, str) or not command.strip():
+        raise ValueError("command is required")
+    args = item.get("args", [])
+    if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
+        raise ValueError("args must be a list of strings")
+    env = item.get("env", {})
+    if not isinstance(env, dict):
+        raise ValueError("env must be a table of strings")  # noqa: TRY004 - as above
+    for key, value in env.items():
+        if not ENV_NAME_RX.fullmatch(key) or not isinstance(value, str):
+            raise ValueError(f"env {key} must be a variable name with a string value")
+    return CustomAgent(name=name, label=" ".join(label.split()), command=command.strip(),
+                       args=tuple(args), env=tuple(env.items()))
+
+
+def custom_agents_from(data: dict) -> tuple[tuple[CustomAgent, ...], tuple[tuple[str, str], ...]]:
+    """`custom_agents`, and the entries skipped with their reason."""
+    items = data.get("custom_agents", [])
+    if not isinstance(items, list):
+        log.warning("config.toml: custom_agents must be a list of tables; none is added")
+        return (), (("custom_agents", "must be a list of tables"),)
+    taken = set(built_in_agents())
+    agents, skipped = [], []
+    for n, item in enumerate(items, 1):
+        try:
+            agent = custom_agent_from(item, taken)
+        except ValueError as error:
+            name = item.get("name") if isinstance(item, dict) else None
+            label = name if isinstance(name, str) and name else f"#{n}"
+            log.warning("config.toml: custom agent %s skipped: %s", label, error)
+            skipped.append((label, str(error)))
+            continue
+        taken.add(agent.name)
+        agents.append(agent)
+    return tuple(agents), tuple(skipped)
+
+
+def load_disabled_agents() -> tuple[str, ...]:
+    """`disabled_agents` as the file holds it now, so a switch applies without a restart; a
+    file that does not read turns nothing off."""
+    try:
+        data = tomllib.loads(config_path().read_text())
+    except FileNotFoundError:
+        return ()
+    except (OSError, ValueError) as error:
+        log.warning("config.toml does not read (%s); no agent is off", type(error).__name__)
+        return ()
+    return disabled_from(data)
+
+
 def load_config() -> AgentConfig:
     """`config.toml` with defaults for anything missing; an unknown key, a wrong type or an
     unknown mode names its key."""
@@ -179,6 +294,7 @@ def load_config() -> AgentConfig:
         if key not in MANAGED_KEYS:
             raise ValueError(f"config.toml: unknown key {key}; known: {', '.join(MANAGED_KEYS)}")
     roots = _strings(data, "roots", ())
+    custom, skipped = custom_agents_from(data)
     return AgentConfig(
         roots=tuple(Path(root).expanduser() for root in roots) or (Path("~").expanduser(),),
         forbidden_modes=_modes(data),
@@ -186,6 +302,9 @@ def load_config() -> AgentConfig:
         machine_shell=_bool(data, "machine_shell", True),
         claude_api_key=_bool(data, "claude_api_key", False),
         codex_homes=_codex_homes(data),
+        disabled_agents=disabled_from(data),
+        custom_agents=custom,
+        skipped_agents=skipped,
     )
 
 
@@ -213,6 +332,9 @@ def is_protected(path: Path) -> bool:
 
 
 def _toml_value(value) -> str:
+    if isinstance(value, dict):
+        # an inline table: a custom agent, its env
+        return "{" + ", ".join(f"{_toml_key(k)} = {_toml_value(v)}" for k, v in value.items()) + "}"
     if isinstance(value, list):
         return "[" + ", ".join(_toml_value(item) for item in value) + "]"
     if isinstance(value, bool):
@@ -223,11 +345,20 @@ def _toml_value(value) -> str:
     return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
+def _toml_key(key: str) -> str:
+    return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else _toml_value(key)
+
+
 def dump_toml(data: dict) -> str:
     """Strings, booleans and lists of strings at the top, then one table per dict, in the
     dict's order."""
     lines = [f"{key} = {_toml_value(value)}" for key, value in data.items()
              if not isinstance(value, dict)]
+    # a list of inline tables reads better one per line
+    lines = [line if not line.startswith("custom_agents = [{") else
+             "custom_agents = [\n" + "".join(f"  {_toml_value(item)},\n"
+                                              for item in data["custom_agents"]) + "]"
+             for line in lines]
     for name, table in data.items():
         if isinstance(table, dict):
             lines += [*([""] if lines else []), f"[{name}]",

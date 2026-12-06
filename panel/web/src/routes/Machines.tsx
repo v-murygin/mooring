@@ -22,7 +22,7 @@ import { Notice } from '@/components/Notice'
 import { OfflineHelp } from '@/components/OfflineHelp'
 import { AppBar, PageHeader, PageShell } from '@/components/PageShell'
 import { WatchdogSection } from '@/components/WatchdogSection'
-import { CLAUDE, agentEntry, agentLabel, agentsOf } from '@/lib/agents'
+import { CLAUDE, agentEntry, agentLabel, agentsOf, isOff } from '@/lib/agents'
 import { toneText } from '@/lib/tone'
 import { cn } from '@/lib/utils'
 import { usePoll } from '@/usePoll'
@@ -156,7 +156,7 @@ function Details({ machine, refresh }: { machine: Machine; refresh: () => void }
  *  makes the Mac read its newest transcripts. Opening is one way - the rows
  *  stay mounted, so a second look is not a second scan. Focus moves to the
  *  group, because the button that was pressed is gone. */
-function PastConversations({ machineId }: { machineId: number }) {
+function PastConversations({ machineId, offAgents }: { machineId: number; offAgents: string[] }) {
   const [open, setOpen] = useState(false)
   const group = useRef<HTMLDivElement>(null)
   useEffect(() => { if (open) group.current?.focus() }, [open])
@@ -164,7 +164,7 @@ function PastConversations({ machineId }: { machineId: number }) {
     <div ref={group} tabIndex={-1} className="outline-none">
       <ItemGroup title="Past conversations">
         {open ? (
-          <HistoryTab machineId={machineId} />
+          <HistoryTab machineId={machineId} offAgents={offAgents} />
         ) : (
           <Item title="Show past conversations" onClick={() => setOpen(true)}
             right={<ChevronDown aria-hidden="true" strokeWidth={1.75} className="size-4 text-muted-foreground" />} />
@@ -204,8 +204,9 @@ function MachineDetail({ machine, refresh }: { machine: Machine; refresh: () => 
 
       <ItemGroup title="Agents">
         {agents.length > 0 ? agents.map((a) => (
-          <Item key={a.agent} title={agentLabel(a.agent)}
-            detail={[a.version, a.signed_in === false && 'signed out'].filter(Boolean).join(' · ') || undefined} />
+          <Item key={a.agent} title={agentLabel(a.agent, a)}
+            detail={[a.version, isOff(a) && 'off', a.signed_in === false && 'signed out']
+              .filter(Boolean).join(' · ') || undefined} />
         )) : (
           <li className="px-4 py-3 text-body text-muted-foreground">No agent report yet</li>
         )}
@@ -231,7 +232,8 @@ function MachineDetail({ machine, refresh }: { machine: Machine; refresh: () => 
         </ItemGroup>
       )}
 
-      <PastConversations machineId={machine.id} />
+      <PastConversations machineId={machine.id}
+        offAgents={(machine.agents ?? []).filter(isOff).map((a) => a.agent)} />
 
       {machine.has_watchdog && <WatchdogSection machine={machine} />}
 

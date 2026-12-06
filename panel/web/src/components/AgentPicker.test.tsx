@@ -35,6 +35,20 @@ describe('AgentPicker', () => {
     expect(screen.getByRole('link', { name: 'codex login' })).toHaveAttribute('href', '/machines/4/shell')
   })
 
+  it('disables an agent that is off on the Mac, with where to turn it on', () => {
+    const off = { ...entry('hermes', true), enabled: false }
+    const goose = { ...entry('goose', true), enabled: false, custom: true, label: 'Goose' }
+    render(<MemoryRouter><AgentPicker machine={{ ...machine, agents: [entry('claude', true), off, goose] }}
+      value="claude" onChange={() => {}} /></MemoryRouter>)
+    expect(screen.getByRole('radio', { name: 'Hermes' })).toBeDisabled()
+    expect(screen.getByText("Hermes is off on studio - turn it on in Tether's Agents settings")).toBeInTheDocument()
+    // an agent the owner added goes by its label, and warns it runs commands unasked
+    expect(screen.getByRole('radio', { name: 'Goose' }))
+      .toHaveAttribute('title', 'Goose runs shell commands without asking, in every mode')
+    expect(screen.getByText("Goose is off on studio - turn it on in Tether's Agents settings")).toBeInTheDocument()
+    expect(screen.queryByText(/Sign in on/)).toBeNull()
+  })
+
   it('disables an agent older than its minimum version, with the line that says to update it', () => {
     const old = { ...entry('hermes', false), version: '0.20.0', min_version: '0.23.4', below_min: true }
     render(<MemoryRouter><AgentPicker machine={{ ...machine, agents: [entry('claude', true), old] }} value="claude" onChange={() => {}} /></MemoryRouter>)

@@ -17,7 +17,8 @@ public enum BusyReason {
         case .ctl(let action): of(action)
         case .prepareCswap: cswapCheck
         case .pair, .join: pairing
-        case .status, .doctor, .configGet, .configSet, .tools, .toolsLatest, .accountsSwitch, .machineRename:
+        case .status, .doctor, .configGet, .configSet, .tools, .toolsLatest, .accountsSwitch, .machineRename,
+             .agentsCheck:
             "Another action on the agent is running"
         }
     }

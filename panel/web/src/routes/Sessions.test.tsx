@@ -55,6 +55,14 @@ function row(over: Partial<SessionRow>): SessionRow {
   }
 }
 
+/** Picks Active, Ended or All, which sit in the Filters popover. */
+async function showView(name: string) {
+  if (!screen.queryByRole('group', { name: 'Sessions to show' })) {
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+  }
+  fireEvent.click(await screen.findByRole('button', { name }))
+}
+
 function machine(id: number, name: string): Machine {
   return {
     id, name, online: true, last_seen_at: null, agent_version: null, cswap_version: null,
@@ -103,15 +111,15 @@ describe('Sessions', () => {
     expect(screen.getByRole('link', { name: 'Fix it' })).toHaveAttribute('href', '/sessions/42')
     expect(screen.getByRole('link', { name: 'cs-43' })).toHaveAttribute('href', '/sessions/43')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Ended' }))
-    // Machine is the switcher; an offline machine says so in its option.
+    await showView('Ended')
+    // Machine sits in the same popover; an offline machine says so in its option.
     await screen.findByRole('option', { name: 'studio' })
     expect(screen.getByRole('option', { name: 'All machines' })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'book (offline)' })).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Machine'), { target: { value: '2' } })
-    // Status and Origin sit behind the Filters button.
-    expect(screen.queryByLabelText('Origin')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    // Show, Status and Origin sit behind the Filters button, open since Ended was picked.
+    expect(screen.getByRole('option', { name: 'Needs input' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'needs_input' })).toBeNull()
     fireEvent.change(await screen.findByLabelText('Origin'), { target: { value: 'external' } })
     await waitFor(() => expect(listSessions).toHaveBeenLastCalledWith(
       { view: 'ended', machine_id: 2, origin: 'external' }))
@@ -212,7 +220,7 @@ describe('Sessions', () => {
     expect(screen.getByRole('link', { name: 'Start a session' })).toHaveAttribute('href', '/new')
 
     // A filter set: nothing to start from here, so no link.
-    fireEvent.click(screen.getByRole('button', { name: 'Ended' }))
+    await showView('Ended')
     await waitFor(() => expect(listSessions).toHaveBeenLastCalledWith({ view: 'ended' }))
     await screen.findByText('No sessions match.')
     expect(screen.queryByRole('link', { name: 'Start a session' })).toBeNull()
@@ -225,7 +233,7 @@ describe('Sessions', () => {
     await screen.findByRole('link', { name: 'Done one' })
     // Not in Active.
     expect(screen.queryByRole('button', { name: /Show archived/ })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Ended' }))
+    await showView('Ended')
     fireEvent.click(await screen.findByRole('button', { name: 'Show archived (3)' }))
     await waitFor(() => expect(listSessions).toHaveBeenLastCalledWith({ view: 'archived' }))
     expect(await screen.findByText('Archived sessions')).toBeInTheDocument()
@@ -250,7 +258,7 @@ describe('Sessions', () => {
     render(<MemoryRouter><Sessions /></MemoryRouter>)
     await screen.findByRole('link', { name: 'E1' })
     expect(screen.queryByRole('button', { name: 'Archive all ended' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Ended' }))
+    await showView('Ended')
     fireEvent.click(await screen.findByRole('button', { name: 'Archive all ended' }))
     expect(await screen.findByText('Archive 2 ended sessions?')).toBeInTheDocument()
     expect(archiveEnded).not.toHaveBeenCalled()
@@ -265,7 +273,7 @@ describe('Sessions', () => {
     listSessions.mockResolvedValue([row({ id: 82, title: 'E1', state: 'ended', display_state: 'ended' })])
     render(<MemoryRouter><Sessions /></MemoryRouter>)
     await screen.findByRole('link', { name: 'E1' })
-    fireEvent.click(screen.getByRole('button', { name: 'Ended' }))
+    await showView('Ended')
     fireEvent.click(await screen.findByRole('button', { name: 'Archive all ended' }))
     expect(await screen.findByText('Archive 1 ended session?')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
@@ -277,11 +285,11 @@ describe('Sessions', () => {
     listSessions.mockResolvedValue([row({ id: 82, title: 'E1', state: 'ended', display_state: 'ended' })])
     render(<MemoryRouter><Sessions /></MemoryRouter>)
     await screen.findByRole('link', { name: 'E1' })
-    fireEvent.click(screen.getByRole('button', { name: 'Ended' }))
+    await showView('Ended')
     fireEvent.click(await screen.findByRole('button', { name: 'Archive all ended' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Archive' }))
     expect(await screen.findByText('Not archived - try again')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    await showView('All')
     await waitFor(() => expect(screen.queryByText('Not archived - try again')).toBeNull())
   })
 

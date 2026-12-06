@@ -1290,3 +1290,11 @@ def test_no_resume_in_platform_label(ctx, tg, fake_core):
         for row in labels(edits(tg)[0]["reply_markup"]):
             assert not any("platform" in text for text in row), (case, row)
     assert "Resume in platform" not in Path(sessions_view.__file__).read_text()
+
+
+def test_a_session_is_named_by_the_owner_then_the_agent_then_its_folder():
+    row = {"id": 5, "cwd": "/Users/owner/work/app/", "meta": {}}
+    assert sessions_view._name(row) == "cs-5 app"
+    assert sessions_view._name({**row, "agent_title": "Agent name"}) == "cs-5 Agent name"
+    assert sessions_view._name({**row, "agent_title": "Agent name", "title": "Mine"}) == "cs-5 Mine"
+    assert sessions_view._name({**row, "title": "Mine", "meta": {"label": "Tag"}}) == "cs-5 Tag"

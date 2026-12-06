@@ -224,6 +224,30 @@ AGENTS: dict[str, AgentKind] = {
     **{name: _acp_kind(profile) for name, profile in acp_profiles.PROFILES.items()},
 }
 
+# The agents the owner added in `config.toml` (`custom_agents`), once installed.
+CUSTOM: set[str] = set()
+
+
+def install_custom(agents) -> None:
+    """Add each custom ACP agent of the config to the profiles and to `AGENTS`, at agent start,
+    so every reader that looks an agent up finds it."""
+    for agent in agents:
+        profile = acp_profiles.custom_profile(agent)
+        acp_profiles.PROFILES[agent.name] = profile
+        AGENTS[agent.name] = _acp_kind(profile)
+        CUSTOM.add(agent.name)
+
+
+def label(name: str) -> str:
+    """How an agent is called to its user: Claude, Codex, a profile's label, else its name."""
+    profile = acp_profiles.PROFILES.get(name)
+    return profile.label if profile else {"claude": "Claude", "codex": "Codex"}.get(name, name)
+
+
+def is_custom(name: str) -> bool:
+    return name in CUSTOM
+
+
 # The agent of a session Tether watches through hooks (`external`): only Claude's are.
 HOOKED_AGENT = "claude"
 

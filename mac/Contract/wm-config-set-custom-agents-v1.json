@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "ok": true,
+  "key": "custom_agents",
+  "value": ["goose"],
+  "applies": "restart",
+  "warnings": []
+}

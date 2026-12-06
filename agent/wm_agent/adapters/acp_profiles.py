@@ -32,10 +32,13 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from wm_agent import cli
 from wm_agent.argv import Refused
+
+if TYPE_CHECKING:
+    from wm_agent.config import CustomAgent
 
 COMMON_STRIP = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_HOME")
 # The one placeholder of `resume_argv`: an entry that is exactly this becomes the session's id.
@@ -113,6 +116,21 @@ PROFILES: dict[str, Profile] = {
                                      "plan": _opencode_permissions("ask", "ask"),
                                      "full": _opencode_permissions("allow", "allow")}),
 }
+
+
+# The ACP agents Tether ships, before any custom agent is added (`registry.install_custom`).
+BUILT_IN = tuple(PROFILES)
+
+
+def custom_profile(agent: "CustomAgent") -> Profile:
+    """The profile of an ACP agent the owner added: its own command, arguments and variables;
+    no Tether mode mapped (so it offers `ask` alone and stays in its own default mode), never
+    claimed to ask before a shell command, no terminal resume and no sign-in command."""
+    return Profile(agent=agent.name, label=agent.label, program=agent.command,
+                   args=agent.args, version_args=("--version",), min_version=None,
+                   modes=MappingProxyType({}), modes_by="config", gates_commands=False,
+                   slash_commands=True, strip=(), set_env=MappingProxyType(dict(agent.env)),
+                   resume_argv=None)
 
 
 def offered_modes(profile: Profile) -> tuple[str, ...]:

@@ -436,6 +436,21 @@ def test_a_codex_item_without_an_account_runs_on_the_agents_active_one(ctx, tg, 
     assert "account" not in world.posts[0]
 
 
+def test_an_item_of_an_off_agent_has_no_continue(ctx, tg, panel, world):
+    _codex_studio(world)
+    world.machines[0]["agents"][-1]["enabled"] = False
+    codex = {**item(5), "agent": "codex"}
+    panel.items[1] = [codex]
+    press(ctx, f"hi:1:{h(codex)}:0")
+    off = "Codex is off on Mac Studio - turn it on in Tether's Agents settings"
+    assert screen(tg)["text"].split("\n")[-1] == off
+    assert rows(screen(tg)["reply_markup"]) == [[("Back", "hm:1:0"), ("Home", "h")]]
+    # a Continue pressed before the agent was turned off starts nothing
+    press(ctx, f"hg:1:{h(codex)}")
+    assert world.posts == []
+    assert screen(tg)["text"] == off
+
+
 def test_an_item_of_a_signed_out_agent_says_so(ctx, tg, panel, world):
     _codex_studio(world, signed_in=False)
     codex = {**item(5), "agent": "codex"}

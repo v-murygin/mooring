@@ -7,13 +7,15 @@ import { Link } from 'react-router-dom'
 
 import type { SessionDetail, SessionRow } from '@/api/sessions'
 import { useShell } from '@/components/useShell'
+import { agentLabel } from '@/lib/agents'
 import { StatusChip } from '@/components/StatusChip'
 import { Button } from '@/components/ui/button'
 import { cn, folderLeaf } from '@/lib/utils'
 
-/** A session's name: its title, or its tmux name when it has none. */
-export function sessionTitle(row: Pick<SessionRow, 'id' | 'title'>): string {
-  return row.title || `cs-${row.id}`
+/** A session's name: the owner's title, else the name its agent gave the conversation,
+ *  else its tmux name. */
+export function sessionTitle(row: Pick<SessionRow, 'id' | 'title' | 'agent_title'>): string {
+  return row.title || row.agent_title || `cs-${row.id}`
 }
 
 /** `meta.label` when the session set one (`wm meta`), else the folder's name. */
@@ -44,7 +46,9 @@ export function NativeSelect({ className, ...props }: React.ComponentProps<'sele
 
 /** The top of the Session screen (Happy's chat header): the back chevron below 768, the
  *  title as the button that opens Session info (the `h1` holds the button), the status
- *  line, the tabs and the info button. A small grid moves the ONE tabs element by area.
+ *  line (state, agent, machine; the tmux name only beside a title of its own), the tabs
+ *  and the info button. The tabs share the title's row; only below 420px
+ *  do they take a row of their own. A small grid moves the ONE tabs element by area.
  *  `oneTab`: a one-tab pill is not drawn, but stays for a reader and shows while focused. */
 export function SessionHeader({ detail, infoOpen, onOpenInfo, onToggleInfo, infoRef, tabs, oneTab = false }: {
   detail: SessionDetail
@@ -64,7 +68,8 @@ export function SessionHeader({ detail, infoOpen, onOpenInfo, onToggleInfo, info
       data-sidebar-open={sidebarOpen}
       className={cn(
         'grid min-w-0 items-center gap-x-1 border-b-hairline border-border bg-ground/80 px-2 pt-safe backdrop-blur-xl [grid-area:head] md:px-4',
-        "grid-cols-[auto_minmax(0,1fr)_auto] [grid-template-areas:'back_title_info'_'tabs_tabs_tabs']",
+        "grid-cols-[auto_minmax(0,1fr)_auto_auto] [grid-template-areas:'back_title_tabs_info']",
+        "max-[420px]:grid-cols-[auto_minmax(0,1fr)_auto] max-[420px]:[grid-template-areas:'back_title_info'_'tabs_tabs_tabs']",
         "md:grid-cols-[minmax(0,1fr)_auto_auto] md:gap-x-3 md:[grid-template-areas:'title_tabs_info']",
         !sidebarOpen && 'md:pl-16',
       )}
@@ -90,15 +95,17 @@ export function SessionHeader({ detail, infoOpen, onOpenInfo, onToggleInfo, info
         <span id={hint} hidden>Opens session info</span>
         <div className="flex min-w-0 items-center gap-x-2 text-meta text-muted-foreground">
           <StatusChip status={s.display_state} />
+          <span className="shrink-0">{agentLabel(s.agent)}</span>
           <span className="min-w-0 truncate">{s.machine_name}</span>
-          <span className="machine shrink-0" translate="no">cs-{s.id}</span>
+          {/* The tmux name, only beside a title of its own: without one it is the title. */}
+          {(s.title || s.agent_title) && <span className="machine shrink-0" translate="no">cs-{s.id}</span>}
           {s.archived_at && <span className="shrink-0">Archived</span>}
         </div>
       </div>
       {tabs && (
         <div
           className={cn(
-            'flex min-w-0 px-1 pb-2 [grid-area:tabs] md:p-0',
+            'flex min-w-0 [grid-area:tabs] max-[420px]:px-1 max-[420px]:pb-2',
             oneTab && 'sr-only focus-within:not-sr-only',
           )}
         >

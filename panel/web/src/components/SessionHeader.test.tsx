@@ -39,6 +39,31 @@ describe('SessionHeader', () => {
     expect(screen.getByRole('link', { name: 'Sessions' })).toHaveAttribute('href', '/')
   })
 
+  it("names the session by the owner's title, else the agent's, else cs-N, and shows the agent", () => {
+    const shown = (over: Partial<SessionDetail['session']>) => {
+      render(
+        <MemoryRouter>
+          <SessionHeader detail={detail(over)} infoOpen={false} onOpenInfo={() => {}} onToggleInfo={() => {}} />
+        </MemoryRouter>,
+      )
+      const name = screen.getByRole('heading', { level: 1 }).textContent
+      const id = screen.queryByText('cs-42') !== null
+      const agent = screen.queryByText('Claude') !== null
+      cleanup()
+      return { name, id, agent }
+    }
+    expect(shown({ title: 'Mine', agent_title: 'Agent name' })).toEqual({ name: 'Mine', id: true, agent: true })
+    expect(shown({ title: null, agent_title: 'Agent name' })).toEqual({ name: 'Agent name', id: true, agent: true })
+    // with no name at all the heading is cs-42, and the subtitle does not say it twice
+    expect(shown({ title: null, agent_title: null })).toEqual({ name: 'cs-42', id: true, agent: true })
+    render(
+      <MemoryRouter>
+        <SessionHeader detail={detail({ title: null })} infoOpen={false} onOpenInfo={() => {}} onToggleInfo={() => {}} />
+      </MemoryRouter>,
+    )
+    expect(screen.getAllByText('cs-42')).toHaveLength(1)
+  })
+
   it('the title opens Session info and the info button toggles it, saying whether it is open', () => {
     const onOpenInfo = vi.fn()
     const onToggleInfo = vi.fn()
@@ -95,7 +120,7 @@ describe('SessionHeader', () => {
     expect(screen.getByRole('tab', { name: 'Chat' }).closest('[role=tablist]')!.parentElement).not.toHaveClass('sr-only')
   })
 
-  it("draws a silent Mac's state as a faded dot beside the word", () => {
+  it("draws an offline Mac's state as the WifiOff glyph beside the word", () => {
     const { container } = render(
       <MemoryRouter>
         <SessionHeader
@@ -107,7 +132,7 @@ describe('SessionHeader', () => {
       </MemoryRouter>,
     )
     expect(screen.getByText('machine offline')).toBeInTheDocument()
-    expect(container.querySelector('[data-lamp][data-faded="true"]')).not.toBeNull()
+    expect(container.querySelector('[data-state] svg.lucide-wifi-off')).not.toBeNull()
   })
 
   it('says Archived in the status line of an archived session, and nothing of it otherwise', () => {

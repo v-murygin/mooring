@@ -218,7 +218,7 @@ tether config set <key> <json value> [--json]
 
 Reads or changes `config.toml` one key at a time. A write keeps every key the file holds, refuses a file with a key `tether` does not manage, and keeps a backup of a file whose text it would not have written itself. The file's location and keys are in [configuration](configuration.md).
 
-`get` prints the path, whether the file exists, and the effective settings: `roots`, `roots_effective`, `forbidden_modes`, `claude_api_key`, `codex_homes` (each folder with `~` expanded; `["~/.codex"]` expanded when the file names none) and `keep_awake`.
+`get` prints the path, whether the file exists, and the effective settings: `roots`, `roots_effective`, `forbidden_modes`, `claude_api_key`, `codex_homes` (each folder with `~` expanded; `["~/.codex"]` expanded when the file names none), `disabled_agents`, `custom_agents` (with their `env`, read only on this Mac), `skipped_agents` (`[{name, reason}]`, the entries of `custom_agents` the agent does not use; `name` is `#<n>` for an entry without one) and `keep_awake`.
 `set` takes a key and a JSON value:
 
 | Key | Value | Takes effect |
@@ -226,6 +226,8 @@ Reads or changes `config.toml` one key at a time. A write keeps every key the fi
 | `roots` | A JSON list of at most 20 folders | After an agent restart |
 | `codex_homes` | A JSON list of at least one absolute folder (`~` expands); none twice, a symlink to a listed folder counts as the same one; a folder need not exist yet | After an agent restart |
 | `claude_api_key` | `true` or `false` | After an agent restart |
+| `disabled_agents` | A JSON list of agent ids; `claude` is refused ("Claude cannot be turned off") | At the next heartbeat |
+| `custom_agents` | A JSON list of objects `{name, label, command, args, env}` ([configuration](configuration.md)); written as inline tables. The answer's `value` is the list of names only, never an `env` value | After an agent restart |
 | `keep_awake.when` | `"off"`, `"sessions"` or `"always"` | Within 5 seconds |
 | `keep_awake.power` | `"ac"` or `"any"` | Within 5 seconds |
 | `keep_awake.display` | `"allow"` or `"on"` | Within 5 seconds |
@@ -287,6 +289,16 @@ Errors: `cswap_missing`, `bad_account`, `switch_failed`.
 | `hermes`, `agy`, `opencode` | `hermes model`, `agy acp --login`, `opencode auth login`; each has one account, 1 |
 
 It exits 2 with one line on stderr, and runs nothing, for an agent outside the registry, an id that is not a positive integer or is past the agent's accounts (cswap's list, `codex_homes`), and an agent that is not installed. A `claude` sign-in whose cswap cannot list its accounts (it cannot be run, or fails) is refused the same way. It exits 1, with one line, when the exec itself fails.
+
+## `tether agents`
+
+```
+tether agents check [--env NAME=VALUE]... [--json] -- <command> [args]
+```
+
+`check` tells whether `<command>` speaks ACP, before it is added to `custom_agents` ([configuration](configuration.md)). It runs the probe the heartbeat runs for an ACP agent: `initialize` and one `session/new` in a scratch folder of the agent's state, no prompt, cut off by the probe's timeout. The command is looked up on the agent's PATH; each `--env` is set for it alone. The answer is `{"v": 1, "ok": true, "works", "version", "signed_in", "models", "modes", "error"}`: `works` is whether it answered as an ACP agent, `models` the labels the agent offers (one, "Agent's default", when it lists none), `error` a sentence for the owner when the command is not found, does not answer as an ACP agent, or asks to sign in first. An env value never appears in the answer.
+
+Errors: `bad_value` for an `--env` that is not `NAME=VALUE`.
 
 ## `tether machine`
 

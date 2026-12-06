@@ -97,7 +97,7 @@ async def _forward(request: Request, method: str, path: str,
 _NEW_SESSION = {
     "machine_id": int, "cwd": str, "agent": str, "model": str, "effort": str,
     "permission_mode": str, "prompt": str, "title": str, "account": int, "resume_from": str,
-    "fork_from": int, "fork_at": str, "worktree": bool,
+    "fork_from": int, "fork_at": str, "worktree": bool, "carry_from": dict,
 }
 _RESUME = {
     "agent": str, "model": str, "effort": str, "permission_mode": str, "message": str, "account": int,
@@ -152,6 +152,16 @@ async def archive_ended(request: Request):
 @router.post("/sessions/{session_id}/archive")
 async def archive_session(session_id: int):
     return await _proxy("POST", f"/api/sessions/{session_id}/archive", {})
+
+
+@router.post("/sessions/{session_id}/title")
+async def rename_session(session_id: int, request: Request):
+    # null clears the owner's name, so the agent's shows again: it is forwarded.
+    try:
+        body = await _body(request, {"title": str}, clearable=("title",))
+    except BadField as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+    return await _proxy("POST", f"/api/sessions/{session_id}/title", body)
 
 
 @router.post("/sessions/{session_id}/unarchive")

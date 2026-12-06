@@ -201,9 +201,13 @@ def _account(mach: dict, agent: str, pinned: int | None) -> str:
 
 
 def signed_out_text(mach: dict, agent: str) -> str | None:
-    """HTML saying `agent` is signed out on the machine, or to update it when it is older than
-    its minimum version; None when it is neither."""
+    """HTML saying `agent` is off on the machine (the panel continues such a conversation in
+    another agent; Telegram only says why not), signed out, or to update it when it is older
+    than its minimum version; None when it is none of these."""
     entry = actions.agent_entry(mach, agent)
+    if actions.is_off(entry):
+        return (f"{esc(actions.agent_label(agent, entry))} is off on "
+                f"{esc(ui.short(mach['name'], 60))} - turn it on in Tether's Agents settings")
     if entry is None or entry.get("signed_in"):
         return None
     if update := ui.update_text(actions.agent_label(agent), ui.short(mach["name"], 60), entry):

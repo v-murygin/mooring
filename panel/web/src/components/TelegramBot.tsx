@@ -1,9 +1,11 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
+import { Bot, KeyRound, Send, Trash2 } from 'lucide-react'
 
 import { ApiError } from '@/api/client'
 import { botName, removeBot, saveBot, sendTest, type TelegramBotView } from '@/api/telegram'
 import { Confirm } from '@/components/Confirm'
 import { Field } from '@/components/Field'
+import { IconAction } from '@/components/IconAction'
 import { Item, ItemGroup } from '@/components/ItemGroup'
 import { Notice } from '@/components/Notice'
 import { PanelCard } from '@/components/Surface'
@@ -60,12 +62,15 @@ function TokenForm({ error, onSave, onCancel }: {
 }
 
 /** Settings > Telegram, the bot: paste a BotFather token, see what the bot service made of it,
- *  send a test, replace or remove it. The token is never shown after Save. */
-export function TelegramBot({ bot, chatCount, onChanged }: {
+ *  and from icons on its row send a test, replace or remove it. The token is never shown
+ *  after Save. `children` are the linked chats' rows, drawn in the bot's own card under it. */
+export function TelegramBot({ bot, chatCount, onChanged, footer, children }: {
   bot: TelegramBotView
   /** null while the chats are not read yet (or could not be). */
   chatCount: number | null
   onChanged: () => void
+  footer?: ReactNode
+  children?: ReactNode
 }) {
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -147,18 +152,35 @@ export function TelegramBot({ bot, chatCount, onChanged }: {
     )
     body = (
       <>
-        <ItemGroup>
-          <Item title={connected} subtitle={fromEnv ? undefined : serviceLine(bot)} />
-          {!fromEnv && (
-            <Item
-              title="Send test message"
-              subtitle={chatCount === 0 ? 'Link a chat first' : sent ?? undefined}
-              disabled={busy || chatCount === null || chatCount === 0}
-              onClick={() => void test()}
-            />
-          )}
-          {!editing && <Item title="Replace token" disabled={busy} onClick={replacing} />}
-          {!fromEnv && <Item title="Remove bot" destructive disabled={busy} onClick={() => setRemoving(true)} />}
+        <ItemGroup footer={footer}>
+          <Item
+            icon={<Bot aria-hidden="true" strokeWidth={1.75} />}
+            title={connected}
+            subtitle={fromEnv ? undefined : sent ?? serviceLine(bot)}
+            right={
+              <>
+                {!fromEnv && (
+                  <IconAction
+                    label="Send test message"
+                    hint={chatCount === 0 ? 'Link a chat first' : undefined}
+                    disabled={busy || chatCount === null || chatCount === 0}
+                    onClick={() => void test()}
+                  >
+                    <Send aria-hidden="true" strokeWidth={1.75} />
+                  </IconAction>
+                )}
+                <IconAction label="Replace token" disabled={busy || editing} onClick={replacing}>
+                  <KeyRound aria-hidden="true" strokeWidth={1.75} />
+                </IconAction>
+                {!fromEnv && (
+                  <IconAction label="Remove bot" destructive disabled={busy} onClick={() => setRemoving(true)}>
+                    <Trash2 aria-hidden="true" strokeWidth={1.75} />
+                  </IconAction>
+                )}
+              </>
+            }
+          />
+          {children}
         </ItemGroup>
         {editing ? (
           <PanelCard>

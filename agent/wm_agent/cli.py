@@ -17,6 +17,7 @@ COMMANDS: dict[str, str] = {
     "doctor": "wm_agent.doctor:main",
     "ctl": "wm_agent.ctl:main",
     "config": "wm_agent.config_cli:main",
+    "agents": "wm_agent.agents_cli:main",
     "tools": "wm_agent.tools:main",
     "accounts": "wm_agent.accounts_cli:main",
     "machine": "wm_agent.machine_cli:main",
@@ -31,6 +32,7 @@ COMMANDS: dict[str, str] = {
 ADDED_COMMANDS: tuple[str, ...] = (
     "accounts signin",
     "accounts switch",
+    "agents check",
     "continue",
     "install --launcher",
     "join",
@@ -53,6 +55,8 @@ USAGE: dict[str, str] = {
     "doctor": "tether doctor [--json]  check the install and the agent, with a fix for each failure",
     "ctl": "tether ctl start|stop|restart|update <tag> [--json]  control the agent's launchd job",
     "config": "tether config get|set <key> <json value> [--json]  read or change config.toml",
+    "agents": "tether agents check [--env NAME=VALUE] [--json] -- <command> [args]  "
+              "whether a command speaks ACP",
     "tools": "tether tools [run <tool> <action> | prepare cswap | latest] [--json]  "
              "the tools the agent uses",
     "accounts": "tether accounts switch <number> [--json] | signin <agent> <id>  "

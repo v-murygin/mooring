@@ -39,6 +39,8 @@ def test_get_without_a_file_gives_defaults_and_the_home_root(agent_env, capsys):
                       "config": {"roots": [], "roots_effective": [str(agent_env.home)],
                                  "forbidden_modes": [], "claude_api_key": False,
                                  "codex_homes": [str(agent_env.home / ".codex")],
+                                 "disabled_agents": [], "custom_agents": [],
+                                 "skipped_agents": [],
                                  "keep_awake": {"when": "sessions", "power": "ac",
                                                 "display": "allow", "lid": "off",
                                                 "battery_floor": "20"}}}
@@ -58,6 +60,8 @@ def test_get_reads_the_file(agent_env, capsys):
                                 "roots_effective": [str(agent_env.home / "code")],
                                 "forbidden_modes": [], "claude_api_key": True,
                                 "codex_homes": [str(agent_env.home / ".codex")],
+                                "disabled_agents": [], "custom_agents": [],
+                                "skipped_agents": [],
                                 "keep_awake": {"when": "always", "power": "ac",
                                                "display": "allow", "lid": "off",
                                                "battery_floor": "20"}}
@@ -215,8 +219,8 @@ def test_unknown_key_is_bad_key(agent_env, capsys):
     assert code == 1
     assert answer["error"] == {
         "code": "bad_key",
-        "message": "Unknown setting models; known: roots, claude_api_key, keep_awake.when, "
-                   "keep_awake.power, "
+        "message": "Unknown setting models; known: roots, codex_homes, claude_api_key, "
+                   "disabled_agents, custom_agents, keep_awake.when, keep_awake.power, "
                    "keep_awake.display, keep_awake.lid, keep_awake.battery_floor"}
     assert not config_path().exists()
 
@@ -422,3 +426,56 @@ def test_codex_homes_survive_a_write(agent_env, capsys):
     assert code == 1
     assert answer["error"] == {"code": "bad_value",
                                "message": "codex_homes: must be a list of strings"}
+
+
+GOOSE = {"name": "goose", "label": "Goose", "command": "/opt/homebrew/bin/goose",
+         "args": ["acp"], "env": {"GOOSE_PROVIDER": "anthropic"}}
+
+
+def test_disabled_agents_applies_live_and_never_takes_claude(agent_env, capsys):
+    code, answer = run(capsys, "set", "disabled_agents", '["hermes", "goose"]', "--json")
+    assert code == 0 and answer["value"] == ["hermes", "goose"] and answer["applies"] == "live"
+    assert tomllib.loads(config_path().read_text())["disabled_agents"] == ["hermes", "goose"]
+    code, answer = run(capsys, "set", "disabled_agents", '["claude"]', "--json")
+    assert code == 1 and answer["error"]["code"] == "bad_value"
+    assert "Claude cannot be turned off" in answer["error"]["message"]
+    assert run(capsys, "set", "disabled_agents", '["Not An Id"]', "--json")[0] == 1
+    assert run(capsys, "set", "disabled_agents", '"hermes"', "--json")[0] == 1
+
+
+def test_custom_agents_write_inline_tables_and_answer_names_only(agent_env, capsys):
+    code, answer = run(capsys, "set", "custom_agents", json.dumps([GOOSE]), "--json")
+    assert code == 0 and answer["applies"] == "restart"
+    # the answer never carries an env value
+    assert answer["value"] == ["goose"]
+    contract.assert_shape(answer, contract.load("wm-config-set-custom-agents-v1.json"))
+    assert tomllib.loads(config_path().read_text())["custom_agents"] == [GOOSE]
+    config = run(capsys, "get", "--json")[1]["config"]
+    assert config["custom_agents"] == [GOOSE] and config["skipped_agents"] == []
+    contract.assert_shape(run(capsys, "get", "--json")[1], contract.load("wm-config-v1.json"))
+
+
+@pytest.mark.parametrize("bad, reason", [
+    ([{**GOOSE, "name": "codex"}], "taken"),
+    ([GOOSE, GOOSE], "taken"),
+    ([{**GOOSE, "name": "Goose"}], "lowercase"),
+    ([{**GOOSE, "command": " "}], "command is required"),
+    ([{**GOOSE, "args": "acp"}], "args"),
+    ([{**GOOSE, "env": {"1BAD": "x"}}], "env"),
+    ([{**GOOSE, "extra": 1}], "unknown key"),
+])
+def test_custom_agents_refuse_a_bad_entry(agent_env, capsys, bad, reason):
+    code, answer = run(capsys, "set", "custom_agents", json.dumps(bad), "--json")
+    assert code == 1 and answer["error"]["code"] == "bad_value" and reason in answer["error"]["message"]
+    assert not config_path().exists()
+
+
+def test_a_bad_custom_agent_in_the_file_is_skipped_not_fatal(agent_env, capsys):
+    write_config('custom_agents = [\n  {name = "goose", command = "goose"},\n'
+                 '  {name = "codex", command = "x"},\n  {command = "y"},\n]\n'
+                 'disabled_agents = ["claude", "hermes"]\n')
+    config = load_config()
+    assert [agent.name for agent in config.custom_agents] == ["goose"]
+    assert [name for name, _ in config.skipped_agents] == ["codex", "#3"]
+    assert config.disabled_agents == ("hermes",)
+    assert run(capsys, "get", "--json")[1]["config"]["skipped_agents"][0]["name"] == "codex"

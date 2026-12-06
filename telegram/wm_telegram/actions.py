@@ -26,8 +26,15 @@ EFFORT_ORDER = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_EFFORT = "high"
 
 
-def agent_label(agent: str) -> str:
-    return AGENT_LABELS.get(agent, agent)
+def agent_label(agent: str, entry: dict | None = None) -> str:
+    """An agent's name for the owner: the label its Mac reported for an agent the owner added
+    there, else Tether's own, else its id."""
+    return (entry or {}).get("label") or AGENT_LABELS.get(agent, agent)
+
+
+def is_off(entry: dict | None) -> bool:
+    """Turned off on its Mac by the owner: no new session of it starts there."""
+    return entry is not None and entry.get("enabled") is False
 
 
 def agent_entry(machine: dict, agent: str) -> dict | None:
@@ -36,9 +43,10 @@ def agent_entry(machine: dict, agent: str) -> dict | None:
 
 
 def signed_in_agents(machine: dict) -> list[dict]:
-    """The machine's agents that are signed in and new enough, in the order the Mac reports
+    """The machine's agents that are on, signed in and new enough, in the order the Mac reports
     them."""
-    return [e for e in machine.get("agents") or [] if e.get("signed_in") and not e.get("below_min")]
+    return [e for e in machine.get("agents") or []
+            if e.get("signed_in") and not e.get("below_min") and not is_off(e)]
 
 
 def models(machine: dict, agent: str) -> list[dict]:

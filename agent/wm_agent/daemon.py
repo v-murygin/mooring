@@ -17,9 +17,9 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from wm_agent import agents_probe, cli, cswap, handoff, hook, launcher, paths, procs, spool, tmux
-from wm_agent.adapters import codex_launch
+from wm_agent.adapters import acp_profiles, codex_launch, registry
 from wm_agent.channel import BACKOFF_CAP_SECONDS, backoff_delays
-from wm_agent.config import AgentConfig, load_keep_awake
+from wm_agent.config import AgentConfig, load_disabled_agents, load_keep_awake
 from wm_agent.http import CoreClient, CoreUnreachable
 from wm_agent.keepawake import KeepAwake
 from wm_agent.lidguard import LidGuard
@@ -518,16 +518,23 @@ class Daemon:
         self._accounts_unsent = None if value == self._accounts_sent else value
 
     def _with_live_state(self, agents: list[dict]) -> list[dict]:
-        """Each catalog entry with its `min_version` and `below_min`, Claude's with
+        """Each catalog entry with its `min_version`, `below_min` and `enabled` (off in
+        `disabled_agents`, read from the file each time), a custom agent's with `custom` and
+        its `label`, Claude's with
         `auto_switch: {running}` from the last cswap read, and Codex's with `signed_in` from the
         last read of its first account: the probe asks again only when the version changes, the
         account read every few minutes."""
         codex = self._c.codex_accounts() if self._c.codex_accounts is not None else None
+        disabled = load_disabled_agents()
         out = []
         for entry in agents:
             version = entry.get("version")
             entry = {**entry, **agents_probe.minimum(
                 entry.get("agent"), version if isinstance(version, str) else None)}
+            entry["enabled"] = entry.get("agent") not in disabled
+            if registry.is_custom(entry.get("agent")):
+                entry["custom"] = True
+                entry["label"] = acp_profiles.PROFILES[entry["agent"]].label
             if entry.get("agent") == cswap.AGENT and self._auto_switch is not None:
                 entry = {**entry, "auto_switch": {"running": self._auto_switch}}
             elif entry.get("agent") == codex_launch.AGENT and codex:

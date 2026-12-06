@@ -64,6 +64,10 @@ entry whose agent the registry does not know gets none, and its start is told `g
   `ended_at`; a replayed line's updates get none, so the times they had stay. Items
   and facts never enter a spool record. `runs` says whether the runtime runs a session, so the
   chat follows it from here instead of from its transcript.
+- The conversation's title goes to the spool as `agent.title` `{title}`, with a random id, after
+  the line's events, whenever it differs from the last one sent for the session: the adapter's
+  `title` fact when the line set one (Codex, ACP), else, for Claude after a line that ended a
+  turn, `history.claude_title` of the transcript. Never a prompt.
 - `history_for` asks a running session's adapter for its history (`Adapter.history`) for the
   chat. The answer's ack never reaches a front: the read's items (`Outgoing.replay`) go to
   `publish_replay` with that ack, as they are, without the clock, its facts only where the live
@@ -71,8 +75,10 @@ entry whose agent the registry does not know gets none, and its start is told `g
   agent exits go there as failed. A read lost with a connection is never answered: the chat
   stops waiting for it.
 - Per session, the runtime keeps the open request patches it published (the latest
-  `request_id` set per item, dropped once cleared) and the facts it published, merged; a
-  viewer that attaches later takes them from `snapshot`.
+  `request_id` set per item, dropped once cleared), the tool and plan items still open,
+  merged from their updates and kept in memory only, and the facts it published, merged; a
+  viewer that attaches later takes them from `snapshot`, an open request's item whole, so
+  the command or edit asked about shows even when the history holds no item for it yet.
 
 No line, prompt, answer or item text is logged.
 """
@@ -88,7 +94,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from wm_agent import spool, tmux
+from wm_agent import history, spool, tmux
 from wm_agent.adapters import Adapter, AgentEvent, Outgoing, registry
 from wm_agent.argv import Refused
 from wm_agent.bridge import BridgeClient, answer_id
@@ -118,6 +124,27 @@ def _session_id(value: object) -> int | None:
 
 def _refused(ack: str, reason: str) -> dict:
     return {"t": "ack", "ack": ack, "ok": False, "reason": reason}
+
+
+OPEN_KINDS = ("tool", "plan")
+ENDED = ("done", "error", "cancelled")
+
+
+def _keep_open(items: dict[str, dict], update: dict) -> None:
+    """`update` merged into the open tool and plan items, which `snapshot` hands a later
+    viewer."""
+    op, item_id = update.get("op"), update.get("id")
+    if op == "delta" or not isinstance(item_id, str):
+        return
+    if op == "started":
+        if update.get("kind") not in OPEN_KINDS:
+            return
+        item = items[item_id] = {}
+    elif item_id in items:
+        item = items[item_id]
+    else:
+        return
+    item.update({k: v for k, v in update.items() if k not in ("op", "request_id")})
 
 
 def _answered_in(writes: list["_Write"]) -> list[str]:
@@ -211,6 +238,8 @@ class _Session:
         self.fresh_from: int | None = None
         # The acks of the history reads asked for the chat (`history_for`), not yet answered.
         self.history: set[str] = set()
+        # The conversation's name as the last `agent.title` gave it.
+        self.title_sent: str | None = None
 
 
 class Runtime:
@@ -241,6 +270,7 @@ class Runtime:
         # Per session: the open request patches and the merged facts published, for `snapshot`.
         self._chat_lock = threading.Lock()
         self._requests: dict[int, dict[str, str]] = {}
+        self._open_items: dict[int, dict[str, dict]] = {}
         self._facts: dict[int, dict] = {}
         self._sessions: dict[int, _Session] = {}
         self._ops: list[Callable[[], None]] = []
@@ -298,9 +328,12 @@ class Runtime:
         that attaches after they were published. Safe from any thread."""
         with self._chat_lock:
             requests = dict(self._requests.get(session_id, {}))
+            items = self._open_items.get(session_id, {})
+            updates = [{"op": "started", **items[item], "request_id": request} if item in items
+                       else {"op": "completed", "id": item, "request_id": request}
+                       for item, request in requests.items()]
             facts = dict(self._facts.get(session_id, {}))
-        return ([{"op": "completed", "id": item, "request_id": request}
-                 for item, request in requests.items()], facts)
+        return updates, facts
 
     def waiting(self, session_id: int) -> bool:
         """Whether the session has a request open, an approval or a question; read without the
@@ -488,6 +521,7 @@ class Runtime:
             del self._sessions[session.session_id]
             with self._chat_lock:
                 self._requests.pop(session.session_id, None)
+                self._open_items.pop(session.session_id, None)
                 self._facts.pop(session.session_id, None)
 
     def _exited(self, session: _Session) -> None:
@@ -647,6 +681,11 @@ class Runtime:
             eid = event_id(session.session_id, session.generation, seq, n) \
                 if seq is not None else str(uuid.uuid4())
             spool.append(self._record(session, event, eid), self._spool_dir)
+        title = self._title_of(session, out)
+        if title is not None and title != session.title_sent:
+            session.title_sent = title
+            spool.append(self._record(session, AgentEvent("agent.title", {"title": title}),
+                                      str(uuid.uuid4())), self._spool_dir)
         if out.items or out.facts is not None:
             self._chat(session, out, stamp=stamp)
         acks = self._answered_reads(session, out) if session.history else out.acks
@@ -664,6 +703,20 @@ class Runtime:
                             for n, line in enumerate(out.lines)]
         self._flush(session)
 
+    def _title_of(self, session: _Session, out: Outgoing) -> str | None:
+        """The conversation's name this output gives: the title fact an agent sends live
+        (Codex's thread name, an ACP agent's `session_info_update`), else, for Claude at the
+        end of a turn, the title its transcript holds (`history.claude_title`)."""
+        title = (out.facts or {}).get("title")
+        if isinstance(title, str) and title.strip():
+            return " ".join(title.split())[:history.TITLE_MAX]
+        if session.kind.name != "claude" \
+                or not any(e.type == "agent.turn_ended" for e in out.events):
+            return None
+        entry = self._map.get(session.session_id)
+        return history.claude_title(session.agent_session_id,
+                                    entry.transcript_path if entry is not None else None)
+
     def _chat(self, session: _Session, out: Outgoing, *, stamp: bool = True) -> None:
         """The line's chat items to the chat service; with `stamp`, given the clock where the
         agent gives no time."""
@@ -676,13 +729,19 @@ class Runtime:
                 update["ended_at"] = now
         with self._chat_lock:
             requests = self._requests.setdefault(session.session_id, {})
+            items = self._open_items.setdefault(session.session_id, {})
             for update in out.items:
+                _keep_open(items, update)
                 if "request_id" not in update:
                     continue
                 if update["request_id"] is None:
                     requests.pop(update["id"], None)
                 else:
                     requests[update["id"]] = update["request_id"]
+            # an item that ended with no request open is no longer kept
+            for item_id in [i for i, item in items.items()
+                            if item.get("status") in ENDED and i not in requests]:
+                del items[item_id]
             if out.facts:
                 self._facts.setdefault(session.session_id, {}).update(out.facts)
         try:

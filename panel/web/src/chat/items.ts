@@ -231,6 +231,11 @@ export class ItemStore {
     return this.#items.get(id) ?? null
   }
 
+  /** How many items it holds, at any depth. */
+  get size(): number {
+    return this.#items.size
+  }
+
   /** The items without a parent, in the order they were first seen. */
   top(): ChatItem[] {
     return this.#build().top

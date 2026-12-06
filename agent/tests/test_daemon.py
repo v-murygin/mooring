@@ -396,7 +396,7 @@ def test_heartbeat_sends_agents_once_until_changed():
     d.heartbeat_once()
     beats = client.posted(HEARTBEAT)
     # cswap's automatic switch rides on Claude's entry
-    off = {"auto_switch": {"running": False}, "min_version": None, "below_min": False}
+    off = {"auto_switch": {"running": False}, "min_version": None, "below_min": False, "enabled": True}
     assert beats[0]["agents"] == [{**entry, **off}]
     assert "agents" not in beats[1]
     changed = {**entry, "version": "2.1.338"}
@@ -438,7 +438,7 @@ def test_heartbeat_accounts_list_every_agent():
 
     sent = beat()
     assert [(a["agent"], a["id"]) for a in sent["accounts"]] == [("claude", n) for n in (1, 2, 3)]
-    no_min = {"min_version": None, "below_min": False}
+    no_min = {"min_version": None, "below_min": False, "enabled": True}
     assert sent["agents"] == [{"agent": "claude", "models": [],
                                "auto_switch": {"running": True}, **no_min},
                               {"agent": "codex", "models": [], **no_min}]

@@ -10,7 +10,7 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('@/api/telegram', () => api)
 
-import { TelegramChats } from './TelegramChats'
+import { chatsFooter, TelegramChats } from './TelegramChats'
 
 const chat = (chat_id: number, title: string, extra: Partial<TelegramChat> = {}): TelegramChat => ({
   chat_id, title, muted: false, linked_at: new Date(2026, 10, 22, 9, 0).toISOString(), refusing: false, ...extra,
@@ -36,8 +36,9 @@ const rowOf = (title: string) => screen.getByText(title).closest('li') as HTMLEl
 describe('TelegramChats', () => {
   it('the empty text names the bot', () => {
     mount([])
-    expect(screen.getByText(
-      'No chat is linked yet. Send /start to @mybot in Telegram, then enter the code it answers with.')).toBeInTheDocument()
+    expect(chatsFooter('@mybot', 0)).toBe(
+      'No chat is linked yet. Send /start to @mybot in Telegram, then Link a chat with the code it answers.')
+    expect(chatsFooter('@mybot', 1)).toMatch(/gets the notices and can control Tether/)
     expect(screen.getByRole('button', { name: 'Link a chat' })).toBeInTheDocument()
   })
 
@@ -47,11 +48,10 @@ describe('TelegramChats', () => {
     expect(within(first).getByText('linked Nov 22')).toBeInTheDocument()
     const notices = within(first).getByRole('button', { name: 'Notices for Alex Doe (@alex)' })
     expect(notices).toHaveAttribute('aria-pressed', 'true')
-    expect(within(notices).getByText('Notices', { exact: true })).toBeVisible()
-    expect(within(first).getByRole('button', { name: 'Unlink Alex Doe (@alex)' })).toHaveTextContent('Unlink')
+    expect(within(first).getByRole('button', { name: 'Unlink Alex Doe (@alex)' })).toBeInTheDocument()
     const second = rowOf('Second phone')
     expect(within(second).getByRole('button', { name: 'Notices for Second phone' })).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.queryByText(/No chat is linked yet/)).toBeNull()
+    expect(within(second).getByText(/notices off/)).toBeInTheDocument()
   })
 
   it('the Notices switch mutes and unmutes the chat', async () => {

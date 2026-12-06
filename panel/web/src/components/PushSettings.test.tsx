@@ -130,9 +130,8 @@ describe('PushSettings', () => {
     expect(api.addPushSubscription).toHaveBeenCalledWith(JSON_SUB, 'iPhone')
     expect(JSON.parse(localStorage.getItem('wm.push')!)).toEqual({ id: 5, endpoint: ENDPOINT })
     expect(theSwitch()).toHaveAttribute('aria-pressed', 'true')
-    const devices = screen.getByRole('region', { name: 'Devices' })
-    expect(within(devices).getByText('iPhone (this device)')).toBeInTheDocument()
-    expect(within(devices).getByText('Mac Chrome')).toBeInTheDocument()
+    expect(screen.getByText('iPhone (this device)')).toBeInTheDocument()
+    expect(screen.getByText('Mac Chrome')).toBeInTheDocument()
   })
 
   it('turning off deletes it in core and unsubscribes the browser', async () => {
@@ -240,6 +239,6 @@ describe('PushSettings', () => {
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' })) })
     expect(api.removePushSubscription).toHaveBeenCalledWith(1)
     expect(browser.unsubscribe).not.toHaveBeenCalled()
-    expect(screen.getByText('No devices yet')).toBeInTheDocument()
+    expect(screen.queryByText('Mac Chrome')).toBeNull()
   })
 })

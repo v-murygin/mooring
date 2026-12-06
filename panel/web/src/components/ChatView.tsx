@@ -20,7 +20,6 @@ import { Toggle } from '@/components/Toggle'
 import { Button } from '@/components/ui/button'
 import { ChatStream } from '@/lib/chatStream'
 import type { Connection, SessionSocket } from '@/lib/sessionSocket'
-import { toneText } from '@/lib/tone'
 import { cn } from '@/lib/utils'
 
 const DEBUG_KEY = 'wm.chat.debug'
@@ -83,11 +82,13 @@ type Drawn = { version: number; facts: ChatFacts | null; loaded: boolean }
  *  `FoldStore` per socket, so they outlive a row's remount and "Collapse all" closes them;
  *  a subagent run opens in the run sheet. With `forkAt`, a prompt with a `fork_at` has
  *  "Fork from here". Debug adds each item's JSON under its row. */
-export function ChatView({ socket, origin, onTitle, forkAt = null }: {
+export function ChatView({ socket, origin, onTitle, forkAt = null, offlineHelp = null }: {
   socket: SessionSocket
   origin: SessionOrigin
   onTitle: (title: string) => void
   forkAt?: React.ContextType<typeof ForkAtContext>
+  /** What to check about the Mac, under the empty chat while it is offline. */
+  offlineHelp?: React.ReactNode
 }) {
   // A socket's own chat state: its items and which of its folds are open.
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- a new socket starts a new chat
@@ -204,11 +205,12 @@ export function ChatView({ socket, origin, onTitle, forkAt = null }: {
           <ForkAtContext.Provider value={forkAt}>
             <div className="flex h-full min-h-0 flex-col">
               {/* The chat's own first row: the count, Collapse all and Debug, small
-                  and muted, on the right of the column. */}
-              <div className="mx-auto flex w-full max-w-[800px] shrink-0 items-center justify-end gap-3 px-4 py-2">
+                  and muted, on the right of the column; only once there is a chat to fold.
+                  An offline Mac is said in the header and over the box, not here. */}
+              {items.length > 0 && (
+              <div className="mx-auto flex w-full max-w-[800px] shrink-0 items-center justify-end gap-2 px-4 py-1">
                 <span className="text-caption text-muted-foreground">
-                  {!online ? <span className={toneText.warn}>Mac offline</span>
-                    : <><span className="num">{items.length}</span> {items.length === 1 ? 'item' : 'items'}</>}
+                  <span className="num">{items.length}</span> {items.length === 1 ? 'item' : 'items'}
                 </span>
                 <Button
                   type="button"
@@ -216,14 +218,15 @@ export function ChatView({ socket, origin, onTitle, forkAt = null }: {
                   size="sm"
                   disabled={!anyOpen}
                   onClick={() => folds.collapseAll()}
-                  className="rounded-full"
+                  className="h-7 rounded-full px-2.5 text-caption coarse:h-9"
                 >
                   Collapse all
                 </Button>
-                <Toggle size="sm" pressed={debug} onToggle={() => { setDebug(!debug); writeDebug(!debug) }}>
+                <Toggle size="sm" className="h-7 px-2.5 text-caption coarse:h-9" pressed={debug} onToggle={() => { setDebug(!debug); writeDebug(!debug) }}>
                   Debug
                 </Toggle>
               </div>
+              )}
               {notices && (
                 <div className="mx-auto flex w-full max-w-[800px] shrink-0 flex-col gap-2 px-4 pb-2">
                   {origin === 'external' && (
@@ -258,12 +261,14 @@ export function ChatView({ socket, origin, onTitle, forkAt = null }: {
                   className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   {items.length === 0 ? (
-                    <div className="mx-auto w-full max-w-[800px] px-4 py-6">
+                    // In the middle of the chat's own area, a little above its centre (the
+                    // optical one), as "Pick a session" sits in its pane.
+                    <div className="mx-auto flex min-h-full w-full max-w-[800px] flex-col items-center justify-center px-4 pb-[12vh] pt-6">
                       {online && !loaded ? (
-                        <div className="flex justify-center"><Loading level="block" what="Loading conversation" /></div>
+                        <Loading level="block" what="Loading conversation" />
                       ) : (
-                        <EmptyState icon={online ? MessagesSquare : WifiOff}>
-                          {online ? 'No conversation yet' : 'Mac offline - the conversation shows when it is back'}
+                        <EmptyState icon={online ? MessagesSquare : WifiOff} action={!online ? offlineHelp : undefined}>
+                          {online ? 'No conversation yet' : 'The conversation shows when the Mac is back'}
                         </EmptyState>
                       )}
                     </div>

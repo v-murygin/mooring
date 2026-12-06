@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  accountsOf, agentEntry, agentLabel, agentsOf, can, canSession, defaultMode, gatesWarning, modesOf, signInLine,
+  accountsOf, agentEntry, agentLabel, agentsOf, can, canSession, defaultMode, gatesWarning, modesOf, offLine,
+  signInLine, startable,
 } from './agents'
 
 const CLAUDE_CAPS = {
@@ -72,9 +73,22 @@ describe('agents', () => {
   })
 
   it('names the five agents and any other by its own name', () => {
-    expect(['claude', 'codex', 'hermes', 'agy', 'opencode'].map(agentLabel))
+    expect(['claude', 'codex', 'hermes', 'agy', 'opencode'].map((a) => agentLabel(a)))
       .toEqual(['Claude', 'Codex', 'Hermes', 'agy', 'OpenCode'])
     expect(agentLabel('newcomer')).toBe('newcomer')
+    // an agent the owner added goes by the label its Mac reported
+    expect(agentLabel('goose', { label: 'Goose' })).toBe('Goose')
+  })
+
+  it('starts only an agent that is on, signed in and new enough', () => {
+    const base = { ...machine.agents[0], signed_in: true, below_min: false }
+    expect(startable(base)).toBe(true)
+    expect(startable({ ...base, enabled: true })).toBe(true)
+    expect(startable({ ...base, enabled: false })).toBe(false)
+    expect(startable({ ...base, signed_in: false })).toBe(false)
+    expect(startable({ ...base, below_min: true })).toBe(false)
+    expect(offLine('hermes', null, 'MacBook'))
+      .toBe("Hermes is off on MacBook - turn it on in Tether's Agents settings")
   })
 
   it("has each agent's sign-in line, none for an unknown one", () => {

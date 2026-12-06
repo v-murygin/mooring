@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Trash2 } from 'lucide-react'
 
 import {
   addPushSubscription, getPushConfig, listPushSubscriptions, removePushSubscription, sendTestPush,
@@ -7,9 +8,9 @@ import {
 import { ApiError } from '@/api/client'
 import { Age } from '@/components/Age'
 import { Confirm } from '@/components/Confirm'
+import { IconAction } from '@/components/IconAction'
 import { Item, ItemGroup } from '@/components/ItemGroup'
 import { Notice } from '@/components/Notice'
-import { Button } from '@/components/ui/button'
 import * as push from '@/lib/push'
 import { cn } from '@/lib/utils'
 
@@ -170,58 +171,41 @@ export function PushSettings() {
   })
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-1.5">
-        <ItemGroup>
+    <div className="flex flex-col gap-1.5">
+      <ItemGroup>
+        <Item
+          title="On this device"
+          right={<Knob on={on} />}
+          aria-pressed={on}
+          aria-label="Push notifications on this device"
+          disabled={!switchable}
+          onClick={() => void toggle()}
+        />
+        {on && <Item title="Send a test" disabled={busy} onClick={() => void test()} />}
+        {/* Every device push goes to, this one marked; one with push off is not here. */}
+        {rows?.map((row) => (
           <Item
-            title="Push notifications on this device"
-            right={<Knob on={on} />}
-            aria-pressed={on}
-            disabled={!switchable}
-            onClick={() => void toggle()}
+            key={row.id}
+            title={row.id === thisId ? `${deviceName(row)} (this device)` : deviceName(row)}
+            subtitle={
+              <>
+                {row.last_ok_at ? <>last delivered <Age iso={row.last_ok_at} /> ago</> : <>added <Age iso={row.created_at} /> ago, nothing delivered yet</>}
+                {row.failures > 0 && ` · ${row.failures} failed`}
+              </>
+            }
+            right={
+              <IconAction label={`Remove ${deviceName(row)}`} destructive disabled={busy} onClick={() => setRemoving(row)}>
+                <Trash2 aria-hidden="true" strokeWidth={1.75} />
+              </IconAction>
+            }
           />
-          {on && <Item title="Send a test" disabled={busy} onClick={() => void test()} />}
-        </ItemGroup>
-        {blocked !== null && !on && (
-          <p className="px-4 text-meta text-muted-foreground text-pretty">{blocked}</p>
-        )}
-      </div>
+        ))}
+      </ItemGroup>
+      {blocked !== null && !on && (
+        <p className="px-4 text-meta text-muted-foreground text-pretty">{blocked}</p>
+      )}
       {loadError && <Notice>{loadError}</Notice>}
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
-      {rows !== null && (
-        <ItemGroup title="Devices">
-          {rows.length === 0 ? (
-            <Item title="No devices yet" subtitle="Turn push on on a phone or a computer to add it here" />
-          ) : (
-            rows.map((row) => (
-              <Item
-                key={row.id}
-                title={row.id === thisId ? `${deviceName(row)} (this device)` : deviceName(row)}
-                subtitle={
-                  <>
-                    added <Age iso={row.created_at} /> ago
-                    {' · '}
-                    {row.last_ok_at ? <>last delivered <Age iso={row.last_ok_at} /> ago</> : 'nothing delivered yet'}
-                    {row.failures > 0 && ` · ${row.failures} failed`}
-                  </>
-                }
-                right={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    aria-label={`Remove ${deviceName(row)}`}
-                    onClick={() => setRemoving(row)}
-                  >
-                    Remove
-                  </Button>
-                }
-              />
-            ))
-          )}
-        </ItemGroup>
-      )}
       {removing && (
         <Confirm
           title={`Remove ${deviceName(removing)}?`}

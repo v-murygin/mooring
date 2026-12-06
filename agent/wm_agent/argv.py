@@ -211,6 +211,28 @@ def validate_handoff(value: object) -> dict:
             "account": account}
 
 
+def _carry_from(args: dict, registry) -> dict:
+    """A start's `carry_from`, the conversation of another agent it continues: that agent, the
+    conversation's id as that agent names it, and its account number or None. Never with a
+    resume or a fork of the start's own agent."""
+    value = args["carry_from"]
+    if args.get("resume_from") is not None or args.get("fork_from") is not None:
+        raise Refused("carry_from goes without resume_from and fork_from")
+    if not isinstance(value, dict):
+        raise Refused("carry_from is not an object")
+    try:
+        source = registry.kind(value.get("agent"))
+        conversation = _session_id(value, "conversation", source)
+    except Refused as refused:
+        raise Refused(f"carry_from {refused.reason}") from None
+    if value["agent"] == args["agent"]:
+        raise Refused("carry_from names the start's own agent")
+    account = value.get("account")
+    if account is not None and (type(account) is not int or account < 1):
+        raise Refused("carry_from account is not a valid int")
+    return {"agent": value["agent"], "conversation": conversation, "account": account}
+
+
 def validate(args: dict, config: "AgentConfig", catalog: ModelCatalog, *,
              resume: bool = False) -> dict:
     """A `start` or `resume` command's args, normalized, or `Refused`; only a `resume` takes
@@ -221,11 +243,16 @@ def validate(args: dict, config: "AgentConfig", catalog: ModelCatalog, *,
     `fork_from` are ids as the agent names them, and `fork_at` only for an agent that forks at a
     message. The mode is one the agent keeps and the Mac does not forbid. The model is one the
     agent reported; the effort is one of the model's levels, or of `EFFORTS` for a model that
-    reports none. `account` is an account number of that agent from 1, or None."""
+    reports none. `account` is an account number of that agent from 1, or None. A start of an
+    agent turned off on this Mac (`disabled_agents`) is refused `agent_off`; a resume is not."""
     from wm_agent.adapters import registry  # the registry's adapters import this module
+    from wm_agent.config import load_disabled_agents
     if "agent" not in args:
         raise Refused("missing_agent")
     kind = registry.kind(args["agent"])
+    if not resume and args["agent"] in load_disabled_agents():
+        # a start opens a new session row (new, fork, Continue); a resume of a row goes on
+        raise Refused("agent_off")
     out = dict(args)
     out["session_id"] = _int(args, "session_id")
     out["generation"] = _int(args, "generation", minimum=0)
@@ -241,6 +268,8 @@ def validate(args: dict, config: "AgentConfig", catalog: ModelCatalog, *,
         raise Refused("agent_session_id is not taken")
     if args.get("resume_from") is not None:
         out["resume_from"] = _session_id(args, "resume_from", kind)
+    if args.get("carry_from") is not None:
+        out["carry_from"] = _carry_from(args, registry)
     if args.get("fork_from") is not None:
         if args.get("resume_from") is not None:
             raise Refused("fork_from cannot be combined with resume_from")

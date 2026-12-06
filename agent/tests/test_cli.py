@@ -24,6 +24,7 @@ def test_commands_name_every_subcommand():
         "status": "wm_agent.status_cli:main", "doctor": "wm_agent.doctor:main",
         "ctl": "wm_agent.ctl:main", "config": "wm_agent.config_cli:main",
         "tools": "wm_agent.tools:main", "accounts": "wm_agent.accounts_cli:main",
+        "agents": "wm_agent.agents_cli:main",
         "machine": "wm_agent.machine_cli:main", "join": "wm_agent.join:main",
         "continue": "wm_agent.handoff:continue_main", "dev": "wm_agent.devrecord:main",
     }

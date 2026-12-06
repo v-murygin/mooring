@@ -35,6 +35,11 @@ BEAT = {
 }
 
 
+
+def on(agents: list) -> list:
+    """Agent entries as core stores them: `enabled` added, true unless the beat said false."""
+    return [{**agent, "enabled": True} for agent in agents]
+
 def row(conn, machine_id: int) -> dict:
     found = conn.execute("SELECT * FROM machines WHERE id = %s", (machine_id,)).fetchone()
     conn.rollback()
@@ -292,12 +297,12 @@ def test_heartbeat_agents_stored_and_served(conn):
     noisy = [{**AGENTS[0], "token": "secret", "models": [
         {**AGENTS[0]["models"][0], "price": 5}, AGENTS[0]["models"][1]]}]
     assert call(conn, "POST", "/api/machine/heartbeat", token, {**BEAT, "agents": noisy})[0] == 200
-    assert row(conn, machine_id)["agents"] == AGENTS
+    assert row(conn, machine_id)["agents"] == on(AGENTS)
     served = call(conn, "GET", "/api/machines", PANEL_TOKEN)[1]["machines"][0]
-    assert served["agents"] == AGENTS
+    assert served["agents"] == on(AGENTS)
     # a beat without the key keeps the report; an empty list replaces it
     assert call(conn, "POST", "/api/machine/heartbeat", token, BEAT)[0] == 200
-    assert row(conn, machine_id)["agents"] == AGENTS
+    assert row(conn, machine_id)["agents"] == on(AGENTS)
     assert call(conn, "POST", "/api/machine/heartbeat", token, {**BEAT, "agents": []})[0] == 200
     assert row(conn, machine_id)["agents"] == []
     # version, sign-in and default model may be unknown
@@ -306,7 +311,7 @@ def test_heartbeat_agents_stored_and_served(conn):
                 "min_version": None, "below_min": False}]
     assert call(conn, "POST", "/api/machine/heartbeat", token,
                 {**BEAT, "agents": unknown})[0] == 200
-    assert row(conn, machine_id)["agents"] == unknown
+    assert row(conn, machine_id)["agents"] == on(unknown)
 
 
 def test_heartbeat_agents_with_modes_and_capabilities(conn):
@@ -314,13 +319,13 @@ def test_heartbeat_agents_with_modes_and_capabilities(conn):
     noisy = [{**a, "extra": 1, "capabilities": {**a["capabilities"]}} for a in BOTH_AGENTS]
     assert call(conn, "POST", "/api/machine/heartbeat", token, {**BEAT, "agents": noisy})[0] == 200
     stored = row(conn, machine_id)["agents"]
-    assert stored == BOTH_AGENTS
+    assert stored == on(BOTH_AGENTS)
     codex = stored[1]
     assert codex["modes"] == ["ask", "auto_edit", "allowed_only", "full"]
     assert codex["capabilities"]["chosen_session_id"] is False
     assert codex["capabilities"]["continue_on_mac"] is True
     served = call(conn, "GET", "/api/machines", PANEL_TOKEN)[1]["machines"][0]
-    assert served["agents"] == BOTH_AGENTS
+    assert served["agents"] == on(BOTH_AGENTS)
 
 
 def test_heartbeat_auto_switch_rides_on_the_agent_entry(conn):
@@ -329,7 +334,7 @@ def test_heartbeat_auto_switch_rides_on_the_agent_entry(conn):
     sent = [claude, BOTH_AGENTS[1]]
     assert call(conn, "POST", "/api/machine/heartbeat", token, {**BEAT, "agents": sent})[0] == 200
     stored = row(conn, machine_id)["agents"]
-    assert stored == sent and "auto_switch" not in stored[1]
+    assert stored == on(sent) and "auto_switch" not in stored[1]
     served = call(conn, "GET", "/api/machines", PANEL_TOKEN)[1]["machines"][0]
     assert served["agents"][0]["auto_switch"] == {"running": True} and "cswap_auto" not in served
     # an entry that leaves it out is stored without it; another key inside it is not kept
@@ -349,13 +354,13 @@ def test_heartbeat_agent_below_its_minimum_version(conn):
            "default_model": None, "modes": ["ask"], "capabilities": {},
            "min_version": "0.23.4", "below_min": True}
     assert call(conn, "POST", "/api/machine/heartbeat", token, {**BEAT, "agents": [old]})[0] == 200
-    assert row(conn, machine_id)["agents"] == [old]
+    assert row(conn, machine_id)["agents"] == on([old])
     served = call(conn, "GET", "/api/machines", PANEL_TOKEN)[1]["machines"][0]
-    assert served["agents"] == [old]
+    assert served["agents"] == on([old])
     # an entry that leaves both out is stored with no minimum
     bare = {key: value for key, value in old.items() if key not in ("min_version", "below_min")}
     assert call(conn, "POST", "/api/machine/heartbeat", token, {**BEAT, "agents": [bare]})[0] == 200
-    assert row(conn, machine_id)["agents"] == [{**bare, "min_version": None, "below_min": False}]
+    assert row(conn, machine_id)["agents"] == on([{**bare, "min_version": None, "below_min": False}])
     # below a minimum it does not name is not below one
     assert call(conn, "POST", "/api/machine/heartbeat", token,
                 {**BEAT, "agents": [{**old, "min_version": None}]})[0] == 200
@@ -374,7 +379,7 @@ def test_heartbeat_agents_refuses_a_repeated_agent_or_mode(conn):
     doubled = [{**AGENTS[0], "modes": ["ask", "plan", "ask"]}]
     assert call(conn, "POST", "/api/machine/heartbeat", token,
                 {**BEAT, "agents": doubled})[0] == 400
-    assert row(conn, machine_id)["agents"] == AGENTS
+    assert row(conn, machine_id)["agents"] == on(AGENTS)
 
 
 def test_heartbeat_account_label_and_usage_are_bounded(conn):
@@ -466,7 +471,7 @@ def test_heartbeat_agents_malformed_is_400(conn):
     ):
         assert call(conn, "POST", "/api/machine/heartbeat", token,
                     {**BEAT, "agents": bad})[0] == 400, bad
-    assert row(conn, machine_id)["agents"] == AGENTS
+    assert row(conn, machine_id)["agents"] == on(AGENTS)
 
 
 def test_heartbeat_passes_the_snapshot_and_boot_time_to_reconcile(conn, monkeypatch):

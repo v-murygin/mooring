@@ -21,11 +21,11 @@ function Where() {
   return <p>at {location.pathname}{location.search}</p>
 }
 
-function renderTab() {
+function renderTab(offAgents: string[] = []) {
   return render(
     <MemoryRouter initialEntries={['/machines']}>
       <Routes>
-        <Route path="/machines" element={<HistoryTab machineId={1} />} />
+        <Route path="/machines" element={<HistoryTab machineId={1} offAgents={offAgents} />} />
         <Route path="/new" element={<Where />} />
       </Routes>
     </MemoryRouter>,
@@ -71,6 +71,16 @@ describe('HistoryTab', () => {
     renderTab()
     fireEvent.click(await screen.findByRole('button', { name: 'Continue Codex one' }))
     expect(await screen.findByText('at /new?machine=1&cwd=%2Fwork%2Fb&agent=codex&resume_from=c&account=2'))
+      .toBeInTheDocument()
+  })
+
+  it("an off agent's conversation continues in another agent, carried over", async () => {
+    stub(() => reply({
+      items: [{ agent: 'codex', agent_session_id: 'c', cwd: '/work/b', title: 'Codex one', last_at: null, account: 2 }],
+    }))
+    renderTab(['codex'])
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue Codex one' }))
+    expect(await screen.findByText('at /new?machine=1&cwd=%2Fwork%2Fb&carry_agent=codex&carry_from=c&carry_account=2'))
       .toBeInTheDocument()
   })
 

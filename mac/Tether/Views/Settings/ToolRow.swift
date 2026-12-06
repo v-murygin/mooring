@@ -46,6 +46,8 @@ struct ToolRowView: View {
     @Binding var copied: String?
     let press: (ToolRow, ToolAction) -> Void
     let copy: (String, String) -> Void
+    /// Shown after the row's buttons: the Agents tab's on/off switch.
+    var accessory: AnyView?
 
     @Environment(ToolsStore.self) private var tools
     @Environment(ActionRunner.self) private var runner
@@ -73,6 +75,7 @@ struct ToolRowView: View {
                 }
                 Spacer(minLength: 12)
                 trailing(state, key: key, progress: progress)
+                if let accessory { accessory }
             }
             if showsOutput, let progress, !progress.isRunning {
                 ToolOutputDisclosure(lines: progress.transcript)

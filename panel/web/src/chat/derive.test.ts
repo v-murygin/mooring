@@ -14,7 +14,7 @@ describe('deriveLive', () => {
     const facts = deriveLive(store([]), {
       title: 'Fix it', model: 'claude-opus-5-5', context_tokens: 81_000,
     })
-    expect(facts).toEqual({ model: 'claude-opus-5-5', contextTokens: 81_000, todos: null, requests: {} })
+    expect(facts).toEqual({ model: 'claude-opus-5-5', contextTokens: 81_000, todos: null, requests: {}, hasChat: false })
     // A compaction: the agent sends the context as unknown until the next answer.
     expect(deriveLive(store([]), { model: 'claude-opus-5-5', context_tokens: null }).contextTokens).toBeNull()
   })

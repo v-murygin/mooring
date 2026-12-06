@@ -11,6 +11,17 @@
     "forbidden_modes": ["full"],
     "claude_api_key": false,
     "codex_homes": ["/Users/owner/.codex"],
+    "disabled_agents": ["hermes"],
+    "custom_agents": [
+      {
+        "name": "goose",
+        "label": "Goose",
+        "command": "/opt/homebrew/bin/goose",
+        "args": ["acp"],
+        "env": {"GOOSE_PROVIDER": "anthropic"}
+      }
+    ],
+    "skipped_agents": [{"name": "#2", "reason": "command is required"}],
     "keep_awake": {
       "when": "sessions",
       "power": "ac",

@@ -75,6 +75,17 @@ struct StatusDecodingTests {
         #expect(config.config.roots.isEmpty)
         #expect(config.config.rootsEffective == ["/Users/owner"])
         #expect(config.config.keepAwake.when == .known(.sessions))
+        #expect(config.config.disabledAgents == ["hermes"])
+        #expect(config.config.customAgents == [CustomAgent(
+            name: "goose", label: "Goose", command: "/opt/homebrew/bin/goose", args: ["acp"],
+            env: ["GOOSE_PROVIDER": "anthropic"])])
+        #expect(config.config.skippedAgents == [SkippedAgent(name: "#2", reason: "command is required")])
+
+        let custom = try fixture(ConfigSetAnswer.self, "wm-config-set-custom-agents-v1.json")
+        #expect(custom.value == .list(["goose"]) && custom.applies == .known(.restart))
+
+        let check = try fixture(AgentsCheckAnswer.self, "wm-agents-check-v1.json")
+        #expect(check.works && check.signedIn == true && check.models == ["Agent's default"])
 
         let set = try fixture(ConfigSetAnswer.self, "wm-config-set-v1.json")
         #expect(set.key == "roots")
@@ -134,7 +145,7 @@ struct StatusDecodingTests {
 
     @Test func everyNewFixtureDecodes() throws {
         let wm = try decode(WmStatus.self, ContractFiles.data("wm-status-v1.json"))
-        #expect(wm.commands == ["accounts signin", "accounts switch", "continue", "install --launcher", "join", "machine rename", "tools latest"])
+        #expect(wm.commands == ["accounts signin", "accounts switch", "agents check", "continue", "install --launcher", "join", "machine rename", "tools latest"])
         #expect(wm.jobs.agent.program == .known(.launcher))
         #expect(wm.jobs.agent.launcher == "/Applications/Tether.app/Contents/MacOS/agent-launcher")
         #expect(wm.jobs.agent.launcherOK == true)

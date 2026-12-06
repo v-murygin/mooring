@@ -33,6 +33,8 @@ public enum WmCommand: Equatable, Hashable, Sendable {
     case toolsLatest
     case accountsSwitch(number: Int)
     case machineRename(name: String)
+    /// `wm agents check`: whether `command` speaks ACP, with `env` set for it alone.
+    case agentsCheck(command: [String], env: [String: String])
     /// JSON Lines until the panel approves or denies, or the request expires.
     case join(server: URL, name: String)
 
@@ -55,6 +57,9 @@ public enum WmCommand: Equatable, Hashable, Sendable {
         case .toolsLatest: ["tools", "latest", "--json"]
         case .accountsSwitch(let number): ["accounts", "switch", String(number), "--json"]
         case .machineRename(let name): ["machine", "rename", name, "--json"]
+        case .agentsCheck(let command, let env):
+            ["agents", "check"] + env.sorted { $0.key < $1.key }.flatMap { ["--env", "\($0.key)=\($0.value)"] }
+                + ["--json", "--"] + command
         case .join(let server, let name): ["join", "--server", server.absoluteString, "--name", name, "--json"]
         }
     }
@@ -63,7 +68,7 @@ public enum WmCommand: Equatable, Hashable, Sendable {
     public var timeout: Duration {
         switch self {
         case .status, .configGet, .configSet: .seconds(10)
-        case .doctor, .tools, .pair, .toolsLatest, .machineRename: .seconds(30)
+        case .doctor, .tools, .pair, .toolsLatest, .machineRename, .agentsCheck: .seconds(30)
         case .accountsSwitch: .seconds(40)
         case .join: .seconds(660)
         case .ctl(.update): .seconds(960)
@@ -117,6 +122,7 @@ public enum WmCommand: Equatable, Hashable, Sendable {
         case .toolsLatest: "tools latest"
         case .accountsSwitch: "accounts switch"
         case .machineRename: "machine rename"
+        case .agentsCheck: "agents check"
         case .join: "join"
         }
     }

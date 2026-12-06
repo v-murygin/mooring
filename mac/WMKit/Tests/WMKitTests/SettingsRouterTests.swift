@@ -116,7 +116,7 @@ struct SettingsRouterTests {
 
     @Test func everyTabHasAStableRawValue() {
         #expect(SettingsTab.allCases.map(\.rawValue) == [
-            "general", "agent", "connection", "accounts", "power", "tools", "diagnostics",
+            "general", "agent", "agents", "connection", "accounts", "power", "tools", "diagnostics",
         ])
     }
 }
@@ -124,7 +124,7 @@ struct SettingsRouterTests {
 struct SettingsTabTests {
     @Test func accountsShowsOnlyWhileCswapIsFound() {
         #expect(SettingsTab.shown(cswapFound: true) == SettingsTab.allCases)
-        let withoutAccounts: [SettingsTab] = [.general, .agent, .connection, .power, .tools, .diagnostics]
+        let withoutAccounts: [SettingsTab] = [.general, .agent, .agents, .connection, .power, .tools, .diagnostics]
         #expect(SettingsTab.shown(cswapFound: false) == withoutAccounts)
     }
 }

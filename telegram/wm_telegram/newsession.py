@@ -236,7 +236,7 @@ def _card(ctx, machines: list[dict], state: NsState, draft: str) -> tuple[str, d
              f"Folder: {esc(path)}", f"Model: {esc(_label(model))}",
              f"effort {actions.effort_for(model.get('efforts'))}, mode {mode}"]
     entry = actions.agent_entry(mach, agent) or {}
-    if warning := ui.gates_warning(actions.agent_label(agent), entry.get("capabilities")):
+    if warning := ui.gates_warning(actions.agent_label(agent, entry), entry.get("capabilities")):
         lines.append(esc(warning))
     return "\n".join(lines), _confirm_keyboard(mach, agent, state)
 
@@ -245,7 +245,7 @@ def _agent_lines(mach: dict, agent: str) -> list[str]:
     """The confirm card's agent line: named when the owner had a choice or it is not Claude."""
     if agent == actions.CLAUDE and len(actions.signed_in_agents(mach)) < 2:
         return []
-    return [f"Agent: {esc(actions.agent_label(agent))}"]
+    return [f"Agent: {esc(actions.agent_label(agent, actions.agent_entry(mach, agent)))}"]
 
 
 def _agents(mach: dict, state: NsState, changed: bool = False) -> tuple[str, dict]:
@@ -269,7 +269,7 @@ def _agents(mach: dict, state: NsState, changed: bool = False) -> tuple[str, dic
         return text, {"inline_keyboard": [[
             {"text": "Retry", "callback_data": encode_ns(state, "")},
             {"text": "Cancel", "callback_data": encode_ns(state, "x")}]]}
-    rows = [[{"text": actions.agent_label(entry["agent"]),
+    rows = [[{"text": actions.agent_label(entry["agent"], entry),
               "callback_data": encode_ns(
                   replace(state, agent=i, agent_hash=agent_hash(entry["agent"])), "")}]
             for i, entry in enumerate(signed)]

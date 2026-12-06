@@ -507,6 +507,22 @@ def test_no_agent_step_with_one(ctx, tg, world):
     assert "Agent:" not in card(tg)["text"]  # the one agent was no choice
 
 
+def test_an_off_agent_is_not_offered(ctx, tg, world):
+    mac = two_agents()
+    mac["agents"][1]["enabled"] = False  # Codex is signed in, but the owner turned it off
+    world.machines = [mac]
+    newsession.handle_draft(ctx, draft_message())
+    assert card(tg)["text"].startswith("MacBook: which folder?")
+
+
+def test_an_added_agent_goes_by_its_label(ctx, tg, world):
+    mac = two_agents()
+    mac["agents"][1] = {**mac["agents"][1], "agent": "goose", "custom": True, "label": "Goose"}
+    world.machines = [mac]
+    newsession.handle_draft(ctx, draft_message())
+    assert [b["text"] for b in buttons(card(tg)["reply_markup"])][:2] == ["Claude", "Goose"]
+
+
 def test_a_machine_with_no_signed_in_agent_says_so(ctx, tg, world):
     mac = two_agents()
     for entry in mac["agents"]:

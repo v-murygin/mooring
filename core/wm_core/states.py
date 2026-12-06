@@ -502,6 +502,26 @@ def _agent_model(s: _Step) -> None:
         s.identity["effort"] = effort
 
 
+# The longest name kept: an agent's title is a short label, never a message.
+TITLE_MAX = 120
+
+
+def clean_title(value) -> str | None:
+    """A name as one line of at most TITLE_MAX characters; None for anything else or blank."""
+    if not isinstance(value, str):
+        return None
+    return " ".join(value.split())[:TITLE_MAX] or None
+
+
+def _agent_title(s: _Step) -> None:
+    # a name for the conversation: its state and markers stay
+    s.target = s.view.state
+    title = clean_title(s.fields.get("title"))
+    if title is None:
+        raise ValueError("title")
+    s.identity = {"agent_title": title}
+
+
 def _number(value) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
@@ -590,6 +610,7 @@ _RULES = {
     "agent.mode": _agent_mode,
     "agent.model": _agent_model,
     "agent.usage": _agent_usage,
+    "agent.title": _agent_title,
     "agent.turn_started": _turn_started,
     "agent.approval": _approval,
     "agent.question": _agent_question,
@@ -660,6 +681,6 @@ def apply_event(view: SessionView, event: Event) -> Effect:
         end_reason=None, exit_status=None, start_result=event.type != "wm.startup_timeout",
         agent_session_id=s.agent_session_id, notices=tuple(s.notices), marker_seq=s.seq,
         activity=not (event.type == "Notification" and unchanged and not s.notices)
-        and event.type != "agent.usage",
+        and event.type not in ("agent.usage", "agent.title"),
         identity=s.identity, usage=s.usage,
     )

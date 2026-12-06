@@ -127,3 +127,33 @@ def test_codex_failure_keeps_claude_rows():
         raise RuntimeError("boom")
     write("-w-app", ID_A, [FIRST, user("hello")], 1000)
     assert [i["agent"] for i in scan(others=broken)] == ["claude"]
+
+
+def test_claude_title_is_the_last_custom_title_else_ai_title_never_a_prompt():
+    from wm_agent.history import claude_title
+    path = write("-w-app", ID_A, [
+        FIRST, user("a prompt that is never a title"),
+        {"type": "ai-title", "aiTitle": "Old  ai\ntitle", "sessionId": ID_A},
+    ], 1000)
+    assert claude_title(ID_A) == "Old ai title"
+    assert claude_title(ID_A, str(path)) == "Old ai title"
+    write("-w-app", ID_A, [
+        FIRST, {"type": "custom-title", "customTitle": "Named by -n", "sessionId": ID_A},
+        {"type": "ai-title", "aiTitle": "Newer ai title", "sessionId": ID_A},
+    ], 1000)
+    assert claude_title(ID_A) == "Named by -n"
+    write("-w-app", ID_B, [FIRST, user("only a prompt")], 1000)
+    assert claude_title(ID_B) is None
+    assert claude_title(ID_C) is None
+    assert claude_title("not-a-uuid") is None
+
+
+def test_claude_title_reads_only_under_the_projects_dir(tmp_path):
+    from wm_agent.history import claude_title
+    outside = tmp_path / f"{ID_D}.jsonl"
+    outside.write_text(json.dumps({"type": "ai-title", "aiTitle": "Outside"}) + "\n")
+    assert claude_title(ID_D, str(outside)) is None
+    link = config_dir() / "projects" / "-w-app" / f"{ID_D}.jsonl"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(outside)
+    assert claude_title(ID_D) is None

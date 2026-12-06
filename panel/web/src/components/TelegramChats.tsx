@@ -1,13 +1,13 @@
 import { useState } from 'react'
+import { Bell, BellOff, MessageCircle, Unlink } from 'lucide-react'
 
 import { ApiError } from '@/api/client'
 import { setMuted, unlinkChat, type TelegramChat } from '@/api/telegram'
 import { Confirm } from '@/components/Confirm'
-import { Item, ItemGroup } from '@/components/ItemGroup'
+import { IconAction } from '@/components/IconAction'
+import { Item } from '@/components/ItemGroup'
 import { LinkChatDialog } from '@/components/LinkChatDialog'
 import { Notice } from '@/components/Notice'
-import { Toggle } from '@/components/Toggle'
-import { Button } from '@/components/ui/button'
 import { toneText } from '@/lib/tone'
 
 const linkedOn = (iso: string) =>
@@ -19,8 +19,15 @@ const shortName = (title: string) => title.replace(/ \(@\w+\)$/, '')
 const failure = (err: unknown, fallback: string) =>
   err instanceof ApiError && err.detail ? err.detail : fallback
 
-/** Settings > Telegram > Chats: every chat linked to the bot, its Notices switch (off keeps
- *  full control but sends it nothing) and Unlink, and the Link a chat dialog. */
+/** What the Telegram card's footer says about linked chats. */
+export function chatsFooter(botName: string, count: number): string {
+  return count === 0
+    ? `No chat is linked yet. Send /start to ${botName} in Telegram, then Link a chat with the code it answers.`
+    : 'A linked chat gets the notices and can control Tether. The bell turns its notices off.'
+}
+
+/** The rows under the bot in Settings > Telegram: every chat linked to it, its Notices bell
+ *  (off keeps full control but sends it nothing) and Unlink, then Link a chat and its dialog. */
 export function TelegramChats({ botName, chats, onChanged }: {
   botName: string
   chats: TelegramChat[]
@@ -45,20 +52,16 @@ export function TelegramChats({ botName, chats, onChanged }: {
   }
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <ItemGroup
-        title="Chats"
-        footer={chats.length === 0
-          ? `No chat is linked yet. Send /start to ${botName} in Telegram, then enter the code it answers with.`
-          : undefined}
-      >
+    <>
         {chats.map((chat) => (
           <Item
             key={chat.chat_id}
+            icon={<MessageCircle aria-hidden="true" strokeWidth={1.75} />}
             title={chat.title}
             subtitle={
               <>
                 linked {linkedOn(chat.linked_at)}
+                {chat.muted && ' · notices off'}
                 {chat.refusing && (
                   <>
                     <br />
@@ -69,32 +72,25 @@ export function TelegramChats({ botName, chats, onChanged }: {
             }
             right={
               <>
-                <Toggle
-                  size="sm"
+                <IconAction
+                  label={`Notices for ${chat.title}`}
                   pressed={!chat.muted}
-                  onToggle={() => {
-                    if (!busy) void act(() => setMuted(chat.chat_id, !chat.muted), 'Could not change the chat')
-                  }}
-                >
-                  Notices{' '}<span className="sr-only">for {chat.title}</span>
-                </Toggle>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
                   disabled={busy}
-                  aria-label={`Unlink ${chat.title}`}
-                  onClick={() => setUnlinking(chat)}
+                  onClick={() => void act(() => setMuted(chat.chat_id, !chat.muted), 'Could not change the chat')}
                 >
-                  Unlink
-                </Button>
+                  {chat.muted
+                    ? <BellOff aria-hidden="true" strokeWidth={1.75} />
+                    : <Bell aria-hidden="true" strokeWidth={1.75} />}
+                </IconAction>
+                <IconAction label={`Unlink ${chat.title}`} destructive disabled={busy} onClick={() => setUnlinking(chat)}>
+                  <Unlink aria-hidden="true" strokeWidth={1.75} />
+                </IconAction>
               </>
             }
           />
         ))}
         <Item title="Link a chat" onClick={() => setLinking(true)} />
-      </ItemGroup>
-      {error && <Notice>{error}</Notice>}
+      {error && <li className="px-4 pb-2.5"><Notice>{error}</Notice></li>}
       <LinkChatDialog botName={botName} open={linking} onOpenChange={setLinking} onLinked={onChanged} />
       {unlinking && (
         <Confirm
@@ -110,6 +106,6 @@ export function TelegramChats({ botName, chats, onChanged }: {
           }}
         />
       )}
-    </div>
+    </>
   )
 }

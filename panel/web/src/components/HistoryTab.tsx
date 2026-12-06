@@ -33,9 +33,10 @@ function failure(err: unknown): string {
 }
 
 /** A machine's past Claude Code conversations, newest first; Continue opens New session on
- *  that machine and folder, resuming it. Asked once on mount, never polled (each ask makes
+ *  that machine and folder, resuming it, or, for an agent in `offAgents` (turned off on the
+ *  Mac), continuing it in another agent with the conversation carried over. Asked once on mount, never polled (each ask makes
  *  the Mac read its transcripts). Renders ROWS for the caller's `ItemGroup`. */
-export function HistoryTab({ machineId }: { machineId: number }) {
+export function HistoryTab({ machineId, offAgents = [] }: { machineId: number; offAgents?: string[] }) {
   const navigate = useNavigate()
   const [state, setState] = useState<State>({ phase: 'loading' })
   const [attempt, setAttempt] = useState(0)
@@ -65,11 +66,17 @@ export function HistoryTab({ machineId }: { machineId: number }) {
     return <li className="px-4 py-3 text-body text-muted-foreground">No conversations yet</li>
   }
 
-  const resume = (item: HistoryItem & { cwd: string; agent: string }) => navigate(
-    `/new?machine=${machineId}&cwd=${encodeURIComponent(item.cwd)}`
-    + `&agent=${encodeURIComponent(item.agent)}&resume_from=${encodeURIComponent(item.agent_session_id)}`
-    + (Number.isInteger(item.account) ? `&account=${item.account}` : ''),
-  )
+  const resume = (item: HistoryItem & { cwd: string; agent: string }) => {
+    const carry = offAgents.includes(item.agent)
+    navigate(
+      `/new?machine=${machineId}&cwd=${encodeURIComponent(item.cwd)}`
+      + (carry
+        ? `&carry_agent=${encodeURIComponent(item.agent)}&carry_from=${encodeURIComponent(item.agent_session_id)}`
+          + (Number.isInteger(item.account) ? `&carry_account=${item.account}` : '')
+        : `&agent=${encodeURIComponent(item.agent)}&resume_from=${encodeURIComponent(item.agent_session_id)}`
+          + (Number.isInteger(item.account) ? `&account=${item.account}` : '')),
+    )
+  }
   return (
     <>
       {state.items.map((item) => {

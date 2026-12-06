@@ -14,6 +14,9 @@ struct WmCommandTests {
              ["machine", "rename", "Studio -- upstairs", "--json"], .seconds(30)),
             (.join(server: server, name: "MacBook"),
              ["join", "--server", "https://agents.example.com", "--name", "MacBook", "--json"], .seconds(660)),
+            (.agentsCheck(command: ["goose", "acp", "--", "x"], env: ["B": "2", "A": "1 2"]),
+             ["agents", "check", "--env", "A=1 2", "--env", "B=2", "--json", "--", "goose", "acp", "--", "x"],
+             .seconds(30)),
         ]
         for (command, argv, timeout) in table {
             #expect(command.argv == argv)

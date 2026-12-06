@@ -16,7 +16,7 @@ _STATUS = {"start": "Started", "resume": "Resumed"}
 
 def _session(conn, session_id: int) -> dict | None:
     return conn.execute(
-        "SELECT s.id, s.title, m.name AS machine FROM sessions s "
+        "SELECT s.id, COALESCE(s.title, s.agent_title) AS title, m.name AS machine FROM sessions s "
         "JOIN machines m ON m.id = s.machine_id WHERE s.id = %s", (session_id,)
     ).fetchone()
 

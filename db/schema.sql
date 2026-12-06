@@ -452,3 +452,6 @@ DO $$ BEGIN
 END $$;
 ALTER TABLE machines ADD COLUMN IF NOT EXISTS agents jsonb;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS account int;
+-- The name the session's agent gave its conversation (`agent.title`); `title` is the owner's
+-- own name, from the start or a rename, and wins where both are set.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS agent_title text;

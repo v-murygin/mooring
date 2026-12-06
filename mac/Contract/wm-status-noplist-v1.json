@@ -5,6 +5,7 @@
   "commands": [
     "accounts signin",
     "accounts switch",
+    "agents check",
     "continue",
     "install --launcher",
     "join",

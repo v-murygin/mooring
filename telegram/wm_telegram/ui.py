@@ -56,10 +56,13 @@ def update_text(label: str, machine_name: str, entry: dict | None) -> str | None
     return f"Update {label} on {machine_name} - it needs {entry.get('min_version')} or later"
 
 
-def decision_label(decision: str, tool_name: str | None = None) -> str:
-    """The button text of one decision of an approval of `tool_name`."""
+def decision_label(decision: str, tool_name: str | None = None, agent: str | None = None) -> str:
+    """The button text of one decision of an approval of `tool_name` by `agent`; Codex's
+    `allow_always` lasts the session only."""
     if tool_name == PLAN_TOOL and decision in PLAN_LABELS:
         return PLAN_LABELS[decision]
+    if agent == "codex" and decision == "allow_always":
+        return "Allow for this session"
     return DECISION_LABELS.get(decision, decision)
 
 

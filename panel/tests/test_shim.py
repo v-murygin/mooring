@@ -350,6 +350,17 @@ def test_unarchive_reaches_core(client, core):
     _reaches(core, "POST", "/api/sessions/7/unarchive", {})
 
 
+def test_rename_forwards_only_the_title_and_an_explicit_null(client, core):
+    client.post("/_api/sessions/7/title", json={"title": "Login bug", "evil": 1})
+    _reaches(core, "POST", "/api/sessions/7/title", {"title": "Login bug"})
+    core.calls.clear()
+    client.post("/_api/sessions/7/title", json={"title": None})
+    _reaches(core, "POST", "/api/sessions/7/title", {"title": None})
+    core.calls.clear()
+    assert client.post("/_api/sessions/7/title", json={"title": 5}).status_code == 400
+    assert core.calls == []
+
+
 def test_archive_ended_reaches_core_with_only_machine_id(client, core):
     core.responses[("POST", "/api/sessions/archive-ended")] = (200, {"archived": 3})
     r = client.post("/_api/sessions/archive-ended", json={"machine_id": 2, "evil": 1})
@@ -399,6 +410,17 @@ def test_new_session_forwards_fork_at(client, core):
     _reaches(core, "POST", "/api/sessions", body)
     core.calls.clear()
     assert client.post("/_api/sessions", json={"fork_at": 5}).status_code == 400
+    assert core.calls == []
+
+
+def test_new_session_forwards_carry_from(client, core):
+    # core checks the object's keys and shapes
+    body = {"machine_id": 1, "cwd": "/w", "agent": "claude", "model": "m", "effort": "high",
+            "permission_mode": "plan", "carry_from": {"agent": "hermes", "conversation": "abc"}}
+    client.post("/_api/sessions", json=body)
+    _reaches(core, "POST", "/api/sessions", body)
+    core.calls.clear()
+    assert client.post("/_api/sessions", json={"carry_from": "hermes"}).status_code == 400
     assert core.calls == []
 
 

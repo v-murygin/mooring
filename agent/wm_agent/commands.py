@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from wm_agent import argv, bridge, folders, forkcut, handoff, paths, procs, tmux, worktrees
+from wm_agent import argv, bridge, carry, folders, forkcut, handoff, paths, procs, tmux, worktrees
 from wm_agent.adapters import registry
 from wm_agent.claude_paths import project_dir_for
 from wm_agent.config import AgentConfig
@@ -54,6 +54,9 @@ class CommandContext:
     spool_dir: Path
     runtime: Runtime
     catalog: argv.ModelCatalog
+    # `registry.read_history` bound to the config, env and state folder: a carried
+    # conversation's read (`carry`)
+    read_history: Callable | None = None
 
 
 def _done(detail: str | None = None, data: dict | None = None) -> CommandResult:
@@ -232,6 +235,8 @@ def make_handlers(ctx: CommandContext, *, sleep: Callable[[float], None] = time.
                 dirs = (attachments_folder(session_id),)
             except OSError as error:
                 return _failed(f"attachments folder: {error.strerror or error}")
+            if args.get("carry_from") is not None:
+                args["prompt"] = carried_prompt(args, dirs[0])
             try:
                 launch = start_command(args, dirs)
             except argv.Refused as refused:
@@ -270,6 +275,17 @@ def make_handlers(ctx: CommandContext, *, sleep: Callable[[float], None] = time.
             return opened(args, pane_pid, origin, args.get("prompt"),
                           resume_from or args["agent_session_id"], account, tree,
                           opening=opening)
+
+    def carried_prompt(args: dict, folder: Path) -> str:
+        """The first prompt of a start that continues another agent's conversation, after its
+        file is written (`carry`)."""
+        source = args["carry_from"]
+        label = registry.label(source["agent"])
+        read = ctx.read_history
+        path = None if read is None else carry.write(
+            folder, label, lambda: read(source["agent"], source["account"],
+                                        source["conversation"], 0, str(args["cwd"])))
+        return carry.prompt(label, path, args.get("prompt"))
 
     def resume(args: dict) -> CommandResult:
         """A resume with `stop_external` reports `data.external_stopped` on every outcome: true

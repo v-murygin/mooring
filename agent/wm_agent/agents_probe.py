@@ -37,6 +37,9 @@ if TYPE_CHECKING:
 log = logging.getLogger("wm.agents")
 
 PROBE_TIMEOUT_SECONDS = 20
+# The model of an ACP agent with no model option: the agent's own default; nothing is set.
+DEFAULT_MODEL = "default"
+DEFAULT_MODEL_LABEL = "Agent's default"
 VERSION_CHECK_SECONDS = 3600
 # How often a catalog with nothing to offer probes again.
 RETRY_SECONDS = 60
@@ -322,6 +325,10 @@ def _acp_models(seen: dict) -> tuple[list[dict], str | None]:
         models.append({"value": choice["value"],
                        "label": label if isinstance(label, str) and label else choice["value"],
                        "efforts": list(efforts)})
+    if not models:
+        # an agent that offers no model choice runs its own default: one model stands for it
+        return [{"value": DEFAULT_MODEL, "label": DEFAULT_MODEL_LABEL,
+                 "efforts": list(efforts)}], DEFAULT_MODEL
     values = [model["value"] for model in models]
     current = (option or {}).get("currentValue")
     return models, current if current in values else (values[0] if values else None)

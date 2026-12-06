@@ -30,7 +30,8 @@ struct ToolsTab: View {
                 }
             }
             if let report = tools.report {
-                ForEach(ToolGroups.sections(report.tools), id: \.0) { section, rows in
+                // the agents have a tab of their own
+                ForEach(ToolGroups.sections(report.tools).filter { $0.0 != .agents }, id: \.0) { section, rows in
                     Section(section.title) {
                         ForEach(rows, id: \.id) { tool in
                             row(tool)

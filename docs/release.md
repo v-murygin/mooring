@@ -90,7 +90,7 @@ Until a Mac's agent is updated, the version gate applies to it.
 - **With the watchdog** (a uv install): Machines > the machine's Watchdog section > Tag `vX.Y.Z` > Update, or Update on the machine's Telegram card. Only release tags are accepted. The watchdog installs from the source the agent was installed from, restarts the agent, reports the result and re-executes itself on the new code.
 - **Without it:** `uv tool install --force '<WM_AGENT_INSTALL>'`, then `tether install`. Keep the quotes in zsh. `--force` is always needed because the old and the new distribution share an entry point.
 
-The watchdog's Update does not re-render the LaunchAgents. After the app is installed (below), run Settings > Agent > Repair install > Repair once on each Mac.
+The watchdog's Update does not re-render the LaunchAgents. After the app is installed (below), run Settings > Service > Repair install > Repair once on each Mac.
 
 ## 6. Build the Mac app
 

@@ -42,7 +42,8 @@ extension SettingsTab {
     var title: String {
         switch self {
         case .general: "General"
-        case .agent: "Agent"
+        case .agent: "Service"
+        case .agents: "Agents"
         case .connection: "Connection"
         case .accounts: "Accounts"
         case .power: "Power"
@@ -55,6 +56,7 @@ extension SettingsTab {
         switch self {
         case .general: "gearshape"
         case .agent: "cpu"
+        case .agents: "brain"
         case .connection: "network"
         case .accounts: "person.2"
         case .power: "bolt"
@@ -107,6 +109,7 @@ struct SettingsRoot: View {
         switch tab {
         case .general: GeneralTab()
         case .agent: AgentTab()
+        case .agents: AgentsTab()
         case .connection: ConnectionTab()
         case .accounts: AccountsTab()
         case .power: PowerTab()

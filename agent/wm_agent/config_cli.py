@@ -14,10 +14,15 @@ from pathlib import Path
 
 from wm_agent import cliout, install, launcher, statefile
 from wm_agent.config import (
+    ALWAYS_ON,
     KEEP_AWAKE_CHOICES,
     MANAGED_KEYS,
+    built_in_agents,
     choices_text,
+    custom_agent_from,
+    custom_agents_from,
     default_codex_homes,
+    disabled_from,
     dump_toml,
     is_protected,
     keep_awake_from,
@@ -25,9 +30,10 @@ from wm_agent.config import (
 )
 from wm_agent.paths import config_path
 
-KEYS = ("roots", "codex_homes", "claude_api_key", *(f"keep_awake.{key}" for key in KEEP_AWAKE_CHOICES))
+KEYS = ("roots", "codex_homes", "claude_api_key", "disabled_agents", "custom_agents",
+        *(f"keep_awake.{key}" for key in KEEP_AWAKE_CHOICES))
 MANAGED = MANAGED_KEYS
-LISTS = ("roots", "forbidden_modes", "codex_homes")
+LISTS = ("roots", "forbidden_modes", "codex_homes", "disabled_agents")
 MAX_ROOTS = 20
 _NOT_JSON = object()
 
@@ -74,6 +80,9 @@ def _check_writable(data: dict) -> None:
     for key in ("machine_shell", "claude_api_key"):
         if not isinstance(data.get(key, False), bool):
             raise _Refused("bad_value", key=key, reason="must be true or false")
+    agents = data.get("custom_agents", [])
+    if not isinstance(agents, list) or not all(isinstance(item, dict) for item in agents):
+        raise _Refused("bad_value", key="custom_agents", reason="must be a list of tables")
     table = data.get("keep_awake", {})
     if not isinstance(table, dict):
         raise _Refused("bad_value", key="keep_awake", reason="must be a table")
@@ -130,6 +139,43 @@ def _codex_homes(value) -> list[str]:
     return homes
 
 
+def _disabled_agents(value) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise _Refused("bad_value", key="disabled_agents", reason="must be a list of agent names")
+    if ALWAYS_ON in value:
+        raise _Refused("bad_value", key="disabled_agents", reason="Claude cannot be turned off")
+    names = list(disabled_from({"disabled_agents": value}))
+    if len(names) != len(set(value)):
+        raise _Refused("bad_value", key="disabled_agents", reason="must be agent names")
+    return names
+
+
+def _custom_agents(value) -> list[dict]:
+    """Every entry valid, names unique and none a built-in agent's; written back in the order
+    of `CUSTOM_KEYS`, with no empty label, args or env."""
+    if not isinstance(value, list):
+        raise _Refused("bad_value", key="custom_agents", reason="must be a list of agents")
+    taken, out = set(built_in_agents()), []
+    for item in value:
+        try:
+            agent = custom_agent_from(item, taken)
+        except ValueError as error:
+            name = item.get("name") if isinstance(item, dict) else None
+            raise _Refused("bad_value", key="custom_agents",
+                           reason=f"{name or 'an agent'}: {error}") from None
+        taken.add(agent.name)
+        entry = {"name": agent.name}
+        if agent.label != agent.name:
+            entry["label"] = agent.label
+        entry["command"] = agent.command
+        if agent.args:
+            entry["args"] = list(agent.args)
+        if agent.env:
+            entry["env"] = dict(agent.env)
+        out.append(entry)
+    return out
+
+
 def _ordered(data: dict) -> dict:
     """The managed keys in the order wm writes them."""
     out = {key: data[key] for key in MANAGED if key in data and key != "keep_awake"}
@@ -150,6 +196,11 @@ def _backup_path(now: float) -> Path:
     return path
 
 
+def _custom_view(agent) -> dict:
+    return {"name": agent.name, "label": agent.label, "command": agent.command,
+            "args": list(agent.args), "env": dict(agent.env)}
+
+
 def get() -> dict:
     text, data = _read()
     _check_lists(data)
@@ -157,11 +208,16 @@ def get() -> dict:
     homes = [str(Path(home).expanduser()) for home in data["codex_homes"]] \
         if "codex_homes" in data else [str(home) for home in default_codex_homes()]
     keep_awake = keep_awake_from(data)
+    custom, skipped = custom_agents_from(data)
     return {"path": str(config_path()), "exists": text is not None,
             "config": {"roots": roots, "roots_effective": roots or [str(Path.home())],
                        "forbidden_modes": list(data.get("forbidden_modes", [])),
                        "claude_api_key": data.get("claude_api_key", False) is True,
                        "codex_homes": homes,
+                       "disabled_agents": list(disabled_from(data)),
+                       "custom_agents": [_custom_view(agent) for agent in custom],
+                       "skipped_agents": [{"name": name, "reason": reason}
+                                          for name, reason in skipped],
                        "keep_awake": dataclasses.asdict(keep_awake)}}
 
 
@@ -186,6 +242,14 @@ def set_key(key: str, raw: str) -> dict:
         value = _codex_homes(value)
         data["codex_homes"] = value
         applies, warnings = "restart", []
+    elif key == "disabled_agents":
+        value = _disabled_agents(value)
+        data[key] = value
+        applies, warnings = "live", []
+    elif key == "custom_agents":
+        value = _custom_agents(value)
+        data[key] = value
+        applies, warnings = "restart", []
     elif key == "claude_api_key":
         if not isinstance(value, bool):
             raise _Refused("bad_value", key=key, reason="must be true or false")
@@ -201,6 +265,9 @@ def set_key(key: str, raw: str) -> dict:
     if text is not None and text != current:
         statefile.write_text(_backup_path(time.time()), text, dir_mode=0o700)
     statefile.write_text(config_path(), dump_toml(_ordered(data)), dir_mode=0o700)
+    if key == "custom_agents":
+        # the answer names the agents only: an env value may be a key
+        value = [agent["name"] for agent in value]
     return {"key": key, "value": value, "applies": applies, "warnings": warnings}
 
 
@@ -229,6 +296,8 @@ def _print_get(answer: dict) -> None:
           f"forbidden modes: {', '.join(config['forbidden_modes']) or 'none'}\n"
           f"Claude API key: {'used' if config['claude_api_key'] else 'not used'}\n"
           f"Codex homes: {', '.join(config['codex_homes'])}\n"
+          f"agents off: {', '.join(config['disabled_agents']) or 'none'}\n"
+          f"custom agents: {', '.join(a['name'] for a in config['custom_agents']) or 'none'}\n"
           f"keep awake: when {keep['when']}, power {keep['power']}, display {keep['display']}\n"
           f"remote access: {keep['lid']}, battery floor {keep['battery_floor']}%")
 

@@ -32,7 +32,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { FolderRow, Row } from '@/routes/NewSession'
 import { effortsFor, fitEffort, modelChoices, modelsFor, pickModel } from '@/lib/agentModels'
 import {
-  CLAUDE, activeAccount, agentEntry, agentLabel, agentsOf, defaultMode, modeChoices, modesOf,
+  CLAUDE, activeAccount, agentEntry, agentLabel, agentsOf, defaultMode, modeChoices, modesOf, startable,
 } from '@/lib/agents'
 import { canonicalRule, DEFAULT_TZ, nextLine } from '@/lib/schedules'
 import { DEFAULT_EFFORT, modeLabel, withCurrent } from '@/lib/sessionOptions'
@@ -414,7 +414,7 @@ export function ScheduleForm({ schedule, upcoming, onSaved }: {
   // the stored one (a Mac that has not reported its agents still keeps its schedule's), else
   // Claude when signed in, else the Mac's first signed-in agent.
   const reported = agentsOf(machine)
-  const usable = reported.filter((a) => a.signed_in !== false && a.below_min !== true).map((a) => a.agent)
+  const usable = reported.filter(startable).map((a) => a.agent)
   const stored = schedule !== undefined && machineId === schedule.machine_id && draft.agent === schedule.agent
   const agent = draft.agent !== null && (stored || reported.some((a) => a.agent === draft.agent)) ? draft.agent
     : usable.includes(CLAUDE) ? CLAUDE : usable[0] ?? null

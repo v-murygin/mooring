@@ -140,11 +140,15 @@ def _mcp_output(item: dict) -> dict | None:
     return _output(text, item.get("status") == "failed")
 
 
+# What the chat calls Codex's own item types, as the approval does.
+NAMES = {"commandExecution": "Shell", "fileChange": "Edit"}
+
+
 def _tool(item: dict, done: bool) -> dict:
     """The fields of a tool item; with `done`, its output too."""
     kind = item.get("type")
     status = STATUS.get(item.get("status"), "done" if done else "running")
-    fields: dict = {"name": kind, "status": status}
+    fields: dict = {"name": NAMES.get(kind, kind), "status": status}
     truncated = False
     output = None
     if kind == "commandExecution":

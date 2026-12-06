@@ -539,7 +539,7 @@ def test_an_outgoing_close_stops_the_session():
     from wm_agent.adapters import Outgoing
     stopped = []
     fake = SimpleNamespace(_stop=stopped.append, _channel=SimpleNamespace(send_control=None),
-                           _chat=None)
+                           _chat=None, _title_of=lambda session, out: None)
     session = SimpleNamespace(session_id=9, generation=0, open={}, history=set(),
                               adapter=SimpleNamespace(held=list))
     Runtime._take(fake, session, Outgoing(close=True))
@@ -608,6 +608,7 @@ def test_a_stop_while_disconnected_closes_input_after_its_lines(monkeypatch):
     session = _Session(entry, registry.AGENTS["claude"], adapter)
     recorded = []
     fake = SimpleNamespace(_sessions={9: session}, _connect_fn=lambda sid: client,
+                           _title_of=lambda session, out: None,
                            _sel=SimpleNamespace(register=lambda *a: None),
                            _channel=SimpleNamespace(send_control=None), _chat=None,
                            _spool_dir=None, _lost=lambda s: None)
@@ -933,7 +934,11 @@ def test_snapshot_holds_the_open_requests_and_the_facts_published(lab):
     lab.record("agent.approval")
     assert wait_for(lambda: lab.runtime.snapshot(9)[0])
     updates, facts = lab.runtime.snapshot(9)
-    assert updates == [{"op": "completed", "id": "toolu_1", "request_id": "r1"}]
+    # the open request's item goes whole, so a later viewer sees what is asked about
+    (update,) = updates
+    assert update["op"] == "started" and update["kind"] == "tool"
+    assert update["id"] == "toolu_1" and update["request_id"] == "r1"
+    assert update["title"]
     assert facts and set(facts) <= set(chat_items.FACT_KEYS)
     lab.runtime.on_frame({"t": "decide", "session": "9", "request_id": "r1",
                           "decision": "allow", "ack": "d1"})
@@ -941,6 +946,32 @@ def test_snapshot_holds_the_open_requests_and_the_facts_published(lab):
     # a cleared request is not handed to a later viewer; the facts stay
     assert wait_for(lambda: lab.runtime.snapshot(9)[0] == [])
     assert lab.runtime.snapshot(9)[1] == facts
+
+
+def _name_conversation(lab, agent_session_id: str, title: str) -> None:
+    project = project_dir_for(str(lab.work))
+    project.mkdir(parents=True, exist_ok=True)
+    (project / f"{agent_session_id}.jsonl").write_text(
+        json.dumps({"type": "ai-title", "aiTitle": title, "sessionId": agent_session_id}) + "\n")
+
+
+def test_claude_s_conversation_title_is_spooled_once_per_change(lab):
+    agent_session_id = str(uuid4())
+    _name_conversation(lab, agent_session_id, "Fix the login bug")
+    lab.start(prompt="hello", agent_session_id=agent_session_id)
+    (titled,) = lab.record("agent.title")
+    assert titled["fields"] == {"title": "Fix the login bug"}
+    assert titled["agent_session_id"] == agent_session_id
+    # the same title after the next turn is not sent again
+    lab.runtime.on_frame({"t": "prompt", "session": "9", "text": "again", "ack": "p1"})
+    lab.record("agent.turn_ended", 2)
+    assert [r for r in lab.records() if r["type"] == "agent.title"] == [titled]
+    # a new one is
+    _name_conversation(lab, agent_session_id, "Login bug, part two")
+    lab.runtime.on_frame({"t": "prompt", "session": "9", "text": "more", "ack": "p2"})
+    second = lab.record("agent.title", 2)[1]
+    assert second["fields"] == {"title": "Login bug, part two"}
+    assert "hello" not in json.dumps(lab.records())
 
 
 def test_the_answers_among_writes_are_claude_s_request_ids_and_json_rpc_ids_as_json():

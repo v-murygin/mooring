@@ -268,6 +268,14 @@ def _agent(entry: dict) -> dict:
     }
     if "auto_switch" in entry:
         out["auto_switch"] = _auto_switch(entry["auto_switch"])
+    # off on the Mac (`disabled_agents`): no new session of it starts there
+    out["enabled"] = entry.get("enabled") is not False
+    if entry.get("custom") is True:
+        label = entry.get("label")
+        if not isinstance(label, str) or not label.strip() or len(label) > 40:
+            raise http.HttpError(400, "agents[].label must be text of at most 40 characters")
+        out["custom"] = True
+        out["label"] = label
     return out
 
 
@@ -321,14 +329,19 @@ def can(entry: dict, flag: str) -> bool:
 
 
 def check_catalog(agents: list | None, machine_name: str, agent: str, model: str,
-                  effort: str, mode: str) -> dict:
+                  effort: str, mode: str, *, new: bool = True) -> dict:
     """Refuse a start the Mac's own report does not allow, and return the agent's entry: 409
-    `agent_not_reported` when it lists no entry for `agent`, 400 `unknown_model` for a model
+    `agent_not_reported` when it lists no entry for `agent`, 409 `agent_off` when the owner turned
+    it off on that Mac and the start opens a new session (`new`; a resume of an existing row is
+    allowed), 400 `unknown_model` for a model
     outside that entry, 400 `bad_effort` for an effort outside the model's (Tether's levels when
     the model names none), 400 `bad_mode` for a mode outside the entry's `modes`."""
     entry = agent_entry(agents, agent)
     if entry is None:
         raise http.HttpError(409, f"agent_not_reported: {machine_name} has not reported {agent}")
+    if new and entry.get("enabled") is False:
+        raise http.HttpError(409, f"agent_off: {entry.get('label') or agent} is off on "
+                                  f"{machine_name}")
     found = next((m for m in entry["models"] if m["value"] == model), None)
     if found is None:
         raise http.HttpError(400, f"unknown_model: {machine_name} does not offer {model} "

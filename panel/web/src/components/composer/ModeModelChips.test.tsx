@@ -204,10 +204,10 @@ describe('ModeModelChips - mode', () => {
     expect(within(openMenu(modeChip())).queryByText(/runs shell commands without asking/)).toBeNull()
   })
 
-  it('is disabled while the Mac is offline', () => {
+  it('goes with the box while the Mac is offline', () => {
     const { ws } = setup()
     ws.push({ t: 'agent', online: false })
-    expect(modeChip()).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /^Permission mode:/ })).toBeNull()
   })
 })
 

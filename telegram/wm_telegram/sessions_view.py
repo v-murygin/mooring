@@ -79,10 +79,11 @@ def _selected(label: str, on: bool) -> str:
 
 
 def _label(row: dict) -> str:
-    """`meta.label`, else the title, else the folder's name."""
+    """`meta.label`, else the owner's title, else the agent's, else the folder's name."""
     meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
     cwd = row.get("cwd") or ""
-    return str(meta.get("label") or row.get("title") or posixpath.basename(cwd.rstrip("/"))
+    return str(meta.get("label") or row.get("title") or row.get("agent_title")
+               or posixpath.basename(cwd.rstrip("/"))
                or cwd)
 
 
@@ -358,7 +359,7 @@ def _row_one(row: dict, answer: dict, b: str) -> list[list]:
             return [[ui.button("Answer", f"aq:{s}:{marker}:go", style="primary")]]
         offered = answer.get("buttons") or []
         tool = row["markers"][0].get("tool_name")
-        rows = [[ui.button(ui.decision_label(button["decision"], tool),
+        rows = [[ui.button(ui.decision_label(button["decision"], tool, row.get("agent")),
                            f"ans:{s}:{marker}:{button['decision']}")]
                 for button in offered]
         if any(button["decision"] == "deny" for button in offered):  # deny, then say why

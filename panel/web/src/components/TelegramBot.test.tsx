@@ -137,7 +137,7 @@ describe('TelegramBot', () => {
     mount(ENV)
     expect(screen.getByText(/Connected as/)).toHaveTextContent(
       'Connected as @mybot from the server settings. Save it here to manage it from the panel.')
-    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Replace token'])
+    expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Replace token'])
     await act(async () => { fireEvent.click(button('Replace token')) })
     expect(field()).toBeInTheDocument()
     await act(async () => { fireEvent.click(button('Cancel')) })
@@ -200,13 +200,13 @@ describe('TelegramBot', () => {
 
     rerender(<TelegramBot bot={view()} chatCount={0} onChanged={onChanged} />)
     expect(button('Send test message')).toBeDisabled()
-    expect(screen.getByText('Link a chat first')).toBeInTheDocument()
+    expect(button('Send test message')).toHaveAttribute('title', 'Link a chat first')
   })
 
   it('Send test message waits while the chats are not read yet', () => {
     mount(view(), null)
     expect(button('Send test message')).toBeDisabled()
-    expect(screen.queryByText('Link a chat first')).toBeNull()
+    expect(button('Send test message')).toHaveAttribute('title', 'Send test message')
   })
 
   it('the check time is English 24-hour whatever the browser locale', () => {

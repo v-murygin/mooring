@@ -19,6 +19,7 @@ import { Loading } from '@/components/Loading'
 import { Notice } from '@/components/Notice'
 import { ReportView } from '@/components/ReportView'
 import { CommandNote, EndedDockExtras, PausedNotice, ResumeDialog } from '@/components/SessionActions'
+import { OfflineHelp } from '@/components/OfflineHelp'
 import { SessionHeader } from '@/components/SessionHeader'
 import { SessionInfo } from '@/components/SessionInfo'
 import { publishSessionTabs, type SessionTab } from '@/components/SessionTabs'
@@ -224,7 +225,7 @@ function SessionFrame({ id }: { id: string }) {
   const data = detail.data
   const session = data.session
   // The transcript's own title stands in for a session that has none.
-  const shown = session.title || !chatTitle ? data : { ...data, session: { ...session, title: chatTitle } }
+  const shown = session.title || session.agent_title || !chatTitle ? data : { ...data, session: { ...session, title: chatTitle } }
   const machine = machine0
   const ended = session.state === 'ended'
   const live = live0
@@ -286,7 +287,8 @@ function SessionFrame({ id }: { id: string }) {
             >
               {/* A running tool row counts its seconds only while the session runs. */}
               <SessionRunningContext.Provider value={session.state === 'running'}>
-                <ChatView socket={socket} origin={session.origin} onTitle={setChatTitle} forkAt={forkFromChat} />
+                <ChatView socket={socket} origin={session.origin} onTitle={setChatTitle} forkAt={forkFromChat}
+                  offlineHelp={machine && <OfflineHelp machine={machine} variant="sheet" />} />
               </SessionRunningContext.Provider>
             </TabsContent>
             {features && (
@@ -295,7 +297,7 @@ function SessionFrame({ id }: { id: string }) {
                 value="changes"
                 className="mt-0 min-h-0 min-w-0 overflow-y-auto overscroll-contain [grid-area:main] focus-visible:ring-inset focus-visible:ring-offset-0"
               >
-                <ChangesView session={session} />
+                <ChangesView session={session} offlineHelp={machine && <OfflineHelp machine={machine} variant="sheet" />} />
               </TabsContent>
             )}
           </>

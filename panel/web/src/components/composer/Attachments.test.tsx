@@ -275,7 +275,7 @@ describe('ComposerAttachments', () => {
     await waitFor(() => expect(screen.queryByRole('list', { name: 'Attachments' })).toBeNull())
   })
 
-  it('Attach is there only for an agent 0.4.0+, and off while the Mac is offline', () => {
+  it('Attach is there only for an agent 0.4.0+, and goes with the box while the Mac is offline', () => {
     setup({ features: false })
     expect(screen.queryByRole('button', { name: 'Attach' })).toBeNull()
     cleanup()
@@ -283,7 +283,7 @@ describe('ComposerAttachments', () => {
     const { ws } = setup()
     expect(screen.getByRole('button', { name: 'Attach' })).toBeEnabled()
     ws.push({ t: 'agent', online: false })
-    expect(screen.getByRole('button', { name: 'Attach' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Attach' })).toBeNull()
   })
 
   it('an upload that lands while text is selected keeps the selected text', async () => {

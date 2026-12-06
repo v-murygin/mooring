@@ -261,15 +261,17 @@ def _machine(conn, machine_id: int) -> dict:
     ).fetchone()
 
 
-def _check_catalog(conn, fields: dict) -> None:
+def _check_catalog(conn, fields: dict, *, new: bool = True) -> None:
     """The agent, model, effort and mode a saved schedule names, against what its machine
     reported (as a start checks them). A Mac that has not reported yet is not checked: the run
-    refuses then. The account is checked when the run starts."""
+    refuses then. The account is checked when the run starts. An agent that is off on that Mac
+    is refused only when `new`: the schedule is created, or its agent or machine changes, so an
+    edit of its prompt or time still saves."""
     row = conn.execute("SELECT name, agents FROM machines WHERE id = %s",
                        (fields["machine_id"],)).fetchone()
     if row["agents"] is not None:
         machines.check_catalog(row["agents"], row["name"], fields["agent"], fields["model"],
-                               fields["effort"], fields["permission_mode"])
+                               fields["effort"], fields["permission_mode"], new=new)
 
 
 def _insert_run(conn, schedule_id: int, due: datetime, status: str, reason: str | None,
@@ -614,7 +616,7 @@ def update(conn, schedule_id: int, body: dict, now: datetime) -> dict:
     if "machine_id" in changes:
         _active_machine(conn, fields["machine_id"])
     if CATALOG_FIELDS & changes.keys():
-        _check_catalog(conn, fields)
+        _check_catalog(conn, fields, new=bool({"agent", "machine_id"} & changes.keys()))
     if fields["worktree"] and ("worktree" in changes or "machine_id" in changes):
         sessions.require_features(conn, fields["machine_id"])
     anchor = now if timing else row["anchor_at"]

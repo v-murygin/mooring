@@ -147,6 +147,8 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
     from wm_agent.runtime import FRAMES, Runtime
     from wm_agent.session_map import SessionMap
 
+    # the owner's ACP agents join the registry before anything looks an agent up
+    registry.install_custom(config.custom_agents)
     status = LocalStatus(creds, config, launcher_pid=launcher_pid)
     status.clear_leftovers()
     client = CoreClient(creds.server, creds.token)
@@ -189,8 +191,10 @@ def build(config: AgentConfig, creds: Credentials, *, timings: Timings | None = 
         runtime.attach(entry)
     for kind in FRAMES:
         channel.handle(kind, runtime.on_frame)
-    handlers = make_handlers(CommandContext(config, session_map, cswap, paths.spool_dir(),
-                                            runtime, catalog))
+    handlers = make_handlers(CommandContext(
+        config, session_map, cswap, paths.spool_dir(), runtime, catalog,
+        read_history=functools.partial(registry.read_history, config=config, env=probe_env,
+                                       cwd=paths.state_dir())))
     for kind in CHAT_FRAMES:
         channel.handle(kind, chat.on_frame)
     queries = Queries(channel, config, commands=runtime.commands)

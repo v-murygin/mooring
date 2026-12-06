@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import type * as React from 'react'
-import { Laptop, Monitor, Square } from 'lucide-react'
+import { Laptop, Monitor, Square, TriangleAlert } from 'lucide-react'
 
 import { stopSession, type SessionDetail } from '@/api/sessions'
 import { accountLabel, type Machine } from '@/api/machines'
@@ -13,9 +13,9 @@ import { Item, ItemGroup } from '@/components/ItemGroup'
 import { HandoffDialog } from '@/components/HandoffDialog'
 import { ProjectAvatar } from '@/components/ProjectAvatar'
 import { ReportView } from '@/components/ReportView'
-import { Notice } from '@/components/Notice'
 import { CommandNote } from '@/components/SessionActions'
 import { SessionInfoExtras } from '@/components/SessionInfoExtras'
+import { SessionName } from '@/components/SessionName'
 import { modelEffort, projectName, sessionTitle } from '@/components/SessionHeader'
 import { Timeline } from '@/components/Timeline'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -77,16 +77,20 @@ export function SessionInfo({ detail, machine, onChanged, stop, socket = null, p
     <div className="flex flex-col gap-6">
       <div className="flex flex-col items-center gap-1.5 text-center">
         <ProjectAvatar seed={`${s.machine_id}:${s.cwd}`} name={projectName(s)} size={56} faded={ended || !s.online} />
-        <p className="mt-1 min-w-0 break-words text-lead font-semibold text-balance">{sessionTitle(s)}</p>
+        <div className="mt-1 flex w-full justify-center"><SessionName session={s} onRenamed={onChanged} /></div>
         <p className="text-meta text-muted-foreground">
           <span className="machine" translate="no">cs-{s.id}</span>
           <span aria-hidden="true"> · </span>
           <span className="sr-only">, </span>
           {s.origin}
         </p>
+        {warning && (
+          <p className="flex items-start gap-1.5 text-caption text-muted-foreground">
+            <TriangleAlert aria-hidden="true" strokeWidth={1.75} className={cn('mt-0.5 size-3.5 shrink-0', toneText.warn)} />
+            {warning}
+          </p>
+        )}
       </div>
-
-      {warning && <Notice tone="warn">{warning}</Notice>}
 
       <div className="flex flex-col gap-2">
         <ItemGroup title={<GroupTitle>Actions</GroupTitle>}>

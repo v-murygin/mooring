@@ -51,7 +51,10 @@ export interface SessionRow {
    *  account, which follows a switch of the Mac. */
   account: number | null
   origin: SessionOrigin
+  /** The owner's own name, from the start or a rename; it wins over `agent_title`. */
   title: string | null
+  /** The name the session's agent gave its conversation, kept current as it changes. */
+  agent_title?: string | null
   cwd: string
   model: string | null
   effort: string | null
@@ -182,6 +185,14 @@ export interface NewSessionBody {
   /** With `fork_from`: the `uuid` of the prompt's transcript line the copy ends after. */
   fork_at?: string
   worktree?: boolean
+  /** Another agent's conversation the new session continues: the Mac hands it over as a file. */
+  carry_from?: CarryFrom
+}
+
+export interface CarryFrom {
+  agent: string
+  conversation: string
+  account: number | null
 }
 
 /** Resuming a `local` or `external` row needs model, effort and permission_mode
@@ -271,6 +282,10 @@ export const answerQuestions = (
 export const archiveSession = (id: number) => post<{ session: SessionRow }>(`/sessions/${id}/archive`)
 
 export const unarchiveSession = (id: number) => post<{ session: SessionRow }>(`/sessions/${id}/unarchive`)
+
+/** The owner's name for the session; null clears it, so the agent's name shows again. */
+export const renameSession = (id: number, title: string | null) =>
+  post<{ session: SessionRow }>(`/sessions/${id}/title`, { title })
 
 export const archiveEnded = (machineId?: number) =>
   post<{ archived: number }>(

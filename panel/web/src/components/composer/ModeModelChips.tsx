@@ -18,33 +18,35 @@ import { toneText } from '@/lib/tone'
 import { cn } from '@/lib/utils'
 
 const CHIP = cn(
-  'inline-flex h-8 min-w-0 shrink items-center gap-1 rounded-full bg-card px-2.5 text-caption text-muted-foreground',
+  'inline-flex h-9 min-w-0 shrink items-center gap-1 rounded-full bg-card px-2.5 text-caption text-muted-foreground',
   'hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
   'disabled:opacity-60 disabled:hover:text-muted-foreground coarse:h-11',
 )
 
 const NEXT_TURN = 'Takes effect next turn'
 
-function Chip({ icon: Icon, busy, label, disabled, title, children }: {
+function Chip({ icon: Icon, busy, label, disabled, title, keep = false, children }: {
   icon: LucideIcon
   busy: boolean
   label: string
   disabled: boolean
   title?: string
+  /** A short word that never truncates (the mode); the model's name gives way. */
+  keep?: boolean
   children: ReactNode
 }) {
   const Glyph = busy ? Loader2 : Icon
   return (
     <DropdownMenuTrigger asChild>
-      <button type="button" aria-label={label} aria-busy={busy || undefined} title={title} disabled={disabled} className={CHIP}>
+      <button type="button" aria-label={label} aria-busy={busy || undefined} title={title} disabled={disabled} className={cn(CHIP, keep && 'shrink-0')}>
         <Glyph
           aria-hidden="true"
           strokeWidth={1.75}
           className={cn('size-3.5 shrink-0', busy && 'motion-safe:animate-spin')}
         />
-        {/* Truncated only where a narrow window with a mouse also shows the
-            send hint; a phone hides the hint and keeps the whole word. */}
-        <span className="min-w-0 truncate">{children}</span>
+        {/* Below 480px the chip is its icon alone, the name is for a reader:
+            the row never wraps and every control keeps one height. */}
+        <span className="min-w-0 truncate max-[480px]:sr-only">{children}</span>
         <ChevronDown aria-hidden="true" strokeWidth={1.75} className="hidden size-3.5 shrink-0 sm:block" />
       </button>
     </DropdownMenuTrigger>
@@ -195,7 +197,7 @@ function Chips() {
   return (
     <div className="flex min-w-0 items-center gap-1">
       <DropdownMenu modal={false}>
-        <Chip icon={Shield} busy={waiting === 'mode'}
+        <Chip icon={Shield} busy={waiting === 'mode'} keep
           label={`Permission mode: ${modeLabel(mode)}${modeNext ? `, ${NEXT_TURN.toLowerCase()}` : ''}`}
           title={modeNext ? NEXT_TURN : undefined} disabled={offline || restarting}>
           {modeLabel(mode)}

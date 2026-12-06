@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CircleCheck, CircleX, type LucideIcon } from 'lucide-react'
+import { CircleCheck, CircleX, WifiOff, type LucideIcon } from 'lucide-react'
 
 import { StateChip } from '@/components/StateChip'
 import type { LampMotion } from '@/components/Lamp'
@@ -7,13 +7,13 @@ import { statusLabel, statusTone } from '@/lib/tone'
 
 // The state language: what the lamp does for each word. A word this map
 // has never heard of gets a still solid lamp on idle and prints verbatim. A
-// silent Mac is Happy's faded dot beside the warn word; the WifiOff
-// glyph is the list row's and the dock's, where the Mac itself is the news.
+// Mac out of reach is the WifiOff glyph beside the warn word, as in the list row; an
+// asleep one is Happy's faded dot.
 const LAMP: Record<string, { motion?: LampMotion; hollow?: boolean; faded?: boolean; icon?: LucideIcon }> = {
   starting: { motion: 'breathe', hollow: true },
   running: { motion: 'breathe' },
   ended: { hollow: true },
-  'unknown - machine offline': { hollow: true, faded: true },
+  'unknown - machine offline': { icon: WifiOff },
   'unknown - machine asleep': { hollow: true, faded: true },
   done: { icon: CircleCheck },
   failed: { icon: CircleX },

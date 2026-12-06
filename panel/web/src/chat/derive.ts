@@ -17,13 +17,15 @@ export type LiveFacts = {
   /** The items that carry an approval request, by request id: what the answer card shows of
    *  what it approves. Empty when no chat is open. */
   requests: Record<string, ChatItem>
+  /** The conversation has at least one item. */
+  hasChat: boolean
 }
 
 /** A list with something left to do: what the todo bar is shown for. */
 export const hasOpenTodos = (todos: Todo[] | null): boolean =>
   todos !== null && todos.some((t) => t.status !== 'completed')
 
-export const NO_FACTS: LiveFacts = { model: null, contextTokens: null, todos: null, requests: {} }
+export const NO_FACTS: LiveFacts = { model: null, contextTokens: null, todos: null, requests: {}, hasChat: false }
 
 /** The live facts: the todos of the newest `todo` item without a parent (a subagent's own
  *  list is not the session's), the model and the context from the facts the agent sends
@@ -35,6 +37,7 @@ export function deriveLive(store: ItemStore, facts: ChatFacts | null): LiveFacts
     contextTokens: facts?.context_tokens ?? null,
     todos: todo?.kind === 'todo' ? todo.todos : null,
     requests: store.requests(),
+    hasChat: store.size > 0,
   }
 }
 
@@ -52,7 +55,7 @@ export function usePublishLiveFacts(): (facts: LiveFacts) => void {
 }
 
 function same(a: LiveFacts, b: LiveFacts): boolean {
-  return a.model === b.model && a.contextTokens === b.contextTokens
+  return a.model === b.model && a.contextTokens === b.contextTokens && a.hasChat === b.hasChat
     && (a.todos === b.todos || JSON.stringify(a.todos) === JSON.stringify(b.todos))
     && sameRequests(a.requests, b.requests)
 }

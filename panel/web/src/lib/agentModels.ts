@@ -13,7 +13,12 @@ const entry = (machine: WithAgents, agent: string) => machine?.agents?.find((a) 
 /** The models the Mac reported for `agent`, in its order; none until it has. Every
  *  model picker reads these for the picked agent and nothing else. */
 export function modelsFor(machine: WithAgents, agent: string): AgentModel[] {
-  return entry(machine, agent)?.models ?? []
+  return (entry(machine, agent)?.models ?? []).map((m) => (m.label ? { ...m, label: shortLabel(m.label) } : m))
+}
+
+/** A model's name without the agent's " (recommended)": the chip has no room for it. */
+function shortLabel(label: string): string {
+  return label.replace(/\s*\(recommended\)$/i, '')
 }
 
 /** The effort levels `model` takes on the Mac; none for a model without any, or one

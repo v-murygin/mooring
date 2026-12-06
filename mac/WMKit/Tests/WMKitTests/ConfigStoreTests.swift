@@ -52,6 +52,38 @@ struct ConfigStoreTests {
         #expect(fake.calls().prefix(3) == [sets[0], "config|get|--json|", "status|--json|"])
     }
 
+    @Test func writesTheAgentsListsAndChecksACommand() async throws {
+        let fake = try FakeWm("""
+            case "$1 $2" in
+              "config set") cat "$DIR/set.json" ;;
+              "config get") cat "$DIR/get.json" ;;
+              "status --json") cat "$DIR/status.json" ;;
+              "agents check") cat "$DIR/check.json" ;;
+              *) echo 'usage: wm <command>' >&2; exit 2 ;;
+            esac
+            """)
+        try fake.answer(ContractFiles.text("wm-config-set-custom-agents-v1.json"), as: "set.json")
+        try fake.answer(ContractFiles.text("wm-config-v1.json"), as: "get.json")
+        try fake.answer(ContractFiles.text("wm-status-v1.json"), as: "status.json")
+        try fake.answer(ContractFiles.text("wm-agents-check-v1.json"), as: "check.json")
+        let (_, config) = stores(fake)
+
+        _ = await config.setDisabledAgents(["hermes", "agy"])
+        let answer = await config.setCustomAgents([
+            CustomAgent(name: "goose", label: nil, command: "goose", args: ["acp"], env: ["K": "v"]),
+        ])
+        let check = await config.checkAgent(command: ["goose", "acp"], env: ["K": "v"])
+
+        #expect(answer?.applies == .known(.restart))
+        #expect(try check.get().works)
+        let sets = fake.calls().filter { $0.hasPrefix("config|set|") }
+        #expect(sets == [
+            #"config|set|disabled_agents|["hermes","agy"]|--json|"#,
+            #"config|set|custom_agents|[{"args":["acp"],"command":"goose","env":{"K":"v"},"name":"goose"}]|--json|"#,
+        ])
+        #expect(fake.calls().contains("agents|check|--env|K=v|--json|--|goose|acp|"))
+    }
+
     @Test func writesCodexHomes() async throws {
         let fake = try configWm(setAnswer: ContractFiles.text("wm-config-set-v1.json"))
         let (_, config) = stores(fake)

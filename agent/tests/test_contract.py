@@ -9,10 +9,12 @@ from tests import contract
 OBJECTS = ["status-v1.json", "watchdog-v1.json", "wm-status-v1.json",
            "wm-status-noplist-v1.json", "wm-status-unknown-v1.json", "wm-doctor-v1.json",
            "wm-ctl-v1.json", "wm-config-v1.json", "wm-config-set-v1.json", "wm-config-set-codex-homes-v1.json",
+           "wm-config-set-custom-agents-v1.json",
            "wm-tools-v1.json",
            "wm-tools-prepare-v1.json", "wm-pair-v1.json", "wm-failure-v1.json",
            "wm-errors-v1.json", "wm-status-0.5-v1.json", "wm-tools-0.5-v1.json",
-           "wm-tools-latest-v1.json", "wm-accounts-switch-v1.json", "wm-machine-rename-v1.json"]
+           "wm-tools-latest-v1.json", "wm-accounts-switch-v1.json", "wm-machine-rename-v1.json",
+           "wm-agents-check-v1.json"]
 LINES = ["wm-tools-run-v1.jsonl", "wm-join-v1.jsonl", "wm-join-denied-v1.jsonl"]
 # gh's own answer, read only by the app: it has no "v".
 FOREIGN = ["gh-release-view.json"]
@@ -43,7 +45,7 @@ def without(value: dict, *keys: str) -> dict:
 
 def test_the_06_status_only_adds_keys_to_the_05_one():
     now, then = contract.load("wm-status-v1.json"), contract.load("wm-status-0.5-v1.json")
-    assert now["commands"] == ["accounts signin", "accounts switch", "continue",
+    assert now["commands"] == ["accounts signin", "accounts switch", "agents check", "continue",
                                "install --launcher", "join", "machine rename", "tools latest"]
     added = ("program", "launcher", "launcher_ok")
     assert {name: without(job, *added) for name, job in now["jobs"].items()} == then["jobs"]

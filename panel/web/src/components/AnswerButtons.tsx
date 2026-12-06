@@ -23,6 +23,12 @@ const LABELS: Record<Decision, string> = {
   deny: 'Deny',
 }
 
+/** A decision's words for the session's agent: Codex's `allow_always` lasts the session only. */
+function label(decision: Decision, agent: string): string {
+  if (agent === 'codex' && decision === 'allow_always') return 'Allow for this session'
+  return LABELS[decision] ?? decision
+}
+
 /** What the agent asks to do, from the item that carries the request: a command as text, an
  *  edit as its diff (which clamps itself), a plan as Markdown, any other tool by its title.
  *  Null when the item is not one of those or has nothing to show. */
@@ -101,7 +107,7 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
       }))
       if (out.sent) {
         sent = true
-        setNote({ tone: 'idle', text: `${LABELS[decision]} - sent` })
+        setNote({ tone: 'idle', text: `${label(decision, session.agent)} - sent` })
       } else {
         setNote(out.note)
       }
@@ -147,7 +153,7 @@ export function AnswerButtons({ socket, detail, onAnswered }: {
                 )}
                 onClick={() => { void deliver(button.decision) }}
               >
-                <span className="min-w-0 break-words">{LABELS[button.decision] ?? button.decision}</span>
+                <span className="min-w-0 break-words">{label(button.decision, session.agent)}</span>
                 {isPicked && <Check aria-hidden="true" strokeWidth={1.75} className="ml-auto shrink-0" />}
               </Button>
             )

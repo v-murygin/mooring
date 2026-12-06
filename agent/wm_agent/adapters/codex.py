@@ -126,8 +126,8 @@ STARTS = {"new": "thread/start", "resume": "thread/resume", "fork": "thread/fork
 ALLOW, ALLOW_ALWAYS, DENY = "allow", "allow_always", "deny"
 ANSWERED, CANCELLED = "answered", "cancelled"
 DECISIONS = {ALLOW: "accept", ALLOW_ALWAYS: "acceptForSession", DENY: "decline"}
-APPROVALS = {"item/commandExecution/requestApproval": ("command", "commandExecution"),
-             "item/fileChange/requestApproval": ("edit", "fileChange")}
+APPROVALS = {"item/commandExecution/requestApproval": ("command", "Shell"),
+             "item/fileChange/requestApproval": ("edit", "Edit")}
 QUESTION = "item/tool/requestUserInput"
 DECLINED = {
     "item/permissions/requestApproval": {"permissions": {}, "scope": "turn"},

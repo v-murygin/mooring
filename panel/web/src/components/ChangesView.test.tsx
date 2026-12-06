@@ -136,8 +136,11 @@ describe('ChangesView', () => {
 
   it('says the Mac is offline, or did not answer, and Refresh asks again', async () => {
     changes = () => json({ detail: 'machine offline' }, 503)
-    render(<ChangesView session={row()} />)
-    expect(await screen.findByText('Mac offline')).toBeInTheDocument()
+    render(<ChangesView session={row()} offlineHelp={<button type="button">What to check</button>} />)
+    expect(await screen.findByText('The changes show when the Mac is back')).toBeInTheDocument()
+    // Offline is the chat's empty state with What to check, and nothing to refresh.
+    expect(screen.getByRole('button', { name: 'What to check' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull()
     cleanup()
 
     changes = () => json({ detail: 'machine did not answer' }, 504)

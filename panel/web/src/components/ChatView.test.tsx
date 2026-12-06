@@ -115,7 +115,7 @@ describe('ChatView', () => {
   it('says the Mac is offline when the agent is, instead of an empty conversation', () => {
     const { socket } = fakeSocket({ online: false })
     render(<ChatView socket={socket} origin="platform" onTitle={() => {}} />)
-    expect(screen.getByText('Mac offline - the conversation shows when it is back')).toBeInTheDocument()
+    expect(screen.getByText('The conversation shows when the Mac is back')).toBeInTheDocument()
     expect(screen.queryByText('No conversation yet')).toBeNull()
   })
 
@@ -235,6 +235,9 @@ describe('ChatView', () => {
     // Remembered for the next view.
     const again = fakeSocket()
     render(<ChatView socket={again.socket} origin="platform" onTitle={() => {}} />)
+    // The row with Debug shows once there is a chat.
+    expect(screen.queryByRole('button', { name: 'Debug' })).toBeNull()
+    again.push([user('u2', 'again')])
     expect(screen.getByRole('button', { name: 'Debug' })).toHaveAttribute('aria-pressed', 'true')
   })
 

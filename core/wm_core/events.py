@@ -205,7 +205,8 @@ def _ingest_one(conn, item, owned: set[int], now: datetime) -> str:
     sessions.apply_effect(conn, session_id, effect, event_id, now)
     if type_ == "agent.turn_ended" and generation == row["generation"]:
         handoff.after_turn(conn, row, now)  # a handoff asked during the turn goes now
-    if type_ != "agent.usage":  # a reading is no turn step: it must not open a live row
+    # a reading or a name is no turn step: it must not open a live row
+    if type_ not in ("agent.usage", "agent.title"):
         live.after_event(conn, view, effect, event, now)
     return "accepted"
 

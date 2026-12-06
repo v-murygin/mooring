@@ -58,6 +58,32 @@ public final class ConfigStore {
         await set("codex_homes", to: homes)
     }
 
+    /// Turns the agents in `disabled` off on this Mac, every other on; the agent reads it live.
+    @discardableResult
+    public func setDisabledAgents(_ disabled: [String]) async -> ConfigSetAnswer? {
+        await set("disabled_agents", to: disabled)
+    }
+
+    /// Writes the owner's ACP agents; the agent uses them after it restarts.
+    @discardableResult
+    public func setCustomAgents(_ agents: [CustomAgent]) async -> ConfigSetAnswer? {
+        await set("custom_agents", to: agents)
+    }
+
+    /// Runs `wm agents check` on a command the owner is adding: its answer, or why wm could not
+    /// run it or refused it. Leaves `problem`, the config's own, alone.
+    public func checkAgent(command: [String], env: [String: String]) async -> Result<AgentsCheckAnswer, CheckFailure> {
+        guard let client = status.wmClient() else { return .failure(CheckFailure(WmOutcome.notFound.problem)) }
+        let reply = await client.run(.agentsCheck(command: command, env: env)).reply(AgentsCheckAnswer.self)
+        guard case .ok(let answer) = reply else { return .failure(CheckFailure(reply.message)) }
+        return .success(answer)
+    }
+
+    public struct CheckFailure: Error, Equatable {
+        public let message: String
+        init(_ message: String?) { self.message = message ?? "The check did not answer" }
+    }
+
     /// Sets one key to `value` as JSON; then reads the config and `wm status` again. `saving`
     /// holds until the config read back shows the new value, so no control offers the old one.
     @discardableResult

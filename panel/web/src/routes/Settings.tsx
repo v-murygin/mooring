@@ -10,11 +10,11 @@ import { Notice } from '@/components/Notice'
 import { PageHeader, PageShell } from '@/components/PageShell'
 import { PushSettings } from '@/components/PushSettings'
 import { TelegramBot } from '@/components/TelegramBot'
-import { TelegramChats } from '@/components/TelegramChats'
+import { chatsFooter, TelegramChats } from '@/components/TelegramChats'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { usePoll } from '@/usePoll'
 
-/** Settings > Telegram: the owner's own bot, and the chats linked to it while it is set up. */
+/** Settings > Telegram: one card, the owner's own bot and under it the chats linked to it. */
 function TelegramSettings() {
   const bot = usePoll(getBot)
   const chats = usePoll(listChats)
@@ -30,11 +30,17 @@ function TelegramSettings() {
       {bot.data === null ? (
         bot.error ? <Notice>{bot.error.message || 'Could not load the Telegram settings'}</Notice> : <Loading level="block" />
       ) : (
-        <div className="flex flex-col gap-6">
-          <TelegramBot bot={bot.data} chatCount={chats.data?.length ?? null} onChanged={refresh} />
-          {bot.data.configured && chats.data !== null && (
-            <TelegramChats botName={botName(bot.data)} chats={chats.data} onChanged={refresh} />
-          )}
+        <div className="flex flex-col gap-1.5">
+          <TelegramBot
+            bot={bot.data}
+            chatCount={chats.data?.length ?? null}
+            onChanged={refresh}
+            footer={bot.data.configured && chats.data !== null ? chatsFooter(botName(bot.data), chats.data.length) : undefined}
+          >
+            {bot.data.configured && chats.data !== null && (
+              <TelegramChats botName={botName(bot.data)} chats={chats.data} onChanged={refresh} />
+            )}
+          </TelegramBot>
           {bot.data.configured && chats.data === null && chats.error && (
             <Notice>{chats.error.message || 'Could not load the linked chats'}</Notice>
           )}
@@ -61,7 +67,7 @@ export function Settings() {
         </ItemGroup>
         <section aria-labelledby="settings-push" className="flex flex-col gap-1.5">
           <h2 id="settings-push" className="px-4 text-meta font-medium text-muted-foreground text-balance">
-            Notifications on this device
+            Push notifications
           </h2>
           <PushSettings />
         </section>

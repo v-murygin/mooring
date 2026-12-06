@@ -136,6 +136,24 @@ def _resume_from(body: dict, agent: str) -> str | None:
         raise http.HttpError(400, "resume_from must be a UUID") from None
 
 
+def _carry_from(body: dict, agent: str | None) -> dict | None:
+    """The other agent's conversation a new session continues (`carry_from`): its agent,
+    conversation id and account. The Mac reads it and hands it to the new agent as a file; core
+    keeps nothing of it."""
+    value = body.get("carry_from")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or not value.keys() <= {"agent", "conversation", "account"}:
+        raise http.HttpError(400, "carry_from must be an object of agent, conversation, account")
+    source = _agent(value, required=True)
+    if source == agent:
+        raise http.HttpError(400, "carry_from names the new session's own agent")
+    conversation = value.get("conversation")
+    if not isinstance(conversation, str) or not AGENT_SESSION_ID_RX.fullmatch(conversation):
+        raise http.HttpError(400, "carry_from.conversation must be a conversation id")
+    return {"agent": source, "conversation": conversation, "account": _account(value)}
+
+
 def _fork_from(body: dict) -> int | None:
     value = body.get("fork_from")
     if value is not None and not is_int(value):
@@ -224,7 +242,8 @@ def _view(row: dict) -> states.SessionView:
         id=row["id"], machine_id=row["machine_id"], origin=row["origin"], state=row["state"],
         needs_input_kind=row["needs_input_kind"],
         markers=states.markers_from_rows(row["markers"]), generation=row["generation"],
-        prompted=row["prompted"], title=row["title"], machine_name=row.get("machine_name") or "",
+        prompted=row["prompted"], title=row["title"] or row.get("agent_title"),
+        machine_name=row.get("machine_name") or "",
         last_error=row["last_error"], stop_requested=bool(row.get("stop_requested")),
         handoff_requested=bool(row.get("handoff_requested")), marker_seq=row["marker_seq"],
         saw_hook=bool(row.get("saw_hook")), saw_identified=bool(row.get("saw_identified")),
@@ -249,7 +268,8 @@ def machine_name(conn, machine_id: int) -> str:
 def _session_title(conn, session_id: int | None) -> str | None:
     if session_id is None:
         return None
-    row = conn.execute("SELECT title FROM sessions WHERE id = %s", (session_id,)).fetchone()
+    row = conn.execute("SELECT COALESCE(title, agent_title) AS title FROM sessions WHERE id = %s",
+                       (session_id,)).fetchone()
     return row["title"] if row else None
 
 
@@ -363,6 +383,7 @@ def apply_effect(conn, session_id: int, effect: states.Effect, event_id: str | N
             "effort = COALESCE(%(effort)s, effort), "
             "permission_mode = COALESCE(%(mode)s, permission_mode), "
             "capabilities = COALESCE(%(capabilities)s, capabilities), "
+            "agent_title = COALESCE(%(agent_title)s, agent_title), "
             "start_result_at = CASE WHEN %(started)s THEN COALESCE(start_result_at, %(now)s) "
             "                       ELSE start_result_at END, "
             "last_activity_at = CASE WHEN %(activity)s THEN %(now)s ELSE last_activity_at END "
@@ -377,6 +398,7 @@ def apply_effect(conn, session_id: int, effect: states.Effect, event_id: str | N
                 "effort": identity.get("effort"), "mode": identity.get("permission_mode"),
                 "capabilities": (Jsonb(identity["capabilities"])
                                  if "capabilities" in identity else None),
+                "agent_title": identity.get("agent_title"),
             },
         )
     if effect.usage:
@@ -411,7 +433,8 @@ def _fork_source(conn, source_id: int, machine_id: int) -> dict:
     """The row a fork copies its folder and conversation from; 409 when that folder was in a
     worktree that is removed, which the fork could not start in."""
     row = conn.execute(
-        "SELECT id, machine_id, cwd, title, agent, agent_session_id FROM sessions WHERE id = %s",
+        "SELECT id, machine_id, cwd, COALESCE(title, agent_title) AS title, agent, agent_session_id "
+        "FROM sessions WHERE id = %s",
         (source_id,),
     ).fetchone() if 0 < source_id <= ID_MAX else None
     if row is None:
@@ -429,6 +452,8 @@ def create(conn, body: dict, actor: str, now: datetime, *,
     """A `starting` platform row and its `start` command, in the caller's transaction.
 
     A fork (`fork_from`, a session id) takes its folder and conversation from the source row;
+    `carry_from` (another agent's conversation, see `_carry_from`) starts the new agent on a copy
+    of it, read on the Mac; it goes with neither `resume_from` nor `fork_from`.
     a `cwd` in the body is ignored. A fork and a worktree need an agent of 0.4.0 or later.
     `fork_at` (the `uuid` of a prompt's transcript line, only with `fork_from`) cuts the copy
     after that prompt's turn; it needs an agent of FORK_AT_VERSION, so an older agent never
@@ -456,6 +481,9 @@ def create(conn, body: dict, actor: str, now: datetime, *,
     if fork_from is not None and body.get("resume_from") is not None:
         raise http.HttpError(400, "fork_from cannot be combined with resume_from")
     resume_from = _resume_from(body, agent) if fork_from is None else None
+    if body.get("carry_from") is not None and (fork_from is not None or resume_from is not None):
+        raise http.HttpError(400, "carry_from cannot be combined with resume_from or fork_from")
+    carry_from = _carry_from(body, agent)
     active = conn.execute(
         "SELECT name, agents, accounts FROM machines WHERE id = %s AND state = 'active'",
         (machine_id,),
@@ -502,6 +530,8 @@ def create(conn, body: dict, actor: str, now: datetime, *,
         args["resume_from"] = resume_from
     if source is not None:
         args["fork_from"] = source["agent_session_id"]
+    if carry_from is not None:
+        args["carry_from"] = carry_from
     if fork_at is not None:
         args["fork_at"] = fork_at
     if worktree:
@@ -590,7 +620,8 @@ def resume(conn, session_id: int, body: dict, actor: str, now: datetime) -> dict
     if not (model and effort and mode):
         # an external row has none of its own; the agent refuses a resume without
         raise http.HttpError(400, "model, effort and permission_mode are required for this session")
-    machines.check_catalog(held["agents"], held["name"], row["agent"], model, effort, mode)
+    machines.check_catalog(held["agents"], held["name"], row["agent"], model, effort, mode,
+                           new=False)
     # no `account` keeps the session's pin; an explicit null unpins; a number pins to it, and
     # must be an account of the session's agent on this Mac
     if "account" not in body:
@@ -650,6 +681,24 @@ def archive(conn, session_id: int, now: datetime) -> dict:
             "UPDATE sessions SET archived_at = %s WHERE id = %s RETURNING *", (now, session_id)
         ).fetchone()
         record(conn, session_id, "core.archived", {}, now)
+    return {"session": _with_machine(conn, row, now)}
+
+
+def rename(conn, session_id: int, body: dict, now: datetime) -> dict:
+    """Set the owner's own name for the session, or clear it with null or a blank, so the
+    agent's name (`agent_title`) shows again. The name is a label: one line, cut to
+    `states.TITLE_MAX`."""
+    if "title" not in body:
+        raise http.HttpError(400, "title is required")
+    value = body["title"]
+    if value is not None and not isinstance(value, str):
+        raise http.HttpError(400, "title must be a string or null")
+    title = states.clean_title(value)
+    locked_row(conn, session_id)
+    row = conn.execute(
+        "UPDATE sessions SET title = %s WHERE id = %s RETURNING *", (title, session_id)
+    ).fetchone()
+    record(conn, session_id, "core.renamed", {"cleared": title is None}, now)
     return {"session": _with_machine(conn, row, now)}
 
 
@@ -1350,6 +1399,10 @@ def _archive_route(ctx):
     return 200, archive(ctx.conn, http.path_id(ctx.params["id"]), ctx.now)
 
 
+def _rename_route(ctx):
+    return 200, rename(ctx.conn, http.path_id(ctx.params["id"]), ctx.body, ctx.now)
+
+
 def _unarchive_route(ctx):
     return 200, unarchive(ctx.conn, http.path_id(ctx.params["id"]), ctx.now)
 
@@ -1378,6 +1431,7 @@ ROUTES = [
     http.Route("POST", re.compile(r"/api/sessions/(?P<id>\d+)/stop"), "owner", _stop_route),
     http.Route("POST", re.compile(r"/api/sessions/(?P<id>\d+)/resume"), "owner", _resume_route),
     http.Route("POST", re.compile(r"/api/sessions/(?P<id>\d+)/archive"), "owner", _archive_route),
+    http.Route("POST", re.compile(r"/api/sessions/(?P<id>\d+)/title"), "owner", _rename_route),
     http.Route(
         "POST", re.compile(r"/api/sessions/(?P<id>\d+)/unarchive"), "owner", _unarchive_route),
     http.Route("POST", re.compile(r"/api/sessions/archive-ended"), "owner", _archive_ended_route),

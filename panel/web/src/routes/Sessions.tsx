@@ -37,8 +37,17 @@ const VIEWS: { value: View; label: string }[] = [
   { value: 'all', label: 'All' },
 ]
 const VIEW_PARAMS: View[] = ['active', 'ended', 'all', 'archived']
-const STATES = ['starting', 'running', 'needs_input', 'idle', 'ended']
-const ORIGINS: SessionOrigin[] = ['platform', 'external']
+/** The live states the Status filter offers, in words; Ended is a view, not a status. */
+const STATES: { value: string; label: string }[] = [
+  { value: 'needs_input', label: 'Needs input' },
+  { value: 'running', label: 'Working' },
+  { value: 'idle', label: 'Idle' },
+  { value: 'starting', label: 'Starting' },
+]
+const ORIGINS: { value: SessionOrigin; label: string }[] = [
+  { value: 'platform', label: 'Started in Tether' },
+  { value: 'external', label: 'Started outside Tether' },
+]
 
 /** From here the shell has its sidebar, and the list lives there. */
 export const WIDE = '(min-width: 768px)'
@@ -136,16 +145,13 @@ export function SessionsPane({ variant = 'page', heading = 'h1', currentId, clas
   useEffect(() => { setAttention(asking) }, [asking])
   useEffect(() => () => clearAttention(), [])
 
-  const switcher = (
-    <MachineSwitcher
-      value={machineId}
-      onChange={setMachineId}
-      machines={machines.data ?? []}
-      sidebar={sidebar}
-    />
-  )
   const filters = (
     <Filters
+      machineId={machineId}
+      onMachine={setMachineId}
+      machines={machines.data ?? []}
+      view={view}
+      onView={switchView}
       state={state}
       origin={origin}
       onState={setState}
@@ -190,9 +196,6 @@ export function SessionsPane({ variant = 'page', heading = 'h1', currentId, clas
       }}
     />
   )
-  const segmented = (
-    <Segmented label="Sessions to show" value={view} options={VIEWS} onChange={(v) => switchView(v as View)} />
-  )
   const list = (
     <SessionList
       poll={sessions}
@@ -213,10 +216,8 @@ export function SessionsPane({ variant = 'page', heading = 'h1', currentId, clas
       <div className={cn('flex min-h-0 min-w-0 flex-col', className)}>
         <div className="flex flex-col gap-2 px-3 pb-3">
           <Heading className="sr-only">Sessions</Heading>
-          {switcher}
-          {search}
-          <div className="flex items-center justify-between gap-2">
-            {segmented}
+          <div className="flex items-center gap-1">
+            <div className="min-w-0 flex-1">{search}</div>
             {filters}
           </div>
           {archiveAll}
@@ -230,61 +231,13 @@ export function SessionsPane({ variant = 'page', heading = 'h1', currentId, clas
 
   return (
     <div className={cn('flex min-w-0 flex-col gap-3 px-4 pb-6 pt-safe', className)}>
-      <div className="flex min-h-[52px] items-center justify-between gap-2">
-        {switcher}
-        {filters}
-      </div>
+      <div className="flex min-h-[52px] items-center justify-end gap-2">{filters}</div>
       <Heading className="text-balance text-display">Sessions</Heading>
       {search}
-      <div>{segmented}</div>
       {archiveAll}
       {archiveNotes}
       <div className="pt-1">{list}</div>
       {confirm}
-    </div>
-  )
-}
-
-/** The machine filter, drawn as Happy's switcher ("All machines v"). The
- *  control is a native select, because a short known list needs no portal and
- *  Radix Select does not answer `fireEvent.change` (DESIGN.md 11.2) - laid
- *  transparent over the drawing of its current choice, so the drawing sizes
- *  and truncates like text (a select sizes itself by its options, not by the
- *  font it is drawn in). An offline machine says so in its option. 16px text
- *  under a coarse pointer, or iOS zooms on focus. */
-function MachineSwitcher({ value, onChange, machines, sidebar }: {
-  value: string
-  onChange: (value: string) => void
-  machines: { id: number; name: string; online: boolean; asleep?: boolean }[]
-  sidebar: boolean
-}) {
-  const id = useId()
-  const label = (m: { name: string; online: boolean; asleep?: boolean }) => (reachable(m) ? m.name : `${m.name} (${reachWord(m)})`)
-  const picked = machines.find((m) => String(m.id) === value)
-  return (
-    <div
-      className={cn(
-        'relative flex min-w-0 items-center gap-1.5 font-semibold text-foreground active:opacity-70',
-        'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-background',
-        sidebar
-          ? 'h-9 w-full rounded-full bg-well pl-3 pr-2.5 text-body hover:bg-border coarse:h-11'
-          : '-ml-2 h-11 max-w-[70%] rounded-md pl-2 pr-1.5 text-lead hover:bg-well',
-      )}
-    >
-      <span aria-hidden="true" className="min-w-0 flex-1 truncate">{picked ? label(picked) : 'All machines'}</span>
-      <ChevronDown aria-hidden="true" strokeWidth={1.75} className="size-4 shrink-0 text-muted-foreground" />
-      <label htmlFor={id} className="sr-only">Machine</label>
-      <select
-        id={id}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="absolute inset-0 size-full cursor-pointer appearance-none opacity-0 coarse:text-base"
-      >
-        <option value="">All machines</option>
-        {machines.map((m) => (
-          <option key={m.id} value={String(m.id)}>{label(m)}</option>
-        ))}
-      </select>
     </div>
   )
 }
@@ -335,33 +288,49 @@ function SearchBox({ value, onChange, hint = false }: {
   )
 }
 
-/** Status and Origin, the two filters used least, behind one button. A dot on
- *  the button says one of them is set, so a narrowed list is never a mystery. */
-function Filters({ state, origin, onState, onOrigin, onMarkAllRead }: {
+/** Which sessions show (Active, Ended, All), the machine, Status and Origin behind one
+ *  button beside the search, with Mark all read. A dot on the button says the list is not
+ *  the plain Active one on every machine, so a narrowed list is never a mystery. An offline
+ *  machine says so in its option. */
+function Filters({ machineId, onMachine, machines, view, onView, state, origin, onState, onOrigin, onMarkAllRead }: {
+  machineId: string
+  onMachine: (value: string) => void
+  machines: { id: number; name: string; online: boolean; asleep?: boolean }[]
+  view: View
+  onView: (view: View) => void
   state: string
   origin: string
   onState: (value: string) => void
   onOrigin: (value: string) => void
   onMarkAllRead: () => void
 }) {
-  const set = state !== '' || origin !== ''
+  const set = view !== 'active' || machineId !== '' || state !== '' || origin !== ''
+  const label = (m: { name: string; online: boolean; asleep?: boolean }) => (reachable(m) ? m.name : `${m.name} (${reachWord(m)})`)
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label="Filters" className="relative shrink-0 text-muted-foreground hover:text-foreground">
+        <Button variant="ghost" size="icon-sm" aria-label="Filters" className="relative size-9 shrink-0 rounded-full text-muted-foreground hover:text-foreground coarse:size-11">
           <SlidersHorizontal aria-hidden="true" strokeWidth={1.75} />
           {set && <span aria-hidden="true" className="absolute right-1 top-1 size-2 rounded-full bg-foreground" />}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-64">
         <div className="flex flex-col gap-3 p-1.5">
+          <div className="flex flex-col gap-1">
+            <span className="text-meta font-medium text-muted-foreground">Show</span>
+            <Segmented label="Sessions to show" value={view} options={VIEWS} onChange={(v) => onView(v as View)} />
+          </div>
+          <FilterSelect label="Machine" value={machineId} onChange={onMachine}>
+            <option value="">All machines</option>
+            {machines.map((m) => <option key={m.id} value={String(m.id)}>{label(m)}</option>)}
+          </FilterSelect>
           <FilterSelect label="Status" value={state} onChange={onState}>
             <option value="">Any status</option>
-            {STATES.map((s) => <option key={s} value={s}>{s}</option>)}
+            {STATES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
           </FilterSelect>
           <FilterSelect label="Origin" value={origin} onChange={onOrigin}>
-            <option value="">Any origin</option>
-            {ORIGINS.map((o) => <option key={o} value={o}>{o}</option>)}
+            <option value="">Anywhere</option>
+            {ORIGINS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </FilterSelect>
           <Button variant="ghost" size="sm" className="justify-start text-muted-foreground" onClick={onMarkAllRead}>
             <CheckCheck aria-hidden="true" strokeWidth={1.75} />Mark all read

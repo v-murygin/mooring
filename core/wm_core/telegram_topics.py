@@ -34,7 +34,8 @@ def for_claim(conn, row: dict) -> dict | None:
     if row.get("session_id") is None or row.get("kind") not in TOPIC_KINDS:
         return None
     found = conn.execute(
-        "SELECT s.title, s.archived_at, t.message_thread_id FROM sessions s "
+        "SELECT COALESCE(s.title, s.agent_title) AS title, s.archived_at, t.message_thread_id "
+        "FROM sessions s "
         "LEFT JOIN telegram_topics t ON t.session_id = s.id AND t.chat_id = %s "
         "WHERE s.id = %s",
         (row["chat_id"], row["session_id"]),
@@ -65,7 +66,8 @@ def _topic_id(value) -> int:
 def _open_session(conn, session_id: int) -> dict:
     """The session row, 404 when unknown and 409 when archived."""
     row = conn.execute(
-        "SELECT title, archived_at FROM sessions WHERE id = %s", (session_id,)
+        "SELECT COALESCE(title, agent_title) AS title, archived_at FROM sessions WHERE id = %s",
+        (session_id,)
     ).fetchone()
     if row is None:
         raise http.HttpError(404, "not found")

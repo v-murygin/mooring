@@ -31,7 +31,22 @@ const SIGN_IN: Record<string, string> = {
 type WithAgents = { agents?: AgentReport[] | null } | null | undefined
 type WithAccounts = { accounts?: Account[] | null } | null | undefined
 
-export const agentLabel = (agent: string): string => AGENT_LABELS[agent] ?? agent
+/** An agent's name for the owner: the label the Mac reported for an agent the owner added,
+ *  else Tether's own, else its id. */
+export const agentLabel = (agent: string, entry?: Pick<AgentEntry, 'label'> | null): string =>
+  entry?.label ?? AGENT_LABELS[agent] ?? agent
+
+/** Turned off on its Mac by the owner: no new session of it starts there. */
+export const isOff = (a: Pick<AgentEntry, 'enabled'>): boolean => a.enabled === false
+
+/** Can start a new session: on, signed in (a sign-in not known reads as in) and not older than
+ *  its minimum version. */
+export const startable = (a: AgentEntry): boolean =>
+  !isOff(a) && a.signed_in !== false && a.below_min !== true
+
+/** The line for an agent the owner turned off on a Mac. */
+export const offLine = (agent: string, entry: Pick<AgentEntry, 'label'> | null, machine: string): string =>
+  `${agentLabel(agent, entry)} is off on ${machine} - turn it on in Tether's Agents settings`
 
 export const signInLine = (agent: string): string | null => SIGN_IN[agent] ?? null
 
@@ -96,7 +111,8 @@ export function defaultMode(agent: string, entry: Pick<AgentEntry, 'modes'> | nu
 
 /** The line for an agent that runs shell commands without asking (`gates_commands` not
  *  true); null for one that asks, or while its capabilities are not known. */
-export function gatesWarning(agent: string, capabilities: Record<string, boolean> | null | undefined): string | null {
+export function gatesWarning(agent: string, capabilities: Record<string, boolean> | null | undefined,
+  label?: string): string | null {
   if (!capabilities || capabilities.gates_commands === true) return null
-  return `${agentLabel(agent)} runs shell commands without asking, in every mode`
+  return `${label ?? agentLabel(agent)} runs shell commands without asking, in every mode`
 }

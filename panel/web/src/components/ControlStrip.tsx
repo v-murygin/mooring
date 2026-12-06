@@ -18,6 +18,7 @@ import { ComposerTools } from '@/components/composer/ComposerTools'
 import { Lamp } from '@/components/Lamp'
 import { Notice } from '@/components/Notice'
 import { OfflineHelp } from '@/components/OfflineHelp'
+import { useLiveFacts } from '@/chat/derive'
 import { QuestionForm } from '@/components/QuestionForm'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -173,6 +174,7 @@ export function ControlStrip({ socket, detail, onAnswered, features = false, mac
   machine?: Machine | null
 }) {
   const sessionId = detail.session.id
+  const live = useLiveFacts()
   const [online, setOnline] = useState(true)
   const [connection, setConnection] = useState<Connection>('connecting')
   const [text, setTextState] = useState(() => loadDraft(sessionId)?.text ?? '')
@@ -388,10 +390,17 @@ export function ControlStrip({ socket, detail, onAnswered, features = false, mac
           <QuestionForm socket={socket} detail={detail} onAnswered={onAnswered} />
         </div>
         <ComposerAbove gauge={false} />
-        <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 text-caption">
-          <SessionStatus state={session.state} offline={offline} connection={connection} />
-          {offline && machine && <OfflineHelp machine={machine} variant="sheet" />}
-        </div>
+        {/* An offline Mac over an empty chat is said in its middle, with What to check,
+            and in the header; over a chat this line says it in place of the box. */}
+        {!(offline && !live.hasChat) && (
+          <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 text-caption">
+            <SessionStatus state={session.state} offline={offline} connection={connection} />
+            {offline && machine && <OfflineHelp machine={machine} variant="sheet" />}
+          </div>
+        )}
+        {/* An offline Mac takes nothing, so there is no box to type in; the draft waits
+            here and the box comes back with the Mac. */}
+        {!offline && (
         <form onSubmit={(e) => { void send(e) }} className="flex flex-col gap-2">
           <label htmlFor={messageId} className="sr-only">Message</label>
           {/* Happy's composer: one card, the box on top and the action row
@@ -426,9 +435,10 @@ export function ControlStrip({ socket, detail, onAnswered, features = false, mac
             <ComposerAutocomplete />
             <div className="flex items-center justify-between gap-2 pl-1">
               <ComposerChips />
-              {/* A hint for a keyboard, so only where there is a mouse:
-                  a phone has no Cmd key to press. */}
-              <span className="hidden items-center gap-1.5 rounded-full bg-card px-2.5 py-1 text-caption font-normal text-muted-foreground [@media(pointer:fine)]:inline-flex">
+              {/* A hint for a keyboard, so only where there is a mouse
+                  (a phone has no Cmd key to press), and only from 1024px:
+                  narrower, the chips take the room and the hint goes first. */}
+              <span className="hidden h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-card px-2.5 text-caption font-normal text-muted-foreground lg:[@media(pointer:fine)]:inline-flex">
                 <Keyboard aria-hidden="true" strokeWidth={1.75} className="size-3.5 shrink-0" />
                 {sendModifier()}+Enter to send
               </span>
@@ -466,6 +476,7 @@ export function ControlStrip({ socket, detail, onAnswered, features = false, mac
             <Notice tone="idle">{sent === 'steered' ? STEERED : `Queued - ${agentName} reads it when this turn ends`}</Notice>
           )}
         </form>
+        )}
       </section>
     </ComposerContext.Provider>
   )

@@ -2,7 +2,8 @@
 // Adapted from slopus/happy@b5acacffc1a6b1a8643c565e1b8a14aa8369ea81 packages/happy-app/sources/components/AgentInput.tsx (MIT)
 
 import {
-  ArrowUp, Bot, Check, Folder, FolderSearch, GitBranch, LoaderCircle, Monitor, Shield, Type, UserRound,
+  ArrowUp, Bot, Check, ChevronDown, Cpu, Folder, FolderSearch, GitBranch, LoaderCircle, Monitor, Shield,
+  TriangleAlert, Type, UserRound,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -32,10 +33,12 @@ import { WorktreeSwitch } from '@/components/WorktreeSwitch'
 import { effortsFor, fitEffort, modelsFor, pickModel } from '@/lib/agentModels'
 import {
   CLAUDE, activeAccount, agentEntry, agentLabel, agentsOf, defaultMode, gatesWarning, modeChoices, modesOf,
+  startable,
 } from '@/lib/agents'
 import { clearDraft, loadDraft, saveDraft } from '@/lib/drafts'
 import { DEFAULT_EFFORT, PERMISSION_MODES, modeLabel } from '@/lib/sessionOptions'
 import { useMediaQuery } from '@/lib/useMediaQuery'
+import { toneText } from '@/lib/tone'
 import { cn, errorText } from '@/lib/utils'
 import { usePoll } from '@/usePoll'
 
@@ -80,7 +83,7 @@ function writeOptions(key: string, options: Options): void {
  *  only (the chip shows the value), so it is `aria-label` rather than a drawn
  *  label. `icon` leads the value (the permission mode says itself in words
  *  beside a shield). */
-function Choice({ label, id, value, values, onChange, icon, word = (v) => v }: {
+function Choice({ label, id, value, values, onChange, icon, word = (v) => v, className }: {
   label: string
   id: string
   value: string
@@ -89,11 +92,12 @@ function Choice({ label, id, value, values, onChange, icon, word = (v) => v }: {
   icon?: ReactNode
   /** What a value is called on screen. */
   word?: (value: string) => string
+  className?: string
 }) {
   return (
     <Select value={value} onValueChange={onChange}>
       <SelectTrigger id={id} aria-label={label}
-        className="h-8 w-fit max-w-full gap-1.5 rounded-full border-0 bg-well px-3 text-meta coarse:h-11">
+        className={cn('h-8 w-fit min-w-0 max-w-full gap-1.5 rounded-full border-0 bg-well px-3 text-meta coarse:h-11 [&>span]:truncate', className)}>
         {icon}
         <SelectValue />
       </SelectTrigger>
@@ -161,6 +165,8 @@ export function FolderRow({ folder, pressed, onPick }: { folder: string; pressed
 
 /** The New session form. Its prompt and title are a draft (`wm.draft.new`), saved 400 ms
  *  after typing and cleared once a session is created, except for a resume or a duplicate.
+ *  `?carry_agent=&carry_from=[&carry_account=]` continues a conversation of an agent that is off
+ *  on the Mac in another agent: the folder is fixed, and the Mac hands the conversation over.
  *  `?duplicate=<id>` fills the form from that session (a worktree session into a new
  *  worktree of the same repo); "New worktree" starts in a fresh worktree. */
 export function NewSession() {
@@ -169,8 +175,13 @@ export function NewSession() {
   const { data: machines, error: loadError } = usePoll(listMachines)
 
   const resumeFrom = params.get('resume_from')
-  // A resume fixes the machine and the folder: the transcript lives there.
-  const fixed = resumeFrom !== null
+  const carryAgent = params.get('carry_agent')
+  const carryFrom = params.get('carry_from')
+  const carry = carryAgent !== null && carryFrom !== null
+    ? { agent: carryAgent, conversation: carryFrom, account: Number(params.get('carry_account')) || null }
+    : null
+  // A resume and a carried conversation fix the machine and the folder: the transcript lives there.
+  const fixed = resumeFrom !== null || carry !== null
   const duplicateId = Number(params.get('duplicate')) || null
   // A resume and a duplicate bring their own text: neither takes the draft,
   // keeps its text as one, nor clears one.
@@ -179,10 +190,12 @@ export function NewSession() {
   const [pickedMachine, setPickedMachine] = useState<number | null>(askedMachine)
   const [cwd, setCwd] = useState(fixed ? params.get('cwd') ?? '' : '')
   const [browsing, setBrowsing] = useState(false)
+  // The recent folders are folded to the picked one; this unfolds the rest.
+  const [allFolders, setAllFolders] = useState(false)
   const [options, setOptions] = useState<Options>(NO_OPTIONS)
   // A resume from the history list of a Codex thread names the account it was found in.
   const [account, setAccount] = useState<number | null>(
-    () => (fixed ? Number(params.get('account')) || null : null))
+    () => (resumeFrom !== null ? Number(params.get('account')) || null : null))
   const [worktree, setWorktree] = useState(false)
   // A resume carries its conversation on: an unrelated draft is not put in
   // its box, nor its own text kept as one.
@@ -262,8 +275,8 @@ export function NewSession() {
   // The agent: a resume from the history list keeps the one its conversation is of;
   // otherwise the remembered or picked one while the Mac runs it signed in, else Claude,
   // else the Mac's first signed-in agent.
-  const fixedAgent = fixed ? params.get('agent') : null
-  const usable = agentsOf(machine).filter((a) => a.signed_in !== false && a.below_min !== true).map((a) => a.agent)
+  const fixedAgent = resumeFrom !== null ? params.get('agent') : null
+  const usable = agentsOf(machine).filter(startable).map((a) => a.agent)
   const agent = fixedAgent
     ?? (options.agent !== null && usable.includes(options.agent) ? options.agent
       : usable.includes(CLAUDE) ? CLAUDE : usable[0] ?? null)
@@ -276,7 +289,7 @@ export function NewSession() {
   const effort = fitEffort(efforts, options.effort)
   const mode = options.permission_mode !== null && modesOf(entry).includes(options.permission_mode)
     ? options.permission_mode : defaultMode(agent ?? CLAUDE, entry)
-  const warning = agent === null ? null : gatesWarning(agent, entry?.capabilities)
+  const warning = agent === null ? null : gatesWarning(agent, entry?.capabilities, agentLabel(agent, entry))
   const chosen: Options = { agent, model, effort, permission_mode: mode }
   useEffect(() => {
     if (!key) return
@@ -309,6 +322,7 @@ export function NewSession() {
     if (title.trim()) body.title = title.trim()
     if (account !== null) body.account = account
     if (resumeFrom) body.resume_from = resumeFrom
+    if (carry) body.carry_from = carry
     if (worktree) body.worktree = true
     try {
       const { session_id } = await createSession(body)
@@ -336,6 +350,12 @@ export function NewSession() {
           {loadError && !machines && <Banner kind={kind} />}
           {!machines && !loadError && <Loading what="Loading machines" level="rows" count={3} />}
           {typeof duplicate === 'object' && <Notice>{duplicate.error}</Notice>}
+          {carry && machine && (
+            <Notice>
+              {`${agentLabel(carry.agent, agentEntry(machine, carry.agent))} is off on ${machine.name}`
+                + ' - continue this conversation in another agent'}
+            </Notice>
+          )}
           {machines && duplicate === 'loading' && <Loading what="Reading the session to copy" level="block" />}
           {machines && duplicate !== 'loading' && (
             <form onSubmit={submit} className="flex min-h-[calc(100dvh-9rem)] flex-col gap-4">
@@ -362,7 +382,16 @@ export function NewSession() {
 
                 {machine && agentsOf(machine).length > 0 && (
                   <Row tile={<Bot aria-hidden="true" strokeWidth={1.75} />} className="py-2">
-                    <AgentPicker machine={machine} value={agent} onChange={pickAgent} fixed={fixedAgent !== null} />
+                    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                      <AgentPicker machine={machine} value={agent} onChange={pickAgent} fixed={fixedAgent !== null} />
+                      {warning && (
+                        <p className="flex items-start gap-1.5 text-caption text-muted-foreground">
+                          <TriangleAlert aria-hidden="true" strokeWidth={1.75}
+                            className={cn('mt-0.5 size-3.5 shrink-0', toneText.warn)} />
+                          {warning}
+                        </p>
+                      )}
+                    </div>
                   </Row>
                 )}
 
@@ -372,15 +401,28 @@ export function NewSession() {
                   </Row>
                 ) : (
                   <>
-                    {folders.map((folder) => (
+                    {folders.filter((folder) => allFolders || folder === cwd).map((folder) => (
                       <FolderRow key={folder} folder={folder} pressed={cwd === folder}
-                        onPick={() => { setCwd(folder); setBrowsing(false) }} />
+                        onPick={() => { setCwd(folder); setBrowsing(false); setAllFolders(false) }} />
                     ))}
                     {cwd && !folders.includes(cwd) && (
                       <Row tile={<Folder aria-hidden="true" strokeWidth={1.75} />}>
                         <p className="machine min-w-0 flex-1 break-all py-1.5 text-body" translate="no">{cwd}</p>
                         <Check aria-hidden="true" strokeWidth={2} className="size-4 shrink-0" />
                       </Row>
+                    )}
+                    {folders.some((folder) => folder !== cwd) && (
+                      <li className="group/item relative flex items-center">
+                        <span aria-hidden="true" data-divider=""
+                          className="pointer-events-none absolute left-14 right-0 top-0 h-px bg-border group-first/item:hidden" />
+                        <button type="button" aria-expanded={allFolders} onClick={() => setAllFolders((open) => !open)}
+                          className="flex min-h-11 w-full items-center gap-3 px-4 text-left text-body font-medium transition-colors duration-[80ms] hover:bg-well/50 active:bg-well focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring coarse:min-h-12">
+                          <Tile><Folder aria-hidden="true" strokeWidth={1.75} /></Tile>
+                          <span className="flex-1">{cwd ? 'Other recent folders' : 'Recent folders'}</span>
+                          <ChevronDown aria-hidden="true" strokeWidth={1.75}
+                            className={cn('size-4 shrink-0 text-muted-foreground transition-transform', allFolders && 'rotate-180')} />
+                        </button>
+                      </li>
                     )}
                     <li className="group/item relative flex items-center">
                       <span aria-hidden="true" data-divider=""
@@ -430,7 +472,6 @@ export function NewSession() {
               )}
 
               {machine && !reachable(machine) && <OfflineHelp machine={machine} variant="inline" />}
-              {warning && <Notice tone="warn">{warning}</Notice>}
               {machine && reachable(machine) && models.length === 0 && (
                 <Notice tone="warn">{`${machine.name} has not reported its models yet - wait for its agent to start`}</Notice>
               )}
@@ -442,21 +483,22 @@ export function NewSession() {
                     placeholder={`What should ${agent === null ? 'it' : agentLabel(agent)} do?`}
                     className="min-h-16 resize-none border-0 bg-transparent p-1 focus-visible:ring-0 focus-visible:ring-offset-0"
                     onChange={(e) => setPrompt(e.target.value)} />
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
                     <Choice label="Permission mode" id="ns-mode" value={mode} values={modeChoices(entry, mode)}
-                      word={modeLabel}
-                      icon={<Shield aria-hidden="true" strokeWidth={1.75} className="size-3.5" />}
+                      word={modeLabel} className="shrink-0 max-[400px]:[&>span]:sr-only"
+                      icon={<Shield aria-hidden="true" strokeWidth={1.75} className="size-3.5 shrink-0" />}
                       onChange={(permission_mode) => setOptions({ ...options, permission_mode })} />
                     {model !== null && (
                       <Choice label="Model" id="ns-model" value={model} values={models.map((m) => m.value)}
+                        icon={<Cpu aria-hidden="true" strokeWidth={1.75} className="size-3.5 shrink-0" />}
                         word={(v) => models.find((m) => m.value === v)?.label || v}
                         onChange={(next) => setOptions({ ...options, model: next })} />
                     )}
                     {efforts.length > 0 && (
-                      <Choice label="Effort" id="ns-effort" value={effort} values={efforts}
+                      <Choice label="Effort" id="ns-effort" value={effort} values={efforts} className="shrink-0"
                         onChange={(next) => setOptions({ ...options, effort: next })} />
                     )}
-                    <Button type="submit" variant="pill" size="icon" className="ml-auto"
+                    <Button type="submit" variant="pill" size="icon" className="ml-auto shrink-0"
                       disabled={busy || !machine || !cwd || agent === null || model === null}>
                       {busy
                         ? <LoaderCircle aria-hidden="true" strokeWidth={1.75} className="animate-spin" />

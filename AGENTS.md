@@ -34,7 +34,7 @@ How the parts talk: [docs/architecture.md](docs/architecture.md). Local runs, th
 ## Never
 
 - Secrets in code, docs, fixtures, logs or Postgres rows, other than sha256 columns and the one encrypted column `telegram_bot.token_enc`; only `core/wm_core/secrets.py` encrypts or decrypts. Why: [docs/security.md](docs/security.md).
-- Log, store or send prompts, Claude's protocol lines or transcript content; a hook record and an agent event carry only allowlisted fields.
+- Log, store or send prompts, Claude's protocol lines or transcript content; a hook record and an agent event carry only allowlisted fields. The one piece of a conversation core keeps is the title the agent gave it (`agent.title`), never a prompt.
 - Run `claude` or `cswap` in a test.
 - Edit `mac/` while `mac/Tether.xcodeproj` is open in Xcode: Xcode writes its own copy of the project file over yours.
 - Add a CLAUDE.md or CLAUDE.local.md; this file is the only agent file.
