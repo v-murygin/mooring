@@ -48,6 +48,8 @@ struct ToolRowView: View {
     let copy: (String, String) -> Void
     /// Shown after the row's buttons: the Agents tab's on/off switch.
     var accessory: AnyView?
+    /// An agent's page has no copy lines.
+    var showsCopyLines = true
 
     @Environment(ToolsStore.self) private var tools
     @Environment(ActionRunner.self) private var runner
@@ -81,7 +83,7 @@ struct ToolRowView: View {
                 ToolOutputDisclosure(lines: progress.transcript)
                     .padding(.leading, 32)
             }
-            ForEach(tool.actions.filter { $0.kind.value == .copy }, id: \.id) { action in
+            ForEach(showsCopyLines ? tool.actions.filter { $0.kind.value == .copy } : [], id: \.id) { action in
                 copyLine(action)
                     .padding(.leading, 32)
             }
