@@ -221,7 +221,7 @@ CASES = [
     ("codex_signed_in", "codex_signed_in", "warn", ("action", "signin:codex:1")),
     ("custom_agents", "custom_agents", "warn", ("action", "open_settings:agents")),
     ("tool_tmux", "tool_tmux", "error", ("action", "tool:tmux")),
-    ("tool_git", "tool_git", "error", ("action", "tool:git")),
+    ("tool_git", "tool_git", "info", ("action", "tool:git")),
     ("tool_cswap", "tool_cswap", "info", ("action", "tool:cswap")),
     ("cswap_reads", "cswap_reads", "warn", ("action", "tool:cswap")),
     ("roots", "roots", "error", ("action", "open_settings:agent")),

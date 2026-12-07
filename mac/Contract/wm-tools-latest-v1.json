@@ -260,8 +260,8 @@
     {
       "id": "git",
       "name": "git",
-      "required": true,
-      "group": "system",
+      "required": false,
+      "group": "helper",
       "found": true,
       "path": "/usr/bin/git",
       "version": "2.54.0",

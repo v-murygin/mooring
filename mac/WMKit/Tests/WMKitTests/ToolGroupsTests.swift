@@ -9,8 +9,8 @@ struct ToolGroupsTests {
         #expect(sections.map(\.0) == [.agents, .accounts, .system, .helpers])
         #expect(sections[0].1.map(\.id) == ["claude", "codex", "hermes", "agy", "opencode"])
         #expect(sections[1].1.map(\.id) == ["cswap"])
-        #expect(sections[2].1.map(\.id) == ["tmux", "git"])
-        #expect(sections[3].1.map(\.id) == ["uv", "gh", "brew"])
+        #expect(sections[2].1.map(\.id) == ["tmux"])
+        #expect(sections[3].1.map(\.id) == ["uv", "git", "gh", "brew"])
     }
 
     @Test func eachSectionHasItsTitle() {
@@ -50,7 +50,7 @@ struct ToolGroupsTests {
         let sections = ToolGroups.sections(try ToolFixtures.report().tools + [later, none])
 
         #expect(sections.last?.0 == .helpers)
-        #expect(sections.last?.1.map(\.id) == ["uv", "gh", "brew", "ripgrep", "jq"])
+        #expect(sections.last?.1.map(\.id) == ["uv", "git", "gh", "brew", "ripgrep", "jq"])
     }
 
     @Test func gitAndHomebrewAreCompactWhenFound() throws {

@@ -66,8 +66,10 @@ def test_the_06_status_only_adds_keys_to_the_05_one():
 def test_the_06_tools_only_add_keys_to_the_05_ones():
     now, then = contract.load("wm-tools-v1.json"), contract.load("wm-tools-0.5-v1.json")
     old_ids = [row["id"] for row in then["tools"]]
+    # git turned optional after 0.5: the only value that changed.
     assert [without(row, "latest", "update", "group") for row in now["tools"]
-            if row["id"] in old_ids] == then["tools"]
+            if row["id"] in old_ids] == [{**row, "required": False} if row["id"] == "git" else row
+                                         for row in then["tools"]]
     assert without(now, "latest_checked_at", "tools") == without(then, "tools")
     for row in now["tools"]:
         assert (row["latest"] is None) == (row["update"] is None), row["id"]
@@ -89,12 +91,12 @@ def test_tools_latest_answers_like_tools():
 
 def test_tools_sample_has_groups():
     groups = {"agent": ["claude", "codex", "hermes", "agy", "opencode"], "accounts": ["cswap"],
-              "system": ["tmux", "git"], "helper": ["uv", "gh", "brew"]}
+              "system": ["tmux"], "helper": ["uv", "git", "gh", "brew"]}
     for name in ("wm-tools-v1.json", "wm-tools-latest-v1.json"):
         rows = contract.load(name)["tools"]
         # The latest answer comes from a Mac with tmux and gh, where Homebrew is not listed.
         if name == "wm-tools-latest-v1.json":
-            groups = {**groups, "helper": ["uv", "gh"]}
+            groups = {**groups, "helper": ["uv", "git", "gh"]}
         for group, ids in groups.items():
             assert [row["id"] for row in rows if row["group"] == group] == ids, (name, group)
         assert all(isinstance(row["group"], str) for row in rows)

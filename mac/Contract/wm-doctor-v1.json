@@ -331,7 +331,7 @@
     {
       "id": "tool_git",
       "ok": true,
-      "severity": "error",
+      "severity": "info",
       "title": "git is installed",
       "detail": "2.50.1",
       "fix": null

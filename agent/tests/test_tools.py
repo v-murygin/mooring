@@ -92,7 +92,7 @@ def a_mac_without_homebrew(agent_env) -> None:
 
 
 GROUPS = {"claude": "agent", "codex": "agent", "hermes": "agent", "agy": "agent",
-          "opencode": "agent", "cswap": "accounts", "tmux": "system", "uv": "helper", "git": "system", "gh": "helper",
+          "opencode": "agent", "cswap": "accounts", "tmux": "system", "uv": "helper", "git": "helper", "gh": "helper",
           "brew": "helper"}
 AGENTS_FIRST = ["claude", "codex", "hermes", "agy", "opencode", "cswap", "tmux", "uv", "git",
                 "gh", "brew"]
