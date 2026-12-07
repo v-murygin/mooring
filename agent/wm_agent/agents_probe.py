@@ -100,14 +100,27 @@ def _resolved(answer: dict, models: list[dict]) -> dict[str, str]:
             and isinstance(item.get("resolvedModel"), str) and item["resolvedModel"]}
 
 
+def _twin(default: str | None, resolved: dict[str, str], models: list[dict]) -> str | None:
+    """`default` when it names a model of its own, else the first other listed model it resolves
+    to: Claude's "Default" is an alias, and the fronts show the model it stands for instead."""
+    target = resolved.get(default or "")
+    if target is None:
+        return default
+    for model in models:
+        if model["value"] != default and resolved.get(model["value"]) == target:
+            return model["value"]
+    return default
+
+
 def _entry(answer: dict) -> dict | None:
     models, default = _models(answer)
     if not models:
         return None
     version = answer.get("claude_code_version")
+    resolved = _resolved(answer, models)
     return {"agent": "claude", "version": version if isinstance(version, str) else None,
             "signed_in": bool(answer.get("account")), "models": models,
-            "default_model": default, "resolved": _resolved(answer, models)}
+            "default_model": _twin(default, resolved, models), "resolved": resolved}
 
 
 def _answer(line: bytes) -> dict | str | None:

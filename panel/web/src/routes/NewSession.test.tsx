@@ -73,6 +73,12 @@ async function folder(path: string): Promise<HTMLElement> {
   return screen.findByRole('button', { name: path })
 }
 
+/** Opens the model chip's menu. */
+async function modelMenu() {
+  fireEvent.keyDown(screen.getByLabelText('Model'), { key: 'Enter' })
+  return screen.findByRole('menu')
+}
+
 async function pick(label: string, option: string | RegExp) {
   fireEvent.keyDown(screen.getByLabelText(label), { key: 'ArrowDown' })
   const listbox = await screen.findByRole('listbox')
@@ -126,11 +132,11 @@ describe('NewSession', () => {
     renderAt('/new?machine=4')
     fireEvent.click(await folder('/work/b'))
     expect(screen.getByLabelText('Model')).toHaveTextContent(/opus/i)
-    expect(screen.getByLabelText('Effort')).toHaveTextContent('high')
+    expect(screen.getByLabelText('Effort')).toHaveTextContent('High')
     expect(screen.getByLabelText('Permission mode')).toHaveTextContent('Auto')
     fireEvent.click(await folder('/work/a'))
     expect(screen.getByLabelText('Model')).toHaveTextContent(/sonnet/i)
-    expect(screen.getByLabelText('Effort')).toHaveTextContent('low')
+    expect(screen.getByLabelText('Effort')).toHaveTextContent('Low')
     expect(screen.getByLabelText('Permission mode')).toHaveTextContent('Plan')
 
     fireEvent.click(await folder('/work/b'))
@@ -164,7 +170,7 @@ describe('NewSession', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
     expect(screen.getByRole('radio', { name: 'Codex' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByLabelText('Model')).toHaveTextContent('GPT-5.5 Codex')
-    expect(screen.getByLabelText('Effort')).toHaveTextContent('high')
+    expect(screen.getByLabelText('Effort')).toHaveTextContent('High')
     expect(screen.getByLabelText('Permission mode')).toHaveTextContent('Ask')
     expect(screen.getByLabelText('Account')).toHaveTextContent("The Mac's active account (#1)")
     expect(screen.queryByText(/runs shell commands without asking/)).toBeNull()
@@ -176,11 +182,10 @@ describe('NewSession', () => {
     fireEvent.click(within(listbox).getByRole('option', { name: 'Auto edit' }))
     await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
 
-    fireEvent.keyDown(screen.getByLabelText('Model'), { key: 'ArrowDown' })
-    listbox = await screen.findByRole('listbox')
-    expect(within(listbox).getAllByRole('option').map((o) => o.textContent)).toEqual(['GPT-5.5 Codex', 'GPT-5.5 Mini'])
-    fireEvent.click(within(listbox).getByRole('option', { name: 'GPT-5.5 Codex' }))
-    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+    const models = await modelMenu()
+    expect(within(models).getAllByRole('menuitemradio').map((o) => o.textContent)).toEqual(['GPT-5.5 Codex', 'GPT-5.5 Mini'])
+    fireEvent.click(within(models).getByRole('menuitemradio', { name: 'GPT-5.5 Codex' }))
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
 
     fireEvent.keyDown(screen.getByLabelText('Account'), { key: 'ArrowDown' })
     listbox = await screen.findByRole('listbox')
@@ -247,8 +252,8 @@ describe('NewSession', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Hermes' }))
     fireEvent.keyDown(screen.getByLabelText('Permission mode'), { key: 'ArrowDown' })
     const listbox = await screen.findByRole('listbox')
-    expect(within(listbox).getAllByRole('option').map((o) => o.textContent)).toEqual(['Ask', 'Auto edit', 'Full access'])
-    fireEvent.click(within(listbox).getByRole('option', { name: 'Full access' }))
+    expect(within(listbox).getAllByRole('option').map((o) => o.textContent)).toEqual(['Ask before edits', 'Auto edit', 'Edit without asking'])
+    fireEvent.click(within(listbox).getByRole('option', { name: 'Edit without asking' }))
     await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
     expect(screen.getByText('Hermes runs shell commands without asking, in every mode')).toBeInTheDocument()
   })
@@ -389,9 +394,8 @@ describe('NewSession', () => {
     stub()
     renderAt('/new?machine=4')
     fireEvent.click(await folder('/work/a'))
-    fireEvent.keyDown(screen.getByLabelText('Model'), { key: 'ArrowDown' })
-    const listbox = await screen.findByRole('listbox')
-    expect(within(listbox).getAllByRole('option').map((o) => o.textContent)).toEqual(['Opus', 'Sonnet', 'Haiku'])
+    const menu = await modelMenu()
+    expect(within(menu).getAllByRole('menuitemradio').map((o) => o.textContent)).toEqual(['Opus', 'Sonnet', 'Haiku'])
   })
 
   it('a model without efforts hides the effort choice', async () => {
@@ -399,8 +403,7 @@ describe('NewSession', () => {
     renderAt('/new?machine=4')
     fireEvent.click(await folder('/work/a'))
     expect(screen.getByLabelText('Effort')).toBeInTheDocument()
-    fireEvent.keyDown(screen.getByLabelText('Model'), { key: 'ArrowDown' })
-    fireEvent.click(within(await screen.findByRole('listbox')).getByRole('option', { name: 'Haiku' }))
+    fireEvent.click(within(await modelMenu()).getByRole('menuitemradio', { name: 'Haiku' }))
     await waitFor(() => expect(screen.queryByLabelText('Effort')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
     await screen.findByText('session page')
@@ -593,7 +596,7 @@ describe('NewSession', () => {
       expect(screen.getByText('/work/release')).toBeInTheDocument()
       expect(screen.getByLabelText('Machine')).toHaveTextContent('studio')
       expect(screen.getByLabelText('Model')).toHaveTextContent('Sonnet')
-      expect(screen.getByLabelText('Effort')).toHaveTextContent('low')
+      expect(screen.getByLabelText('Effort')).toHaveTextContent('Low')
       expect(screen.getByLabelText('Permission mode')).toHaveTextContent('Plan')
       expect(screen.getByRole('switch', { name: 'New worktree' })).toHaveAttribute('aria-checked', 'false')
       fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
@@ -609,7 +612,7 @@ describe('NewSession', () => {
       const fetchMock = stubDuplicate(source({ model: 'sonnet[1m]', effort: 'ultra' }))
       renderAt('/new?duplicate=400')
       await waitFor(() => expect(screen.getByLabelText('Model')).toHaveTextContent('Opus'))
-      expect(screen.getByLabelText('Effort')).toHaveTextContent('high')
+      expect(screen.getByLabelText('Effort')).toHaveTextContent('High')
       fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
       await screen.findByText('session page')
       expect(created(fetchMock)).toMatchObject({ model: 'opus', effort: 'high' })

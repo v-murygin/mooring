@@ -95,6 +95,19 @@ def test_probe_keeps_only_well_formed_models(tmp_path):
     assert result["default_model"] == "sonnet"
 
 
+def test_the_default_alias_points_at_the_model_it_resolves_to(tmp_path):
+    # the fronts show "Opus 5.5" picked instead of a second entry for the same model
+    env = fake_claude(tmp_path, ANSWERING)
+    env["PROBE_INIT"] = json.dumps({**INIT, "models": [
+        {**INIT["models"][0], "isDefault": True},
+        {"value": "opus", "displayName": "Opus 5.5", "resolvedModel": "claude-opus-5-5"},
+        {**INIT["models"][1]}]})
+    result = agents_probe.probe_claude(env=env, cwd=tmp_path)
+    assert result["default_model"] == "opus"
+    # the alias stays listed: a row that started on it still resumes
+    assert [model["value"] for model in result["models"]] == ["default", "opus", "haiku"]
+
+
 def test_probe_without_account_is_signed_out(tmp_path):
     env = fake_claude(tmp_path, ANSWERING)
     env["PROBE_INIT"] = json.dumps({**INIT, "account": {}, "models": [

@@ -9,10 +9,11 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem,
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { effortsFor, modelChoices, modelsFor } from '@/lib/agentModels'
-import { agentEntry, agentLabel, can, gatesWarning, modeChoices } from '@/lib/agents'
+import { ModelRadioItems } from '@/components/ModelRadioItems'
+import { effortLabel, effortsFor, modelChoices, modelsFor } from '@/lib/agentModels'
+import { agentEntry, agentLabel, can, gatesWarning, modeChoices, modeWord } from '@/lib/agents'
 import { restartSession, useModelRestart } from '@/lib/modelRestart'
-import { DEFAULT_EFFORT, modeLabel, withCurrent } from '@/lib/sessionOptions'
+import { DEFAULT_EFFORT, withCurrent } from '@/lib/sessionOptions'
 import type { Ack } from '@/lib/sessionSocket'
 import { toneText } from '@/lib/tone'
 import { cn } from '@/lib/utils'
@@ -97,6 +98,7 @@ function Chips() {
   const liveEffort = can(caps, 'live_effort')
   const name = agentLabel(agent)
   const warning = gatesWarning(agent, caps.capabilities)
+  const word = (m: string) => modeWord(m, caps.capabilities)
 
   const [askEffort, setAskEffort] = useState<string | null>(null)
   // A pick is shown until the row says it (the Mac took it) or the Mac refuses it;
@@ -191,23 +193,23 @@ function Chips() {
     // Its progress and outcome are said under the session's header: this
     // chip unmounts once the row ends.
     void restartSession(session.id, session.machine_name,
-      { model, effort: next, permission_mode: mode }, `Restarting at ${next} effort...`)
+      { model, effort: next, permission_mode: mode }, `Restarting at ${effortLabel(next)} effort...`)
   }
 
   return (
     <div className="flex min-w-0 items-center gap-1">
       <DropdownMenu modal={false}>
         <Chip icon={Shield} busy={waiting === 'mode'} keep
-          label={`Permission mode: ${modeLabel(mode)}${modeNext ? `, ${NEXT_TURN.toLowerCase()}` : ''}`}
+          label={`Permission mode: ${word(mode)}${modeNext ? `, ${NEXT_TURN.toLowerCase()}` : ''}`}
           title={modeNext ? NEXT_TURN : undefined} disabled={offline || restarting}>
-          {modeLabel(mode)}
+          {word(mode)}
           {modeNext && <span className="text-caption"> · next turn</span>}
         </Chip>
         <DropdownMenuContent align="start" className="w-52">
           <DropdownMenuLabel>Permission mode</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={mode} onValueChange={(v) => { void chooseMode(v) }}>
             {modes.map((m) => (
-              <DropdownMenuRadioItem key={m} value={m}>{modeLabel(m)}</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem key={m} value={m}>{word(m)}</DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>
           {warning && (
@@ -227,31 +229,27 @@ function Chips() {
         <Chip
           icon={Cpu}
           busy={restarting || waiting === 'model'}
-          label={`Model: ${modelLabel}${efforts.length ? `, effort ${effort}` : ''}${restarting ? ', restarting' : ''}${modelNext ? `, ${NEXT_TURN.toLowerCase()}` : ''}`}
+          label={`Model: ${modelLabel}${efforts.length ? `, effort ${effortLabel(effort)}` : ''}${restarting ? ', restarting' : ''}${modelNext ? `, ${NEXT_TURN.toLowerCase()}` : ''}`}
           title={modelNext ? NEXT_TURN : undefined}
           disabled={offline || restarting}
         >
           {modelLabel}
           {/* A phone keeps the icon and the word; the effort is in the menu. */}
           {(efforts.length > 0 || restarting) && (
-            <span className="hidden sm:inline"> · {restarting ? 'restarting' : effort}</span>
+            <span className="hidden sm:inline"> · {restarting ? 'restarting' : effortLabel(effort)}</span>
           )}
           {modelNext && <span className="text-caption"> · next turn</span>}
         </Chip>
         <DropdownMenuContent align="start" className="w-52">
           <DropdownMenuLabel>Model</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={model} onValueChange={(v) => { void chooseModel(v) }}>
-            {modelChoices(models, model).map((m) => (
-              <DropdownMenuRadioItem key={m.value} value={m.value}>{m.label}</DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
+          <ModelRadioItems choices={modelChoices(models, model)} value={model} onChange={(v) => { void chooseModel(v) }} />
           {efforts.length > 0 && (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuLabel>Effort</DropdownMenuLabel>
               <DropdownMenuRadioGroup value={effort} onValueChange={(v) => { void chooseEffort(v) }}>
                 {withCurrent(efforts, effort).map((e) => (
-                  <DropdownMenuRadioItem key={e} value={e} disabled={liveEffort ? offline : !canRestart}>{e}</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem key={e} value={e} disabled={liveEffort ? offline : !canRestart}>{effortLabel(e)}</DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>
               {!liveEffort && (
@@ -271,8 +269,8 @@ function Chips() {
       {askEffort && (
         <div className="contents" onSubmit={(e) => e.stopPropagation()}>
           <Confirm
-            title={`Restart cs-${session.id} at ${askEffort} effort?`}
-            detail={`It stops and resumes the same conversation on ${modelLabel}, ${askEffort} effort, in ${modeLabel(mode)} mode. The next reply reads the whole conversation again, so it is slower.`}
+            title={`Restart cs-${session.id} at ${effortLabel(askEffort)} effort?`}
+            detail={`It stops and resumes the same conversation on ${modelLabel}, ${effortLabel(askEffort)} effort, in ${word(mode)} mode. The next reply reads the whole conversation again, so it is slower.`}
             confirmLabel="Restart"
             onConfirm={() => confirmRestart(askEffort)}
             onCancel={() => setAskEffort(null)}

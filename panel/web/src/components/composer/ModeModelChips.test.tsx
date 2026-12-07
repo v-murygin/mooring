@@ -221,10 +221,10 @@ describe('ModeModelChips - model', () => {
 
   it("shows the row's model by the Mac's label, and the Mac's models in the menu", () => {
     setup()
-    expect(modelChip()).toHaveAccessibleName('Model: Opus, effort high')
+    expect(modelChip()).toHaveAccessibleName('Model: Opus, effort High')
     const menu = openMenu(modelChip())
     const items = within(menu).getAllByRole('menuitemradio').map((i) => i.textContent)
-    expect(items).toEqual(['Opus', 'Sonnet', 'Haiku', ...EFFORTS])
+    expect(items).toEqual(['Opus', 'Sonnet', 'Haiku', 'Low', 'Medium', 'High', 'Extra high', 'Max'])
   })
 
   it('a model ack that says next_turn marks the model chip', async () => {
@@ -268,14 +268,14 @@ describe('ModeModelChips - model', () => {
   it('a model without efforts lists none', () => {
     setup({ d: detail({ model: 'haiku' }) })
     const menu = openMenu(modelChip())
-    expect(within(menu).queryByRole('menuitemradio', { name: 'max' })).toBeNull()
+    expect(within(menu).queryByRole('menuitemradio', { name: 'Max' })).toBeNull()
   })
 
   it('an effort pick asks to restart, and restarts with the current model', async () => {
     setup({ d: detail({ permission_mode: 'plan' }) })
-    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'max' }))
+    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'Max' }))
     const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveTextContent('Restart cs-42 at max effort?')
+    expect(dialog).toHaveTextContent('Restart cs-42 at Max effort?')
     expect(api.stopSession).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Restart' }))
     await waitFor(() => expect(api.resumeSession).toHaveBeenCalledWith(42, {
@@ -288,7 +288,7 @@ describe('ModeModelChips - model', () => {
 
   it('cancelling the confirmation restarts nothing', async () => {
     setup()
-    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'low' }))
+    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'Low' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(api.stopSession).not.toHaveBeenCalled()
@@ -298,7 +298,7 @@ describe('ModeModelChips - model', () => {
     api.waitForCommand.mockResolvedValue({ id: 'c-stop', type: 'stop', status: 'expired', detail: null })
     setup()
     render(<RestartProbe />)
-    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'max' }))
+    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'Max' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restart' }))
     await waitFor(() => expect(screen.getByTestId('restart')).toHaveTextContent('studio is unreachable - not done'))
     expect(api.resumeSession).not.toHaveBeenCalled()
@@ -308,15 +308,15 @@ describe('ModeModelChips - model', () => {
   it('the effort choices restart only while the session is idle or waiting', () => {
     const { rerender } = setup({ d: detail({ state: 'running' }) })
     expect(modelChip()).toBeEnabled()
-    expect(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'max' })).toHaveAttribute('aria-disabled', 'true')
+    expect(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'Max' })).toHaveAttribute('aria-disabled', 'true')
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
     rerender(detail({ state: 'idle' }))
-    expect(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'max' })).not.toHaveAttribute('aria-disabled')
+    expect(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'Max' })).not.toHaveAttribute('aria-disabled')
   })
 
   it('an open restart dialog closes once the session starts working, and nothing is stopped', async () => {
     const { rerender } = setup({ d: detail({ state: 'needs_input', needs_input_kind: 'question' }) })
-    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'max' }))
+    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'Max' }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     rerender(detail({ state: 'running' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -329,7 +329,7 @@ describe('ModeModelChips - model', () => {
     api.stopSession.mockReturnValue(new Promise((resolve) => { stop = resolve }))
     setup()
     expect(modeChip()).toBeEnabled()
-    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'max' }))
+    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'Max' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restart' }))
     await waitFor(() => expect(modelChip()).toHaveAttribute('aria-busy', 'true'))
     expect(modeChip()).toBeDisabled()
@@ -343,17 +343,17 @@ describe('ModeModelChips - where they show', () => {
     const { ws, rerender } = setup({
       d: detail({ agent: 'codex', model: 'gpt-5.5-codex', effort: 'high', permission_mode: 'ask', capabilities: CODEX_CAPS }),
     })
-    expect(modelChip()).toHaveAccessibleName('Model: GPT-5.5 Codex, effort high')
+    expect(modelChip()).toHaveAccessibleName('Model: GPT-5.5 Codex, effort High')
     const menu = openMenu(modelChip())
     expect(within(menu).queryByText(/restarts the session/)).toBeNull()
-    fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'low' }))
+    fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Low' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(framesOf(ws, 'model')).toEqual([{ t: 'model', model: 'gpt-5.5-codex', effort: 'low', ack: expect.any(String) }])
     // the pick shows until the row says it
-    expect(modelChip()).toHaveAccessibleName('Model: GPT-5.5 Codex, effort low')
+    expect(modelChip()).toHaveAccessibleName('Model: GPT-5.5 Codex, effort Low')
     ws.push({ t: 'ack', ack: framesOf(ws, 'model')[0].ack, ok: true, next_turn: true })
     rerender(detail({ agent: 'codex', model: 'gpt-5.5-codex', effort: 'low', permission_mode: 'ask', capabilities: CODEX_CAPS }))
-    expect(modelChip()).toHaveAccessibleName('Model: GPT-5.5 Codex, effort low')
+    expect(modelChip()).toHaveAccessibleName('Model: GPT-5.5 Codex, effort Low')
     expect(api.stopSession).not.toHaveBeenCalled()
   })
 
@@ -361,9 +361,9 @@ describe('ModeModelChips - where they show', () => {
     const { ws } = setup({
       d: detail({ agent: 'codex', model: 'gpt-5.5-codex', effort: 'high', permission_mode: 'ask', capabilities: CODEX_CAPS }),
     })
-    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'medium' }))
+    fireEvent.click(within(openMenu(modelChip())).getByRole('menuitemradio', { name: 'Medium' }))
     ws.push({ t: 'ack', ack: framesOf(ws, 'model')[0].ack, ok: false, reason: 'bad_effort' })
-    await waitFor(() => expect(modelChip()).toHaveAccessibleName('Model: GPT-5.5 Codex, effort high'))
+    await waitFor(() => expect(modelChip()).toHaveAccessibleName('Model: GPT-5.5 Codex, effort High'))
     expect(screen.getByText('studio does not offer medium effort for GPT-5.5 Codex')).toBeInTheDocument()
   })
 

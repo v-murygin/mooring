@@ -13,7 +13,7 @@ from .ui import CORE_DOWN, TOAST_CHARS, short
 
 CLAUDE = "claude"
 # What the owner reads for an agent; any other name is shown as the Mac reports it.
-AGENT_LABELS = {"claude": "Claude", "codex": "Codex", "hermes": "Hermes", "agy": "agy",
+AGENT_LABELS = {"claude": "Claude", "codex": "Codex", "hermes": "Hermes", "agy": "Antigravity",
                 "opencode": "OpenCode"}
 # Tether's modes in a fixed order: a callback carries a mode's place in it.
 MODES = ("ask", "auto_edit", "plan", "auto", "allowed_only", "full")
