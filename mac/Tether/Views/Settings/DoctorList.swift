@@ -14,6 +14,8 @@ struct DoctorList: View {
     @State private var asking: AgentConfirm?
     @State private var askingFor: String?
     @State private var fixResult: FixResult?
+    /// Opens the preview of what Copy Diagnostics puts on the clipboard.
+    let onCopy: () -> Void
 
     /// How the last Start or Restart from a check's fix button ended, shown under that check.
     private struct FixResult: Equatable {
@@ -70,6 +72,9 @@ struct DoctorList: View {
                 Task { await doctor.run() }
             }
             .disabled(doctor.running || !VersionCheck.allows(.doctor, availability: status.availability))
+            Button("Copy Diagnostics…", action: onCopy)
+                .help("Versions, the agent's status, checks and tools, and the last 200 lines of two logs. "
+                    + "No account emails, no pairing token.")
         }
     }
 

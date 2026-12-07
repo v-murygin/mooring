@@ -54,8 +54,19 @@ struct LogViewer: View {
                 .disabled(!logs.fileExists)
                 Button("Open in Console") { openInConsole() }
                     .disabled(!logs.fileExists || Self.console == nil)
+                Menu("Folders") {
+                    folder(logs.stateFolder, title: "Open State Folder")
+                    folder(logs.configFolder, title: "Open Config Folder")
+                }
+                .fixedSize()
             }
         }
+    }
+
+    private func folder(_ url: URL, title: String) -> some View {
+        Button(title) { NSWorkspace.shared.open(url) }
+            .disabled(!FileManager.default.fileExists(atPath: url.path))
+            .help((url.path as NSString).abbreviatingWithTildeInPath)
     }
 
     private var text: String {

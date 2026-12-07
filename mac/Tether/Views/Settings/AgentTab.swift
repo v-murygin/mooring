@@ -122,63 +122,55 @@ struct AgentTab: View {
     private var runSection: some View {
         Section {
             runRow
-            if case .toggle = runControls {
-                LabeledContent("Status") {
-                    Text(jobText)
-                        .textSelection(.enabled)
-                }
-            }
-            LabeledContent {
-                // Restart needs a job known to run, as in the menu; a newer agent still takes it.
-                Button(restartTitle, action: restart)
-                    .disabled(locked || runControls == .toggle(.off) || runControls == .toggle(.unknown))
-                    .lockedHelp(lockReason)
-            } label: {
-                Text("Restart the agent")
-                Text("Sessions keep running; the panel reconnects in a few seconds.")
-            }
             ctlLine(.run)
         }
     }
 
+    private static let stoppedNote =
+        "Stopped stays stopped across restarts until you start it here, in the panel or in Telegram."
+
+    /// One row: the switch (or Start and Stop for a newer agent) with Restart beside it; the job's
+    /// state and the note about stopping are its help.
     @ViewBuilder
     private var runRow: some View {
-        let footnote = "Stopped stays stopped across restarts until you start it here, in the panel or in Telegram."
+        LabeledContent {
+            HStack(spacing: 10) {
+                if runState != .unknown || runControls == .startStop {
+                    // Restart needs a job known to run, as in the menu; a newer agent still takes it.
+                    Button(restartTitle, action: restart)
+                        .disabled(locked || runControls == .toggle(.off) || runControls == .toggle(.unknown))
+                        .help(lockReason ?? "Sessions keep running; the panel reconnects in a few seconds.")
+                }
+                runControl
+            }
+        } label: {
+            Text("Run the agent")
+        }
+        .help(runControls == .startStop ? Self.stoppedNote : jobText + ". " + Self.stoppedNote)
+    }
+
+    @ViewBuilder
+    private var runControl: some View {
         if runControls == .startStop {
-            LabeledContent {
-                HStack {
-                    Button("Start") { Task { await ctl(.start) } }
-                        .disabled(bootstrapReason != nil)
-                        .lockedHelp(bootstrapReason)
-                    Button("Stop…") { perform(AgentActions.setRunning(false)) }
-                        .disabled(locked)
-                        .lockedHelp(lockReason)
-                }
-            } label: {
-                Text("Run the agent")
-                Text(footnote)
-            }
+            Button("Start") { Task { await ctl(.start) } }
+                .disabled(bootstrapReason != nil)
+                .lockedHelp(bootstrapReason)
+            Button("Stop…") { perform(AgentActions.setRunning(false)) }
+                .disabled(locked)
+                .lockedHelp(lockReason)
         } else if runState == .unknown {
-            LabeledContent {
-                HStack {
-                    Text("Unknown")
-                        .foregroundStyle(.secondary)
-                    Button("Try Again") { Task { await status.refreshAfterAction() } }
-                        .disabled(status.refreshing)
-                }
-            } label: {
-                Text("Run the agent")
-                Text(footnote)
-            }
+            Text("Unknown")
+                .foregroundStyle(.secondary)
+            Button("Try Again") { Task { await status.refreshAfterAction() } }
+                .disabled(status.refreshing)
         } else {
-            Toggle(isOn: Binding(get: { runState == .on }, set: { perform(AgentActions.setRunning($0)) })) {
-                Text("Run the agent")
-                Text(footnote)
-            }
-            .controlSize(.mini)
-            // Off, the switch starts the agent; on, it stops it, which the block never holds back.
-            .disabled(runState == .on ? locked : bootstrapReason != nil)
-            .lockedHelp(runState == .on ? lockReason : bootstrapReason)
+            Toggle("Run the agent", isOn: Binding(get: { runState == .on }, set: { perform(AgentActions.setRunning($0)) }))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                // Off, the switch starts the agent; on, it stops it, which the block never holds back.
+                .disabled(runState == .on ? locked : bootstrapReason != nil)
+                .lockedHelp(runState == .on ? lockReason : bootstrapReason)
         }
     }
 
@@ -371,9 +363,11 @@ struct AgentTab: View {
     private var versionSection: some View {
         let actions = versionActions
         let verdict = verdict
-        return Section("Version") {
-            LabeledContent("Running agent", value: runningVersion)
-            LabeledContent("\(status.cliName) on disk", value: onDiskVersion)
+        return Section {
+            LabeledContent("Version") {
+                Text(versionsLine)
+                    .textSelection(.enabled)
+            }
             if case .appOlder = verdict, let message = versionMessage(verdict) {
                 Label(message, systemImage: "exclamationmark.circle")
                     .foregroundStyle(.secondary)
@@ -390,8 +384,8 @@ struct AgentTab: View {
                         .lockedHelp(lockReason)
                 } label: {
                     Text("A newer agent is installed")
-                    Text("The agent still runs the version it started with.")
                 }
+                .help("The agent still runs the version it started with.")
             }
             if let update = actions.update {
                 LabeledContent {
@@ -413,6 +407,14 @@ struct AgentTab: View {
             // Outside the update row, so the result stays once the agent is up to date.
             RunProgressRow(key: .agent(.updateAgent))
         }
+    }
+
+    /// The running agent and the one on disk, once when they are the same.
+    private var versionsLine: String {
+        if let running = status.agent?.agentVersion, running == status.wm?.wmVersion {
+            return "Agent \(running)"
+        }
+        return "Running \(runningVersion) · \(status.cliName) on disk \(onDiskVersion)"
     }
 
     private var runningVersion: String {
@@ -477,11 +479,11 @@ struct AgentTab: View {
                     .lockedHelp(bootstrapReason)
             } label: {
                 Text("Repair install")
-                Text(
-                    "Rewrites the hooks in ~/.claude/settings.json (backup first), the fast hook and the "
-                        + "LaunchAgents. Safe to run again."
-                )
             }
+            .help(
+                "Rewrites the hooks in ~/.claude/settings.json (backup first), the fast hook and the "
+                    + "LaunchAgents. Safe to run again."
+            )
             RunProgressRow(key: .agent(.repair))
         }
     }

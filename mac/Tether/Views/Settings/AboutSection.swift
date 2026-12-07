@@ -27,10 +27,10 @@ struct AboutSection: View {
                 Text("Automatic").tag(true)
             } label: {
                 Text("Updates")
-                Text(preferences.appUpdatesAutomatic
-                    ? "A new release installs itself once no session runs, the agent with it."
-                    : "Tether says when a release is out; you install it.")
             }
+            .help(preferences.appUpdatesAutomatic
+                ? "A new release installs itself once no session runs, the agent with it."
+                : "Tether says when a release is out; you install it.")
             if let updated = updater.updatedTo {
                 Label(AppUpdateState.updatedLine(updated), systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
@@ -82,9 +82,12 @@ struct AboutSection: View {
                         availability: status.availability, cli: status.cliName
                     ))
                     .textSelection(.enabled)
-                    line(state, app: app)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                    // Idle says only the app version, which the line above already has.
+                    if state != .idle {
+                        line(state, app: app)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Spacer(minLength: 12)
                 if let button = state.button {

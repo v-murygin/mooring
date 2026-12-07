@@ -17,7 +17,7 @@ struct WatchdogSection<Line: View>: View {
     @ViewBuilder let line: Line
 
     var body: some View {
-        Section("Watchdog") {
+        Section {
             if job?.plist == false {
                 LabeledContent {
                     Button("Install Watchdog…", action: onInstall)
@@ -28,15 +28,15 @@ struct WatchdogSection<Line: View>: View {
                     Text(AgentActions.watchdogMissing)
                 }
             } else {
-                LabeledContent("Status", value: jobText)
-            }
-            if let file {
-                LabeledContent("Last pass") {
+                LabeledContent("Watchdog") {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        Text(Ages.ago(file.writtenAt, now: now()))
+                        Text(summary)
+                            .monospacedDigit()
                     }
                 }
-                LabeledContent("Restarts in the last hour", value: "\(file.restartsLastHour)")
+                .help(help)
+            }
+            if let file {
                 if file.gaveUp {
                     LabeledContent {
                         Button("Start", action: onStart)
@@ -47,18 +47,28 @@ struct WatchdogSection<Line: View>: View {
                             .symbolRenderingMode(.multicolor)
                     }
                 }
-                if let action = file.lastAction {
-                    LabeledContent("Last action", value: lastActionText(action))
-                }
             }
             line
         }
     }
 
+    /// "Running · last pass 2 s ago · 0 restarts", the restarts of the last hour.
+    private var summary: String {
+        guard let file else { return jobText }
+        return [jobText, "last pass " + Ages.ago(file.writtenAt, now: now()),
+                "\(file.restartsLastHour) restarts"].joined(separator: " · ")
+    }
+
+    private var help: String {
+        let restarts = "Restarts count the last hour."
+        guard let action = file?.lastAction else { return restarts }
+        return restarts + " Last action: " + lastActionText(action)
+    }
+
     private var jobText: String {
         guard let job else { return "Not read yet" }
         switch job.running {
-        case true?: return job.pid.map { "Running, pid \($0)" } ?? "Running"
+        case true?: return "Running"
         case false?: return job.loaded == false ? "Not loaded" : "Not running"
         case nil: return "Unknown - launchctl did not answer in time"
         }

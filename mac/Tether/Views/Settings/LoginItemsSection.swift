@@ -61,8 +61,8 @@ struct LoginItemsSection: View {
             Button(LoginItemsText.openPrivacySettings) { NSWorkspace.shared.open(LoginItemsText.privacySettings) }
         } label: {
             Text("Folder access")
-            Text(LoginItemsText.privacy)
         }
+        .help(LoginItemsText.privacy)
     }
 }
 

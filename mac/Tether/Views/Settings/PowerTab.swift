@@ -107,27 +107,17 @@ struct PowerTab: View {
             }
         } label: {
             Text(title)
-            if let note {
-                Text(note)
-            }
         }
+        .help(note ?? "")
         .disabled(value == nil || config.saving != nil)
     }
 
     private var now: some View {
         LabeledContent("Now") {
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(nowText)
-                if let pid = status.agent?.keepAwake?.pid, status.agent?.keepAwake?.active == true {
-                    Text("caffeinate pid " + String(pid))
-                        .font(.callout.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .multilineTextAlignment(.trailing)
-            .textSelection(.enabled)
+            Text(nowText)
+                .multilineTextAlignment(.trailing)
+                .textSelection(.enabled)
         }
-        .accessibilityElement(children: .combine)
     }
 
     private var nowText: String {
@@ -163,9 +153,14 @@ struct PowerTab: View {
 
     private var remoteBox: some View {
         Section {
-            Text(RemoteAccessText.explanation)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline) {
+                Text(RemoteAccessText.summary)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(RemoteAccessText.explanation)
+                Spacer(minLength: 12)
+                Link(RemoteAccessText.closedDisplayLink, destination: RemoteAccessText.closedDisplayURL)
+            }
             if current?.lid == nil {
                 Text("Update the agent to use remote access.")
                     .foregroundStyle(.secondary)
@@ -195,7 +190,6 @@ struct PowerTab: View {
                 }
             }
             permissionRow
-            Link(RemoteAccessText.closedDisplayLink, destination: RemoteAccessText.closedDisplayURL)
         } header: {
             Text("Remote access with the lid closed")
         }

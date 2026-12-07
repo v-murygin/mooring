@@ -45,6 +45,8 @@ public enum RemoteAccessText {
     public static let removeButton = "Remove Permission…"
     public static let granted = "Tether may change sleep (/etc/sudoers.d/tether)"
     public static let missing = "Tether needs your permission once to change sleep"
+    /// The one line Settings shows; `explanation` is its help.
+    public static let summary = "Keeps this Mac awake with the lid closed, so sessions start from the panel or Telegram."
     public static let closedDisplayLink = "About closed-display mode"
     public static let closedDisplayURL = URL(string: "https://support.apple.com/en-us/102501")!
 

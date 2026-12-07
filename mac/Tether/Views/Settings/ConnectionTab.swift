@@ -140,18 +140,20 @@ struct ConnectionTab: View {
             if shown.paired == true {
                 nameRow(shown)
             }
-            LabeledContent {
-                // While the server refuses the token, the note above holds the one Pair Again button.
-                if !shown.refused {
-                    let offer = ConnectOffer.evaluate(status.wm)
-                    Button(offer.title) { offer == .code ? startPairing() : startConnecting() }
-                        .disabled(pairRefusal != nil)
-                        .help(pairRefusal ?? "")
+            LabeledContent("Pairing") {
+                HStack(spacing: 10) {
+                    Text(pairingState(shown))
+                        .foregroundStyle(shown.paired == true ? .primary : .secondary)
+                    // While the server refuses the token, the note above holds the one Pair Again button.
+                    if !shown.refused {
+                        let offer = ConnectOffer.evaluate(status.wm)
+                        Button(offer.title) { offer == .code ? startPairing() : startConnecting() }
+                            .disabled(pairRefusal != nil)
+                            .help(pairRefusal ?? "")
+                    }
                 }
-            } label: {
-                Text("Pairing")
-                Text(pairingNote(shown))
             }
+            .help(pairingNote(shown))
             RunProgressRow(key: .connection)
             // The pairing went through; starting the agent waits for the owner's Login Items switch.
             if launcher.blocked, flow.followUpBlocked || join.followUpBlocked {
@@ -159,10 +161,10 @@ struct ConnectionTab: View {
             }
             HStack {
                 Spacer()
-                Button("Open This Machine in the Panel") { open(shown.machineURL) }
-                    .disabled(shown.machineURL == nil)
-                // Before pairing, the built-in panel is where the code comes from.
-                Button("Open Panel") { open(shown.panelURL ?? AppIdentity.builtInServer.appending(path: "")) }
+                // This machine's page once paired; before that the built-in panel, where the code comes from.
+                Button("Open in Panel") {
+                    open(shown.machineURL ?? shown.panelURL ?? AppIdentity.builtInServer.appending(path: ""))
+                }
             }
         }
     }
@@ -173,8 +175,8 @@ struct ConnectionTab: View {
                 StatusLineText(line: shown.heartbeat)
             } label: {
                 Text("Server status")
-                Text("The panel shows this Mac online while a heartbeat landed in the last 60 s.")
             }
+            .help("The panel shows this Mac online while a heartbeat landed in the last 60 s.")
             LabeledContent {
                 StatusLineText(line: shown.panelLink)
             } label: {
@@ -213,6 +215,14 @@ struct ConnectionTab: View {
     /// Why this agent cannot pair from the app: it is older or newer than the app.
     private var pairRefusal: String? {
         VersionCheck.refusal(.pair(code: "", server: ""), availability: status.availability)
+    }
+
+    private func pairingState(_ shown: ConnectionDisplay) -> String {
+        switch shown.paired {
+        case true?: shown.machineId.map { "Machine \($0)" } ?? "Paired"
+        case false?: "Not paired"
+        case nil: "Unknown"
+        }
     }
 
     private func pairingNote(_ shown: ConnectionDisplay) -> String {

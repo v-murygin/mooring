@@ -118,7 +118,7 @@ struct GeneralTab: View {
     private func detail(_ state: SetupStepState) -> String {
         let notChecked = "Checked once the agent is installed"
         switch (state.step, state.status) {
-        case (.tools, .done): return "Claude Code, tmux, uv and git found"
+        case (.tools, .done): return "Claude Code, tmux and git found"
         case (.tools, .unknown): return notChecked
         case (.tools, _): return "Not found: " + missingTools.joined(separator: ", ")
         case (.agentInstalled, .done): return "tether found"
@@ -173,11 +173,9 @@ struct GeneralTab: View {
 
     private var icons: some View {
         Section {
-            Toggle(isOn: iconShown(.menuBar)) {
-                Text("Show in menu bar")
-                Text("If the icon does not show, check System Settings > Menu Bar.")
-            }
-            .controlSize(.mini)
+            Toggle("Show in menu bar", isOn: iconShown(.menuBar))
+                .controlSize(.mini)
+                .help("If the icon does not show, check System Settings > Menu Bar.")
             Toggle("Show in Dock", isOn: iconShown(.dock))
                 .controlSize(.mini)
         }
@@ -230,23 +228,13 @@ struct GeneralTab: View {
 
     private var openAtLogin: some View {
         Section {
-            Toggle(isOn: Binding(get: { loginItem.isOn }, set: { loginItem.set($0) })) {
-                Text("Open at login")
-                Text("The agent starts at login on its own; this only opens the app.")
-            }
-            .controlSize(.mini)
-            .disabled(!loginItem.canChange)
-            LabeledContent("Status") {
-                switch loginItem.status {
-                case .enabled:
-                    Text("Opens at login")
-                case .requiresApproval:
-                    HStack {
-                        Text("Needs your approval")
-                        Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
-                    }
-                default:
-                    Text("Off")
+            Toggle("Open at login", isOn: Binding(get: { loginItem.isOn }, set: { loginItem.set($0) }))
+                .controlSize(.mini)
+                .disabled(!loginItem.canChange)
+                .help("The agent starts at login on its own; this only opens the app.")
+            if loginItem.status == .requiresApproval {
+                LabeledContent("Needs your approval") {
+                    Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
                 }
             }
             if let problem = loginItem.problem {
@@ -266,19 +254,9 @@ struct GeneralTab: View {
                 set: { preferences.notifyAgentHealth = $0 }
             ))
             .controlSize(.mini)
-            LabeledContent("Notifications") {
-                switch notifications {
-                case .authorized?, .provisional?, .ephemeral?:
-                    Text("Allowed")
-                case .denied?:
-                    HStack {
-                        Text("Turned off in System Settings")
-                        Button("Open Notification Settings") { openNotificationSettings() }
-                    }
-                case .notDetermined?:
-                    Text("Not asked yet")
-                default:
-                    Text("Checking")
+            if notifications == .denied {
+                LabeledContent("Notifications are off in System Settings") {
+                    Button("Open Notification Settings") { openNotificationSettings() }
                 }
             }
         }
