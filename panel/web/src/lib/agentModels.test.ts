@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { defaultModel, effortsFor, fitEffort, modelsFor } from './agentModels'
+import { defaultModel, effortLabel, effortsFor, fitEffort, modelsFor, splitOlder } from './agentModels'
 
 const machine = {
   agents: [{
@@ -48,5 +48,25 @@ describe('agentModels', () => {
     expect(fitEffort(['max', 'low', 'medium'], 'xhigh')).toBe('medium')
     expect(fitEffort(['xhigh', 'max'], 'low')).toBe('xhigh')
     expect(fitEffort([], 'xhigh')).toBe('xhigh')
+  })
+
+  it('leaves the Default alias out while the Mac names the model it stands for', () => {
+    const models = [{ value: 'default', label: 'Default', efforts: [] }, { value: 'opus', label: 'Opus', efforts: [] }]
+    const twin = { agents: [{ ...machine.agents[0], default_model: 'opus', models }] }
+    expect(modelsFor(twin, 'claude').map((m) => m.value)).toEqual(['opus'])
+    const alone = { agents: [{ ...machine.agents[0], default_model: 'default', models }] }
+    expect(modelsFor(alone, 'claude').map((m) => m.value)).toEqual(['default', 'opus'])
+  })
+
+  it('folds older versions of a family away and keeps the newest and unversioned ones', () => {
+    const labels = ['Opus', 'Opus 5.5', 'Fable 5.1', 'Opus 4.8', 'Fable 5.2', 'Sonnet 4.6', 'GPT-6.2 Sol']
+    const { current, older } = splitOlder(labels.map((label) => ({ label })))
+    expect(current.map((m) => m.label)).toEqual(['Opus', 'Opus 5.5', 'Fable 5.2', 'Sonnet 4.6', 'GPT-6.2 Sol'])
+    expect(older.map((m) => m.label)).toEqual(['Fable 5.1', 'Opus 4.8'])
+  })
+
+  it('names effort levels in words, and an unknown one as it is', () => {
+    expect(['low', 'xhigh', 'max'].map(effortLabel)).toEqual(['Low', 'Extra high', 'Max'])
+    expect(effortLabel('turbo')).toBe('turbo')
   })
 })

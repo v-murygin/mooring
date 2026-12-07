@@ -1,5 +1,5 @@
 import type { Account, AgentReport } from '@/api/machines'
-import { PERMISSION_MODES } from '@/lib/sessionOptions'
+import { PERMISSION_MODES, modeLabel } from '@/lib/sessionOptions'
 
 /** One agent as the Mac reports it. Every picker and control reads these entries and a
  *  session's own capabilities, never a list of its own. */
@@ -15,7 +15,7 @@ export const AGENT_LABELS: Record<string, string> = {
   claude: 'Claude',
   codex: 'Codex',
   hermes: 'Hermes',
-  agy: 'agy',
+  agy: 'Antigravity',
   opencode: 'OpenCode',
 }
 
@@ -117,6 +117,20 @@ export function defaultMode(agent: string, entry: Pick<AgentEntry, 'modes'> | nu
   const preferred = agent === CLAUDE ? 'auto' : 'ask'
   const modes = modesOf(entry)
   return modes.includes(preferred) || modes.length === 0 ? preferred : modes[0]
+}
+
+/** A mode's name for an agent whose modes only decide about file edits: it runs shell
+ *  commands without asking whatever the mode (`gates_commands` false, Hermes). */
+const EDIT_MODE_LABELS: Record<string, string> = {
+  ask: 'Ask before edits',
+  auto_edit: 'Auto edit',
+  full: 'Edit without asking',
+}
+
+/** What a mode is called for this agent: about file edits when its modes govern only those. */
+export function modeWord(mode: string, capabilities: Record<string, boolean> | null | undefined): string {
+  const editsOnly = capabilities != null && capabilities.gates_commands !== true
+  return (editsOnly ? EDIT_MODE_LABELS[mode] : undefined) ?? modeLabel(mode)
 }
 
 /** The line for an agent that runs shell commands without asking (`gates_commands` not

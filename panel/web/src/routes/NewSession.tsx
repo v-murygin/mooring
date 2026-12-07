@@ -17,12 +17,14 @@ import { Banner } from '@/components/Banner'
 import { FolderPicker } from '@/components/FolderPicker'
 import { Lamp } from '@/components/Lamp'
 import { Loading } from '@/components/Loading'
+import { ModelRadioItems } from '@/components/ModelRadioItems'
 import { Notice } from '@/components/Notice'
 import { ItemGroup } from '@/components/ItemGroup'
 import { OfflineHelp } from '@/components/OfflineHelp'
 import { AppBar, PageHeader } from '@/components/PageShell'
 import { sessionTitle } from '@/components/SessionHeader'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -30,13 +32,13 @@ import {
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import { WorktreeSwitch } from '@/components/WorktreeSwitch'
-import { effortsFor, fitEffort, modelsFor, pickModel } from '@/lib/agentModels'
+import { effortLabel, effortsFor, fitEffort, modelsFor, pickModel } from '@/lib/agentModels'
 import {
   CLAUDE, agentEntry, agentLabel, agentsOf, defaultMode, gatesWarning, hasAccountChoice, modeChoices, modesOf,
-  startable,
+  modeWord, startable,
 } from '@/lib/agents'
 import { clearDraft, loadDraft, saveDraft } from '@/lib/drafts'
-import { DEFAULT_EFFORT, PERMISSION_MODES, modeLabel } from '@/lib/sessionOptions'
+import { DEFAULT_EFFORT, PERMISSION_MODES } from '@/lib/sessionOptions'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { toneText } from '@/lib/tone'
 import { cn, errorText } from '@/lib/utils'
@@ -105,6 +107,28 @@ function Choice({ label, id, value, values, onChange, icon, word = (v) => v, cla
         {values.map((v) => <SelectItem key={v} value={v}>{word(v)}</SelectItem>)}
       </SelectContent>
     </Select>
+  )
+}
+
+/** The model chip: a menu rather than a select, so older versions fold into a submenu. */
+function ModelChoice({ value, models, onChange }: {
+  value: string
+  models: { value: string; label: string }[]
+  onChange: (value: string) => void
+}) {
+  const label = models.find((m) => m.value === value)?.label || value
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger id="ns-model" aria-label="Model"
+        className="flex h-8 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-full bg-well px-3 text-meta focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring coarse:h-11">
+        <Cpu aria-hidden="true" strokeWidth={1.75} className="size-3.5 shrink-0" />
+        <span className="truncate">{label}</span>
+        <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="max-h-80 w-56 overflow-y-auto">
+        <ModelRadioItems choices={models} value={value} onChange={onChange} />
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -485,17 +509,15 @@ export function NewSession() {
                     onChange={(e) => setPrompt(e.target.value)} />
                   <div className="flex min-w-0 items-center gap-2">
                     <Choice label="Permission mode" id="ns-mode" value={mode} values={modeChoices(entry, mode)}
-                      word={modeLabel} className="shrink-0 max-[400px]:[&>span]:sr-only"
+                      word={(m) => modeWord(m, entry?.capabilities)} className="shrink-0 max-[400px]:[&>span]:sr-only"
                       icon={<Shield aria-hidden="true" strokeWidth={1.75} className="size-3.5 shrink-0" />}
                       onChange={(permission_mode) => setOptions({ ...options, permission_mode })} />
                     {model !== null && (
-                      <Choice label="Model" id="ns-model" value={model} values={models.map((m) => m.value)}
-                        icon={<Cpu aria-hidden="true" strokeWidth={1.75} className="size-3.5 shrink-0" />}
-                        word={(v) => models.find((m) => m.value === v)?.label || v}
+                      <ModelChoice value={model} models={models}
                         onChange={(next) => setOptions({ ...options, model: next })} />
                     )}
                     {efforts.length > 0 && (
-                      <Choice label="Effort" id="ns-effort" value={effort} values={efforts} className="shrink-0"
+                      <Choice label="Effort" id="ns-effort" value={effort} values={efforts} word={effortLabel} className="shrink-0"
                         onChange={(next) => setOptions({ ...options, effort: next })} />
                     )}
                     <Button type="submit" variant="pill" size="icon" className="ml-auto shrink-0"

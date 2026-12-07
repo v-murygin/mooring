@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   accountsOf, agentEntry, agentLabel, agentsOf, can, canSession, defaultMode, gatesWarning, hasAccountChoice, modesOf, showsAccountChoice,
-  offLine, signInLine, startable,
+  modeWord, offLine, signInLine, startable,
 } from './agents'
 
 const CLAUDE_CAPS = {
@@ -95,7 +95,7 @@ describe('agents', () => {
 
   it('names the five agents and any other by its own name', () => {
     expect(['claude', 'codex', 'hermes', 'agy', 'opencode'].map((a) => agentLabel(a)))
-      .toEqual(['Claude', 'Codex', 'Hermes', 'agy', 'OpenCode'])
+      .toEqual(['Claude', 'Codex', 'Hermes', 'Antigravity', 'OpenCode'])
     expect(agentLabel('newcomer')).toBe('newcomer')
     // an agent the owner added goes by the label its Mac reported
     expect(agentLabel('goose', { label: 'Goose' })).toBe('Goose')
@@ -131,5 +131,12 @@ describe('agents', () => {
     expect(gatesWarning('hermes', {})).toBe('Hermes runs shell commands without asking, in every mode')
     expect(gatesWarning('codex', CODEX_CAPS)).toBeNull()
     expect(gatesWarning('hermes', null)).toBeNull()
+  })
+
+  it('names modes by edit approval for an agent whose modes gate only edits', () => {
+    expect(modeWord('ask', { ...CLAUDE_CAPS, gates_commands: false })).toBe('Ask before edits')
+    expect(modeWord('full', { ...CLAUDE_CAPS, gates_commands: false })).toBe('Edit without asking')
+    expect(modeWord('ask', CLAUDE_CAPS)).not.toBe('Ask before edits')
+    expect(modeWord('ask', null)).not.toBe('Ask before edits')
   })
 })

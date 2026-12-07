@@ -1072,20 +1072,20 @@ describe('Session', () => {
     await waitFor(() => expect(ws.readyState).toBe(1))
     const chip = await screen.findByRole('button', { name: /^Model:/ })
     fireEvent.keyDown(chip, { key: 'Enter' })
-    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: 'max' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: 'Max' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restart' }))
     // The row ended: the composer is gone, the ended dock is up, and the
     // restart is still said - with no second Resume on offer meanwhile.
     await waitFor(() => expect(posts('/resume')).toHaveLength(1))
     await waitFor(() => expect(screen.queryByLabelText('Message')).toBeNull())
-    expect(screen.getByText('Restarting at max effort...')).toBeInTheDocument()
+    expect(screen.getByText('Restarting at Max effort...')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled()
     expect(JSON.parse(posts('/resume')[0][1].body)).toEqual({ model: 'opus', effort: 'max', permission_mode: 'auto' })
     await act(async () => {
       refuse(new Response(JSON.stringify({ detail: 'Its worktree was removed - Duplicate it instead' }), { status: 409 }))
     })
     expect(await screen.findByText('Its worktree was removed - Duplicate it instead')).toBeInTheDocument()
-    expect(screen.queryByText('Restarting at max effort...')).toBeNull()
+    expect(screen.queryByText('Restarting at Max effort...')).toBeNull()
     expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled()
   })
 
@@ -1113,7 +1113,7 @@ describe('Session', () => {
     const ws = FakeWebSocket.instances[0]
     await waitFor(() => expect(ws.readyState).toBe(1))
     fireEvent.keyDown(await screen.findByRole('button', { name: /^Model:/ }), { key: 'Enter' })
-    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: 'max' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: 'Max' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restart' }))
     const note = 'Its worktree is being removed - try again in a minute'
     expect(await screen.findByText(note)).toBeInTheDocument()
