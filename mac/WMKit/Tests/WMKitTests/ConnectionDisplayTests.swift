@@ -37,6 +37,7 @@ struct ConnectionDisplayTests {
         #expect(shown.paired == true)
         #expect(shown.heartbeat == StatusLine(tone: .ok, text: "Last heartbeat 7 s ago"))
         #expect(shown.panelLink == StatusLine(tone: .ok, text: "Open since 04:59"))
+        #expect(shown.summary == StatusLine(tone: .ok, text: "Online"))
         #expect(shown.machineURL?.absoluteString == "https://agents.murygin.app/machines?machine=3")
         #expect(shown.panelURL?.absoluteString == "https://agents.murygin.app/")
         #expect(!shown.refused)
@@ -55,6 +56,17 @@ struct ConnectionDisplayTests {
             == StatusLine(tone: .problem, text: "Failing since 04:42: unreachable, ConnectError: timed out"))
         #expect(shown.panelLink
             == StatusLine(tone: .warning, text: "Reconnecting since 04:41 (TimeoutError)"))
+        // The heartbeat comes first: without it the panel shows this Mac offline.
+        #expect(shown.summary
+            == StatusLine(tone: .problem, text: "Server: Failing since 04:42: unreachable, ConnectError: timed out"))
+    }
+
+    @Test func aLinkThatReconnectsUnderAGoodHeartbeatIsTheSummary() throws {
+        let shown = display(wm: try wm(), agent: try agent(
+            panel: ["open": false, "since": "2026-11-22T04:41:00Z", "last_error": NSNull()]
+        ))
+
+        #expect(shown.summary == StatusLine(tone: .warning, text: "Panel link: Reconnecting since 04:41"))
     }
 
     @Test func aRefusedTokenIsCalledOut() throws {

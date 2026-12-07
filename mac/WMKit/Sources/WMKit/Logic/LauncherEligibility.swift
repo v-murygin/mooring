@@ -150,13 +150,12 @@ public struct LoginItemsRow: Equatable, Sendable {
     /// The line while macOS blocks the agent; its button is Open Login Items.
     public static let blocked = LoginItemsRow(text: LoginItemsText.blocked, button: nil)
 
+    /// Nothing for an offer with no button: Settings shows only what the owner can act on.
     public static func make(_ offer: LauncherOffer) -> LoginItemsRow? {
         switch offer {
-        case .notOffered: nil
+        case .notOffered, .moveToApplications, .agentTooOld: nil
         case .switchToLauncher: LoginItemsRow(text: LoginItemsText.showAsTether, button: .updateLoginItems)
         case .useThisCopy(let other): LoginItemsRow(text: LoginItemsText.otherCopy(other), button: .useThisCopy)
-        case .moveToApplications: LoginItemsRow(text: LoginItemsText.moveToApplications, button: nil)
-        case .agentTooOld: LoginItemsRow(text: LoginItemsText.updateAgent, button: nil)
         case .active: LoginItemsRow(text: LoginItemsText.startsThroughTether, button: .startWithoutTether)
         }
     }
@@ -186,9 +185,6 @@ public enum LoginItemsGate {
 
 public enum LoginItemsText {
     public static let showAsTether = "Show the agent as Tether in Login Items"
-    public static let moveToApplications =
-        "Move Tether to the Applications folder to show the agent as Tether in Login Items."
-    public static let updateAgent = "Update the agent to show it as Tether in Login Items"
     public static let startsThroughTether = "Starts through Tether"
     public static let blocked = "macOS blocks Tether's background items: turn Tether on in System Settings > "
         + "General > Login Items & Extensions"

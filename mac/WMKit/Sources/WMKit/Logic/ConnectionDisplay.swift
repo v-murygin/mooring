@@ -54,6 +54,18 @@ public struct ConnectionDisplay: Equatable, Sendable {
         )
     }
 
+    /// The heartbeat and the panel link as one line: "Online" while both are fine, else the line that
+    /// is wrong, the heartbeat first, since without it the panel shows this Mac offline.
+    public var summary: StatusLine {
+        if heartbeat.tone == .ok, panelLink.tone == .ok {
+            return StatusLine(tone: .ok, text: "Online")
+        }
+        if heartbeat.tone != .ok {
+            return StatusLine(tone: heartbeat.tone, text: heartbeat.tone == .unknown ? heartbeat.text : "Server: " + heartbeat.text)
+        }
+        return StatusLine(tone: panelLink.tone, text: "Panel link: " + panelLink.text)
+    }
+
     /// `<server>/machines?machine=<id>`.
     public var machineURL: URL? {
         guard let machineId, let base = panelURL else { return nil }

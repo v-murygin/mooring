@@ -86,12 +86,9 @@ struct LauncherEligibilityTests {
         #expect(LoginItemsRow.make(.switchToLauncher) == LoginItemsRow(
             text: "Show the agent as Tether in Login Items", button: .updateLoginItems
         ))
-        #expect(LoginItemsRow.make(.moveToApplications) == LoginItemsRow(
-            text: "Move Tether to the Applications folder to show the agent as Tether in Login Items.", button: nil
-        ))
-        #expect(LoginItemsRow.make(.agentTooOld) == LoginItemsRow(
-            text: "Update the agent to show it as Tether in Login Items", button: nil
-        ))
+        // An offer with nothing to press shows no row.
+        #expect(LoginItemsRow.make(.moveToApplications) == nil)
+        #expect(LoginItemsRow.make(.agentTooOld) == nil)
         #expect(LoginItemsRow.make(.notOffered) == nil)
         #expect(LoginItemsButton.updateLoginItems.title == "Update Login Items…")
         #expect(LoginItemsButton.updateLoginItems.direction == .toLauncher)
@@ -259,7 +256,6 @@ struct LoginItemsStatusTests {
             == "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
         #expect(LoginItemsRow.make(.active)?.showsPrivacy == true)
         #expect(LoginItemsRow.make(.switchToLauncher)?.showsPrivacy == true)
-        #expect(LoginItemsRow.make(.moveToApplications)?.showsPrivacy == false)
     }
 }
 

@@ -67,7 +67,10 @@ struct AgentTab: View {
                 }
                 LoginItemsSection(lockReason: lockReason, switching: $loginItems)
                 builtInSection
-                versionSection
+                // General has the versions; here only when the agent needs a restart or an update.
+                if versionNeedsYou {
+                    versionSection
+                }
                 repairSection
                 RootsEditor(lockReason: lockReason, restartTitle: restartTitle, onRestart: restart)
             }
@@ -358,6 +361,12 @@ struct AgentTab: View {
             running: status.agent.flatMap { SemVer($0.agentVersion) },
             onDisk: status.wm.flatMap { SemVer($0.wmVersion) }
         )
+    }
+
+    private var versionNeedsYou: Bool {
+        let actions = versionActions
+        return actions.restartToRunTitle != nil || actions.update != nil || versionMessage(verdict) != nil
+            || updateProblem != nil || runner.progress(for: .agent(.updateAgent)) != nil
     }
 
     private var versionSection: some View {

@@ -30,7 +30,6 @@ struct ConnectionTab: View {
                 tokenRefused
             }
             thisMac(shown)
-            links(shown)
         }
         .formStyle(.grouped)
         .settingsPane()
@@ -137,6 +136,10 @@ struct ConnectionTab: View {
                 Text(shown.server ?? (shown.paired == false ? "None" : "Not known"))
                     .textSelection(.enabled)
             }
+            LabeledContent("Status") {
+                StatusLineText(line: shown.summary)
+            }
+            .help(statusHelp(shown))
             if shown.paired == true {
                 nameRow(shown)
             }
@@ -169,23 +172,14 @@ struct ConnectionTab: View {
         }
     }
 
-    private func links(_ shown: ConnectionDisplay) -> some View {
-        Section {
-            LabeledContent {
-                StatusLineText(line: shown.heartbeat)
-            } label: {
-                Text("Server status")
-            }
-            .help("The panel shows this Mac online while a heartbeat landed in the last 60 s.")
-            LabeledContent {
-                StatusLineText(line: shown.panelLink)
-            } label: {
-                Text("Panel link")
-                if shown.panelLink.tone == .warning {
-                    Text("Sessions keep running; the panel's Terminal and Chat tabs wait for this link.")
-                }
-            }
+    /// Both lines in full, and what they mean.
+    private func statusHelp(_ shown: ConnectionDisplay) -> String {
+        var lines = ["Heartbeat: " + shown.heartbeat.text, "Panel link: " + shown.panelLink.text,
+                     "The panel shows this Mac online while a heartbeat landed in the last 60 s."]
+        if shown.panelLink.tone == .warning {
+            lines.append("Sessions keep running; the panel's Terminal and Chat tabs wait for this link.")
         }
+        return lines.joined(separator: "\n")
     }
 
     private func nameRow(_ shown: ConnectionDisplay) -> some View {
