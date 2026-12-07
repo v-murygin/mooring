@@ -91,7 +91,6 @@ struct LauncherEligibilityTests {
         #expect(LoginItemsRow.make(.agentTooOld) == nil)
         #expect(LoginItemsRow.make(.notOffered) == nil)
         #expect(LoginItemsButton.updateLoginItems.title == "Update Login Items…")
-        #expect(LoginItemsButton.updateLoginItems.direction == .toLauncher)
     }
 
     @Test func anotherCopysLauncherOffersUseThisCopyWithItsPath() throws {
@@ -102,18 +101,16 @@ struct LauncherEligibilityTests {
             text: "The agent starts through another copy of Tether in /Applications", button: .useThisCopy
         ))
         #expect(LoginItemsButton.useThisCopy.title == "Use This Copy…")
-        #expect(LoginItemsButton.useThisCopy.direction == .toLauncher)
     }
 
     @Test func theLauncherShapeOnOurCopyIsActive() throws {
         let offered = offer(bundle: applications, wm: try status())
 
         #expect(offered == .active)
-        // The owner can always go back to tether, also before this copy's own check has answered.
+        // Also before this copy's own check has answered.
         #expect(offer(bundle: applications, ownCheck: nil, wm: try status()) == .active)
-        #expect(LoginItemsRow.make(offered) == LoginItemsRow(text: "Starts through Tether", button: .startWithoutTether))
-        #expect(LoginItemsButton.startWithoutTether.title == "Start Without Tether…")
-        #expect(LoginItemsButton.startWithoutTether.direction == .toWm)
+        // A normal state: no row.
+        #expect(LoginItemsRow.make(offered) == nil)
     }
 
     @Test func nothingIsOfferedWithoutAReadingAPlistOrAnAnsweredCheck() throws {
@@ -154,8 +151,8 @@ struct LauncherConfirmTests {
     private let own = URL(fileURLWithPath: applicationsLauncher)
 
     @Test func updateLoginItemsAsksWithItsTitleBodyAndButtons() {
-        let command = LauncherConfirm.command(.toLauncher, ownLauncher: own, watchdog: true)
-        let confirm = LauncherConfirm.make(.toLauncher, cli: "tether", command: command)
+        let command = LauncherConfirm.command(ownLauncher: own, watchdog: true)
+        let confirm = LauncherConfirm.make(cli: "tether", command: command)
 
         #expect(command == .install(watchdog: true, launcher: .use(own)))
         #expect(confirm.title == "Update Login Items?")
@@ -166,24 +163,9 @@ struct LauncherConfirmTests {
         #expect(!confirm.defaultsToCancel)
     }
 
-    @Test func startWithoutTetherAsksWithItsTitleBodyAndButtons() {
-        let command = LauncherConfirm.command(.toWm, ownLauncher: own, watchdog: true)
-        let confirm = LauncherConfirm.make(.toWm, cli: "tether", command: command)
-
-        #expect(command == .install(watchdog: true, launcher: .noLauncher))
-        #expect(confirm.title == "Start the Agent Without Tether?")
-        #expect(confirm.intro == "The agent and the watchdog restart once. Sessions keep running in tmux and the "
-            + "panel reconnects in a few seconds. macOS then lists them as tether.")
-        #expect(confirm.command == "tether install --watchdog --no-launcher")
-        #expect(confirm.confirm == "Start Without Tether")
-        #expect(!confirm.defaultsToCancel)
-    }
-
     @Test func withoutAWatchdogPlistTheSwitchLeavesTheWatchdogOut() {
-        #expect(LauncherConfirm.command(.toLauncher, ownLauncher: own, watchdog: false)
+        #expect(LauncherConfirm.command(ownLauncher: own, watchdog: false)
             == .install(watchdog: false, launcher: .use(own)))
-        #expect(LauncherConfirm.command(.toWm, ownLauncher: own, watchdog: false)
-            == .install(watchdog: false, launcher: .noLauncher))
     }
 }
 
@@ -245,17 +227,6 @@ struct LoginItemsStatusTests {
         #expect(banners.first == MenuBanner(
             message: "macOS blocks Tether's background items", button: "Open Login Items", action: .openLoginItems
         ))
-    }
-
-    @Test func thePrivacyRecommendationOpensFullDiskAccess() {
-        #expect(LoginItemsText.privacy == "Prefer folders outside Desktop, Documents and Downloads. If the agent "
-            + "needs one of them, allow that folder when macOS asks. Full Disk Access for Tether would also reach "
-            + "every session the panel starts.")
-        #expect(LoginItemsText.openPrivacySettings == "Open Privacy Settings")
-        #expect(LoginItemsText.privacySettings.absoluteString
-            == "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
-        #expect(LoginItemsRow.make(.active)?.showsPrivacy == true)
-        #expect(LoginItemsRow.make(.switchToLauncher)?.showsPrivacy == true)
     }
 }
 

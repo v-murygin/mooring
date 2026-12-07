@@ -31,9 +31,6 @@ struct LoginItemsSection: View {
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if row?.showsPrivacy == true {
-                    privacyRow
-                }
             }
         }
     }
@@ -44,7 +41,7 @@ struct LoginItemsSection: View {
         LabeledContent {
             if let button = row.button {
                 Button(button.title) {
-                    switching.ask(button.direction, launcher: launcher, status: status, lockReason: lockReason)
+                    switching.ask(launcher: launcher, status: status, lockReason: lockReason)
                 }
                 .disabled(reason != nil)
                 .lockedHelp(reason)
@@ -56,14 +53,6 @@ struct LoginItemsSection: View {
         }
     }
 
-    private var privacyRow: some View {
-        LabeledContent {
-            Button(LoginItemsText.openPrivacySettings) { NSWorkspace.shared.open(LoginItemsText.privacySettings) }
-        } label: {
-            Text("Folder access")
-        }
-        .help(LoginItemsText.privacy)
-    }
 }
 
 /// The line while macOS blocks the agent in Login Items, with the button that opens that pane.
@@ -84,7 +73,6 @@ struct LoginItemsSwitching {
     static let key = RunKey.agent(.loginItems)
 
     struct Request: Identifiable {
-        let direction: LauncherDirection
         let command: WmCommand
         let confirm: CommandConfirm
 
@@ -100,21 +88,16 @@ struct LoginItemsSwitching {
 
     /// The confirm first; a switch never runs past the Login Items block or another action.
     @MainActor
-    mutating func ask(
-        _ direction: LauncherDirection, launcher: LauncherStore, status: StatusStore, lockReason: String?
-    ) {
+    mutating func ask(launcher: LauncherStore, status: StatusStore, lockReason: String?) {
         if let reason = launcher.bootstrapReason(lockReason: lockReason) {
             problem = reason
             return
         }
         problem = nil
         let command = LauncherConfirm.command(
-            direction, ownLauncher: launcher.ownLauncher, watchdog: status.wm?.jobs.watchdog.plist ?? false
+            ownLauncher: launcher.ownLauncher, watchdog: status.wm?.jobs.watchdog.plist ?? false
         )
-        asking = Request(
-            direction: direction, command: command,
-            confirm: LauncherConfirm.make(direction, cli: status.cliName, command: command)
-        )
+        asking = Request(command: command, confirm: LauncherConfirm.make(cli: status.cliName, command: command))
     }
 }
 
@@ -142,8 +125,8 @@ private struct LoginItemsSwitchHost: ViewModifier {
             .onChange(of: router.pendingAction, initial: true) { _, action in
                 guard action == .loginItems, router.tab == .agent else { return }
                 _ = router.takeAction()
-                guard let button = LoginItemsRow.make(launcher.offer)?.button else { return }
-                switching.ask(button.direction, launcher: launcher, status: status, lockReason: lockReason)
+                guard LoginItemsRow.make(launcher.offer)?.button != nil else { return }
+                switching.ask(launcher: launcher, status: status, lockReason: lockReason)
             }
             .onChange(of: launcher.offer) {
                 // A later status that shows the switch done takes its error away.
@@ -158,15 +141,14 @@ private struct LoginItemsSwitchHost: ViewModifier {
     private func start() {
         guard let request = switching.approved else { return }
         switching.approved = nil
-        let title = request.direction == .toLauncher ? "Update Login Items" : "Start the agent without Tether"
         Task {
-            let result = await runner.run(request.command, key: LoginItemsSwitching.key, title: title)
+            let result = await runner.run(request.command, key: LoginItemsSwitching.key, title: "Update Login Items")
             guard result.ok, case .install(_, let choice) = request.command else { return }
             if LauncherEligibility.switched(status.wm?.jobs, to: choice) {
                 switching.asked = nil
             } else {
                 switching.asked = choice
-                switching.problem = LoginItemsText.notSwitched(request.direction)
+                switching.problem = LoginItemsText.notSwitched
             }
         }
     }

@@ -274,7 +274,6 @@ struct AgentActionsTests {
         #expect(LauncherEligibility.switched(try wm(wmShape).jobs, to: .noLauncher))
         #expect(!LauncherEligibility.switched(try wm().jobs, to: .noLauncher))
         #expect(!LauncherEligibility.switched(nil, to: .use(own)))
-        #expect(LoginItemsText.notSwitched(.toLauncher) == "The agent does not start through this copy of Tether yet.")
-        #expect(LoginItemsText.notSwitched(.toWm) == "The agent still starts through Tether.")
+        #expect(LoginItemsText.notSwitched == "The agent does not start through this copy of Tether yet.")
     }
 }

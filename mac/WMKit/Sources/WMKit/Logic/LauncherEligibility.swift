@@ -110,30 +110,16 @@ public enum LauncherEligibility {
     }
 }
 
-/// Which way a switch goes.
-public enum LauncherDirection: Equatable, Sendable {
-    /// The jobs start through this copy's launcher.
-    case toLauncher
-    /// The jobs start tether directly.
-    case toWm
-}
-
 /// The button of the Login Items row.
 public enum LoginItemsButton: Equatable, Sendable {
     case updateLoginItems
     case useThisCopy
-    case startWithoutTether
 
     public var title: String {
         switch self {
         case .updateLoginItems: "Update Login Items…"
         case .useThisCopy: "Use This Copy…"
-        case .startWithoutTether: "Start Without Tether…"
         }
-    }
-
-    public var direction: LauncherDirection {
-        self == .startWithoutTether ? .toWm : .toLauncher
     }
 }
 
@@ -150,19 +136,15 @@ public struct LoginItemsRow: Equatable, Sendable {
     /// The line while macOS blocks the agent; its button is Open Login Items.
     public static let blocked = LoginItemsRow(text: LoginItemsText.blocked, button: nil)
 
-    /// Nothing for an offer with no button: Settings shows only what the owner can act on.
+    /// Only an offer to switch to this copy's launcher: Settings shows only what the owner can act on.
     public static func make(_ offer: LauncherOffer) -> LoginItemsRow? {
         switch offer {
-        case .notOffered, .moveToApplications, .agentTooOld: nil
+        case .notOffered, .moveToApplications, .agentTooOld, .active: nil
         case .switchToLauncher: LoginItemsRow(text: LoginItemsText.showAsTether, button: .updateLoginItems)
         case .useThisCopy(let other): LoginItemsRow(text: LoginItemsText.otherCopy(other), button: .useThisCopy)
-        case .active: LoginItemsRow(text: LoginItemsText.startsThroughTether, button: .startWithoutTether)
         }
     }
 
-    /// The privacy recommendation shows under a row about the agent starting, or about to start,
-    /// through Tether.
-    public var showsPrivacy: Bool { button != nil }
 }
 
 /// The buttons that load the LaunchAgents wait while macOS blocks them, so the app never turns
@@ -185,18 +167,10 @@ public enum LoginItemsGate {
 
 public enum LoginItemsText {
     public static let showAsTether = "Show the agent as Tether in Login Items"
-    public static let startsThroughTether = "Starts through Tether"
     public static let blocked = "macOS blocks Tether's background items: turn Tether on in System Settings > "
         + "General > Login Items & Extensions"
     public static let openLoginItems = "Open Login Items"
     public static let turnOnFirst = "Turn Tether on in Login Items first."
-    public static let privacy = "Prefer folders outside Desktop, Documents and Downloads. If the agent needs one "
-        + "of them, allow that folder when macOS asks. Full Disk Access for Tether would also reach every session "
-        + "the panel starts."
-    public static let openPrivacySettings = "Open Privacy Settings"
-    /// System Settings > Privacy & Security > Full Disk Access.
-    public static let privacySettings =
-        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
 
     /// The folder of the other copy, with `~` for the home folder, so the line stays short.
     public static func otherCopy(_ path: String) -> String {
@@ -205,11 +179,6 @@ public enum LoginItemsText {
         return "The agent starts through another copy of Tether in " + folder
     }
 
-    /// The install ended well, but the plists do not start the way the switch asked.
-    public static func notSwitched(_ direction: LauncherDirection) -> String {
-        switch direction {
-        case .toLauncher: "The agent does not start through this copy of Tether yet."
-        case .toWm: "The agent still starts through Tether."
-        }
-    }
+    /// The install ended well, but the plists do not start through this copy's launcher.
+    public static let notSwitched = "The agent does not start through this copy of Tether yet."
 }
