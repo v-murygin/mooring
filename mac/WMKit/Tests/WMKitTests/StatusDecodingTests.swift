@@ -104,7 +104,7 @@ struct StatusDecodingTests {
             "claude", "codex", "hermes", "agy", "opencode", "cswap", "tmux", "uv", "git", "gh", "brew",
         ])
         #expect(tools.tools.map(\.group) == [
-            "agent", "agent", "agent", "agent", "agent", "accounts", "system", "helper", "system", "helper", "helper",
+            "agent", "agent", "agent", "agent", "agent", "accounts", "system", "helper", "helper", "helper", "helper",
         ])
         #expect(tools.busy?.action == "tools run")
         let kinds = Set(tools.tools.flatMap(\.actions).map(\.kind))

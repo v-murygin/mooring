@@ -80,7 +80,7 @@ struct SetupStepsTests {
         let notPaired = try status { $0["paired"] = false }
 
         let toolsMissing = SetupSteps.evaluate(
-            tools: try tools(missing: ["git"]), availability: .ready, wm: ready
+            tools: try tools(missing: ["tmux"]), availability: .ready, wm: ready
         )
         let agentMissing = SetupSteps.evaluate(tools: nil, availability: .missing, wm: nil)
         let unpaired = SetupSteps.evaluate(tools: try tools(), availability: .ready, wm: notPaired)

@@ -86,9 +86,9 @@ TOOLS = (
          "https://pypi.org/project/claude-swap/", "accounts"),
     Tool("tmux", "tmux", True, "tmux", "https://github.com/tmux/tmux", "system"),
     Tool("uv", "uv", True, "Astral", "https://docs.astral.sh/uv/", "helper"),
-    Tool("git", "git", True, "Apple",
+    Tool("git", "git", False, "Apple",
          "https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/",
-         "system"),
+         "helper"),
     Tool("gh", "GitHub CLI", False, "GitHub", "https://cli.github.com", "helper"),
     Tool("brew", "Homebrew", False, "Homebrew", "https://brew.sh", "helper"),
 )

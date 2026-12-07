@@ -692,7 +692,7 @@ CHECKS: tuple[Check, ...] = (
     Check("fast_hook", "error", "The fast hook is installed", _fast_hook),
     *_agent_checks(),
     Check("tool_tmux", "error", "tmux is installed", _tool("tmux")),
-    Check("tool_git", "error", "git is installed", _tool("git")),
+    Check("tool_git", "info", "git is installed", _tool("git")),
     Check("tool_cswap", "info", "cswap is installed", _tool_cswap),
     Check("cswap_reads", "warn", "The agent reads cswap", _cswap_reads),
     Check("roots", "error", "Every root is a readable folder", _roots),
