@@ -32,32 +32,6 @@ public enum ToolLock: Equatable, Sendable {
     }
 }
 
-public enum DerivedToolAction: Equatable, Sendable {
-    case repair
-    case updateAgent
-    /// Reads the hooks: no doctor report yet.
-    case check
-
-    public var title: String {
-        switch self {
-        case .repair: "Repair"
-        case .updateAgent: "Update Agent"
-        case .check: "Check"
-        }
-    }
-}
-
-/// A row that is not a `wm tools` entry: the hooks and wm itself.
-public struct DerivedToolRow: Equatable, Sendable, Identifiable {
-    public let id: String
-    public let name: String
-    /// "13 of 13", "0.5.0"; nil while it is not known.
-    public let value: String?
-    /// nil while it is not known: shown neutral, never as a pass.
-    public let status: ToolStatus?
-    public let action: DerivedToolAction?
-}
-
 /// What a full tool row shows below its name, and which control sits at its end.
 public enum ToolRowState: Equatable, Sendable {
     /// Found and the newest version is not above it.
@@ -75,7 +49,6 @@ public enum ToolRowState: Equatable, Sendable {
 }
 
 public enum ToolRowDisplay {
-    public static let notChecked = "Not checked yet"
     public static let sessionsLiveHelp =
         "Update tmux when no session runs: the running tmux server keeps its old version, "
         + "and a newer client may not reach it"
@@ -150,6 +123,14 @@ public enum ToolRowDisplay {
             "Update available: \(installed) → \(latest)",
             "Update available, version \(installed) to \(latest)"
         )
+    }
+
+    /// A button's title: Update names the version it installs, "Update to 0.13.13", so the row
+    /// needs no line of its own for it.
+    public static func buttonTitle(_ row: ToolRow, action: ToolAction, base: String) -> String {
+        guard action.id == "update", row.found, row.update == .available,
+              let latest = row.latest?.version else { return base }
+        return "Update to \(latest)"
     }
 
     /// Why an available update cannot run from here; nil when it can, or when no reason is given.
@@ -248,47 +229,5 @@ public enum ToolRowDisplay {
         let what = holder.action ?? "another action"
         guard let since = holder.since else { return "\(head): \(what)" }
         return "\(head): \(what), \(Ages.since(since, now: now))"
-    }
-
-    public static func derived(
-        doctor: DoctorReport?, wm: WmStatus?, verdict: VersionVerdict = .same, cli: String
-    ) -> [DerivedToolRow] {
-        [hooks(doctor), agent(wm, verdict, cli: cli)]
-    }
-
-    private static func hooks(_ doctor: DoctorReport?) -> DerivedToolRow {
-        let name = "Claude Code hooks"
-        guard let check = doctor?.checks.first(where: { $0.id == "hooks" }) else {
-            return DerivedToolRow(id: "hooks", name: name, value: nil, status: nil, action: .check)
-        }
-        // A detail that starts "Unknown:" is a check that could not run, not a pass.
-        let unknown = check.detail?.hasPrefix("Unknown:") == true
-        // Only a failing error check is red; a warning or note stays grey.
-        let failing: ToolStatus = check.level == .error ? .missingRequired : .missingOptional
-        let status: ToolStatus? = unknown ? nil : (check.ok ? .found : failing)
-        return DerivedToolRow(
-            id: "hooks", name: name, value: check.detail, status: status,
-            action: check.ok || unknown ? nil : .repair
-        )
-    }
-
-    private static func agent(_ wm: WmStatus?, _ verdict: VersionVerdict, cli: String) -> DerivedToolRow {
-        let name = "\(cli) (the agent)"
-        if case .agentOlder(_, preContract: true) = verdict {
-            // No `wm status` to read the version from, and no `wm ctl update` to offer.
-            return DerivedToolRow(
-                id: "wm", name: name, value: "older than \(ContractVersion.minAgent)", status: .missingOptional,
-                action: nil
-            )
-        }
-        guard let wm else {
-            return DerivedToolRow(id: "wm", name: name, value: nil, status: nil, action: nil)
-        }
-        guard case .agentOlder = verdict else {
-            return DerivedToolRow(id: "wm", name: name, value: wm.wmVersion, status: .found, action: nil)
-        }
-        return DerivedToolRow(
-            id: "wm", name: name, value: wm.wmVersion, status: .missingOptional, action: .updateAgent
-        )
     }
 }

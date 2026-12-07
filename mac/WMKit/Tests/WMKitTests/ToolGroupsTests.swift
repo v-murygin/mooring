@@ -15,7 +15,7 @@ struct ToolGroupsTests {
 
     @Test func eachSectionHasItsTitle() {
         #expect(ToolSection.allCases.map(\.title)
-            == ["Agents", "Accounts", "Needed to run", "Helpers", "This agent"])
+            == ["Agents", "Accounts", "Required", "Helpers"])
     }
 
     @Test func aSectionWithNoRowIsLeftOut() throws {

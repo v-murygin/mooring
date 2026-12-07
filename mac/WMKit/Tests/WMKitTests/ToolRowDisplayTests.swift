@@ -69,80 +69,15 @@ struct ToolRowDisplayTests {
         #expect(ToolRowDisplay.copyRemainder(ToolFixtures.action(brew, "install")) == nil)
     }
 
-    @Test func derivedHooksRowReads13Of13() throws {
-        let rows = ToolRowDisplay.derived(doctor: try ToolFixtures.doctor(), wm: try ToolFixtures.wm(), cli: "tether")
+    @Test func theUpdateButtonNamesTheVersionItInstalls() throws {
+        let cswap = try ToolFixtures.tool("cswap")
+        let claude = try ToolFixtures.tool("claude")
+        let update = try #require(cswap.actions.first { $0.id == "update" })
 
-        let hooks = try #require(rows.first { $0.id == "hooks" })
-        #expect(hooks.name == "Claude Code hooks")
-        #expect(hooks.value == "13 of 13")
-        #expect(hooks.status == .found)
-        #expect(hooks.action == nil)
-        let wm = try #require(rows.first { $0.id == "wm" })
-        #expect(wm.name == "tether (the agent)")
-        #expect(wm.value == "0.5.0")
-    }
-
-    @Test func theAgentRowIsNamedAfterTheCliFound() throws {
-        let wm = try ToolFixtures.wm()
-
-        #expect(ToolRowDisplay.derived(doctor: nil, wm: wm, cli: "wm")[1].name == "wm (the agent)")
-        #expect(ToolRowDisplay.derived(doctor: nil, wm: wm, cli: "tether")[1].name == "tether (the agent)")
-    }
-
-    @Test func brokenHooksOfferRepairAndAnUnknownCheckStaysNeutral() throws {
-        let broken = try ToolFixtures.doctor {
-            $0["ok"] = false
-            $0["detail"] = "11 of 13"
-        }
-        let unknown = try ToolFixtures.doctor { $0["detail"] = "Unknown: settings.json unreadable" }
-
-        let brokenRow = ToolRowDisplay.derived(doctor: broken, wm: nil, cli: "tether")[0]
-        let unknownRow = ToolRowDisplay.derived(doctor: unknown, wm: nil, cli: "tether")[0]
-
-        #expect(brokenRow.status == .missingRequired)
-        #expect(brokenRow.action == .repair)
-        #expect(unknownRow.status == nil)
-        #expect(unknownRow.action == nil)
-    }
-
-    @Test func withoutDoctorOrWmTheDerivedRowsAreNotKnown() {
-        let rows = ToolRowDisplay.derived(doctor: nil, wm: nil, cli: "tether")
-
-        #expect(rows.map(\.status) == [nil, nil])
-        #expect(rows.map(\.value) == [nil, nil])
-        #expect(rows[0].action == .check)
-        #expect(rows[1].action == nil)
-    }
-
-    @Test func aPreContractAgentRowHasNoAction() {
-        let rows = ToolRowDisplay.derived(
-            doctor: nil, wm: nil, verdict: .agentOlder(target: SemVer(0, 5, 0), preContract: true), cli: "wm"
-        )
-
-        #expect(rows[1].value == "older than 0.5.0")
-        #expect(rows[1].status == .missingOptional)
-        #expect(rows[1].action == nil)
-    }
-
-    @Test func anOlderAgentOffersTheUpdate() throws {
-        let verdict = VersionVerdict.agentOlder(target: SemVer("0.5.0")!, preContract: false)
-
-        let rows = ToolRowDisplay.derived(doctor: nil, wm: try ToolFixtures.wm(), verdict: verdict, cli: "tether")
-
-        #expect(rows[1].action == .updateAgent)
-        #expect(rows[1].status == .missingOptional)
-    }
-
-    @Test func aWarningHooksCheckStaysGreyNotRed() throws {
-        let warn = try ToolFixtures.doctor {
-            $0["ok"] = false
-            $0["severity"] = "warn"
-            $0["detail"] = "12 of 13"
-        }
-
-        let row = ToolRowDisplay.derived(doctor: warn, wm: nil, cli: "tether")[0]
-
-        #expect(row.status == .missingOptional)
+        #expect(ToolRowDisplay.buttonTitle(cswap, action: update, base: "Update") == "Update to 1.2.0")
+        #expect(ToolRowDisplay.buttonTitle(claude, action: update, base: "Update") == "Update")
+        let install = try #require(try ToolFixtures.tool("brew").actions.first { $0.id == "install" })
+        #expect(ToolRowDisplay.buttonTitle(cswap, action: install, base: "Install") == "Install")
     }
 
     @Test func eachLockExplainsItself() {

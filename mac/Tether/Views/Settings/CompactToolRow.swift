@@ -1,7 +1,8 @@
 import SwiftUI
 import WMKit
 
-/// A found tool the app never updates, on one line: its name and version, and how it updates.
+/// A found tool the app never updates, on one line: its name and version. How it updates and
+/// its path are in the hover.
 struct CompactToolRow: View {
     let tool: ToolRow
 
@@ -16,15 +17,8 @@ struct CompactToolRow: View {
                 }
             }
             Spacer(minLength: 12)
-            if let note = ToolRowDisplay.compactNote(tool) {
-                Text(note)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
         }
-        .help(tool.path ?? "")
+        .help([ToolRowDisplay.compactNote(tool), tool.path].compactMap { $0 }.joined(separator: "\n"))
         .accessibilityElement(children: .combine)
     }
 }

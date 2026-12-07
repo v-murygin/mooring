@@ -4,16 +4,13 @@ public enum ToolSection: Equatable, Sendable, CaseIterable {
     case accounts
     case system
     case helpers
-    /// The hooks and the agent itself: rows that are not `wm tools` entries.
-    case thisAgent
 
     public var title: String {
         switch self {
         case .agents: "Agents"
         case .accounts: "Accounts"
-        case .system: "Needed to run"
+        case .system: "Required"
         case .helpers: "Helpers"
-        case .thisAgent: "This agent"
         }
     }
 }

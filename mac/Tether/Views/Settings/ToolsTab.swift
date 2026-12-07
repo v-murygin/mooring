@@ -4,9 +4,7 @@ import WMKit
 
 struct ToolsTab: View {
     @Environment(SettingsRouter.self) private var router
-    @Environment(StatusStore.self) private var status
     @Environment(ToolsStore.self) private var tools
-    @Environment(DoctorStore.self) private var doctor
     @Environment(ActionRunner.self) private var runner
 
     @Environment(MenuCommands.self) private var menu
@@ -33,25 +31,21 @@ struct ToolsTab: View {
                 // The agents and cswap, which serves only Claude's accounts, are in the Agents tab.
                 let shown = ToolGroups.sections(report.tools).filter { $0.0 != .agents && $0.0 != .accounts }
                 ForEach(shown, id: \.0) { section, rows in
-                    Section(section.title) {
+                    Section {
                         ForEach(rows, id: \.id) { tool in
                             row(tool)
+                        }
+                    } header: {
+                        Text(section.title)
+                    } footer: {
+                        if section == shown.last?.0 {
+                            updatesFooter
                         }
                     }
                 }
             } else {
                 Section {
                     notScanned
-                }
-            }
-            Section(ToolSection.thisAgent.title) {
-                ForEach(derivedRows) { derived in
-                    derivedRow(derived)
-                }
-            }
-            if tools.report != nil {
-                Section {
-                    updatesFooter
                 }
             }
         }
@@ -103,63 +97,20 @@ struct ToolsTab: View {
 
     private var updatesFooter: some View {
         let checkNow = tools.checkNowButton(runner: runner)
-        return HStack(spacing: 8) {
+        return HStack(spacing: 6) {
             Text(tools.updatesFooter)
-                .font(.callout)
                 .foregroundStyle(.secondary)
-            Spacer(minLength: 12)
             if tools.checkingLatest {
                 ProgressView()
-                    .controlSize(.small)
-            }
-            Button(checkNow.title) { Task { await tools.checkLatest() } }
-                .disabled(!checkNow.enabled)
-                .help(checkNow.help ?? "")
-        }
-    }
-
-    private func derivedRow(_ derived: DerivedToolRow) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            derivedIcon(derived.status)
-            HStack(spacing: 6) {
-                Text(derived.name)
-                Text(derived.value ?? ToolRowDisplay.notChecked)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 12)
-            if let action = derived.action {
-                let lock = tools.lock(by: runner)
-                Button(action.title) {
-                    open(action)
-                }
-                    .disabled(lock != nil || (action == .check && !canCheck))
-                    .help(lock?.help ?? "")
+                    .controlSize(.mini)
+            } else {
+                Button(checkNow.title) { Task { await tools.checkLatest() } }
+                    .buttonStyle(.link)
+                    .disabled(!checkNow.enabled)
+                    .help(checkNow.help ?? "")
             }
         }
-        .accessibilityElement(children: .contain)
-    }
-
-    /// The hooks are read by `wm doctor`, which an agent older or newer than the app does not take.
-    private var canCheck: Bool {
-        !doctor.running && VersionCheck.allows(.doctor, availability: status.availability)
-    }
-
-    private var verdict: VersionVerdict {
-        VersionCheck.verdict(
-            app: AppIdentity.version, agent: status.agent, wm: status.wm, availability: status.availability
-        )
-    }
-
-    private var derivedRows: [DerivedToolRow] {
-        ToolRowDisplay.derived(doctor: doctor.report, wm: status.wm, verdict: verdict, cli: status.cliName)
-    }
-
-    private func open(_ action: DerivedToolAction) {
-        switch action {
-        case .repair: router.open(.agent, action: .repair)
-        case .updateAgent: router.open(.agent, action: .updateAgent)
-        case .check: Task { await doctor.run() }
-        }
+        .font(.callout)
     }
 
     // MARK: Buttons
@@ -186,21 +137,6 @@ struct ToolsTab: View {
         Task {
             try? await Task.sleep(for: .seconds(2))
             if copied == key { copied = nil }
-        }
-    }
-
-    // MARK: Icons
-
-    @ViewBuilder
-    private func derivedIcon(_ status: ToolStatus?) -> some View {
-        if let status {
-            ToolStatusIcon(status: status)
-        } else {
-            Image(systemName: "circle.dashed")
-                .font(.title3)
-                .foregroundStyle(.tertiary)
-                .frame(width: 22)
-                .accessibilityLabel(ToolRowDisplay.notChecked)
         }
     }
 

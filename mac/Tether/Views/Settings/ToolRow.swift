@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 import WMKit
 
@@ -48,7 +47,7 @@ struct ToolRowView: View {
     let copy: (String, String) -> Void
     /// Shown after the row's buttons: the Agents tab's on/off switch.
     var accessory: AnyView?
-    /// On an agent's page: no copy lines, and the path is in its About.
+    /// On an agent's page: no copy lines.
     var isPageHeader = false
 
     @Environment(ToolsStore.self) private var tools
@@ -109,19 +108,15 @@ struct ToolRowView: View {
     private func secondLine(_ state: ToolRowState, _ progress: RunProgress?) -> some View {
         switch state {
         case .upToDate, .unchecked:
-            if !isPageHeader, let path = tool.path {
-                Text(path)
+            EmptyView()
+        case .updateAvailable(let line, let accessibility):
+            // The Update button names the version; the line stays only when Update cannot run here.
+            if !ToolRowDisplay.actions(tool).contains(where: { $0.id == "update" }) {
+                Text(line)
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                    .truncationMode(.middle)
-                    .lineLimit(1)
-                    .help(path)
+                    .accessibilityLabel(accessibility)
             }
-        case .updateAvailable(let line, let accessibility):
-            Text(line)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel(accessibility)
         case .checkFailed(let help):
             Text("Could not check for updates")
                 .font(.callout)
@@ -216,11 +211,7 @@ struct ToolRowView: View {
                     }
                 }
                 buttons
-            case .upToDate:
-                Text("Up to date")
-                    .foregroundStyle(.secondary)
-                buttons
-            case .updateAvailable, .checkFailed, .unchecked, .notInstalled:
+            case .upToDate, .updateAvailable, .checkFailed, .unchecked, .notInstalled:
                 buttons
             }
         }
@@ -230,7 +221,8 @@ struct ToolRowView: View {
     private var buttons: some View {
         ForEach(ToolRowDisplay.actions(tool), id: \.id) { action in
             let button = tools.button(for: tool, action: action, runner: runner)
-            Button(action.kind.value == .run ? button.title + "…" : button.title) { press(tool, action) }
+            let title = ToolRowDisplay.buttonTitle(tool, action: action, base: button.title)
+            Button(action.kind.value == .run ? title + "…" : title) { press(tool, action) }
                 .disabled(!button.enabled)
                 .help(button.help ?? "")
         }
@@ -238,30 +230,22 @@ struct ToolRowView: View {
 
     // MARK: Copy lines
 
+    /// A step done by hand in Terminal, on one line: "Sign In: gh auth login" and Copy.
     private func copyLine(_ action: ToolAction) -> some View {
         let key = tool.id + action.id
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text(action.label)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                Button(copied == key ? "Copied" : "Copy") {
-                    copy(ToolRowDisplay.copyText(action), key)
-                }
-                if let site = action.site.flatMap(Self.webURL) {
-                    Button("Open Site") { NSWorkspace.shared.open(site) }
-                }
-            }
-            (Text(ToolRowDisplay.copyText(action)).font(.callout.monospaced())
+        let command = ToolRowDisplay.copyText(action)
+        return HStack(spacing: 8) {
+            (Text(action.label + ": ").foregroundStyle(.secondary)
+                + Text(command).font(.callout.monospaced())
                 + Text(ToolRowDisplay.copyRemainder(action) ?? "").foregroundStyle(.secondary))
+                .lineLimit(1)
+                .truncationMode(.middle)
                 .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+                .help(action.display)
+            Spacer(minLength: 8)
+            Button(copied == key ? "Copied" : "Copy") { copy(command, key) }
+                .controlSize(.small)
         }
         .font(.callout)
-    }
-
-    private static func webURL(_ text: String) -> URL? {
-        guard let url = URL(string: text), url.scheme == "https" else { return nil }
-        return url
     }
 }
