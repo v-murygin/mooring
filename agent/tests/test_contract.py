@@ -79,12 +79,12 @@ def test_tools_latest_answers_like_tools():
     contract.assert_shape(latest, contract.load("wm-tools-v1.json"))
     rows = {row["id"]: row for row in latest["tools"]}
     assert list(rows) == ["claude", "codex", "hermes", "agy", "opencode", "cswap", "tmux", "uv",
-                          "git", "gh", "brew"]
+                          "git", "gh"]
     assert rows["gh"]["update"] == "available"
     gh_update = next(action for action in rows["gh"]["actions"] if action["id"] == "update")
     assert (gh_update["kind"], gh_update["runnable"], gh_update["display"]) == (
         "run", True, "brew upgrade gh")
-    assert (rows["git"]["update"], rows["brew"]["update"]) == (None, None)
+    assert rows["git"]["update"] is None
 
 
 def test_tools_sample_has_groups():
@@ -92,6 +92,9 @@ def test_tools_sample_has_groups():
               "system": ["tmux", "git"], "helper": ["uv", "gh", "brew"]}
     for name in ("wm-tools-v1.json", "wm-tools-latest-v1.json"):
         rows = contract.load(name)["tools"]
+        # The latest answer comes from a Mac with tmux and gh, where Homebrew is not listed.
+        if name == "wm-tools-latest-v1.json":
+            groups = {**groups, "helper": ["uv", "gh"]}
         for group, ids in groups.items():
             assert [row["id"] for row in rows if row["group"] == group] == ids, (name, group)
         assert all(isinstance(row["group"], str) for row in rows)

@@ -687,3 +687,24 @@ def test_a_mac_without_agents_offers_each_install(agent_env):
         assert [a["id"] for a in rows[agent]["actions"]] == ["install"], agent
         assert rows[agent]["actions"][0]["runnable"] is True
         assert rows[agent]["actions"][0]["downloads"].startswith("https://")
+
+
+def _rows(**found):
+    return [{"id": tool_id, "found": ok} for tool_id, ok in found.items()]
+
+
+def test_the_agent_inside_tether_app_does_not_list_uv(monkeypatch):
+    rows = _rows(tmux=True, uv=True, git=True, gh=True, brew=True)
+    monkeypatch.setattr(tools.bundle, "agent_dir", lambda: Path("/Applications/Tether.app/Contents/Resources/agent"))
+    assert [row["id"] for row in tools.shown(rows)] == ["tmux", "git", "gh"]
+    monkeypatch.setattr(tools.bundle, "agent_dir", lambda: None)
+    assert [row["id"] for row in tools.shown(rows)] == ["tmux", "uv", "git", "gh"]
+
+
+def test_homebrew_is_listed_only_while_a_missing_tool_needs_it(monkeypatch):
+    monkeypatch.setattr(tools.bundle, "agent_dir", lambda: None)
+    ids = lambda rows: [row["id"] for row in tools.shown(rows)]
+    assert "brew" not in ids(_rows(tmux=True, gh=True, brew=False))
+    assert "brew" not in ids(_rows(tmux=False, gh=True, brew=True))
+    assert "brew" in ids(_rows(tmux=False, gh=True, brew=False))
+    assert "brew" in ids(_rows(tmux=True, gh=False, brew=False))

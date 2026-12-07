@@ -120,7 +120,6 @@ BREAKS = {
         {**row, "signed_in": False} for row in contract.load("status-v1.json")["accounts"]]),
     "custom_agents": lambda d: _custom(d.mac, command="/nonexistent/wm-test-goose"),
     "tool_tmux": lambda d: d.missing.add("tmux"),
-    "tool_uv": lambda d: d.missing.add("uv"),
     "tool_git": lambda d: d.missing.add("git"),
     "tool_cswap": lambda d: d.missing.add("cswap"),
     "cswap_reads": lambda d: d.mac.write_status(cswap={
@@ -222,7 +221,6 @@ CASES = [
     ("codex_signed_in", "codex_signed_in", "warn", ("action", "signin:codex:1")),
     ("custom_agents", "custom_agents", "warn", ("action", "open_settings:agents")),
     ("tool_tmux", "tool_tmux", "error", ("action", "tool:tmux")),
-    ("tool_uv", "tool_uv", "error", ("action", "tool:uv")),
     ("tool_git", "tool_git", "error", ("action", "tool:git")),
     ("tool_cswap", "tool_cswap", "info", ("action", "tool:cswap")),
     ("cswap_reads", "cswap_reads", "warn", ("action", "tool:cswap")),
@@ -372,7 +370,7 @@ def test_a_raising_check_is_reported_and_the_run_goes_on(doc):
     doc.tools = broken
     results = doc.results()
     assert list(results) == list(doctor.CHECK_IDS)
-    for check_id in ("tool_claude", "tool_tmux", "tool_uv", "tool_git", "tool_cswap",
+    for check_id in ("tool_claude", "tool_tmux", "tool_git", "tool_cswap",
                      "cswap_reads"):
         assert results[check_id]["ok"] is False
         assert results[check_id]["detail"] == "The check failed: RuntimeError"

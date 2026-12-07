@@ -331,7 +331,7 @@ def test_tools_answer_matches_the_contract(agent_env, monkeypatch, capsys):
     assert {r["id"]: r["update"] for r in answer["tools"]} == {
         "claude": "current", "codex": "available", "hermes": None, "agy": None, "opencode": None,
         "cswap": "available", "tmux": "current", "uv": "current", "git": None,
-        "gh": "available", "brew": None}
+        "gh": "available"}
 
 
 def test_a_failure_shows_in_the_row_as_the_contract_has_it(agent_env, monkeypatch, capsys):

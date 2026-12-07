@@ -254,7 +254,7 @@ tether tools run <tool> <action> [--json]
 tether tools prepare cswap [--json]
 ```
 
-The programs the agent uses: the agents `claude`, `codex`, `hermes`, `agy` and `opencode`, then `cswap`, `tmux`, `uv`, `git`, `gh` and `brew`. Each row carries a `group`: `agent` (the five agents), `accounts` (`cswap`), `system` (`tmux`, `git`) or `helper` (`uv`, `gh`, `brew`). Only Claude Code is required; the other agents are optional.
+The programs the agent uses: the agents `claude`, `codex`, `hermes`, `agy` and `opencode`, then `cswap`, `tmux`, `uv`, `git`, `gh` and `brew`. Each row carries a `group`: `agent` (the five agents), `accounts` (`cswap`), `system` (`tmux`, `git`) or `helper` (`uv`, `gh`, `brew`). `uv` is listed only for an agent installed with uv, not the one inside Tether.app, and `brew` only while it is missing and a missing `tmux` or `gh` needs it. Only Claude Code is required; the other agents are optional.
 
 Each agent has `install`, `update` and `signin`. Install is the vendor's installer line from its site (`curl ... | sh` or `| bash`), shown in full before it runs. Update is the agent's own command (`claude update`, `hermes update`, `agy update`) or, for Codex and OpenCode, the installer run again; it is offered only for an install the vendor's installer made. Sign in is a copy line to run in Terminal: `codex login`, `hermes model`, `agy acp --login`, `opencode auth login`.
 

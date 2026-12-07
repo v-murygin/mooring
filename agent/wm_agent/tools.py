@@ -25,7 +25,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from wm_agent import cliout, control_lock, paths, statefile, tmux, watchdog
+from wm_agent import bundle, cliout, control_lock, paths, statefile, tmux, watchdog
 from wm_agent.cli import agent_version
 from wm_agent.cswap import Cswap, CswapError
 from wm_agent.install import launchd_path_env
@@ -349,6 +349,23 @@ def discover(*, home: Path | None = None, path_env: str | None = None,
     path_env = launchd_path_env() if path_env is None else path_env
     rows = _base_rows(home, path_env, run)
     return _finish(rows, read_latest_cache() if cache is _DISK else cache)
+
+
+def shown(rows: list[dict]) -> list[dict]:
+    """The rows worth listing: uv only for an agent installed with uv (the one inside Tether.app
+    never uses it), Homebrew only while it is missing and a missing tmux or gh needs it. Both stay
+    in `discover`, which the installers read their paths from."""
+    found = {row["id"]: row["found"] for row in rows}
+    needs_brew = not found.get("brew", True) and not (found.get("tmux", True) and found.get("gh", True))
+
+    def keep(row: dict) -> bool:
+        if row["id"] == "uv":
+            return bundle.agent_dir() is None
+        if row["id"] == "brew":
+            return needs_brew
+        return True
+
+    return [row for row in rows if keep(row)]
 
 
 # One GET per tool, by who installed it; "*" matches any installer.
@@ -829,6 +846,7 @@ def main(argv: list[str]) -> int:
     else:
         cache = read_latest_cache()
         rows = discover(cache=cache)
+    rows = shown(rows)
     if as_json:
         return cliout.emit_ok({"busy": control_lock.holder(),
                                "latest_checked_at": cache["checked_at"] if cache else None,

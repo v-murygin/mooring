@@ -329,14 +329,6 @@
       "fix": null
     },
     {
-      "id": "tool_uv",
-      "ok": true,
-      "severity": "error",
-      "title": "uv is installed",
-      "detail": "0.12.23",
-      "fix": null
-    },
-    {
       "id": "tool_git",
       "ok": true,
       "severity": "error",

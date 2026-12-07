@@ -298,19 +298,6 @@
           "unavailable": null
         }
       ]
-    },
-    {
-      "id": "brew",
-      "name": "Homebrew",
-      "required": false,
-      "group": "helper",
-      "found": true,
-      "path": "/opt/homebrew/bin/brew",
-      "version": "7.0.15",
-      "managed_by": "brew",
-      "latest": null,
-      "update": null,
-      "actions": []
     }
   ]
 }

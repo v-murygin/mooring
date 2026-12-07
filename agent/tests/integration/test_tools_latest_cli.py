@@ -120,7 +120,7 @@ def test_a_refusing_redirecting_or_odd_source_is_unknown_for_its_own_tool_only(
         "uv": ("unknown", "Could not check uv: no answer"),
         "git": (None, None),
         "gh": ("unknown", "Could not check GitHub CLI: no answer"),
-        "brew": (None, None), "codex": ("available", None), "hermes": (None, None),
+        "codex": ("available", None), "hermes": (None, None),
         "agy": (None, None), "opencode": (None, None)}
     for tool_id in ("cswap", "tmux", "uv", "gh"):
         assert rows[tool_id]["latest"]["version"] is None
