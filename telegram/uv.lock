@@ -90,7 +90,7 @@ wheels = [
 
 [[package]]
 name = "wm-telegram"
-version = "0.13.4"
+version = "0.13.5"
 source = { virtual = "." }
 
 [package.dev-dependencies]
