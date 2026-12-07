@@ -296,17 +296,6 @@
           "vendor": "GitHub",
           "site": "https://cli.github.com",
           "unavailable": null
-        },
-        {
-          "id": "signin",
-          "label": "Sign In",
-          "kind": "copy",
-          "runnable": true,
-          "display": "gh auth login",
-          "downloads": null,
-          "vendor": "GitHub",
-          "site": "https://cli.github.com",
-          "unavailable": null
         }
       ]
     },

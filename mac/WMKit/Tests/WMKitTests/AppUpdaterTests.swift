@@ -407,7 +407,7 @@ struct AppUpdaterTests {
         try rig.world.answer("view.exit", "4")
         await rig.updater.check(manual: true)
         #expect(rig.updater.state == .needsGh(UpdateFailureText.signedOut))
-        #expect(rig.updater.state.button == .openTools)
+        #expect(rig.updater.state.button == .tryAgain)
     }
 
     @Test func releaseNotFoundMapsToTheCannotSeeText() async throws {
@@ -797,14 +797,14 @@ struct AppUpdaterTests {
         #expect(rig.updater.state.button == .tryAgain)
     }
 
-    @Test func signedOutDuringTheDownloadOffersOpenTools() async throws {
+    @Test func signedOutDuringTheDownloadOffersTryAgain() async throws {
         let rig = try Rig(world: UpdateWorld())
         try rig.world.publish("0.6.1")
         await rig.updater.check(manual: true)
         try rig.world.answer("download.exit", "4")
         await rig.updater.download()
         #expect(rig.updater.state == .needsGh(UpdateFailureText.signedOut))
-        #expect(rig.updater.state.button == .openTools)
+        #expect(rig.updater.state.button == .tryAgain)
         #expect(rig.world.downloads().isEmpty)
     }
 

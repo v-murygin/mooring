@@ -171,7 +171,7 @@ struct StatusDecodingTests {
         let latest = try decode(ToolsReport.self, ContractFiles.data("wm-tools-latest-v1.json"))
         let gh = try #require(latest.tools.first { $0.id == "gh" })
         #expect(gh.update == .available && gh.latest?.version == "2.105.0")
-        #expect(gh.actions.map(\.id) == ["update", "signin"])
+        #expect(gh.actions.map(\.id) == ["update"])
         #expect(gh.actions.first?.display == "brew upgrade gh" && gh.actions.first?.runnable == true)
         #expect(latest.latestCheckedAt == utc("2026-11-22T05:12:00Z"))
 

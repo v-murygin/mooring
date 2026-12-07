@@ -176,7 +176,6 @@ CATALOG = (
           needs="brew"),
     Entry("gh", "update", "run", ("<brew>", "upgrade", "gh"), "brew upgrade gh", found=True,
           managed_by="brew", needs="brew"),
-    Entry("gh", "signin", "copy", (), "gh auth login", found=True),
     Entry("brew", "install", "copy", (), f'/bin/bash -c "$(curl -fsSL {_BREW_SCRIPT})"',
           _BREW_SCRIPT, found=False),
 )

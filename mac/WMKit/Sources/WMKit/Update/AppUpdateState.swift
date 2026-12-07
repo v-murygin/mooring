@@ -29,7 +29,7 @@ public enum AppUpdateState: Equatable, Sendable {
     /// In place; the app quits and opens again.
     case installing(AppRelease)
     case failed(UpdateFailure)
-    /// gh is missing or signed out: the fix is in Tools.
+    /// gh is missing (Tools installs it) or signed out (`gh auth login` in Terminal, then Try Again).
     case needsGh(String)
 
     /// Something runs that a check or a download would get in the way of.
@@ -64,7 +64,7 @@ public enum AppUpdateState: Equatable, Sendable {
         case .downloading: .stop
         case .ready: .relaunch
         case .failed: .tryAgain
-        case .needsGh: .openTools
+        case .needsGh(let text): text == UpdateFailureText.ghMissing ? .openTools : .tryAgain
         case .checking, .verifying, .installing: nil
         }
     }
