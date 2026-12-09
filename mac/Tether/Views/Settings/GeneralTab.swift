@@ -118,7 +118,7 @@ struct GeneralTab: View {
     private func detail(_ state: SetupStepState) -> String {
         let notChecked = "Checked once the agent is installed"
         switch (state.step, state.status) {
-        case (.tools, .done): return "Claude Code, tmux and git found"
+        case (.tools, .done): return "Found: " + requiredTools.joined(separator: ", ")
         case (.tools, .unknown): return notChecked
         case (.tools, _): return "Not found: " + missingTools.joined(separator: ", ")
         case (.agentInstalled, .done): return "tether found"
@@ -137,6 +137,10 @@ struct GeneralTab: View {
     }
 
     private var pairing: SetupPairing { SetupPairing.of(Capabilities.from(status.wm)) }
+
+    private var requiredTools: [String] {
+        tools.report?.tools.filter(\.required).map(\.name) ?? []
+    }
 
     private var missingTools: [String] {
         tools.report?.tools.filter { $0.required && !$0.found }.map(\.name) ?? []
