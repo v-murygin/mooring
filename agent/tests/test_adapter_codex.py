@@ -37,7 +37,7 @@ def _plan_turn(name: str) -> bool:
 
 
 def _started(name: str) -> Script:
-    """The fixture played up to its thread: the adapter knows it and takes prompts, in Tether's
+    """The fixture played up to its thread: the adapter knows it and takes prompts, in Mooring's
     plan mode when the fixture's turn ran in Codex's."""
     script = Script.begin(name)
     script.run(until=lambda d, b: d == "in" and b.get("method") == "turn/start")
@@ -61,7 +61,7 @@ def test_begin_starts_thread_with_session_model_and_mode():
     peer = script.peer
     assert peer.methods() == ["initialize"]
     assert peer.written[0]["params"]["capabilities"] == {"experimentalApi": True}
-    assert peer.written[0]["params"]["clientInfo"]["name"] == "tether"
+    assert peer.written[0]["params"]["clientInfo"]["name"] == "mooring"
     script.run(until=lambda d, b: d == "in" and b.get("method") == "turn/start")
     assert peer.methods() == ["initialize", "initialized", "account/rateLimits/read",
                               "thread/start"]
@@ -602,7 +602,7 @@ def test_adopted_adapter_takes_prompts_and_replayed_turn_opens_silently():
     peer.send({"id": 9, "method": "item/tool/call", "params": {}}, replayed=True)
     lines = [json.loads(line) for line in peer.adapter.settle().lines]
     assert [b["id"] for b in lines] == [9]
-    assert peer.prompt("more").lines[0].startswith('{"id":"tether-')
+    assert peer.prompt("more").lines[0].startswith('{"id":"mooring-')
 
 
 def test_history_reads_the_thread_as_a_replay():

@@ -27,7 +27,7 @@ export interface AgentModel {
   efforts: string[]
 }
 
-/** One agent on the Mac, from its heartbeat: its models, the Tether modes it keeps and what
+/** One agent on the Mac, from its heartbeat: its models, the Mooring modes it keeps and what
  *  it can do (the table `agent.identified` carries). Claude's also says whether cswap's
  *  automatic account switch runs. Read it through `lib/agents`. */
 export interface AgentReport {
@@ -38,7 +38,7 @@ export interface AgentReport {
   default_model: string | null
   modes: string[]
   capabilities: Record<string, boolean>
-  /** The first version Tether runs, or null; `below_min` when the Mac's is older. */
+  /** The first version Mooring runs, or null; `below_min` when the Mac's is older. */
   min_version: string | null
   below_min: boolean
   auto_switch?: { running: boolean }

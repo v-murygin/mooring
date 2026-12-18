@@ -35,7 +35,7 @@ public enum BundleSwap {
 public enum UpdateSweep {
     /// Only names of exactly this shape beside the app are ever removed.
     public static func isStagedName(_ name: String) -> Bool {
-        name.wholeMatch(of: /\.Tether-update-[0-9A-F-]{36}/) != nil
+        name.wholeMatch(of: /\.Mooring-update-[0-9A-F-]{36}/) != nil
     }
 
     public static func run(

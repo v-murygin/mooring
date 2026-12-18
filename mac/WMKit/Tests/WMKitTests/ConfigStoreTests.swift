@@ -147,8 +147,8 @@ struct ConfigStoreTests {
         #expect(config.config?.config.keepAwake == defaults)
     }
 
-    /// The modes a Mac forbids are Tether's mode names, not Claude's flag values.
-    @Test func forbiddenModesAreTetherModeNames() async throws {
+    /// The modes a Mac forbids are Mooring's mode names, not Claude's flag values.
+    @Test func forbiddenModesAreMooringModeNames() async throws {
         let fake = try configWm(setAnswer: "{}")
         let (_, config) = stores(fake)
 

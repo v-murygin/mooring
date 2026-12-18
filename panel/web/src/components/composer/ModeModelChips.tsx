@@ -59,7 +59,7 @@ function Chip({ icon: Icon, busy, label, disabled, title, keep = false, children
 function refusal(ack: Ack, machine: string, agent: string, model?: string, effort?: string): string {
   switch (ack.reason) {
     case 'forbidden': return `Not allowed on ${machine}`
-    case 'bad_mode': return 'Not a mode Tether knows'
+    case 'bad_mode': return 'Not a mode Mooring knows'
     case 'unknown_model': return `${machine} does not offer ${model}`
     case 'bad_effort': return `${machine} does not offer ${effort} effort for ${model}`
     case 'refused': return `${agent} did not take the change`

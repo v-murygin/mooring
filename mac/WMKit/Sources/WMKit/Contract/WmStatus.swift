@@ -9,7 +9,7 @@ public struct WmStatus: Decodable, Sendable, Equatable {
     public let server: String?
     public let machineId: Int?
     public let jobs: Jobs
-    /// The owner chose to start the agent without Tether's launcher; false from an older wm.
+    /// The owner chose to start the agent without Mooring's launcher; false from an older wm.
     public let launcherOff: Bool
     public let fuse: Fuse
     public let aliveAgeSeconds: Int?
@@ -85,7 +85,7 @@ public struct JobState: Decodable, Sendable, Equatable {
 }
 
 public enum JobProgram: String, Sendable {
-    /// Tether's agent launcher, which starts wm.
+    /// Mooring's agent launcher, which starts wm.
     case launcher
     /// wm itself.
     case wm

@@ -451,7 +451,7 @@ lucide-react only, stroke 1.75, `size-4` inline, `size-5` in bars, always
 **The mark**: a rounded-square tile with a prompt chevron `>` and a lamp at its
 lower right. The mark's lamp is the mark's own pink (`#F76EB3` in
 `icon.svg`), not a token and not a state; in the app it is never the blocked
-orange (2.6). Wordmark "Tether" in the sans face
+orange (2.6). Wordmark "Mooring" in the sans face
 600 beside it in the sidebar's brand row only. In the main panel's empty
 placeholder the mark is drawn in `--subtle-foreground`.
 
@@ -474,10 +474,10 @@ Icon files live in `public/assets/icons/` (the panel server serves only
 
 - Rasterise on macOS with `sips -s format png -z <n> <n> <file>.svg --out <file>.png`.
 
-**PWA**: `manifest.webmanifest` - name `Tether Panel`, short name `Tether`,
+**PWA**: `manifest.webmanifest` - name `Mooring Panel`, short name `Mooring`,
 standalone, `start_url` and `scope` `/`, background and theme `#000000`, icons
 192 + 512 (`any`) and 512 (`maskable`). `index.html` carries
-`viewport-fit=cover`, `apple-mobile-web-app-title` "Tether", the icon links and
+`viewport-fit=cover`, `apple-mobile-web-app-title` "Mooring", the icon links and
 status bar style `black-translucent`. `theme-color` is `--ground` in both
 themes (`#ffffff` / `#000000`), in `THEME_COLOR` and in the inline script.
 
@@ -701,7 +701,7 @@ The look of these follows sections 6-7; their behaviour does not move.
   an edit's diff, a plan or a tool's title, clamped, keyed by the marker; with
   no chat open it shows the tool name alone. `QuestionForm` answers a dialog of several questions or a
   multi-select one step by step and submits through the same flow
-  (`lib/decideAnswer`). The mode chip shows Tether's mode names (Ask, Auto
+  (`lib/decideAnswer`). The mode chip shows Mooring's mode names (Ask, Auto
   edit, Plan, Auto, Allowed only, Full access) and is read-only.
 - **`ChatView`** - the chat items over the same socket
   ([chat items](../../docs/reference/chat-items.md)), merged by id, so an item

@@ -43,15 +43,15 @@ public enum AppUpdateState: Equatable, Sendable {
     /// `now` decides whether a check time needs its day.
     public func line(app: SemVer, now: Date = Date()) -> String {
         switch self {
-        case .idle: "Tether \(app)"
+        case .idle: "Mooring \(app)"
         case .checking: "Checking for updates"
-        case .upToDate(let at): "Tether is up to date (checked \(Ages.moment(at, now: now)))"
-        case .available(let release): "Tether \(release.version) is available"
+        case .upToDate(let at): "Mooring is up to date (checked \(Ages.moment(at, now: now)))"
+        case .available(let release): "Mooring \(release.version) is available"
         case .downloading(let release, let bytes):
             "Downloading \(release.version) - \(Self.megabytes(bytes, of: release.size))"
         case .verifying: "Checking the download"
         case .ready(let release): AppUpdateText.readyTitle(release.version)
-        case .installing(let release): "Tether \(release.version) is installed and opens again"
+        case .installing(let release): "Mooring \(release.version) is installed and opens again"
         case .failed(let failure): failure.message
         case .needsGh(let text): text
         }
@@ -117,10 +117,10 @@ public enum AppUpdateButton: Equatable, Sendable {
 /// The alert once a download is verified and staged.
 public enum AppUpdateText {
     public static func readyTitle(_ version: SemVer) -> String {
-        "Tether \(version) is ready"
+        "Mooring \(version) is ready"
     }
 
-    public static let readyMessage = "Tether quits and opens again. The agent keeps running."
+    public static let readyMessage = "Mooring quits and opens again. The agent keeps running."
     public static let relaunch = "Relaunch"
     public static let later = "Later"
 }

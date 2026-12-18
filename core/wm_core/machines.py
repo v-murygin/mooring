@@ -235,8 +235,8 @@ def _usage(value) -> dict | None:
 
 def _agents(value) -> list[dict]:
     """The heartbeat's `agents` as stored and served: each entry keeps `agent`, `version`,
-    `signed_in`, `models` (`value`, `label`, `efforts`), `default_model`, `modes` (Tether mode
-    names), `capabilities` (known flags to booleans), `min_version` (the first version Tether
+    `signed_in`, `models` (`value`, `label`, `efforts`), `default_model`, `modes` (Mooring mode
+    names), `capabilities` (known flags to booleans), `min_version` (the first version Mooring
     runs, or null) and `below_min` (whether the installed version is older), and nothing else."""
     if not isinstance(value, list) or not all(isinstance(a, dict) for a in value):
         raise http.HttpError(400, "agents must be a list of objects")
@@ -334,7 +334,7 @@ def check_catalog(agents: list | None, machine_name: str, agent: str, model: str
     `agent_not_reported` when it lists no entry for `agent`, 409 `agent_off` when the owner turned
     it off on that Mac and the start opens a new session (`new`; a resume of an existing row is
     allowed), 400 `unknown_model` for a model
-    outside that entry, 400 `bad_effort` for an effort outside the model's (Tether's levels when
+    outside that entry, 400 `bad_effort` for an effort outside the model's (Mooring's levels when
     the model names none), 400 `bad_mode` for a mode outside the entry's `modes`."""
     entry = agent_entry(agents, agent)
     if entry is None:

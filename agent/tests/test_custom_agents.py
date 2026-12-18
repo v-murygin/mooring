@@ -28,7 +28,7 @@ def installed(monkeypatch):
     registry.install_custom((GOOSE,))
 
 
-def test_a_custom_profile_claims_nothing_tether_cannot_prove():
+def test_a_custom_profile_claims_nothing_mooring_cannot_prove():
     profile = acp_profiles.custom_profile(GOOSE)
     assert (profile.agent, profile.label, profile.program, profile.args) == (
         "goose", "Goose", "/opt/homebrew/bin/goose", ("acp",))

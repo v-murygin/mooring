@@ -755,22 +755,22 @@ describe('Session', () => {
     const dock = await screen.findByRole('region', { name: /^Ended/ })
     expect(within(dock).getByText('Continued on studio')).toBeInTheDocument()
     expect(within(dock).getByText('/Users/me/app')).toBeInTheDocument()
-    expect(within(dock).getByText('tether continue 42')).toBeInTheDocument()
+    expect(within(dock).getByText('mooring continue 42')).toBeInTheDocument()
     expect(within(dock).getByText(`claude --resume ${id}`)).toBeInTheDocument()
-    expect(within(dock).getByRole('button', { name: 'copy tether continue' })).toBeInTheDocument()
+    expect(within(dock).getByRole('button', { name: 'copy mooring continue' })).toBeInTheDocument()
     expect(within(dock).getByRole('button', { name: 'copy continue command' })).toBeInTheDocument()
     expect(within(dock).getByRole('button', { name: 'Resume' })).toBeInTheDocument()
     // The folder is shown beside the commands, never inside one.
     expect(dock.textContent).not.toMatch(/cd |&&/)
   })
 
-  it('a handed-off row with no command shows only the tether one', async () => {
+  it('a handed-off row with no command shows only the mooring one', async () => {
     current = detail({
       state: 'ended', display_state: 'ended', end_reason: 'handed_off', continue_command: null,
     })
     renderSession()
     const dock = await screen.findByRole('region', { name: /^Ended/ })
-    expect(within(dock).getByText('tether continue 42')).toBeInTheDocument()
+    expect(within(dock).getByText('mooring continue 42')).toBeInTheDocument()
     expect(within(dock).queryByRole('button', { name: 'copy continue command' })).toBeNull()
   })
 
@@ -779,7 +779,7 @@ describe('Session', () => {
     renderSession()
     const dock = await screen.findByRole('region', { name: /^Ended/ })
     expect(within(dock).queryByText(/Continued on/)).toBeNull()
-    expect(within(dock).queryByText(/tether continue/)).toBeNull()
+    expect(within(dock).queryByText(/mooring continue/)).toBeNull()
   })
 
   it('a pending handoff shows the banner', async () => {

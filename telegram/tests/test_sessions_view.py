@@ -224,7 +224,7 @@ def test_list_core_down_and_refused_offer_retry(ctx, tg, fake_core):
     assert data_rows(edits(tg)[0]["reply_markup"]) == [["sl:i:0:3", "h"]]
     fake_core.stop()
     bot.handle_update(ctx, press("sl:i:0:3"))
-    assert edits(tg)[1]["text"] == "Tether's server is unreachable"
+    assert edits(tg)[1]["text"] == "Mooring's server is unreachable"
     assert data_rows(edits(tg)[1]["reply_markup"]) == [["sl:i:0:3", "h"]]
     assert answers(tg) == [None, None]
 
@@ -422,7 +422,7 @@ def test_send_card_replies_under_the_notice_and_leaves_it(ctx, tg, fake_core):
     fake_core.stop()
     bot.handle_update(ctx, press("sc:42", message_id=77, cb_id="cb3"))
     assert names(tg)[2:] == ["answer_callback", "answer_callback"]
-    assert answers(tg)[1:] == ["cs-43 not found", "Tether's server is unreachable"]
+    assert answers(tg)[1:] == ["cs-43 not found", "Mooring's server is unreachable"]
 
 
 # --- the Topic button --------------------------------------------------------------------------
@@ -432,7 +432,7 @@ def test_send_card_replies_under_the_notice_and_leaves_it(ctx, tg, fake_core):
 def topic_ctx(fake_core, tg):
     return BotContext(core=Core(fake_core.url, "t", timeout=2), tg=tg, chat_id=OWNER,
                       panel=None, panel_url="https://panel.example", topics=True,
-                      bot_username="tether_test_bot")
+                      bot_username="mooring_test_bot")
 
 
 @pytest.fixture
@@ -481,7 +481,7 @@ def test_topic_press_makes_the_topic_and_answers_its_link(topic_ctx, tg, routes)
     assert probe["text"] == "cs-42 - opened from its card"
     assert card["reply_to"] == 77 and card["text"] == "cs-42 topic"
     assert "message_thread_id" not in card
-    assert data_rows(card["reply_markup"]) == [["https://t.me/tether_test_bot/9000"]]
+    assert data_rows(card["reply_markup"]) == [["https://t.me/mooring_test_bot/9000"]]
     assert card["reply_markup"]["inline_keyboard"][0][0]["text"] == "Open topic"
     assert answers(tg) == [None]
 
@@ -501,7 +501,7 @@ def test_topic_press_reuses_a_bound_topic(topic_ctx, tg, routes):
     assert routes.binds == []
     probe, card = tg.sent()
     assert probe["message_thread_id"] == 77
-    assert data_rows(card["reply_markup"]) == [["https://t.me/tether_test_bot/77"]]
+    assert data_rows(card["reply_markup"]) == [["https://t.me/mooring_test_bot/77"]]
 
 
 def test_topic_press_recreates_a_deleted_topic(topic_ctx, tg, routes):
@@ -513,7 +513,7 @@ def test_topic_press_recreates_a_deleted_topic(topic_ctx, tg, routes):
     assert routes.drops == [(OWNER, 42, 77)]
     assert routes.bound == {(OWNER, 42): 9000}
     assert [kw.get("message_thread_id") for kw in tg.sent()] == [77, 9000, None]
-    assert data_rows(tg.sent()[-1]["reply_markup"]) == [["https://t.me/tether_test_bot/9000"]]
+    assert data_rows(tg.sent()[-1]["reply_markup"]) == [["https://t.me/mooring_test_bot/9000"]]
 
 
 def test_topic_press_from_another_topic_sends_the_probe_to_the_raw_client(
@@ -664,9 +664,9 @@ def test_stop_with_core_down_keeps_the_confirm(ctx, tg, fake_core):
     fake_core.stop()
     bot.handle_update(ctx, press("sxc:42:h"))
     assert tg.calls == [("answer_callback", {"callback_id": "cb1",
-                                             "text": "Tether's server is unreachable - not stopped"})]
+                                             "text": "Mooring's server is unreachable - not stopped"})]
     bot.handle_update(ctx, press("sx:42:h", cb_id="cb2"))
-    assert edits(tg)[0]["text"] == "Tether's server is unreachable"
+    assert edits(tg)[0]["text"] == "Mooring's server is unreachable"
     assert data_rows(edits(tg)[0]["reply_markup"]) == [["s:42:h", "h"]]
 
 
@@ -1088,11 +1088,11 @@ def test_continue_in_panel_with_core_down_keeps_the_ask(ctx, tg, fake_core, move
     moves([external()])
     fake_core.stop()
     bot.handle_update(ctx, press("cp:42:h"))
-    assert edits(tg)[0]["text"] == "Tether's server is unreachable"
+    assert edits(tg)[0]["text"] == "Mooring's server is unreachable"
     # the confirm stays on the screen: nothing was sent
     bot.handle_update(ctx, press("cpc:42:h", cb_id="cb2"))
     assert len(edits(tg)) == 1
-    assert answers(tg)[-1] == "Tether's server is unreachable - not continued"
+    assert answers(tg)[-1] == "Mooring's server is unreachable - not continued"
 
 
 def test_platform_continue_on_mac_idle(ctx, tg, fake_core, moves):
@@ -1224,7 +1224,7 @@ def test_interrupt_now_interrupts_before_handoff(panel_ctx, tg, fake_core, moves
     (503, "offline", "Mac Studio is offline - not interrupted"),
     (409, "busy", "cs-42 could not be interrupted - not continued"),
     (500, "x", "cs-42 could not be interrupted - not continued"),
-    (502, "core_unreachable", "Tether's server is unreachable - not interrupted")])
+    (502, "core_unreachable", "Mooring's server is unreachable - not interrupted")])
 def test_a_failed_interrupt_posts_no_handoff(panel_ctx, tg, fake_core, moves, status, reason,
                                              toast):
     pctx, panel = panel_ctx
@@ -1266,7 +1266,7 @@ def test_handed_off_card_note(ctx, tg, fake_core, moves):
     bot.handle_update(ctx, press("s:42:h"))
     text = worlds.untag(edits(tg)[0]["text"])
     assert text.split("\n")[1] == "Ended - handed_off 10m ago"
-    assert "Continued on Mac Studio: <code>tether continue 42</code>" in text.split("\n")
+    assert "Continued on Mac Studio: <code>mooring continue 42</code>" in text.split("\n")
     assert "claude" not in text  # the command holds the session number only
     row["end_reason"] = "exited"  # an ended row that was not handed off has no such note
     bot.handle_update(ctx, press("s:42:h", cb_id="cb2"))

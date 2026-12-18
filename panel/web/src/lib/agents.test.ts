@@ -45,7 +45,7 @@ describe('agents', () => {
     expect(agentsOf({ agents: null })).toEqual([])
   })
 
-  it("gives an entry's modes in Tether's order, none without an entry", () => {
+  it("gives an entry's modes in Mooring's order, none without an entry", () => {
     expect(modesOf(agentEntry(machine, 'claude'))).toEqual(['ask', 'auto_edit', 'plan', 'auto', 'allowed_only', 'full'])
     expect(modesOf(agentEntry(machine, 'codex'))).toEqual(['ask', 'auto_edit', 'allowed_only', 'full'])
     expect(modesOf(null)).toEqual([])
@@ -109,7 +109,7 @@ describe('agents', () => {
     expect(startable({ ...base, signed_in: false })).toBe(false)
     expect(startable({ ...base, below_min: true })).toBe(false)
     expect(offLine('hermes', null, 'MacBook'))
-      .toBe("Hermes is off on MacBook - turn it on in Tether's Agents settings")
+      .toBe("Hermes is off on MacBook - turn it on in Mooring's Agents settings")
   })
 
   it("has each agent's sign-in line, none for an unknown one", () => {

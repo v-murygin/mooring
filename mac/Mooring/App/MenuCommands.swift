@@ -197,13 +197,13 @@ final class MenuCommands {
         }
     }
 
-    /// Writes the file that continues a handed-over session through `tether continue` and opens it
+    /// Writes the file that continues a handed-over session through `mooring continue` and opens it
     /// with Terminal, after sweeping old ones; a fixture writes it and opens nothing. A failure is
     /// kept for the menu and answered, else nil.
     @discardableResult
     func openHandoffInTerminal(sessionID: Int) -> String? {
-        guard let cli = status.tetherCLI() else {
-            let line = "Open in Terminal failed: tether was not found"
+        guard let cli = status.mooringCLI() else {
+            let line = "Open in Terminal failed: mooring was not found"
             fail(line)
             return line
         }
@@ -215,11 +215,11 @@ final class MenuCommands {
         return failure
     }
 
-    /// Writes the file that signs an agent's account in through `tether accounts signin` and opens
+    /// Writes the file that signs an agent's account in through `mooring accounts signin` and opens
     /// it with Terminal, after sweeping old ones; a fixture writes it and opens nothing. Only an
     /// agent the status lists reaches the file. Answers why it could not, or nil.
     func openSignInInTerminal(agent: String, id: Int) -> String? {
-        guard let cli = status.tetherCLI() else { return "Sign In failed: tether was not found" }
+        guard let cli = status.mooringCLI() else { return "Sign In failed: mooring was not found" }
         let terminal: any TerminalOpening = if case .live = environment { WorkspaceTerminal() } else { NoTerminal() }
         return SignInTerminalFile.open(
             agent: agent, id: id, cli: cli, knownAgents: status.agent?.agents.map(\.agent) ?? [],

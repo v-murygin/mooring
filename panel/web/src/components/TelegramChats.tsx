@@ -23,7 +23,7 @@ const failure = (err: unknown, fallback: string) =>
 export function chatsFooter(botName: string, count: number): string {
   return count === 0
     ? `No chat is linked yet. Send /start to ${botName} in Telegram, then Link a chat with the code it answers.`
-    : 'A linked chat gets the notices and can control Tether. The bell turns its notices off.'
+    : 'A linked chat gets the notices and can control Mooring. The bell turns its notices off.'
 }
 
 /** The rows under the bot in Settings > Telegram: every chat linked to it, its Notices bell
@@ -95,7 +95,7 @@ export function TelegramChats({ botName, chats, onChanged }: {
       {unlinking && (
         <Confirm
           title={`Unlink ${shortName(unlinking.title)}?`}
-          detail="This chat stops getting notices and can no longer control Tether."
+          detail="This chat stops getting notices and can no longer control Mooring."
           confirmLabel="Unlink"
           destructive
           onCancel={() => setUnlinking(null)}

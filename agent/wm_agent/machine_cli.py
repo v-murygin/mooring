@@ -1,4 +1,4 @@
-"""`tether machine rename <name>`: rename this Mac on the platform."""
+"""`mooring machine rename <name>`: rename this Mac on the platform."""
 import argparse
 import logging
 import sys
@@ -43,7 +43,7 @@ def rename(name: str, *, client=None) -> dict:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="tether machine")
+    parser = argparse.ArgumentParser(prog="mooring machine")
     commands = parser.add_subparsers(dest="command", required=True)
     rename_parser = commands.add_parser("rename")
     rename_parser.add_argument("name")

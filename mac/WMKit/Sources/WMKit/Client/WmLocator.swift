@@ -7,10 +7,10 @@ public enum WmLocator {
         ToolLocator.directories(home: home).joined(separator: ":")
     }
 
-    /// The file names looked for, in this order: an agent older than the `tether` name has only `wm`.
-    public static let names = ["tether", "wm"]
+    /// The file names looked for, in this order: an agent older than the `mooring` name has only `wm`.
+    public static let names = ["mooring", "wm"]
 
-    /// `tether` in `~/.local/bin`, then in each directory of the launchd PATH in order; only then
+    /// `mooring` in `~/.local/bin`, then in each directory of the launchd PATH in order; only then
     /// `wm` in the same directories.
     public static func locate(home: URL, isExecutable: (URL) -> Bool) -> URL? {
         ToolLocator.locate(names: names, home: home, isExecutable: isExecutable)

@@ -4,7 +4,7 @@ public enum DoctorFixTarget: Equatable, Sendable {
     case ctl(CtlAction)
     /// A Settings tab, with the action it starts once it shows.
     case open(SettingsTab, SettingsAction?)
-    /// `tether accounts signin <agent> <id>` in a Terminal window, through `SignInTerminalFile`.
+    /// `mooring accounts signin <agent> <id>` in a Terminal window, through `SignInTerminalFile`.
     case signIn(agent: String, id: Int)
 }
 

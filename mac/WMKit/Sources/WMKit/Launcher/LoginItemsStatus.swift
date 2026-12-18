@@ -1,7 +1,7 @@
 import Foundation
 import ServiceManagement
 
-/// Whether the owner switched Tether off in System Settings > General > Login Items & Extensions.
+/// Whether the owner switched Mooring off in System Settings > General > Login Items & Extensions.
 public protocol LoginItemsStatusReading: Sendable {
     /// True only while macOS holds the agent's LaunchAgent for the owner's approval.
     func agentBlocked(plist: URL) -> Bool

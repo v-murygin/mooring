@@ -79,7 +79,7 @@ def install_caffeinate(bin_dir: Path, log: Path) -> Path:
 
 
 class FakeJoinCore:
-    """Core's connect-request routes as `tether join` calls them. `create` answers the create;
+    """Core's connect-request routes as `mooring join` calls them. `create` answers the create;
     `polls` answer the polls in order, the last one repeating; `cancel` answers a cancel. An
     answer is `(status, body)`, an exception to raise, or a callable that returns either.
     `sent` records every call."""

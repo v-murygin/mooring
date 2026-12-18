@@ -24,14 +24,14 @@ END_REASONS = (
 # An agent is what a Mac reports: core holds no list of them, only the shape of a name.
 AGENT_RX = re.compile(r"[a-z][a-z0-9-]{0,31}")
 # An effort is the model's own (`machines.check_catalog`): core checks only its shape, the panel
-# relay's rule. A model that lists no efforts takes Tether's levels, as the agent does.
+# relay's rule. A model that lists no efforts takes Mooring's levels, as the agent does.
 EFFORT_RX = re.compile(r"[A-Za-z0-9._-]{1,32}")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # The id an agent gives its conversation: a UUID for Claude, else letters, digits and `_.:-`, never
 # a leading dash (it would read as a flag).
 UUID_RX = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
 AGENT_SESSION_ID_RX = re.compile(r"[A-Za-z0-9_.:][A-Za-z0-9_.:-]{0,127}")
-# Tether's own mode names; which of them an agent keeps is in its `agents` entry.
+# Mooring's own mode names; which of them an agent keeps is in its `agents` entry.
 PERMISSION_MODES = ("ask", "auto_edit", "plan", "auto", "allowed_only", "full")
 # The usage windows an account keeps; `agent.usage` names them by these kinds.
 USAGE_KINDS = ("five_hour", "seven_day")

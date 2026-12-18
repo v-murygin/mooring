@@ -4,24 +4,24 @@ import Testing
 
 struct SignInTerminalFileTests {
     private let folder = TempFolder()
-    private let cli = URL(fileURLWithPath: "/Users/owner/.local/bin/tether")
+    private let cli = URL(fileURLWithPath: "/Users/owner/.local/bin/mooring")
     private let known = ["claude", "codex", "hermes", "agy", "opencode"]
 
     @Test func textHoldsOnlyIdsAndCli() throws {
         #expect(SignInTerminalFile.fileName(agent: "codex", id: 2) == "wm-signin-codex-2.command")
         #expect(SignInTerminalFile.text(cli: cli, agent: "codex", id: 2)
-            == "#!/bin/zsh\nexec '/Users/owner/.local/bin/tether' accounts signin codex 2\n")
+            == "#!/bin/zsh\nexec '/Users/owner/.local/bin/mooring' accounts signin codex 2\n")
         let url = try #require(try SignInTerminalFile.write(in: folder.url, cli: cli, agent: "codex", id: 2, knownAgents: known))
         #expect(url.lastPathComponent == "wm-signin-codex-2.command")
         #expect(try String(contentsOf: url, encoding: .utf8)
-            == "#!/bin/zsh\nexec '/Users/owner/.local/bin/tether' accounts signin codex 2\n")
+            == "#!/bin/zsh\nexec '/Users/owner/.local/bin/mooring' accounts signin codex 2\n")
     }
 
     @Test func quotesTheCliPath() {
-        let odd = URL(fileURLWithPath: "/Users/o'neil/bin/tether")
+        let odd = URL(fileURLWithPath: "/Users/o'neil/bin/mooring")
 
         #expect(SignInTerminalFile.text(cli: odd, agent: "agy", id: 1)
-            .contains("exec '/Users/o'\\''neil/bin/tether' accounts signin agy 1"))
+            .contains("exec '/Users/o'\\''neil/bin/mooring' accounts signin agy 1"))
     }
 
     @Test(arguments: [
@@ -61,11 +61,11 @@ struct SignInTerminalFileTests {
 
     @Test func anEarlierFileIsReplaced() throws {
         _ = try SignInTerminalFile.write(in: folder.url, cli: cli, agent: "codex", id: 1, knownAgents: known)
-        let other = URL(fileURLWithPath: "/opt/bin/tether")
+        let other = URL(fileURLWithPath: "/opt/bin/mooring")
 
         let url = try #require(try SignInTerminalFile.write(in: folder.url, cli: other, agent: "codex", id: 1, knownAgents: known))
 
-        #expect(try String(contentsOf: url, encoding: .utf8).contains("'/opt/bin/tether'"))
+        #expect(try String(contentsOf: url, encoding: .utf8).contains("'/opt/bin/mooring'"))
     }
 
     @Test func sweepsOldFiles() throws {

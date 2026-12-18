@@ -135,7 +135,7 @@ struct WmClientTests {
             return
         }
         #expect(outcome.reply(CtlAnswer.self) == .failed(WmFailure(
-            code: "busy", message: "Another tether action is running: restart since 05:01"
+            code: "busy", message: "Another mooring action is running: restart since 05:01"
         )))
     }
 
@@ -157,7 +157,7 @@ struct WmClientTests {
         #expect(ContinuousClock.now - started < .seconds(3))
         #expect(!isRunning(fake.text("pid")))
         #expect(WmCommand.status.timeout == .seconds(10))
-        #expect(WmOutcome.timedOut(10).problem == "tether did not answer in 10 s")
+        #expect(WmOutcome.timedOut(10).problem == "mooring did not answer in 10 s")
     }
 
     @Test func hugeOutputIsMalformedNotACrash() async throws {
@@ -331,7 +331,7 @@ struct WmClientTests {
     }
 
     @Test func aStoppedJoinOutlivesTheNormalGraceToPrintItsLastLine() async throws {
-        // Like tether during a slow create: the stop is held, then the cancel and the done line follow.
+        // Like mooring during a slow create: the stop is held, then the cancel and the done line follow.
         let fake = try FakeWm("""
             trap 'sleep 1; echo "{\\"t\\": \\"done\\", \\"ok\\": false, \\"error\\": {\\"code\\": \\"cancelled\\", \\"message\\": \\"Stopped by you\\"}}"; exit 1' TERM
             echo $$ > "$DIR/pid"

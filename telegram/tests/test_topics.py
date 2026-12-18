@@ -131,5 +131,5 @@ def test_recreate_keeps_the_old_binding_when_telegram_refuses(core, tg, routes):
 
 
 def test_url_is_the_bot_topic_link_or_none():
-    assert topics.url("tether_test_bot", 77) == "https://t.me/tether_test_bot/77"
+    assert topics.url("mooring_test_bot", 77) == "https://t.me/mooring_test_bot/77"
     assert topics.url(None, 77) is None

@@ -5,7 +5,7 @@ import Foundation
 public enum LauncherOffer: Equatable, Sendable {
     /// Nothing to offer: no reading yet, no LaunchAgents, or this copy's launcher does not verify.
     case notOffered
-    /// The jobs start tether directly: switch them to this copy's launcher.
+    /// The jobs start mooring directly: switch them to this copy's launcher.
     case switchToLauncher
     /// The jobs start through another copy's launcher, at `other`.
     case useThisCopy(other: String)
@@ -73,7 +73,7 @@ public enum LauncherEligibility {
     }
 
     /// What a new install after pairing or connecting names: this copy's launcher when it is eligible,
-    /// else what tether chooses itself. A launcher flag clears the owner's saved choice to start tether
+    /// else what mooring chooses itself. A launcher flag clears the owner's saved choice to start mooring
     /// directly, so while `launcherOff` holds the install names none.
     public static func choice(
         bundleURL: URL, home: URL, translocated: Bool, ownCheck: CodeCheckResult?, capabilities: Capabilities,
@@ -85,7 +85,7 @@ public enum LauncherEligibility {
         ) ? .use(launcher(in: bundleURL)) : .keep
     }
 
-    /// What the menu offers: the Agent tab's offer, unless the owner chose to start tether directly.
+    /// What the menu offers: the Agent tab's offer, unless the owner chose to start mooring directly.
     /// That choice stays until the owner asks for the launcher in the Agent tab.
     public static func bannerOffer(_ offer: LauncherOffer, launcherOff: Bool) -> LauncherOffer {
         launcherOff ? .notOffered : offer
@@ -140,7 +140,7 @@ public struct LoginItemsRow: Equatable, Sendable {
     public static func make(_ offer: LauncherOffer) -> LoginItemsRow? {
         switch offer {
         case .notOffered, .moveToApplications, .agentTooOld, .active: nil
-        case .switchToLauncher: LoginItemsRow(text: LoginItemsText.showAsTether, button: .updateLoginItems)
+        case .switchToLauncher: LoginItemsRow(text: LoginItemsText.showAsMooring, button: .updateLoginItems)
         case .useThisCopy(let other): LoginItemsRow(text: LoginItemsText.otherCopy(other), button: .useThisCopy)
         }
     }
@@ -166,19 +166,19 @@ public enum LoginItemsGate {
 }
 
 public enum LoginItemsText {
-    public static let showAsTether = "Show the agent as Tether in Login Items"
-    public static let blocked = "macOS blocks Tether's background items: turn Tether on in System Settings > "
+    public static let showAsMooring = "Show the agent as Mooring in Login Items"
+    public static let blocked = "macOS blocks Mooring's background items: turn Mooring on in System Settings > "
         + "General > Login Items & Extensions"
     public static let openLoginItems = "Open Login Items"
-    public static let turnOnFirst = "Turn Tether on in Login Items first."
+    public static let turnOnFirst = "Turn Mooring on in Login Items first."
 
     /// The folder of the other copy, with `~` for the home folder, so the line stays short.
     public static func otherCopy(_ path: String) -> String {
         let app = path.components(separatedBy: ".app/").first.map { $0 + ".app" } ?? path
         let folder = ((app as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
-        return "The agent starts through another copy of Tether in " + folder
+        return "The agent starts through another copy of Mooring in " + folder
     }
 
     /// The install ended well, but the plists do not start through this copy's launcher.
-    public static let notSwitched = "The agent does not start through this copy of Tether yet."
+    public static let notSwitched = "The agent does not start through this copy of Mooring yet."
 }

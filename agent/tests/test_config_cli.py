@@ -236,7 +236,7 @@ def test_file_with_an_unmanaged_key_is_refused(agent_env, capsys, text, key):
     assert code == 1
     assert answer["error"] == {
         "code": "config_unknown_key",
-        "message": f"config.toml has a key tether does not manage: {key}; edit the file by hand"}
+        "message": f"config.toml has a key mooring does not manage: {key}; edit the file by hand"}
     assert config_path().read_text() == text
     assert sorted(p.name for p in config_dir().iterdir()) == ["config.toml"]
 
@@ -310,11 +310,11 @@ def test_protected_folder_warning(agent_env, capsys):
 
 
 @pytest.mark.parametrize(("launcher", "who"), [
-    ("/Applications/Tether.app/Contents/MacOS/agent-launcher", "Tether"),
+    ("/Applications/Mooring.app/Contents/MacOS/agent-launcher", "Mooring"),
     (None, "Python"),
 ])
-def test_roots_warning_names_tether_or_python_by_shape(agent_env, capsys, launcher, who):
-    argv = install.job_argv(install.AGENT_LABEL, "/x/tether", launcher and Path(launcher))
+def test_roots_warning_names_mooring_or_python_by_shape(agent_env, capsys, launcher, who):
+    argv = install.job_argv(install.AGENT_LABEL, "/x/mooring", launcher and Path(launcher))
     plist = install.plist_path(install.AGENT_LABEL)
     plist.parent.mkdir(parents=True)
     plist.write_bytes(install.render_plist(install.AGENT_LABEL, argv, "/usr/bin"))

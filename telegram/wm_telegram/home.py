@@ -11,7 +11,7 @@ from . import actions, nav, ui
 from .core import CoreDown, CoreRefused
 from .tgapi import esc
 
-TITLE = "<b>Tether</b>"
+TITLE = "<b>Mooring</b>"
 NO_MACHINES = "No machines paired - add one in the panel"
 
 

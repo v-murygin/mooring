@@ -1,4 +1,4 @@
--- Tether core schema.
+-- Mooring core schema.
 -- Idempotent: every statement is CREATE ... IF NOT EXISTS. Once a database is deployed, a later
 -- column is `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` appended at the end of this file,
 -- never an edit to a CREATE body, because the CREATE never re-runs against a deployed database.
@@ -403,7 +403,7 @@ ALTER TABLE machines ADD COLUMN IF NOT EXISTS power jsonb;
 -- read yet; an ended session keeps its last value.
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS pr jsonb;
 -- Names that say what a field is for, for every agent: the session id, pid and pid start of the
--- agent's process; no `local` origin; Tether's own mode names (ask, auto_edit, plan, auto,
+-- agent's process; no `local` origin; Mooring's own mode names (ask, auto_edit, plan, auto,
 -- allowed_only, full) in place of Claude's. One DO block, so each step runs once and a second
 -- apply changes nothing.
 DO $$ BEGIN

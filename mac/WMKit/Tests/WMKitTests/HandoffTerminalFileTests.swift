@@ -4,7 +4,7 @@ import Testing
 
 struct HandoffTerminalFileTests {
     private let folder = TempFolder()
-    private let cli = URL(fileURLWithPath: "/Users/owner/.local/bin/tether")
+    private let cli = URL(fileURLWithPath: "/Users/owner/.local/bin/mooring")
 
     @Test func fileNameHoldsTheSessionNumber() {
         #expect(HandoffTerminalFile.fileName(sessionID: 40) == "wm-continue-40.command")
@@ -12,13 +12,13 @@ struct HandoffTerminalFileTests {
 
     @Test func textHoldsOnlyTheIdAndCli() {
         #expect(HandoffTerminalFile.text(cli: cli, sessionID: 40)
-            == "#!/bin/zsh\nexec '/Users/owner/.local/bin/tether' continue 40\n")
+            == "#!/bin/zsh\nexec '/Users/owner/.local/bin/mooring' continue 40\n")
     }
 
     @Test func quotesTheCliPath() {
-        let odd = URL(fileURLWithPath: "/Users/o'neil/bin/tether")
+        let odd = URL(fileURLWithPath: "/Users/o'neil/bin/mooring")
 
-        #expect(HandoffTerminalFile.text(cli: odd, sessionID: 7).contains("exec '/Users/o'\\''neil/bin/tether' continue 7"))
+        #expect(HandoffTerminalFile.text(cli: odd, sessionID: 7).contains("exec '/Users/o'\\''neil/bin/mooring' continue 7"))
     }
 
     @Test(arguments: [0, -1, -40, Int.min])
@@ -38,11 +38,11 @@ struct HandoffTerminalFileTests {
 
     @Test func anEarlierFileIsReplaced() throws {
         _ = try HandoffTerminalFile.write(in: folder.url, cli: cli, sessionID: 40)
-        let other = URL(fileURLWithPath: "/opt/bin/tether")
+        let other = URL(fileURLWithPath: "/opt/bin/mooring")
 
         let url = try #require(try HandoffTerminalFile.write(in: folder.url, cli: other, sessionID: 40))
 
-        #expect(try String(contentsOf: url, encoding: .utf8).contains("'/opt/bin/tether'"))
+        #expect(try String(contentsOf: url, encoding: .utf8).contains("'/opt/bin/mooring'"))
     }
 
     @Test func sweepsOldFiles() throws {

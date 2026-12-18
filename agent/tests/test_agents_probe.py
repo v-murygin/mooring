@@ -501,7 +501,7 @@ def _acp_script(probe_dir, new_answer: dict | None):
     initialize = {"protocolVersion": 1,
                   "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False},
                                          "terminal": False},
-                  "clientInfo": {"name": "tether", "version": cli.agent_version()}}
+                  "clientInfo": {"name": "mooring", "version": cli.agent_version()}}
     records = [{"header": {"agent": "hermes", "cli_version": "0.23.4",
                            "ignore_keys": ["clientInfo"]}},
                expect(request(1, "initialize", initialize)), out(result(1, ACP_INIT_RESULT)),

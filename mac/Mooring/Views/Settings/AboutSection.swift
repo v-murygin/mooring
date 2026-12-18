@@ -30,7 +30,7 @@ struct AboutSection: View {
             }
             .help(preferences.appUpdatesAutomatic
                 ? "A new release installs itself once no session runs, the agent with it."
-                : "Tether says when a release is out; you install it.")
+                : "Mooring says when a release is out; you install it.")
             if let updated = updater.updatedTo {
                 Label(AppUpdateState.updatedLine(updated), systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
@@ -162,7 +162,7 @@ struct AboutSection: View {
         }
     }
 
-    /// The menu's Update Tether: start the download, its progress here.
+    /// The menu's Update Mooring: start the download, its progress here.
     private func takeRoutedUpdate() {
         guard router.tab == .general, router.pendingAction == .updateApp else { return }
         _ = router.takeAction()

@@ -1,7 +1,7 @@
 import SwiftUI
 import WMKit
 
-/// Every coding agent Tether can run on this Mac, one line each; a line opens the agent's page.
+/// Every coding agent Mooring can run on this Mac, one line each; a line opens the agent's page.
 /// The built-in ones come from `wm tools`; each but Claude has an on/off switch, written to
 /// `disabled_agents`. The owner's ACP agents (`custom_agents`) are added, edited and removed here.
 struct AgentsTab: View {

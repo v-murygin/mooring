@@ -140,8 +140,8 @@ def event_texts(name: str, type_: str, payload: dict | None, detail: str | None)
     if type_ == "gave_up":
         return headline(notify.WARNING, "Agent keeps stopping", name), _GAVE_UP_TEXT
     if type_ == "launcher_fallback":
-        return (headline(notify.WARNING, "Agent starts without Tether", name),
-                "Tether.app is gone from the Mac, so the agent now starts directly.")
+        return (headline(notify.WARNING, "Agent starts without Mooring", name),
+                "Mooring.app is gone from the Mac, so the agent now starts directly.")
     return (headline(notify.WARNING, f"Watchdog: {type_.replace('_', ' ')}", name),
             notify.plain_line(detail))
 

@@ -172,7 +172,7 @@ def test_a_reply_to_a_type_prompt_is_typed_like_a_notice_reply(live, fake_core, 
 
     fake_core.stop()
     replies.handle_reply(live, prompt_reply("cs-42 · type a message"))
-    assert tg.sent()[-1]["text"] == "Tether's server is unreachable - not sent"
+    assert tg.sent()[-1]["text"] == "Mooring's server is unreachable - not sent"
     assert len(panel.calls) == 1
 
 
@@ -207,7 +207,7 @@ def test_a_resume_core_refuses_is_said(live, fake_core, tg):
 
     fake_core.stop()
     replies.handle_reply(live, prompt_reply("cs-42 · resume with a message"))
-    assert tg.sent()[-1]["text"] == "Tether's server is unreachable - not resumed"
+    assert tg.sent()[-1]["text"] == "Mooring's server is unreachable - not resumed"
 
 
 def test_a_reply_to_a_tag_prompt_posts_update_with_the_tag(live, fake_core, tg):
@@ -229,7 +229,7 @@ def test_a_refused_tag_says_cores_reason(live, fake_core, tg):
 
     fake_core.stop()
     replies.handle_reply(live, prompt_reply("Mac Studio (m3) · update agent to tag", "v0.2.1"))
-    assert tg.sent()[-1]["text"] == "Tether's server is unreachable - not sent"
+    assert tg.sent()[-1]["text"] == "Mooring's server is unreachable - not sent"
 
 
 @pytest.mark.parametrize("text", ["latest", "0.2.1", "v0.2", "v0.2.1-rc1", "v0.2.1 v0.2.2",
@@ -276,7 +276,7 @@ def test_resume_with_this_message_says_cores_refusal(live, fake_core, tg):
     another["callback_query"]["message"]["message_id"] = 301  # an offer not pressed before
     bot.handle_update(live, another)
     assert tg.calls[-1] == ("answer_callback", {
-        "callback_id": "cb1", "text": "Tether's server is unreachable - not resumed"})
+        "callback_id": "cb1", "text": "Mooring's server is unreachable - not resumed"})
 
 
 def test_resume_with_this_message_without_the_text_says_too_old(live, fake_core, tg):

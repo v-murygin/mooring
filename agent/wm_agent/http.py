@@ -41,7 +41,7 @@ class CoreClient:
         self.timeout = timeout
 
     def _once(self, method: str, path: str, body: dict | None, timeout: float) -> tuple[int, dict]:
-        headers = {"Content-Type": "application/json", "User-Agent": "tether-agent"}
+        headers = {"Content-Type": "application/json", "User-Agent": "mooring-agent"}
         if self._token:
             headers["Authorization"] = "Bearer " + self._token
         data = json.dumps(body).encode() if body is not None else None

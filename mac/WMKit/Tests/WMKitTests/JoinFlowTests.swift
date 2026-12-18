@@ -253,7 +253,7 @@ struct JoinFlowTests {
 
         await flow.ask()
 
-        #expect(flow.state == .failed("tether did not answer in 3 s"))
+        #expect(flow.state == .failed("mooring did not answer in 3 s"))
     }
 
     @Test func askAgainWaitsWhileAnotherActionHoldsTheAgent() async throws {
@@ -321,7 +321,7 @@ struct JoinFlowTests {
     }
 
     @Test func theFollowUpIsInstallWithTheLauncherChoiceWhenTheAgentPlistIsMissingElseRestartOrStart() throws {
-        let launcher = URL(fileURLWithPath: "/Applications/Tether.app/Contents/MacOS/agent-launcher")
+        let launcher = URL(fileURLWithPath: "/Applications/Mooring.app/Contents/MacOS/agent-launcher")
         let stopped = try ContractFiles.decode(JobState.self, "wm-status-v1.json") {
             $0 = ($0["jobs"] as! [String: Any])["agent"] as! [String: Any]
             $0["running"] = false

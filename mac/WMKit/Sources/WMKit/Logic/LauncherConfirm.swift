@@ -14,7 +14,7 @@ public enum LauncherConfirm {
     public static func make(cli: String, command: WmCommand) -> CommandConfirm {
         CommandConfirm(
             title: "Update Login Items?",
-            intro: restarts + "macOS then shows \"App Background Activity\" for Tether.",
+            intro: restarts + "macOS then shows \"App Background Activity\" for Mooring.",
             command: ([cli] + command.argv).joined(separator: " "), confirm: "Update", defaultsToCancel: false
         )
     }

@@ -11,10 +11,10 @@ set -Eeuo pipefail
 
 TEAM_ID=S5W3985ZD8
 NOTARY_PROFILE=wm-notary
-SCHEME=Tether
-APP_NAME="Tether"
-VOLUME_NAME="Tether"
-RELEASE_REPO=v-murygin/tether
+SCHEME=Mooring
+APP_NAME="Mooring"
+VOLUME_NAME="Mooring"
+RELEASE_REPO=v-murygin/mooring
 LAUNCHER_ID=com.murygin.workflow-murygin.app.agent-launcher
 # Developer ID Application of the team only: an Apple Development build of the same team fails it.
 LAUNCHER_REQUIREMENT="anchor apple generic and identifier \"$LAUNCHER_ID\" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$TEAM_ID\""
@@ -127,7 +127,7 @@ trap forget_build_copies EXIT
 
 step "Archive"
 ARCHIVE="$WORK/$SCHEME.xcarchive"
-if ! xcodebuild -project mac/Tether.xcodeproj -scheme "$SCHEME" -configuration Release \
+if ! xcodebuild -project mac/Mooring.xcodeproj -scheme "$SCHEME" -configuration Release \
         -destination 'generic/platform=macOS' -derivedDataPath "$WORK/dd" \
         -archivePath "$ARCHIVE" archive CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
         >"$WORK/archive.log" 2>&1; then
@@ -195,7 +195,7 @@ echo "launcher $LAUNCHER_ID: team $TEAM_ID, Developer ID requirement satisfied"
 
 step "Agent signature"
 AGENT="$APP/Contents/Resources/agent"
-[ -x "$AGENT/bin/tether" ] || die "the app carries no agent at $AGENT (build on Apple silicon)"
+[ -x "$AGENT/bin/mooring" ] || die "the app carries no agent at $AGENT (build on Apple silicon)"
 BINARIES=0
 while IFS= read -r -d '' file; do
     file -b "$file" | grep -q '^Mach-O' || continue
@@ -205,8 +205,8 @@ while IFS= read -r -d '' file; do
     grep -q '^Timestamp=' <<<"$SIGNATURE" || die "no secure timestamp: $file"
     BINARIES=$((BINARIES + 1))
 done < <(find "$AGENT" -type f -print0)
-AGENT_VERSION=$("$AGENT/bin/tether" --version) || die "the built-in agent does not start"
-[ "$AGENT_VERSION" = "tether $VERSION" ] || die "the built-in agent says '$AGENT_VERSION', expected tether $VERSION"
+AGENT_VERSION=$("$AGENT/bin/mooring" --version) || die "the built-in agent does not start"
+[ "$AGENT_VERSION" = "mooring $VERSION" ] || die "the built-in agent says '$AGENT_VERSION', expected mooring $VERSION"
 echo "agent: $AGENT_VERSION, $BINARIES binaries signed by team $TEAM_ID with the hardened runtime"
 
 if [ "$MODE" = preflight ]; then
@@ -247,7 +247,7 @@ notarize "$WORK/$SCHEME.zip"
 staple "$APP"
 
 step "Disk image"
-DMG_NAME="Tether-$VERSION.dmg"
+DMG_NAME="Mooring-$VERSION.dmg"
 DMG="$OUT/$DMG_NAME"
 mkdir "$WORK/dmg"
 ditto "$APP" "$WORK/dmg/$APP_NAME.app"

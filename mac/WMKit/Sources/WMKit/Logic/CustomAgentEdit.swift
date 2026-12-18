@@ -3,7 +3,7 @@ import Foundation
 /// The rules of the Agents tab: which agents have an on/off switch, the lists a switch or an edit
 /// writes, and the Add Agent sheet's fields, checked as `wm config set custom_agents` checks them.
 public enum CustomAgentEdit {
-    /// The agents Tether ships a profile for; a custom agent takes none of these names.
+    /// The agents Mooring ships a profile for; a custom agent takes none of these names.
     public static let builtIn = ["claude", "codex", "hermes", "agy", "opencode"]
     /// Claude has no off switch.
     public static let alwaysOn = "claude"

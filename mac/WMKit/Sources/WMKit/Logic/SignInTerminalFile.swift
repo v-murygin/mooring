@@ -1,7 +1,7 @@
 import Foundation
 
 /// The `.command` file Terminal opens to sign an agent's account in. It holds the path of
-/// `tether`, an agent name the agent's status lists and the account number, nothing else.
+/// `mooring`, an agent name the agent's status lists and the account number, nothing else.
 public enum SignInTerminalFile {
     public static let prefix = "wm-signin-"
     public static let maxAge: TimeInterval = 86_400

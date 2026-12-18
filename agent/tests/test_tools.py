@@ -370,7 +370,7 @@ def test_run_busy_exits_4(agent_env, tmp_path, monkeypatch):
     assert code == 4
     assert events == [{"t": "done", "ok": False, "exit": None, "seconds": 0.0,
                        "error": {"code": "busy",
-                                 "message": f"Another tether action is running: restart since {since}"},
+                                 "message": f"Another mooring action is running: restart since {since}"},
                        "tool": None}]
     contract.assert_shape(events[0], contract.load_lines("wm-tools-run-v1.jsonl")[-1])
     assert control_lock.holder() is None
@@ -416,8 +416,8 @@ def test_run_unknown_tool_and_no_action():
                                  "message": ("No tool named vim; known: claude, codex, hermes, agy, "
                                             "opencode, cswap, tmux, uv, git, gh, brew")},
                        "tool": None}]
-    for action_id, why in (("install", COPY), ("update", "tether has no such action for it"),
-                           ("frobnicate", "tether has no such action for it")):
+    for action_id, why in (("install", COPY), ("update", "mooring has no such action for it"),
+                           ("frobnicate", "mooring has no such action for it")):
         code, events = run("brew", action_id)
         assert code == 1 and len(events) == 1 and events[0]["exit"] is None
         assert events[0]["error"] == {
@@ -693,9 +693,9 @@ def _rows(**found):
     return [{"id": tool_id, "found": ok} for tool_id, ok in found.items()]
 
 
-def test_the_agent_inside_tether_app_does_not_list_uv(monkeypatch):
+def test_the_agent_inside_mooring_app_does_not_list_uv(monkeypatch):
     rows = _rows(tmux=True, uv=True, git=True, gh=True, brew=True)
-    monkeypatch.setattr(tools.bundle, "agent_dir", lambda: Path("/Applications/Tether.app/Contents/Resources/agent"))
+    monkeypatch.setattr(tools.bundle, "agent_dir", lambda: Path("/Applications/Mooring.app/Contents/Resources/agent"))
     assert [row["id"] for row in tools.shown(rows)] == ["tmux", "git", "gh"]
     monkeypatch.setattr(tools.bundle, "agent_dir", lambda: None)
     assert [row["id"] for row in tools.shown(rows)] == ["tmux", "uv", "git", "gh"]

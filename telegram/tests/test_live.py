@@ -80,5 +80,5 @@ def test_a_refusal_is_toasted_and_core_down_keeps_the_confirm(ctx, tg, fake_core
     fake_core.stop()
     tg.calls.clear()
     bot.handle_update(ctx, press("lxc:7", cb_id="cb2"))
-    assert answers(tg) == ["Tether's server is unreachable - not stopped"]
+    assert answers(tg) == ["Mooring's server is unreachable - not stopped"]
     assert markups(tg) == []

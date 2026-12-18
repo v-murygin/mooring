@@ -243,7 +243,7 @@ def test_a_socket_path_over_the_limit_refuses_before_tmux(lab, monkeypatch):
     assert not tmux.has_session("cs-9") and lab.runtime.attached == []
 
 
-def test_a_tether_call_from_claude_behind_a_forking_cswap_belongs_to_its_session(lab, tmp_path):
+def test_a_mooring_call_from_claude_behind_a_forking_cswap_belongs_to_its_session(lab, tmp_path):
     ctx = lab.ctx_with(cswap_active=2, cswap_forks=True)
     assert make_handlers(ctx)["start"](lab.start_args(session_id=9, account=3)).status == "done"
     (claude,) = lab.claude_records()
@@ -255,7 +255,7 @@ def test_a_tether_call_from_claude_behind_a_forking_cswap_belongs_to_its_session
     client = FakeClient(default={SESSIONS: {"session_id": 77, "generation": 0, "attached": False}})
     attributor = Attributor(client, ctx.session_map,
                             ExternalTracker(client, spool_dir=tmp_path / "ext"))
-    # `claude_ancestor` of a `tether ask` run by that claude is claude, not cswap
+    # `claude_ancestor` of a `mooring ask` run by that claude is claude, not cswap
     item = attributor.attribute({
         "event_id": "e1", "type": "wm.ask", "at": "2026-11-20T12:00:00+00:00",
         "agent_pid": claude["pid"], "agent_pid_start": "2026-11-20T11:00:00+00:00",
@@ -569,7 +569,7 @@ def test_acp_launch_env_and_strip(lab, agent_env, monkeypatch):
         assert env[name] is None, name
     assert env["HERMES_HOME"] == "/hermes-home"  # the agent's own config stays its own
     assert ctx.session_map.get(9).agent == "hermes"
-    # a Tether mode the profile does not map is refused
+    # a Mooring mode the profile does not map is refused
     refused = make_handlers(ctx)["start"]({**args, "session_id": 10, "permission_mode": "plan"})
     assert (refused.status, refused.detail) == ("failed", "bad_permission_mode")
 

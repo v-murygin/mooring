@@ -368,7 +368,7 @@ def test_codex_handoff_to_mac(core_server, owner, paired, codex_agent, work, fak
     assert "command_id" in owner.post(f"/api/sessions/{sid}/handoff")
     session = wait_state(owner, sid, "ended")
     assert session["end_reason"] == "handed_off"
-    # a command to copy holds only ids, and account 2 needs its home: `tether continue` alone
+    # a command to copy holds only ids, and account 2 needs its home: `mooring continue` alone
     assert session["continue_command"] is None
     record = wait_for(lambda: handoff.read(sid), 20, "the handoff record")
     assert (record.agent, record.agent_session_id, record.account) == ("codex", thread_id, 2)

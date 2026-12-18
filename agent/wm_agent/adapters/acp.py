@@ -44,7 +44,7 @@ One `<program> acp` per session, one JSON-RPC 2.0 message per line.
   the effort) and ack once the agent answered: `ok`, with `agent.mode` or `agent.model` when
   the value changed; an error answer acks `refused`. A profile whose modes are permission
   files read at start (`mode_files`, OpenCode) acks `set_mode` `start_only` and writes nothing.
-  Several Tether modes may share an agent value (OpenCode's `build`): the session's own mode
+  Several Mooring modes may share an agent value (OpenCode's `build`): the session's own mode
   is kept while the agent runs its value. A `config_option_update` or
   `current_mode_update` that changes the mode or the model outside a `set_*` sends `agent.mode`
   or `agent.model` too.
@@ -53,7 +53,7 @@ One `<program> acp` per session, one JSON-RPC 2.0 message per line.
   live or from a `session/load` start's replay (which goes out as no live item), as
   `Outgoing.replay`: each item an update after the first `after` touched, whole, the count of
   updates, and the adapter's token as the stream they count in.
-- Any other request of the agent (`fs/*`, `terminal/*`) gets a JSON-RPC error: Tether is no
+- Any other request of the agent (`fs/*`, `terminal/*`) gets a JSON-RPC error: Mooring is no
   file system and no terminal.
 - `adopt` takes up a process another adapter began: nothing is written. A replayed permission
   request or update of a turn (a chunk, a tool call, a plan) opens a running turn silently, and
@@ -87,7 +87,7 @@ log = logging.getLogger("wm.adapter.acp")
 STARTS = ("new", "resume", "fork")
 ALLOW, ALLOW_ALWAYS, DENY = "allow", "allow_always", "deny"
 CANCELLED = "cancelled"
-# A Tether decision to the ACP option kinds that answer it, the first offered taken.
+# A Mooring decision to the ACP option kinds that answer it, the first offered taken.
 OPTION_KINDS = {ALLOW: ("allow_once",), ALLOW_ALWAYS: ("allow_always",),
                 DENY: ("reject_once", "reject_always")}
 APPROVAL_KIND = {"edit": "edit", "execute": "command"}
@@ -100,10 +100,10 @@ TOOL_END = {"interrupted": "cancelled", "failed": "error"}
 TOOL_NAME_MAX = 64
 METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
-UNHANDLED = "Tether does not handle this request"
+UNHANDLED = "Mooring does not handle this request"
 # The ids of `begin`'s requests, so an adapter that adopts a process knows their answers.
-INITIALIZE_ID = "tether-init"
-SESSION_ID = "tether-session"
+INITIALIZE_ID = "mooring-init"
+SESSION_ID = "mooring-session"
 ANSWERED_MAX = 1024
 COMMANDS_MAX = 256
 
@@ -161,7 +161,7 @@ class _Request:
     def __init__(self, rpc_id: int | str, tool_call_id: str, options: dict[str, str]) -> None:
         self.rpc_id = rpc_id
         self.tool_call_id = tool_call_id
-        # Tether decision to the agent's optionId.
+        # Mooring decision to the agent's optionId.
         self.options = options
 
 
@@ -217,7 +217,7 @@ class AcpAdapter:
         # `session/load`'s replay runs until its answer: no live items.
         self._loading = False
         self._setup_pending = 0
-        # The open turn: Tether's prompt number, and whether it was interrupted.
+        # The open turn: Mooring's prompt number, and whether it was interrupted.
         self._turn_id = 0
         self._turn: int | None = None
         self._interrupted = False
@@ -503,7 +503,7 @@ class AcpAdapter:
             out.events.append(self._event("agent.model", {"model": model, "effort": effort}))
 
     def _agent_mode(self) -> str | None:
-        """The Tether mode the agent's current value maps to, the session's own first, or
+        """The Mooring mode the agent's current value maps to, the session's own first, or
         None."""
         modes = sorted(self.profile.modes.items(), key=lambda item: item[0] != self.mode)
         if self.profile.modes_by == "set_mode":
@@ -814,7 +814,7 @@ class AcpAdapter:
 
     @staticmethod
     def _options(offered: object) -> dict[str, str]:
-        """Tether decision to the agent's optionId, in the order `allow`, `allow_always`,
+        """Mooring decision to the agent's optionId, in the order `allow`, `allow_always`,
         `deny`, each only when the agent offers a kind of it."""
         offered = [o for o in offered if isinstance(o, dict)
                    and isinstance(o.get("optionId"), str)] if isinstance(offered, list) else []
@@ -884,7 +884,7 @@ class AcpAdapter:
                  state: object = None, kind: str | None = None) -> str:
         """A request with an id no other adapter of the session uses."""
         self._next_request += 1
-        rpc_id = f"tether-{self._token}-{self._next_request}"
+        rpc_id = f"mooring-{self._token}-{self._next_request}"
         self._own[rpc_id] = (kind or method, ack, state)
         return self._line(rpc_id, method, params)
 
@@ -896,7 +896,7 @@ class AcpAdapter:
             ack, state, kind)
 
     def _set_mode_line(self, mode: str, own: tuple[str, str | None, object]) -> str:
-        """A Tether mode's value, by the profile's way of setting it."""
+        """A Mooring mode's value, by the profile's way of setting it."""
         kind, ack, state = own
         config_id, value = self.profile.modes[mode]
         if self.profile.modes_by == "set_mode":

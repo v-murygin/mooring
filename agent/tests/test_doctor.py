@@ -142,7 +142,7 @@ def _catalog(mac, agent: str, **changes) -> list[dict]:
 
 
 def _agent_missing(d, agent: str) -> None:
-    """An agent the running agent offers, which tether no longer finds."""
+    """An agent the running agent offers, which mooring no longer finds."""
     d.missing.add(agent)
     d.mac.write_status(agents=_catalog(d.mac, agent))
 
@@ -325,7 +325,7 @@ def test_the_human_summary_counts_unknown_checks(doc, mac, capsys, monkeypatch):
     doc.patch_main(monkeypatch)
     assert doctor.main([]) == 0
     assert capsys.readouterr().out.splitlines()[0] == (
-        f"tether doctor: 0 errors, 0 warnings, 0 notes, {len(LAUNCHD_CHECKS)} unknown")
+        f"mooring doctor: 0 errors, 0 warnings, 0 notes, {len(LAUNCHD_CHECKS)} unknown")
 
 
 def test_not_loaded_with_no_answer_on_disabled_is_unknown(doc, mac):
@@ -475,9 +475,9 @@ def test_roots_protected_text(agent_env):
 
 
 def test_launcher_check_pass_and_fail_with_repair(doc, mac, monkeypatch, tmp_path):
-    assert doc.results()["launcher"]["detail"] == "Starts tether directly"
+    assert doc.results()["launcher"]["detail"] == "Starts mooring directly"
     fixture = {c["id"]: c for c in contract.load("wm-doctor-v1.json")["checks"]}
-    assert fixture["launcher"]["detail"] == "Starts tether directly"     # the wm shape, as the note
+    assert fixture["launcher"]["detail"] == "Starts mooring directly"     # the wm shape, as the note
     path = mac.install_app()
     mac.use_launcher(path)
     results = doc.results()
@@ -486,21 +486,21 @@ def test_launcher_check_pass_and_fail_with_repair(doc, mac, monkeypatch, tmp_pat
     mac.codesign_rc = 3
     result = doc.results()["launcher"]
     assert (result["ok"], result["fix"]["action"]) == (False, "repair")
-    assert result["detail"] == (f"Not a Tether launcher: {path} "
+    assert result["detail"] == (f"Not a Mooring launcher: {path} "
                                 "(signature check failed: code failed to satisfy)")
     path.unlink()
     result = doc.results()["launcher"]
-    assert result["detail"] == f"Not a Tether launcher: {path} (not found)"
+    assert result["detail"] == f"Not a Mooring launcher: {path} (not found)"
     assert result["fix"] == doctor.REPAIR
     status_cli.plist_path(install.AGENT_LABEL).unlink()
     assert doc.results()["launcher"]["ok"] is True
 
 
-def test_roots_protected_names_tether_or_python_by_shape(doc, mac):
+def test_roots_protected_names_mooring_or_python_by_shape(doc, mac):
     _protected_root(mac)
     assert doc.results()["roots_protected"]["fix"]["text"] == protected_note("Python")
     mac.use_launcher(mac.install_app())
-    assert doc.results()["roots_protected"]["fix"]["text"] == protected_note("Tether")
+    assert doc.results()["roots_protected"]["fix"]["text"] == protected_note("Mooring")
     status_cli.plist_path(install.AGENT_LABEL).unlink()
     assert doc.results()["roots_protected"]["fix"]["text"] == protected_note("Python")
 
@@ -563,7 +563,7 @@ def test_human_form_lists_failing_first(doc, capsys, monkeypatch):
     assert doctor.main([]) == 1
     lines = capsys.readouterr().out.splitlines()
     assert lines[:7] == [
-        "tether doctor: 1 errors, 1 warnings, 1 notes",
+        "mooring doctor: 1 errors, 1 warnings, 1 notes",
         "FAIL error tmux is installed: Not found",
         "           fix: Install tmux",
         "FAIL warn  No agent thread is stuck: Stuck: pane-monitor",
@@ -571,7 +571,7 @@ def test_human_form_lists_failing_first(doc, capsys, monkeypatch):
         "FAIL info  Running on this Mac's own screen: Background",
         "           fix: Run over SSH: Keychain checks are unknown here",
     ]
-    assert lines[7] == "ok         tether is the one launchd runs: " + doc.mac.wm
+    assert lines[7] == "ok         mooring is the one launchd runs: " + doc.mac.wm
     assert len(lines) == 7 + len(doctor.CHECK_IDS) - 3
 
 

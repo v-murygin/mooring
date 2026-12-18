@@ -68,8 +68,8 @@ public final class RelaunchNotice: RelaunchNoticing {
 
     public nonisolated static func request(version: SemVer) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
-        content.title = "Tether did not open again"
-        content.body = "Tether \(version) is installed. Open it from the Applications folder."
+        content.title = "Mooring did not open again"
+        content.body = "Mooring \(version) is installed. Open it from the Applications folder."
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
         return UNNotificationRequest(identifier: id, content: content, trigger: trigger)
     }

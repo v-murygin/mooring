@@ -4,7 +4,7 @@ import SwiftUI
 import WMKit
 
 /// How the agent shows in Login Items: the switch to or from this copy's launcher, the block macOS
-/// keeps while the owner turned Tether off there, and what the launcher means for folder access.
+/// keeps while the owner turned Mooring off there, and what the launcher means for folder access.
 struct LoginItemsSection: View {
     /// What holds the agent; nil while nothing does.
     let lockReason: String?

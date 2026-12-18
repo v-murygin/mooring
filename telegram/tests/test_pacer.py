@@ -145,7 +145,7 @@ def test_a_429_in_the_delivery_holds_the_next_press(telegram, holder, now, fake_
 
 
 def test_a_rate_limited_topic_holds_the_main_chat_send_too(telegram, holder, now, fake_core):
-    holder.set_profile(True, "tether_test_bot")
+    holder.set_profile(True, "mooring_test_bot")
     telegram.fail("createForumTopic", too_many(17))
     notice = {**row(7), "session_id": 5, "topic": {"message_thread_id": None, "name": "Fix"}}
     sleeps = deliver(fake_core, holder, now, [notice], passes=1, advance=False,

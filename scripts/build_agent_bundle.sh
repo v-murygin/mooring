@@ -1,7 +1,7 @@
 #!/bin/bash
-# Builds the agent Tether.app carries: a standalone Python (python-build-standalone, pinned and
+# Builds the agent Mooring.app carries: a standalone Python (python-build-standalone, pinned and
 # checked by sha256) with the agent and its locked dependencies installed into it, and
-# bin/tether and bin/wm, which `~/.local/bin/tether` and `wm` link to.
+# bin/mooring and bin/wm, which `~/.local/bin/mooring` and `wm` link to.
 #
 #   scripts/build_agent_bundle.sh <out dir>
 #
@@ -56,7 +56,7 @@ trap 'rm -f "$REQS"' EXIT
 "$PY" -I -m pip uninstall --quiet --yes pip
 
 # What the agent never uses: tests, Tk, IDLE, dbm, the installers, the headers and pip's own
-# tether and wm scripts, whose shebang names this build folder. python3 is
+# mooring and wm scripts, whose shebang names this build folder. python3 is
 # linked statically, so libpython is only for embedding.
 rm -rf "$LIB/test" "$LIB/idlelib" "$LIB/tkinter" "$LIB/turtledemo" "$LIB/ensurepip" \
     "$LIB/pydoc_data" "$LIB/lib2to3" "$LIB/turtle.py" "$LIB"/config-* \
@@ -65,12 +65,12 @@ rm -rf "$LIB/test" "$LIB/idlelib" "$LIB/tkinter" "$LIB/turtledemo" "$LIB/ensurep
     "$OUT/python/lib/pkgconfig" "$OUT/python/bin"/idle* "$OUT/python/bin"/pydoc* \
     "$OUT/python/lib"/libpython* "$OUT/python/lib"/libtcl* "$LIB/lib-dynload"/_dbm.* "$LIB/dbm" \
     "$OUT/python/bin"/pip* "$OUT/python/bin/python$PY_MINOR-config" "$OUT/python/bin/python3-config" \
-    "$OUT/python/bin/tether" "$OUT/python/bin/wm"
+    "$OUT/python/bin/mooring" "$OUT/python/bin/wm"
 find "$OUT/python" -name __pycache__ -type d -prune -exec rm -rf {} +
 "$PY" -I -m compileall -q -j 0 --invalidation-mode unchecked-hash "$OUT/python/lib" >/dev/null
 
 mkdir -p "$OUT/bin"
-cat > "$OUT/bin/tether.py" <<'EOF'
+cat > "$OUT/bin/mooring.py" <<'EOF'
 import os
 import sys
 
@@ -78,16 +78,16 @@ from wm_agent.cli import main
 
 # The path the owner typed, as a console script would have it: the watchdog restarts itself
 # with it.
-sys.argv[0] = os.environ.pop("TETHER_ARGV0", sys.argv[0])
+sys.argv[0] = os.environ.pop("MOORING_ARGV0", sys.argv[0])
 sys.exit(main())
 EOF
-cat > "$OUT/bin/tether" <<'EOF'
+cat > "$OUT/bin/mooring" <<'EOF'
 #!/bin/sh
-# The agent on the Python next to it; ~/.local/bin/tether and wm link here.
+# The agent on the Python next to it; ~/.local/bin/mooring and wm link here.
 here=$(dirname "$(/bin/realpath "$0")")
-TETHER_ARGV0=$0 exec "$here/../python/bin/python3" -I -B "$here/tether.py" "$@"
+MOORING_ARGV0=$0 exec "$here/../python/bin/python3" -I -B "$here/mooring.py" "$@"
 EOF
-chmod 755 "$OUT/bin/tether"
-cp "$OUT/bin/tether" "$OUT/bin/wm"
+chmod 755 "$OUT/bin/mooring"
+cp "$OUT/bin/mooring" "$OUT/bin/wm"
 
-"$OUT/bin/tether" --version
+"$OUT/bin/mooring" --version

@@ -285,7 +285,7 @@ def test_core_down_says_nothing_was_done(ctx, tg, fake_core, clock):
     fake_core.stop()
     for data in ("pa:42:1", "pac:42:1"):
         bot.handle_update(ctx, press(data))
-    assert answers(tg) == ["Tether's server is unreachable - not switched"] * 2
+    assert answers(tg) == ["Mooring's server is unreachable - not switched"] * 2
     assert edits(tg) == []
 
 

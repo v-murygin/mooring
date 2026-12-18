@@ -584,7 +584,7 @@ def test_test_notice_counts_its_chats(conn, monkeypatch):
     rows = conn.execute("SELECT chat_id, title, text FROM notifications ORDER BY id").fetchall()
     conn.rollback()
     assert [tuple(r.values()) for r in rows] == [
-        (None, "ℹ️ Test message · Tether", "Notices from Tether arrive in this chat.")]
+        (None, "ℹ️ Test message · Mooring", "Notices from Mooring arrive in this chat.")]
     assert [c for _, c in _claims(conn)] == [CHAT, OTHER]
     assert call(conn, "POST", "/api/telegram/test", TELEGRAM_TOKEN) == (
         403, {"detail": "Only the panel can do this"})

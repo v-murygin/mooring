@@ -13,7 +13,7 @@ DEVELOPER_ID = (
     'certificate leaf[subject.OU] = "S5W3985ZD8"')
 
 
-def make_launcher(folder: Path, app: str = "Tether.app", *, executable: bool = True) -> Path:
+def make_launcher(folder: Path, app: str = "Mooring.app", *, executable: bool = True) -> Path:
     path = folder / app / "Contents" / "MacOS" / "agent-launcher"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("#!/bin/sh\n")
@@ -27,7 +27,7 @@ def codesign_calls(agent_env) -> list[list[str]]:
 
 def test_verify_good_path_passes(agent_env):
     system = make_launcher(launcher.SYSTEM_APPLICATIONS)
-    personal = make_launcher(agent_env.home / "Applications", "Tether Beta.app")
+    personal = make_launcher(agent_env.home / "Applications", "Mooring Beta.app")
     assert launcher.verify(system) is None
     assert launcher.verify(personal) is None
     assert len(codesign_calls(agent_env)) == 2
@@ -35,9 +35,9 @@ def test_verify_good_path_passes(agent_env):
 
 @pytest.mark.parametrize("place", [
     pytest.param(lambda home: make_launcher(
-        home / "Library/Developer/Xcode/DerivedData/Tether-abc/Build/Products/Debug"),
+        home / "Library/Developer/Xcode/DerivedData/Mooring-abc/Build/Products/Debug"),
         id="derived-data"),
-    pytest.param(lambda home: Path("/Volumes/X/Tether.app" + launcher.SUFFIX), id="volume"),
+    pytest.param(lambda home: Path("/Volumes/X/Mooring.app" + launcher.SUFFIX), id="volume"),
     pytest.param(lambda home: make_launcher(launcher.SYSTEM_APPLICATIONS / "A"), id="nested"),
     pytest.param(lambda home: make_launcher(home / "Desktop"), id="desktop"),
 ])
@@ -48,7 +48,7 @@ def test_verify_wrong_folder(agent_env, place):
 
 
 def test_verify_a_folder_that_is_not_an_app(agent_env):
-    path = launcher.SYSTEM_APPLICATIONS / "Tether" / "Contents" / "MacOS" / "agent-launcher"
+    path = launcher.SYSTEM_APPLICATIONS / "Mooring" / "Contents" / "MacOS" / "agent-launcher"
     path.parent.mkdir(parents=True)
     path.write_text("")
     path.chmod(0o755)
@@ -58,7 +58,7 @@ def test_verify_a_folder_that_is_not_an_app(agent_env):
 def test_verify_not_executable_or_missing(agent_env):
     plain = make_launcher(launcher.SYSTEM_APPLICATIONS, executable=False)
     assert launcher.verify(plain) == "not found"
-    missing = Path(str(agent_env.home / "Applications" / "Tether.app") + launcher.SUFFIX)
+    missing = Path(str(agent_env.home / "Applications" / "Mooring.app") + launcher.SUFFIX)
     assert launcher.verify(missing) == "not found"
     folder = launcher.SYSTEM_APPLICATIONS / "Other.app" / "Contents" / "MacOS" / "agent-launcher"
     folder.mkdir(parents=True)
@@ -106,11 +106,11 @@ def test_shape_of_reads_the_plist(agent_env, tmp_path):
     assert launcher.shape_of(plist) == (None, None)
     plist.write_text("not a plist")
     assert launcher.shape_of(plist) == (None, None)
-    argv = install.job_argv(install.AGENT_LABEL, "/x/tether", None)
+    argv = install.job_argv(install.AGENT_LABEL, "/x/mooring", None)
     plist.write_bytes(install.render_plist(install.AGENT_LABEL, argv, "/usr/bin"))
     assert launcher.shape_of(plist) == ("wm", None)
-    path = "/Applications/Tether.app/Contents/MacOS/agent-launcher"
-    argv = install.job_argv(install.AGENT_LABEL, "/x/tether", Path(path))
+    path = "/Applications/Mooring.app/Contents/MacOS/agent-launcher"
+    argv = install.job_argv(install.AGENT_LABEL, "/x/mooring", Path(path))
     plist.write_bytes(install.render_plist(install.AGENT_LABEL, argv, "/usr/bin"))
     assert launcher.shape_of(plist) == ("launcher", path)
 

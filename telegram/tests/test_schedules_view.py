@@ -114,7 +114,7 @@ def test_empty_list_and_core_down(ctx, tg, fake_core, world):
     assert rows(edits(tg)[0]["reply_markup"]) == [[("Home", "h")]]
     fake_core.stop()
     bot.handle_update(ctx, press("tl:0"))
-    assert edits(tg)[1]["text"] == "Tether's server is unreachable"
+    assert edits(tg)[1]["text"] == "Mooring's server is unreachable"
     assert rows(edits(tg)[1]["reply_markup"]) == [[("Retry", "tl:0"), ("Home", "h")]]
 
 
@@ -317,7 +317,7 @@ def test_run_now_core_down_keeps_the_confirm(ctx, tg, fake_core, world):
     fake_core.stop()
     bot.handle_update(ctx, press("trc:1:0"))
     assert tg.calls == [("answer_callback", {"callback_id": "cb1",
-                                             "text": "Tether's server is unreachable - not started"})]
+                                             "text": "Mooring's server is unreachable - not started"})]
 
 
 def test_delete_confirm_posts_once(ctx, tg, fake_core, world):
@@ -411,7 +411,7 @@ def test_preset_core_400_shown(ctx, tg, fake_core, world):
     assert answers(tg)[1] == NO_PROMPT
     fake_core.stop()
     bot.handle_update(ctx, press("tsp:42:d", message_id=11, cb_id="cb3"))
-    assert answers(tg)[2] == "Tether's server is unreachable - not scheduled"
+    assert answers(tg)[2] == "Mooring's server is unreachable - not scheduled"
 
 
 # --- edit time ---------------------------------------------------------------------------------
@@ -511,7 +511,7 @@ def test_a_refused_or_unreachable_time_change_is_said(bctx, tg, fake_core, world
     assert tg.sent()[0]["text"] == "recurrence.time must be &lt;HH:MM&gt;"
     fake_core.stop()
     bot.handle_update(bctx, time_reply("09:30"))
-    assert tg.sent()[1]["text"] == "Tether's server is unreachable - not changed"
+    assert tg.sent()[1]["text"] == "Mooring's server is unreachable - not changed"
 
 
 def test_schedule_callbacks_under_64_bytes():

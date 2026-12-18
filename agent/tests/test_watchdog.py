@@ -149,7 +149,7 @@ def launchd(tmp_path):
 
 @pytest.fixture
 def receipt(tmp_path):
-    target = tmp_path / "uv-tools" / "tether" / "uv-receipt.toml"
+    target = tmp_path / "uv-tools" / "mooring" / "uv-receipt.toml"
     target.parent.mkdir(parents=True)
     shutil.copy(RECEIPT, target)
     return target
@@ -610,7 +610,7 @@ def test_a_command_that_raises_still_gets_a_failed_result(wd, core, monkeypatch)
 
 # --- update -----------------------------------------------------------------------
 
-def test_install_source_reads_the_tether_receipt(wd, receipt):
+def test_install_source_reads_the_mooring_receipt(wd, receipt):
     assert wd.install_source() == SOURCE
 
 
@@ -621,11 +621,11 @@ def test_install_source_without_a_receipt_raises(wd, launchd):
 
 def test_update_installs_the_named_tag_restarts_the_agent_and_reexecs(
         wd, launchd, core, receipt, monkeypatch, agent_env):
-    for name in ("tether", "wm"):
+    for name in ("mooring", "wm"):
         cli = agent_env.bin_dir / name
         cli.write_text("#!/bin/sh\n")
         cli.chmod(0o755)
-    wm = agent_env.bin_dir / "tether"
+    wm = agent_env.bin_dir / "mooring"
     order = []
 
     def note(argv):
@@ -834,18 +834,18 @@ def test_an_unknown_pass_holds_the_no_process_clock(launchd, core, clock):
     assert launchd.kicks() == [["launchctl", "kickstart", "-k", SERVICE]]
 
 
-def test_reexec_prefers_tether_then_wm(wd, execs, monkeypatch, tmp_path):
+def test_reexec_prefers_mooring_then_wm(wd, execs, monkeypatch, tmp_path):
     clis = {}
-    for name in ("tether", "wm"):
+    for name in ("mooring", "wm"):
         clis[name] = tmp_path / f"{name}-bin" / name
         clis[name].parent.mkdir()
         clis[name].write_text("#!/bin/sh\n")
         clis[name].chmod(0o755)
-    monkeypatch.setenv("PATH", f"{clis['wm'].parent}{os.pathsep}{clis['tether'].parent}")
+    monkeypatch.setenv("PATH", f"{clis['wm'].parent}{os.pathsep}{clis['mooring'].parent}")
     wd.reexec()
     monkeypatch.setenv("PATH", str(clis["wm"].parent))
     wd.reexec()
-    assert execs == [(str(clis["tether"]), [str(clis["tether"]), "watchdog"]),
+    assert execs == [(str(clis["mooring"]), [str(clis["mooring"]), "watchdog"]),
                      (str(clis["wm"]), [str(clis["wm"]), "watchdog"])]
 
 
@@ -1173,10 +1173,10 @@ def test_a_lost_result_keeps_its_summary(wd, core, clock):
 
 # --- the launcher -------------------------------------------------------------------------
 
-WM = "/Users/owner/.local/bin/tether"
+WM = "/Users/owner/.local/bin/mooring"
 
 
-def _installed_app(folder: Path | None = None, name: str = "Tether.app") -> Path:
+def _installed_app(folder: Path | None = None, name: str = "Mooring.app") -> Path:
     path = Path(str((folder or launcher.SYSTEM_APPLICATIONS) / name) + launcher.SUFFIX)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("#!/bin/sh\n")
@@ -1225,7 +1225,7 @@ def test_self_heal_rewrites_both_plists_and_reloads_the_agent(wd, launchd, clock
         ["launchctl", "bootstrap", DOMAIN, str(install.plist_path(LABEL))]]
     assert wd._last_action == {"at": statefile.utc(clock.mono), "action": "launcher_fallback",
                                "ok": True, "actor": "watchdog",
-                               "detail": f"{path} is gone; the jobs start tether directly"}
+                               "detail": f"{path} is gone; the jobs start mooring directly"}
     assert launchd.kicks() == []           # the reload is not followed by a restart
     assert launcher.turned_off() is False  # a fallback is not the owner's choice
     launchd.calls.clear()
@@ -1300,8 +1300,8 @@ def test_one_failed_signature_check_is_not_a_heal(wd, launchd):
 def test_self_heal_when_the_app_was_renamed_falls_back_to_wm(wd, launchd):
     path = _installed_app()
     _through(path)
-    path.parents[2].rename(launcher.SYSTEM_APPLICATIONS / "Tether old.app")
-    assert _heal(wd)["detail"] == f"{path} is gone; the jobs start tether directly"
+    path.parents[2].rename(launcher.SYSTEM_APPLICATIONS / "Mooring old.app")
+    assert _heal(wd)["detail"] == f"{path} is gone; the jobs start mooring directly"
     assert _program(install.AGENT_LABEL) == [WM, "agent"]
     assert _program(install.WATCHDOG_LABEL) == [WM, "watchdog"]
 
@@ -1320,7 +1320,7 @@ def test_a_watchdog_plist_naming_a_deleted_launcher_is_healed(wd, launchd):
     _through(None, install.AGENT_LABEL)
     _through(path, install.WATCHDOG_LABEL)
     _remove_app(path)
-    assert _heal(wd)["detail"] == f"{path} is gone; the jobs start tether directly"
+    assert _heal(wd)["detail"] == f"{path} is gone; the jobs start mooring directly"
     assert _program(install.WATCHDOG_LABEL) == [WM, "watchdog"]
     assert _program(install.AGENT_LABEL) == [WM, "agent"]
     assert "bootout" not in launchd.verbs()     # the agent's plist did not change
@@ -1352,7 +1352,7 @@ def test_a_failed_reload_is_recorded_failed(wd, launchd):
     launchd.fail = {"bootstrap"}
     action = _heal(wd)
     assert action["ok"] is False
-    assert action["detail"].startswith(f"{path} is gone; the jobs start tether directly; ")
+    assert action["detail"].startswith(f"{path} is gone; the jobs start mooring directly; ")
     assert "bootstrap: rc=5 bootstrap failed" in action["detail"]
 
 

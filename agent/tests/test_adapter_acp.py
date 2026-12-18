@@ -53,7 +53,7 @@ def test_begin_initializes_without_fs_or_terminal():
     assert init["params"]["protocolVersion"] == 1
     assert init["params"]["clientCapabilities"] == {
         "fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}
-    assert init["params"]["clientInfo"]["name"] == "tether"
+    assert init["params"]["clientInfo"]["name"] == "mooring"
     peer.reply("initialize", _init())
     (new,) = [w for w in peer.written if w["method"] == "session/new"]
     assert new["params"] == {"cwd": CWD, "mcpServers": []}
@@ -258,7 +258,7 @@ def test_jsonrpc_error_ends_turn_failed_with_class():
 def test_agy_and_opencode_record_no_failed_turn():
     """Their recorded turn-failed holds no failed turn: agy refuses the model at
     `session/set_config_option` (-32602), and OpenCode serves the model it lists."""
-    # agy does not list the model: Tether refuses it before writing, as agy would
+    # agy does not list the model: Mooring refuses it before writing, as agy would
     peer = started("agy", "turn-failed").peer
     assert answer_to("agy", "turn-failed", "session/set_config_option", 1)["error"]["code"] == \
         -32602
@@ -500,7 +500,7 @@ def test_agy_mode_through_its_config_option():
 
 def test_opencode_keeps_its_mode_for_the_session():
     """OpenCode reads its permissions at start: a live mode change is refused `start_only`,
-    and a session keeps its Tether mode while OpenCode runs `build` for several."""
+    and a session keeps its Mooring mode while OpenCode runs `build` for several."""
     peer = started("opencode", "set-mode", mode="auto_edit").peer
     (identified,) = peer.of("agent.identified")
     assert identified.fields["mode"] == "auto_edit"
@@ -593,7 +593,7 @@ def test_client_fs_and_terminal_refused(method, tmp_path):
                                         "content": "x", "command": "ls"}))
     assert [json.loads(line) for line in out.lines] == [{
         "jsonrpc": "2.0", "id": 9,
-        "error": {"code": -32601, "message": "Tether does not handle this request"}}]
+        "error": {"code": -32601, "message": "Mooring does not handle this request"}}]
     assert out.events == [] and out.items == []
     assert "never read" not in json.dumps([out.lines, out.items])
     assert secret.read_text() == "never read"
@@ -684,7 +684,7 @@ def test_adopted_replay_opens_turn_silently_and_ends_on_the_prompt_answer():
     peer.take(peer.adapter.settle())
     (request_id,) = peer.adapter.held()
     peer.take(peer.adapter.decide(request_id, "allow", None, "d"))
-    peer.send(result("tether-old-3", {"stopReason": "end_turn"}), replayed=True)
+    peer.send(result("mooring-old-3", {"stopReason": "end_turn"}), replayed=True)
     assert peer.types()[-1] == "agent.turn_ended"
     # an unhandled request in a replay is answered at settle
     peer.send(request(8, "fs/read_text_file", {}), replayed=True)
@@ -771,7 +771,7 @@ def test_a_turn_a_replay_shows_ends_on_the_replayed_answer():
     assert peer.adapter.in_turn and out.events == []
     peer.take(peer.adapter.settle())
     # another adapter's prompt answer, replayed
-    out = peer.send(result("tether-old-4", {"stopReason": "end_turn"}), replayed=True)
+    out = peer.send(result("mooring-old-4", {"stopReason": "end_turn"}), replayed=True)
     assert [(e.type, e.fields["status"]) for e in out.events] == [
         ("agent.turn_ended", "completed")]
     assert out.first_index == 1 and not peer.adapter.in_turn
@@ -783,7 +783,7 @@ def test_a_turn_a_replay_shows_ends_on_a_live_answer_after_settle():
                      status="in_progress"), replayed=True)
     peer.take(peer.adapter.settle())
     assert peer.prompt("soon").acks[0]["queued"] is True
-    peer.send(result("tether-old-4", {"stopReason": "cancelled"}))
+    peer.send(result("mooring-old-4", {"stopReason": "cancelled"}))
     assert peer.types() == ["agent.turn_ended", "agent.turn_started"]
     assert peer.of("agent.turn_ended")[0].fields["status"] == "interrupted"
     # the held prompt is the next turn, and its own answer ends it
@@ -796,7 +796,7 @@ def test_an_answer_of_another_adapter_with_no_turn_known_ends_one():
     # nothing of the turn was replayed: its end still reaches core
     peer = _adopted()
     peer.take(peer.adapter.settle())
-    out = peer.send(result("tether-old-4", {"stopReason": "end_turn"}))
+    out = peer.send(result("mooring-old-4", {"stopReason": "end_turn"}))
     assert [e.type for e in out.events] == ["agent.turn_ended"] and out.first_index == 1
 
 
@@ -804,7 +804,7 @@ def test_another_adapter_s_answer_leaves_this_adapter_s_turn_alone():
     peer = _adopted()
     peer.take(peer.adapter.settle())
     peer.prompt("mine")
-    peer.send(result("tether-old-4", {"stopReason": "end_turn"}))
+    peer.send(result("mooring-old-4", {"stopReason": "end_turn"}))
     assert peer.types() == ["agent.turn_started"] and peer.adapter.in_turn
 
 
@@ -927,6 +927,6 @@ def test_another_adapter_s_setting_answer_updates_the_values():
     changed = [{**o, "currentValue": "workspace_session"} if o.get("category") == "mode" else o
                for o in options]
     assert any(o.get("category") == "mode" for o in options)
-    peer.send(result("tether-old-2", {"configOptions": changed}), replayed=True)
+    peer.send(result("mooring-old-2", {"configOptions": changed}), replayed=True)
     assert [(e.type, e.fields) for e in peer.of("agent.mode")] == [
         ("agent.mode", {"mode": "auto_edit"})]

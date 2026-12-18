@@ -1,4 +1,4 @@
-"""`tether join --server <url> --name <name>`: ask to connect this Mac without a pairing
+"""`mooring join --server <url> --name <name>`: ask to connect this Mac without a pairing
 code; the owner approves the request in the panel.
 
 A 32-byte secret lives only in this process: core gets its sha256 with the request and the
@@ -26,6 +26,7 @@ log = logging.getLogger("wm-agent.join")
 
 # Core's PAIR_ALPHABET: the symbols the fingerprint is spelled in.
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+# A fixed hash label, kept from the first release: changing it changes every fingerprint.
 _FP_PREFIX = b"tether-join-fp:"
 POLL_SECONDS = 3
 BACKOFF_CAP_SECONDS = 30
@@ -255,7 +256,7 @@ def human(name: str) -> Callable[[dict], None]:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="tether join")
+    parser = argparse.ArgumentParser(prog="mooring join")
     parser.add_argument("--server", required=True)
     parser.add_argument("--name", required=True)
     parser.add_argument("--json", action="store_true")

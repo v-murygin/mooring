@@ -5,7 +5,7 @@ import { PERMISSION_MODES, modeLabel } from '@/lib/sessionOptions'
  *  session's own capabilities, never a list of its own. */
 export type AgentEntry = AgentReport
 
-/** One of Tether's mode names. */
+/** One of Mooring's mode names. */
 export type Mode = string
 
 export const CLAUDE = 'claude'
@@ -32,7 +32,7 @@ type WithAgents = { agents?: AgentReport[] | null } | null | undefined
 type WithAccounts = { accounts?: Account[] | null } | null | undefined
 
 /** An agent's name for the owner: the label the Mac reported for an agent the owner added,
- *  else Tether's own, else its id. */
+ *  else Mooring's own, else its id. */
 export const agentLabel = (agent: string, entry?: Pick<AgentEntry, 'label'> | null): string =>
   entry?.label ?? AGENT_LABELS[agent] ?? agent
 
@@ -46,7 +46,7 @@ export const startable = (a: AgentEntry): boolean =>
 
 /** The line for an agent the owner turned off on a Mac. */
 export const offLine = (agent: string, entry: Pick<AgentEntry, 'label'> | null, machine: string): string =>
-  `${agentLabel(agent, entry)} is off on ${machine} - turn it on in Tether's Agents settings`
+  `${agentLabel(agent, entry)} is off on ${machine} - turn it on in Mooring's Agents settings`
 
 export const signInLine = (agent: string): string | null => SIGN_IN[agent] ?? null
 
@@ -59,7 +59,7 @@ export function agentEntry(machine: WithAgents, agent: string): AgentEntry | nul
   return agentsOf(machine).find((a) => a.agent === agent) ?? null
 }
 
-/** The modes the agent keeps, in Tether's order; a mode it lacks is never offered. */
+/** The modes the agent keeps, in Mooring's order; a mode it lacks is never offered. */
 export function modesOf(entry: Pick<AgentEntry, 'modes'> | null | undefined): Mode[] {
   const kept = entry?.modes ?? []
   return PERMISSION_MODES.filter((m) => kept.includes(m))

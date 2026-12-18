@@ -233,17 +233,17 @@ final class RecordingTerminal: TerminalOpening {
 @MainActor
 struct NoticeResponderRoutingTests {
     private let folder = TempFolder()
-    private let cli = URL(fileURLWithPath: "/Users/owner/.local/bin/tether")
+    private let cli = URL(fileURLWithPath: "/Users/owner/.local/bin/mooring")
 
     @Test func clickOnHandoffNoticeOpensTerminalFile() async throws {
         let terminal = RecordingTerminal()
         let folderURL = folder.url
-        let tether = cli
+        let mooring = cli
         var settings: [SettingsTab] = []
         let responder = NotificationResponder(
             onOpen: { settings.append($0) },
             onContinue: { id in
-                _ = HandoffTerminalFile.open(sessionID: id, cli: tether, in: folderURL, with: terminal)
+                _ = HandoffTerminalFile.open(sessionID: id, cli: mooring, in: folderURL, with: terminal)
             }
         )
         let userInfo = NotificationCenterPoster.request(for: HandoffNotices.notice(for: 40)).content.userInfo
@@ -253,7 +253,7 @@ struct NoticeResponderRoutingTests {
         #expect(terminal.opened.count == 1)
         let file = try #require(terminal.opened.first)
         #expect(file == folderURL.appending(path: "wm-continue-40.command"))
-        #expect(try String(contentsOf: file, encoding: .utf8) == "#!/bin/zsh\nexec '/Users/owner/.local/bin/tether' continue 40\n")
+        #expect(try String(contentsOf: file, encoding: .utf8) == "#!/bin/zsh\nexec '/Users/owner/.local/bin/mooring' continue 40\n")
         #expect(settings.isEmpty)
     }
 

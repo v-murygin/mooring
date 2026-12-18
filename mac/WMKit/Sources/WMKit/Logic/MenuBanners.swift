@@ -64,7 +64,7 @@ public enum MenuBanners {
         // First among the agent's problems: it is why the agent does not run.
         if loginItemsBlocked {
             banners.append(MenuBanner(
-                message: "macOS blocks Tether's background items", button: LoginItemsText.openLoginItems, action: .openLoginItems
+                message: "macOS blocks Mooring's background items", button: LoginItemsText.openLoginItems, action: .openLoginItems
             ))
         }
         if let fuse = wm?.fuse, fuse.tripped {
@@ -74,7 +74,7 @@ public enum MenuBanners {
                 ? MenuBanner(message: message, button: "Clear and Start", action: .ctl(.start))
                 : MenuBanner(message: message, button: MenuAgentItems.tryAgain, action: .refresh))
         }
-        // While Login Items blocks Tether its banner says why, and Start could not run anyway.
+        // While Login Items blocks Mooring its banner says why, and Start could not run anyway.
         if state == .problem(.agentNotRunning), !loginItemsBlocked {
             let message = "Agent not running"
             // A restart asks first while sessions run, so its item ends in an ellipsis then.
@@ -103,7 +103,7 @@ public enum MenuBanners {
         }
         if let appUpdate {
             banners.append(MenuBanner(
-                message: "Tether \(appUpdate) is available", button: "Update Tether",
+                message: "Mooring \(appUpdate) is available", button: "Update Mooring",
                 action: .settings(.general, .updateApp), isUpdate: true
             ))
         }

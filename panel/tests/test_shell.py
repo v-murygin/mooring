@@ -349,7 +349,7 @@ def test_bad_frames(core, client, monkeypatch):
 
 def test_shell_frames_never_logged(core, client, caplog):
     caplog.set_level(logging.DEBUG)
-    marker = "tether-marker-7f3a"
+    marker = "mooring-marker-7f3a"
     with agent_socket(client) as agent:
         wait_for(lambda: relay.registry.has_agent(1))
         with shell_socket(client) as sock:

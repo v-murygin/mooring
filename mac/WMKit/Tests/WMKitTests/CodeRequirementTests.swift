@@ -89,7 +89,7 @@ struct CodeRequirementTests {
     @Test(arguments: [
         ("pass\n", CodeCheckResult.pass),
         ("pass", .pass),
-        ("fail not signed by Tether's developer\n", .fail("not signed by Tether's developer")),
+        ("fail not signed by Mooring's developer\n", .fail("not signed by Mooring's developer")),
         ("fail", .fail("")),
     ])
     func theScenarioCheckerAnswersFromItsFile(text: String, expected: CodeCheckResult) throws {

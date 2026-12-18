@@ -24,7 +24,7 @@ machine's history list.
 Both one-shots initialize with the experimental API, as the adapter does, so a read shows the
 items a session's adapter sees.
 
-Tether never reads a Codex file, the auth file included: it asks the app-server. Only the
+Mooring never reads a Codex file, the auth file included: it asks the app-server. Only the
 methods, the duration and an outcome code are logged, never a line or an item.
 """
 from __future__ import annotations

@@ -71,7 +71,7 @@ def test_an_event_from_the_pane_pid_counts_as_the_session(setup):
 
 
 def test_an_event_from_the_agent_pid_under_a_bridge_counts_as_the_session(setup):
-    # `tether ask` inside a bridged session: its claude is the bridge's child, not the pane
+    # `mooring ask` inside a bridged session: its claude is the bridge's child, not the pane
     client, smap, _, attr = setup
     smap.put(entry(42, pane_pid=1000, agent_pid=1001, generation=2))
     item = attr.attribute(record("wm.ask", wm_session_id=42, agent_pid=1001))
@@ -90,7 +90,7 @@ class ParentProcs:
 
 
 def test_an_event_from_the_agents_child_counts_as_the_session(setup):
-    # `tether ask` under `cswap run -- claude`: the bridge's child is cswap, claude its child
+    # `mooring ask` under `cswap run -- claude`: the bridge's child is cswap, claude its child
     client, smap, external, _ = setup
     attr = Attributor(client, smap, external, procs_mod=ParentProcs({1002: 1001}))
     smap.put(entry(42, pane_pid=1000, agent_pid=1001, generation=2))

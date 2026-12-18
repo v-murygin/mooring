@@ -3,10 +3,10 @@ import Testing
 import WMKit
 
 struct PairLinkTests {
-    private static let schemes = ["tether", "wm-murygin"]
+    private static let schemes = ["mooring", "wm-murygin"]
 
     private func link(
-        scheme: String = "tether", server: String = "https://agents.murygin.app", code: String = "ABCD2345"
+        scheme: String = "mooring", server: String = "https://agents.murygin.app", code: String = "ABCD2345"
     ) -> URL {
         var parts = URLComponents()
         parts.scheme = scheme
@@ -31,13 +31,13 @@ struct PairLinkTests {
             == .success(PairDraft(server: AppIdentity.builtInServer, code: "ABCD2345")))
     }
 
-    @Test(arguments: ["wm-murygin-x", "tether2", "https"])
+    @Test(arguments: ["wm-murygin-x", "mooring2", "https"])
     func anotherSchemeIsNotAPairingLink(scheme: String) {
         #expect(PairLink.parse(link(scheme: scheme)) == .failure(.notAPairingLink))
     }
 
     @Test func theAppRegistersBothSchemes() throws {
-        let data = try Data(contentsOf: ContractFiles.repoFolder.appending(path: "mac/Tether/Info.plist"))
+        let data = try Data(contentsOf: ContractFiles.repoFolder.appending(path: "mac/Mooring/Info.plist"))
         let plist = try #require(
             try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
         )
@@ -118,9 +118,9 @@ struct PairLinkTests {
         "wm-murygin://pair?code=ABCD2345",
         "wm-murygin://pair?server=https%3A%2F%2Fagents.murygin.app"
             + "&server=https%3A%2F%2Fother.app&code=ABCD2345",
-        "tether://unpair?server=https%3A%2F%2Fagents.murygin.app&code=ABCD2345",
-        "tether://pair",
-        "tether://pair?code=ABCD2345",
+        "mooring://unpair?server=https%3A%2F%2Fagents.murygin.app&code=ABCD2345",
+        "mooring://pair",
+        "mooring://pair?code=ABCD2345",
     ])
     func anotherUrlPathIsNotAPairingLink(text: String) {
         #expect(PairLink.parse(URL(string: text)!) == .failure(.notAPairingLink))

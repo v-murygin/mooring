@@ -66,7 +66,7 @@ def test_home_counts_by_display_state_and_per_machine(ctx, tg, fake_core):
     sent = tg.sent()[0]
     offline = worlds.tg_time(machines[1]["last_seen_at"], "r", "2h ago")
     assert sent["text"] == (
-        "<b>Tether</b>\n"
+        "<b>Mooring</b>\n"
         "1 needs input · 2 running · 3 idle\n"
         "\n"
         "<b>Mac Studio</b> · online · #2\n"
@@ -82,7 +82,7 @@ def test_home_grid_is_stable_with_zero_counts(ctx, tg, fake_core):
     worlds.serve(fake_core, [worlds.machine(1, "Mac Studio", accounts=None)], [])
     bot.handle_update(ctx, command("/start"))
     sent = tg.sent()[0]
-    assert sent["text"] == ("<b>Tether</b>\n0 need input · 0 running · 0 idle\n\n"
+    assert sent["text"] == ("<b>Mooring</b>\n0 need input · 0 running · 0 idle\n\n"
                             "<b>Mac Studio</b> · online\nNo sessions")
     assert sent["reply_markup"] == grid()
     # every cell of the grid is under Telegram's 64 bytes and none is empty
@@ -95,7 +95,7 @@ def test_home_with_no_machines_says_so(ctx, tg, fake_core):
     bot.handle_update(ctx, press())
     assert tg.calls == [
         ("edit_message", {"chat_id": OWNER, "message_id": 9,
-                          "text": "<b>Tether</b>\n0 need input · 0 running · 0 idle\n\n"
+                          "text": "<b>Mooring</b>\n0 need input · 0 running · 0 idle\n\n"
                                   "No machines paired - add one in the panel",
                           "reply_markup": grid()}),
         ("answer_callback", {"callback_id": "cb1", "text": None}),
@@ -106,7 +106,7 @@ def test_home_core_down_offers_retry(ctx, tg, fake_core):
     fake_core.stop()
     bot.handle_update(ctx, press())
     assert tg.calls == [
-        ("edit_message", {"chat_id": OWNER, "message_id": 9, "text": "Tether's server is unreachable",
+        ("edit_message", {"chat_id": OWNER, "message_id": 9, "text": "Mooring's server is unreachable",
                           "reply_markup": {"inline_keyboard": [
                               [{"text": "Retry", "callback_data": "h"}]]}}),
         ("answer_callback", {"callback_id": "cb1", "text": None}),
@@ -168,7 +168,7 @@ def test_home_survives_a_failing_schedules_read(ctx, tg, fake_core, status):
         (status, {"detail": "boom"}) if path == "/api/schedules" else None))
     bot.handle_update(ctx, command("/home"))
     sent = tg.sent()[0]
-    assert sent["text"].startswith("<b>Tether</b>\n1 needs input · 0 running · 0 idle")
+    assert sent["text"].startswith("<b>Mooring</b>\n1 needs input · 0 running · 0 idle")
     assert sent["reply_markup"] == grid((1, 0, 1), schedules=None)
 
 

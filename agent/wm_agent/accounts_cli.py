@@ -1,5 +1,5 @@
-"""`tether accounts switch <number>`: make a cswap account the active one.
-`tether accounts signin <agent> <id>`: sign one account of an agent in, in this terminal."""
+"""`mooring accounts switch <number>`: make a cswap account the active one.
+`mooring accounts signin <agent> <id>`: sign one account of an agent in, in this terminal."""
 import argparse
 import logging
 import os
@@ -103,7 +103,7 @@ def _signin_command(agent: str, account: int, *, config, cswap, locate
 
 def signin(argv: list[str], *, execvpe=os.execvpe, config=load_config, cswap=None,
            locate=tools.locate) -> int:
-    """`tether accounts signin <agent> <id>`: exec the agent's sign-in for account `<id>` (from
+    """`mooring accounts signin <agent> <id>`: exec the agent's sign-in for account `<id>` (from
     1) in this terminal, never through a shell, with the `WM_*` variables removed from its
     environment. Exit 2 with one line for an agent outside the registry, an id that is not a
     positive integer or is past the agent's accounts, and an agent that is not installed. Exit 1 when the exec
@@ -140,7 +140,7 @@ def signin(argv: list[str], *, execvpe=os.execvpe, config=load_config, cswap=Non
 def main(argv: list[str]) -> int:
     if argv[:1] == ["signin"]:
         return signin(argv[1:])
-    parser = argparse.ArgumentParser(prog="tether accounts")
+    parser = argparse.ArgumentParser(prog="mooring accounts")
     commands = parser.add_subparsers(dest="command", required=True)
     switch_parser = commands.add_parser("switch")
     switch_parser.add_argument("number", type=int)

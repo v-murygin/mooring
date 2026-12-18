@@ -286,7 +286,7 @@ def _git_repo(path: Path) -> Path:
 
 def test_slug_follows_github():
     assert slug("Run the server side locally") == "run-the-server-side-locally"
-    assert slug("`tether pair` and the [CLI](cli.md)") == "tether-pair-and-the-cli"
+    assert slug("`mooring pair` and the [CLI](cli.md)") == "mooring-pair-and-the-cli"
     assert slug("1. Database") == "1-database"
     assert slug("Agent to core: frames, spool") == "agent-to-core-frames-spool"
 

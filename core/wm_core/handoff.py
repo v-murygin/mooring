@@ -95,7 +95,7 @@ def continue_command(row: dict) -> str | None:
     """The command that opens a handed-over conversation on its Mac, built from the checked
     conversation id and account number only; None for any other row, and for a Codex row on an
     account other than the first: a command to copy holds ids only, so it cannot say which
-    `CODEX_HOME` the conversation lives in (`tether continue` can)."""
+    `CODEX_HOME` the conversation lives in (`mooring continue` can)."""
     if row.get("state") != "ended" or row.get("end_reason") != "handed_off":
         return None
     agent, session_id = row.get("agent"), row.get("agent_session_id")
@@ -116,7 +116,7 @@ def continue_command(row: dict) -> str | None:
 
 
 def progress(conn, session_id: int, machine_id: int) -> dict:
-    """What `tether continue` polls while it waits: `{state, end_reason, handoff_pending,
+    """What `mooring continue` polls while it waits: `{state, end_reason, handoff_pending,
     stopping}` of a session of that Mac (404 for any other)."""
     row = conn.execute("SELECT * FROM sessions WHERE id = %s AND machine_id = %s",
                        (session_id, machine_id)).fetchone()

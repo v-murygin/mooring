@@ -192,7 +192,7 @@ def _wm_path(ctx):
     except FileNotFoundError:
         return _passed("No agent LaunchAgent to compare with")
     if ctx.wm is None:
-        return _failed(f"tether is not on PATH; launchd runs {launched}", REPAIR)
+        return _failed(f"mooring is not on PATH; launchd runs {launched}", REPAIR)
     if os.path.realpath(launched) != os.path.realpath(ctx.wm):
         return _failed(f"launchd runs {launched}, not {ctx.wm}", REPAIR)
     return _passed(ctx.wm)
@@ -215,7 +215,7 @@ def _agent_plist(ctx):
 def _launcher(ctx):
     job = _agent_job(ctx)
     if job["program"] != "launcher":
-        return _passed("Starts tether directly" if job["program"] else "No agent LaunchAgent")
+        return _passed("Starts mooring directly" if job["program"] else "No agent LaunchAgent")
     reason = _value(ctx.launcher)
     if reason is not None:
         return _failed(cliout.message("bad_launcher", path=job["launcher"], reason=reason),
@@ -292,7 +292,7 @@ def _version_match(ctx):
     if agent is None or not running:
         return _passed(f"{status['wm_version']} on disk; the agent is not running")
     if agent.get("agent_version") != status["wm_version"]:
-        return _failed(f"The agent runs {agent.get('agent_version')}, tether on disk is "
+        return _failed(f"The agent runs {agent.get('agent_version')}, mooring on disk is "
                        f"{status['wm_version']}", RESTART)
     return _passed(status["wm_version"])
 
@@ -370,7 +370,7 @@ def _hooks(ctx):
     """Current when `wm install` would leave every one of our events and guard rules as
     they are."""
     if ctx.wm is None:
-        return _failed("tether is not on PATH", REPAIR)
+        return _failed("mooring is not on PATH", REPAIR)
     try:
         settings, _ = _value(ctx.settings)
         merged = install.merge_hooks(settings, shlex.quote(ctx.wm) + " hook",
@@ -394,7 +394,7 @@ def _hooks(ctx):
 def _fast_hook(ctx):
     path = _fast_hook_path()
     if ctx.wm is None:
-        return _failed("tether is not on PATH", REPAIR)
+        return _failed("mooring is not on PATH", REPAIR)
     try:
         text = path.read_text()
     except OSError:
@@ -427,7 +427,7 @@ def _tool_cswap(ctx):
         return _passed(row["version"] or row["path"])
     agent = _agent_file(ctx) or {}
     if agent.get("cswap_version") or agent.get("cswap"):
-        return _failed("The agent reads cswap, but tether cannot find it",
+        return _failed("The agent reads cswap, but mooring cannot find it",
                        action("tool:cswap", "Install cswap"))
     return _passed("Not installed: accounts are not shown")
 
@@ -492,7 +492,7 @@ def _agent_tool(agent: str):
         if agent == registry.HOOKED_AGENT:
             return _failed("Not found", install_it)
         if _catalog_entry(ctx, agent) is not None:
-            return _failed(f"The agent runs {label}, but tether cannot find it", install_it)
+            return _failed(f"The agent runs {label}, but mooring cannot find it", install_it)
         return _passed(f"Not installed: {label} sessions are not offered")
     return judge
 
@@ -672,10 +672,10 @@ def _keep_awake(ctx):
 
 
 CHECKS: tuple[Check, ...] = (
-    Check("wm_path", "error", "tether is the one launchd runs", _wm_path),
+    Check("wm_path", "error", "mooring is the one launchd runs", _wm_path),
     Check("paired", "error", "This Mac is paired", _paired),
     Check("agent_plist", "error", "The agent's LaunchAgent exists", _agent_plist),
-    Check("launcher", "error", "The agent's launcher is Tether's", _launcher),
+    Check("launcher", "error", "The agent's launcher is Mooring's", _launcher),
     Check("agent_loaded", "error", "The agent is loaded", _agent_loaded),
     Check("agent_running", "error", "The agent is running", _agent_running),
     Check("agent_alive", "error", "The agent's loop comes round", _agent_alive),
@@ -688,7 +688,7 @@ CHECKS: tuple[Check, ...] = (
     Check("core_health", "error", "The server answers", _core_health),
     Check("core_token", "error", "The server accepts this Mac", _core_token),
     Check("panel_link", "warn", "The panel link is open", _panel_link),
-    Check("hooks", "error", "Claude Code's hooks point at tether", _hooks),
+    Check("hooks", "error", "Claude Code's hooks point at mooring", _hooks),
     Check("fast_hook", "error", "The fast hook is installed", _fast_hook),
     *_agent_checks(),
     Check("tool_tmux", "error", "tmux is installed", _tool("tmux")),
@@ -737,7 +737,7 @@ def human(results: list[dict]) -> str:
     counts = {severity: sum(1 for r in failing if r["severity"] == severity)
               for severity in _ORDER}
     unknown = sum(1 for r in results if r["ok"] and r["detail"] == UNKNOWN)
-    lines = [(f"tether doctor: {counts['error']} errors, {counts['warn']} warnings, "
+    lines = [(f"mooring doctor: {counts['error']} errors, {counts['warn']} warnings, "
               f"{counts['info']} notes") + (f", {unknown} unknown" if unknown else "")]
     for result in failing:
         lines.append(f"FAIL {result['severity']:<5} {result['title']}: {result['detail']}")
@@ -749,7 +749,7 @@ def human(results: list[dict]) -> str:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="tether doctor")
+    parser = argparse.ArgumentParser(prog="mooring doctor")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     results = run_checks(collect_context())

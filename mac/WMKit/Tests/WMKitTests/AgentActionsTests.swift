@@ -229,21 +229,21 @@ struct AgentActionsTests {
     @Test func backgroundDisabledReadsTheBlockedTextWithOpenLoginItems() {
         let blocked = WmFailure(
             code: "background_disabled",
-            message: "macOS blocks this background item: turn on Tether in System Settings > General > Login Items & Extensions"
+            message: "macOS blocks this background item: turn on Mooring in System Settings > General > Login Items & Extensions"
         )
 
-        #expect(AgentActions.failureText(blocked) == "macOS blocks Tether's background items: turn Tether on in "
+        #expect(AgentActions.failureText(blocked) == "macOS blocks Mooring's background items: turn Mooring on in "
             + "System Settings > General > Login Items & Extensions")
         #expect(AgentActions.followUp(blocked, after: .start) == .openLoginItems)
-        let busy = WmFailure(code: "busy", message: "Another tether action is running")
-        #expect(AgentActions.failureText(busy) == "Another tether action is running")
+        let busy = WmFailure(code: "busy", message: "Another mooring action is running")
+        #expect(AgentActions.failureText(busy) == "Another mooring action is running")
     }
 
     @Test func thePidLineNamesTheLauncherWhenTheAgentRunsThroughIt() throws {
         let throughLauncher = try agent { $0["pid"] = 4321; $0["launcher_pid"] = 4320 }
 
         #expect(AgentActions.pidText(launchd: 4320, agent: throughLauncher)
-            == "pid 4321 (through Tether's launcher, pid 4320)")
+            == "pid 4321 (through Mooring's launcher, pid 4320)")
         // Without a launcher, or with a file from an earlier start, launchd's pid alone.
         #expect(AgentActions.pidText(launchd: 4321, agent: try agent()) == "pid 4321")
         #expect(AgentActions.pidText(launchd: 5000, agent: throughLauncher) == "pid 5000")
@@ -251,8 +251,8 @@ struct AgentActionsTests {
     }
 
     @Test func successIsProgramLauncherAndOurPathForEveryPresentJob() throws {
-        let own = URL(fileURLWithPath: "/Applications/Tether.app/Contents/MacOS/agent-launcher")
-        let other = URL(fileURLWithPath: "/Users/owner/Applications/Tether.app/Contents/MacOS/agent-launcher")
+        let own = URL(fileURLWithPath: "/Applications/Mooring.app/Contents/MacOS/agent-launcher")
+        let other = URL(fileURLWithPath: "/Users/owner/Applications/Mooring.app/Contents/MacOS/agent-launcher")
         let wmShape: (inout [String: Any]) -> Void = { object in
             var jobs = object["jobs"] as! [String: [String: Any]]
             for key in ["agent", "watchdog"] {
@@ -274,6 +274,6 @@ struct AgentActionsTests {
         #expect(LauncherEligibility.switched(try wm(wmShape).jobs, to: .noLauncher))
         #expect(!LauncherEligibility.switched(try wm().jobs, to: .noLauncher))
         #expect(!LauncherEligibility.switched(nil, to: .use(own)))
-        #expect(LoginItemsText.notSwitched == "The agent does not start through this copy of Tether yet.")
+        #expect(LoginItemsText.notSwitched == "The agent does not start through this copy of Mooring yet.")
     }
 }

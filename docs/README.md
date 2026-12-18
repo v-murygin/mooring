@@ -1,13 +1,13 @@
-# Tether docs
+# Mooring docs
 
-How to use, run, deploy and develop Tether, which runs and watches coding agent sessions (Claude Code, Codex, Hermes, agy, OpenCode and your own ACP agents) on your Macs from a web panel and a Telegram bot.
+How to use, run, deploy and develop Mooring, which runs and watches coding agent sessions (Claude Code, Codex, Hermes, agy, OpenCode and your own ACP agents) on your Macs from a web panel and a Telegram bot.
 
 ## Guides
 
 - [Install the agent](guides/install.md): install, pair and update the agent on a Mac, the watchdog, cswap's first use, and removing a machine.
 - [The panel](guides/panel.md): sessions, chat and history, attachments, changes, worktrees, archive, schedules and web push on a phone.
 - [The Telegram bot](guides/telegram.md): what the bot shows and how to act on sessions from Telegram.
-- [Tether for Mac](guides/mac-app.md): the menu bar app, its settings, keep awake, remote access with the lid closed, the built-in agent, the coding agents and their accounts, tools and its own updates.
+- [Mooring for Mac](guides/mac-app.md): the menu bar app, its settings, keep awake, remote access with the lid closed, the built-in agent, the coding agents and their accounts, tools and its own updates.
 - [Troubleshooting](guides/troubleshooting.md): symptoms, the check for each and the fix, including an offline machine.
 
 ## Operating
@@ -23,11 +23,11 @@ How to use, run, deploy and develop Tether, which runs and watches coding agent 
 
 ## Reference
 
-- [CLI](reference/cli.md): every `tether` command and its options.
+- [CLI](reference/cli.md): every `mooring` command and its options.
 - [Configuration](reference/configuration.md): every environment variable, the agent's `config.toml` and the files on a Mac.
 - [Protocol](reference/protocol.md): the agent's socket and HTTP contract with core, and the JSON contract between the CLI and the Mac app.
 - [Chat items](reference/chat-items.md): the neutral item format the panel's chat renders: updates, fields per kind, facts, limits and ids.
-- [Claude Code behaviour](reference/claude-code.md): the hook, transcript and flag behaviour of Claude Code that Tether relies on.
+- [Claude Code behaviour](reference/claude-code.md): the hook, transcript and flag behaviour of Claude Code that Mooring relies on.
 - [Agents](reference/agent-clis.md): what Codex and the ACP agents send and accept headless, the versions it was recorded at, and how to record a new one.
 
 ## Development

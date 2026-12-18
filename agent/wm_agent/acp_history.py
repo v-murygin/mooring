@@ -6,7 +6,7 @@ the agent's own `session/load`.
   its answer and until it has been quiet for LINGER_SECONDS after it, through `AcpItems`, the
   converter of the live items. Its stream is `load` and its ids `load:i<n>`, so the same
   conversation read again gives the same ids. An agent whose `initialize` does not offer
-  `loadSession` keeps no history Tether can read: no items, the reason NO_LOAD. `session/load`
+  `loadSession` keeps no history Mooring can read: no items, the reason NO_LOAD. `session/load`
   runs no turn, so there is nothing to cancel: the child's input closes once the read is done.
   It is for a conversation no process runs; one the runtime runs is read by its adapter
   (`AcpAdapter.history`), from the items it made.
@@ -22,7 +22,7 @@ the agent's own `session/load`.
   `since`. For a session the runtime runs it asks the running adapter only, never the one-shot
   beside the live process: when the adapter does not answer (not settled yet, being made
   again, timed out) it asks again after RETRY_SECONDS. A session no process runs is read by
-  the one-shot. A reason NO_LOAD replays one notice: "This agent keeps no history Tether can
+  the one-shot. A reason NO_LOAD replays one notice: "This agent keeps no history Mooring can
   read".
 
 Only the methods, the duration and an outcome code are logged, never a line or an item.
@@ -58,7 +58,7 @@ RETRY = "retry"
 STREAM = "load"
 SINCE_PREFIX = "updates:"
 NO_LOAD = "no_load"
-NO_HISTORY_TEXT = "This agent keeps no history Tether can read"
+NO_HISTORY_TEXT = "This agent keeps no history Mooring can read"
 NO_HISTORY = {"op": "completed", "id": f"{STREAM}:none", "kind": "notice",
               "notice_kind": "other", "text": NO_HISTORY_TEXT, "truncated": False}
 

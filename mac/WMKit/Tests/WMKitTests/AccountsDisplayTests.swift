@@ -224,6 +224,6 @@ struct AccountsDisplayTests {
         }
 
         #expect(AccountsDisplay.page(agent: "hermes", status: read, now: now)
-            == .tooOld("Hermes Agent is older than the version Tether needs. Update it, then sign in if it asks."))
+            == .tooOld("Hermes Agent is older than the version Mooring needs. Update it, then sign in if it asks."))
     }
 }

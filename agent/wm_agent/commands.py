@@ -99,7 +99,7 @@ def make_handlers(ctx: CommandContext, *, sleep: Callable[[float], None] = time.
                   ) -> dict[str, Callable[[dict], CommandResult]]:
 
     def conversation_running(kind: registry.AgentKind, agent_session_id: str) -> bool:
-        """A process of the agent outside Tether runs it (`AgentKind.conversations`), or a live
+        """A process of the agent outside Mooring runs it (`AgentKind.conversations`), or a live
         pane of this agent runs it (after `/clear` the map knows an id the argv does not)."""
         if kind.conversations is not None and kind.conversations.running(agent_session_id):
             return True
@@ -118,7 +118,7 @@ def make_handlers(ctx: CommandContext, *, sleep: Callable[[float], None] = time.
         """Put the map entry first, then hand the session to the runtime with `text`, the
         first input, if any. The start fails, and its session goes, when the runtime cannot
         write `initialize` and the input to the bridge in time while the pane still lives:
-        Tether keeps that input nowhere else. A Claude that exited first, or a pane that went,
+        Mooring keeps that input nowhere else. A Claude that exited first, or a pane that went,
         is a start whose end the pane monitor reports with the pane's status and output."""
         session_id = args["session_id"]
         entry = Entry(session_id=session_id, generation=args["generation"], pane_pid=pane_pid,

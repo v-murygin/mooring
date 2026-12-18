@@ -1,6 +1,6 @@
 # Records turn-failed-model.jsonl: a turn that fails for a model the account may not use
 # Set: cwd, bad_model (a model model/list does not offer).
-{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tether","version":"0.12.0"},"capabilities":{"experimentalApi":true}}}
+{"id":1,"method":"initialize","params":{"clientInfo":{"name":"mooring","version":"0.12.0"},"capabilities":{"experimentalApi":true}}}
 {"$wait":{"id":1}}
 {"method":"initialized"}
 {"$auto":{"item/commandExecution/requestApproval":{"decision":"decline"},"item/fileChange/requestApproval":{"decision":"decline"}}}

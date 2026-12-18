@@ -4,18 +4,18 @@ import Testing
 
 struct ToolTerminalFileTests {
     private let folder = TempFolder()
-    private let cli = URL(fileURLWithPath: "/Users/owner/.local/bin/tether")
+    private let cli = URL(fileURLWithPath: "/Users/owner/.local/bin/mooring")
 
     @Test func theFileTextExecsTheCliPathWithToolsRun() {
         let text = ToolTerminalFile.text(cli: cli, tool: "claude", action: "update")
 
-        #expect(text == "#!/bin/zsh\nexec '/Users/owner/.local/bin/tether' tools run claude update\n")
+        #expect(text == "#!/bin/zsh\nexec '/Users/owner/.local/bin/mooring' tools run claude update\n")
     }
 
     @Test func aQuoteInThePathIsEscapedForZsh() {
-        let odd = URL(fileURLWithPath: "/Users/o'neil/bin/tether")
+        let odd = URL(fileURLWithPath: "/Users/o'neil/bin/mooring")
 
-        #expect(ToolTerminalFile.text(cli: odd, tool: "uv", action: "update").contains("'/Users/o'\\''neil/bin/tether'"))
+        #expect(ToolTerminalFile.text(cli: odd, tool: "uv", action: "update").contains("'/Users/o'\\''neil/bin/mooring'"))
     }
 
     @Test func theFileIsNamedAfterTheToolAndActionAndHasMode0700() throws {
@@ -29,11 +29,11 @@ struct ToolTerminalFileTests {
 
     @Test func anEarlierFileIsReplaced() throws {
         _ = try ToolTerminalFile.write(in: folder.url, cli: cli, tool: "uv", action: "update")
-        let other = URL(fileURLWithPath: "/opt/bin/tether")
+        let other = URL(fileURLWithPath: "/opt/bin/mooring")
 
         let url = try #require(try ToolTerminalFile.write(in: folder.url, cli: other, tool: "uv", action: "update"))
 
-        #expect(try String(contentsOf: url, encoding: .utf8).contains("'/opt/bin/tether'"))
+        #expect(try String(contentsOf: url, encoding: .utf8).contains("'/opt/bin/mooring'"))
     }
 
     @Test(arguments: [

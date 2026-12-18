@@ -30,11 +30,11 @@ public enum PairLinkRefusal: Error, Equatable, Sendable {
     }
 }
 
-/// `tether://pair?server=<url>&code=<code>`, or the same with `wm-murygin://`, which the panel's
+/// `mooring://pair?server=<url>&code=<code>`, or the same with `wm-murygin://`, which the panel's
 /// Add machine dialog opens.
 /// A web page can open such a link too, so it pairs only with the built-in server.
 public enum PairLink {
-    public static let schemes = ["tether", "wm-murygin"]
+    public static let schemes = ["mooring", "wm-murygin"]
     /// The panel's pairing codes: 8 characters without 0, O, 1 or I.
     public static let alphabet = Set("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
     public static let codeLength = 8

@@ -1,8 +1,8 @@
 # Hand-written from the ACP schema and docs/reference/agent-clis.md; the recording the findings were made from was not kept.
 # hermes 0.23.4: session/list filtered to the folder, then session/load and its replay.
-# Replace with a recording: tether dev record ... --script agent/tests/fixtures/acp/record/hermes/session-load.jsonl
+# Replace with a recording: mooring dev record ... --script agent/tests/fixtures/acp/record/hermes/session-load.jsonl
 {"header":{"agent":"hermes","cli_version":"0.23.4","ignore_keys":["clientInfo"]}}
-{"t":0.05,"dir":"in","line":"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{\"fs\":{\"readTextFile\":false,\"writeTextFile\":false},\"terminal\":false},\"clientInfo\":{\"name\":\"tether\",\"version\":\"0.12.0\"}}}"}
+{"t":0.05,"dir":"in","line":"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{\"fs\":{\"readTextFile\":false,\"writeTextFile\":false},\"terminal\":false},\"clientInfo\":{\"name\":\"mooring\",\"version\":\"0.12.0\"}}}"}
 {"t":0.1,"dir":"out","line":"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true,\"promptCapabilities\":{\"image\":true,\"audio\":false,\"embeddedContext\":false},\"mcpCapabilities\":{\"http\":false,\"sse\":false},\"sessionCapabilities\":{\"fork\":{},\"list\":{},\"resume\":{}}},\"agentInfo\":{\"name\":\"hermes-agent\",\"title\":\"Hermes Agent\",\"version\":\"0.23.4\"},\"authMethods\":[{\"id\":\"api_key\",\"name\":\"Provider API key\",\"description\":\"Configure a provider in the Hermes config\"}]}}"}
 {"t":0.15,"dir":"in","line":"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/list\",\"params\":{\"cwd\":\"/home/user/proj\"}}"}
 {"t":0.2,"dir":"out","line":"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessions\":[{\"sessionId\":\"00000000-0000-4000-8000-000000000001\",\"cwd\":\"/home/user/proj\",\"title\":\"Create notes.txt\",\"updatedAt\":\"2026-12-05T10:00:00Z\"}]}}"}

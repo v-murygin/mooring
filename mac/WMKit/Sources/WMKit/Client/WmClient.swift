@@ -8,7 +8,7 @@ import Synchronization
 public actor WmClient {
     /// The time between SIGTERM and SIGKILL when the app stops a command.
     public static let killGrace: Duration = .seconds(5)
-    /// `tether join` holds a stop while it creates the request (a 10 s time-out per socket
+    /// `mooring join` holds a stop while it creates the request (a 10 s time-out per socket
     /// operation), then sends the cancel; killing it sooner would leave the request in the panel
     /// until it expires.
     public static let joinKillGrace: Duration = .seconds(15)

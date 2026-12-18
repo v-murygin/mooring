@@ -15,7 +15,7 @@ beforeEach(() => {
   document.head.innerHTML =
     '<link rel="icon" href="/assets/icons/icon.svg" type="image/svg+xml" />' +
     '<link rel="icon" href="/assets/icons/icon-32.png" sizes="32x32" type="image/png" />'
-  document.title = 'Tether Panel'
+  document.title = 'Mooring Panel'
 })
 
 afterEach(() => {
@@ -26,18 +26,18 @@ describe('attention', () => {
   it('counts in the title and dots the favicon while something waits', async () => {
     const { setAttention, ATTENTION_ICON } = await load()
     setAttention(2)
-    expect(document.title).toBe('(2) Tether Panel')
+    expect(document.title).toBe('(2) Mooring Panel')
     expect(iconHrefs()).toEqual([ATTENTION_ICON, ATTENTION_ICON])
     setAttention(1)
     // The base is the original title, never the counted one.
-    expect(document.title).toBe('(1) Tether Panel')
+    expect(document.title).toBe('(1) Mooring Panel')
   })
 
   it('restores the original title and icons at zero', async () => {
     const { setAttention } = await load()
     setAttention(3)
     setAttention(0)
-    expect(document.title).toBe('Tether Panel')
+    expect(document.title).toBe('Mooring Panel')
     expect(iconHrefs()).toEqual(['/assets/icons/icon.svg', '/assets/icons/icon-32.png'])
     expect(document.querySelectorAll('link[rel~="icon"]')[1]).toHaveAttribute('type', 'image/png')
   })
@@ -46,7 +46,7 @@ describe('attention', () => {
     const { setAttention, clearAttention } = await load()
     setAttention(1)
     clearAttention()
-    expect(document.title).toBe('Tether Panel')
+    expect(document.title).toBe('Mooring Panel')
     expect(iconHrefs()).toEqual(['/assets/icons/icon.svg', '/assets/icons/icon-32.png'])
   })
 
@@ -55,7 +55,7 @@ describe('attention', () => {
     // Zero before anything was shown is not a change.
     setAttention(0)
     clearAttention()
-    expect(document.title).toBe('Tether Panel')
+    expect(document.title).toBe('Mooring Panel')
     setAttention(2)
     document.title = 'changed by hand'
     const link = document.querySelector('link[rel~="icon"]') as HTMLLinkElement

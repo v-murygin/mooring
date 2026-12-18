@@ -1,5 +1,6 @@
 import copy
 import hashlib
+import json
 import re
 
 import pytest
@@ -66,10 +67,12 @@ def test_the_06_status_only_adds_keys_to_the_05_one():
 def test_the_06_tools_only_add_keys_to_the_05_ones():
     now, then = contract.load("wm-tools-v1.json"), contract.load("wm-tools-0.5-v1.json")
     old_ids = [row["id"] for row in then["tools"]]
-    # git turned optional after 0.5: the only value that changed.
+    # git turned optional after 0.5, and the CLI took the name `mooring`: the only values that
+    # changed.
+    renamed = json.loads(json.dumps(then["tools"]).replace('"tether tools ', '"mooring tools '))
     assert [without(row, "latest", "update", "group") for row in now["tools"]
             if row["id"] in old_ids] == [{**row, "required": False} if row["id"] == "git" else row
-                                         for row in then["tools"]]
+                                         for row in renamed]
     assert without(now, "latest_checked_at", "tools") == without(then, "tools")
     for row in now["tools"]:
         assert (row["latest"] is None) == (row["update"] is None), row["id"]
@@ -155,7 +158,7 @@ def test_the_gh_release_answer_names_both_assets():
     assert (release["tagName"], release["isDraft"], release["isPrerelease"]) == (
         "v0.6.1", False, False)
     assert [(a["name"], a["size"]) for a in release["assets"]] == [
-        ("Tether-0.6.1.dmg", 9123456), ("Tether-0.6.1.dmg.sha256", 83)]
+        ("Mooring-0.6.1.dmg", 9123456), ("Mooring-0.6.1.dmg.sha256", 83)]
 
 
 @pytest.mark.parametrize("name", OBJECTS)

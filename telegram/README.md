@@ -54,7 +54,7 @@ Line length is 100.
 The Docker image builds from the repo root and installs nothing:
 
 ```sh
-docker build -f telegram/Dockerfile -t tether-telegram .
+docker build -f telegram/Dockerfile -t mooring-telegram .
 ```
 
 ## Layout

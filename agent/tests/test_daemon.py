@@ -1223,7 +1223,7 @@ def test_remote_access_ticks_with_keep_awake_and_lands_in_its_state(agent_env):
 
 
 def test_a_staged_handoff_is_published_only_once_core_has_the_end(monkeypatch, tmp_path):
-    # `tether continue` must not run before core ended the row, or the next run makes a new row
+    # `mooring continue` must not run before core ended the row, or the next run makes a new row
     from uuid import uuid4
 
     from wm_agent import handoff

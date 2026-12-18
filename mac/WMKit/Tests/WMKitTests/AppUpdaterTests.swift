@@ -83,7 +83,7 @@ struct AppUpdaterTests {
     }
 
     private static func release(_ version: String) -> AppRelease {
-        let dmg = "Tether-\(version).dmg"
+        let dmg = "Mooring-\(version).dmg"
         return AppRelease(version: SemVer(version)!, dmg: dmg, sha: dmg + ".sha256", size: 4000)
     }
 
@@ -96,20 +96,20 @@ struct AppUpdaterTests {
 
         let calls = rig.world.calls()
         try #require(calls.count == 8)
-        #expect(calls[0] == "gh|release|view|-R|v-murygin/tether|--json|tagName,isDraft,isPrerelease,assets|")
-        let downloadPrefix = "gh|release|download|v0.6.1|-R|v-murygin/tether|-p|Tether-0.6.1.dmg"
-            + "|-p|Tether-0.6.1.dmg.sha256|-D|"
+        #expect(calls[0] == "gh|release|view|-R|v-murygin/mooring|--json|tagName,isDraft,isPrerelease,assets|")
+        let downloadPrefix = "gh|release|download|v0.6.1|-R|v-murygin/mooring|-p|Mooring-0.6.1.dmg"
+            + "|-p|Mooring-0.6.1.dmg.sha256|-D|"
         #expect(calls[1].hasPrefix(downloadPrefix) && calls[1].hasSuffix("|"))
         let folder = String(calls[1].dropFirst(downloadPrefix.count).dropLast())
         #expect(folder.wholeMatch(of: /.+\/cache\/update-0\.6\.1-[0-9A-F-]{36}/) != nil)
         #expect(folder.hasPrefix(rig.world.cache.path))
-        let dmg = folder + "/Tether-0.6.1.dmg"
+        let dmg = folder + "/Mooring-0.6.1.dmg"
         let mount = folder + "/" + UpdateWorld.mountName
         #expect(calls[2] == "spctl|-a|-vv|-t|open|--context|context:primary-signature|\(dmg)|")
         #expect(calls[3] == "hdiutil|attach|-nobrowse|-readonly|-noautoopen|-mountrandom|\(folder)|-plist|\(dmg)|")
-        #expect(calls[4] == "spctl|-a|-vv|-t|exec|\(mount)/Tether.app|")
+        #expect(calls[4] == "spctl|-a|-vv|-t|exec|\(mount)/Mooring.app|")
         let ditto = try #require(calls[5].wholeMatch(of: /ditto\|(.+)\|(.+)\|/))
-        #expect(String(ditto.output.1) == mount + "/Tether.app")
+        #expect(String(ditto.output.1) == mount + "/Mooring.app")
         let staged = String(ditto.output.2)
         #expect(calls[6] == "hdiutil|detach|\(mount)|")
         #expect(calls[7] == "spctl|-a|-vv|-t|exec|\(staged)|")
@@ -127,21 +127,21 @@ struct AppUpdaterTests {
         #expect(text.contains("NO_COLOR=1\n"))
         #expect(text.contains("PATH=\(WmLocator.launchdPath(home: rig.world.root.url))\n"))
 
-        // Checked against Tether's Developer ID twice: on the image and once staged.
+        // Checked against Mooring's Developer ID twice: on the image and once staged.
         let requirement = CodeRequirement.developerID(identifier: UpdateWorld.bundleID)
-        #expect(rig.checker.checked.map(\.url.path) == [mount + "/Tether.app", staged])
+        #expect(rig.checker.checked.map(\.url.path) == [mount + "/Mooring.app", staged])
         #expect(rig.checker.checked.allSatisfy { $0.requirement == requirement })
         // The cache is gone once the copy is staged; the running app is untouched until the swap.
         #expect(rig.world.downloads().isEmpty)
         #expect(rig.world.staged().map(\.path) == [staged])
-        #expect(UpdateWorld.digest(of: URL(fileURLWithPath: staged)) == UpdateWorld.digest(of: rig.world.image.appending(path: "Tether.app")))
+        #expect(UpdateWorld.digest(of: URL(fileURLWithPath: staged)) == UpdateWorld.digest(of: rig.world.image.appending(path: "Mooring.app")))
     }
 
-    @Test func theStagedCopyIsNamedTetherUpdateUuidWithoutApp() async throws {
+    @Test func theStagedCopyIsNamedMooringUpdateUuidWithoutApp() async throws {
         let rig = try Rig(world: UpdateWorld())
         try await rig.ready()
         let name = try #require(rig.world.staged().first?.lastPathComponent)
-        #expect(name.wholeMatch(of: /\.Tether-update-[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/) != nil)
+        #expect(name.wholeMatch(of: /\.Mooring-update-[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/) != nil)
         #expect(!name.hasSuffix(".app"))
         let mode = try FileManager.default.attributesOfItem(atPath: rig.world.staged()[0].path)[.posixPermissions] as? Int
         #expect(mode == 0o700)
@@ -161,10 +161,10 @@ struct AppUpdaterTests {
     }
 
     @Test func theDownloadLineCountsMegabytes() {
-        let big = AppRelease(version: SemVer(0, 6, 1), dmg: "Tether-0.6.1.dmg", sha: "x", size: 18_000_000)
+        let big = AppRelease(version: SemVer(0, 6, 1), dmg: "Mooring-0.6.1.dmg", sha: "x", size: 18_000_000)
         #expect(AppUpdateState.downloading(big, bytes: 12_000_000).line(app: SemVer(0, 6, 0))
             == "Downloading 0.6.1 - 12 of 18 MB")
-        let small = AppRelease(version: SemVer(0, 6, 1), dmg: "Tether-0.6.1.dmg", sha: "x", size: 3_447_163)
+        let small = AppRelease(version: SemVer(0, 6, 1), dmg: "Mooring-0.6.1.dmg", sha: "x", size: 3_447_163)
         #expect(AppUpdateState.downloading(small, bytes: 1_200_000).line(app: SemVer(0, 6, 0))
             == "Downloading 0.6.1 - 1.2 of 3.4 MB")
     }
@@ -200,7 +200,7 @@ struct AppUpdaterTests {
             try world.publish("0.6.1", sum: String(repeating: "0", count: 64))
         case .sumNamesAnotherFile:
             try world.publish("0.6.1")
-            let file = world.releaseFolder.appending(path: "Tether-0.6.1.dmg.sha256")
+            let file = world.releaseFolder.appending(path: "Mooring-0.6.1.dmg.sha256")
             let text = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "0.6.1", with: "0.6.0")
             try Data(text.utf8).write(to: file)
         case .spctlImage:
@@ -214,7 +214,7 @@ struct AppUpdaterTests {
         case .checkOnImage:
             rig.checker.set { _ in .fail("code failed to satisfy specified code requirement(s)") }
         case .spctlApp:
-            try world.answer("spctl-exec.err", "Tether.app: a sealed resource is missing or invalid\n")
+            try world.answer("spctl-exec.err", "Mooring.app: a sealed resource is missing or invalid\n")
             try world.answer("spctl-exec.exit", "1")
         case .version:
             try world.publish("0.6.1", appVersion: "0.6.0")
@@ -224,7 +224,7 @@ struct AppUpdaterTests {
             try world.answer("ditto.exit", "1")
         case .checkStaged:
             rig.checker.set { url in
-                url.lastPathComponent.hasPrefix(".Tether-update-") ? .fail("a sealed resource is missing or invalid") : .pass
+                url.lastPathComponent.hasPrefix(".Mooring-update-") ? .fail("a sealed resource is missing or invalid") : .pass
             }
         case .spctlStaged:
             try world.answer("spctl-exec-staged", "")
@@ -259,7 +259,7 @@ struct AppUpdaterTests {
         }
         let expected = Self.text(for: step)
         if step == .ditto {
-            #expect(failure.message.hasPrefix("Cannot replace Tether in \(rig.world.apps.path): ditto: "))
+            #expect(failure.message.hasPrefix("Cannot replace Mooring in \(rig.world.apps.path): ditto: "))
             #expect(failure.message.hasSuffix(": Permission denied. Update by hand:"))
             #expect(failure.byHand)
         } else {
@@ -295,7 +295,7 @@ struct AppUpdaterTests {
         await rig.updater.check(manual: true)
         await rig.updater.download()
         #expect(rig.updater.state.line(app: SemVer(0, 5, 0))
-            == "The download is not notarized or not signed by Tether's developer. Nothing was changed.")
+            == "The download is not notarized or not signed by Mooring's developer. Nothing was changed.")
         #expect(!rig.world.calls().contains { $0.hasPrefix("hdiutil|") })
     }
 
@@ -337,7 +337,7 @@ struct AppUpdaterTests {
         func result(_ exit: Int32, _ stderr: String) -> ToolResult {
             ToolResult(exit: exit, stdout: Data(), stderr: stderr)
         }
-        let good = "/x/Tether.dmg: accepted\nsource=Notarized Developer ID\norigin=Developer ID Application: A (S5W3985ZD8)\n"
+        let good = "/x/Mooring.dmg: accepted\nsource=Notarized Developer ID\norigin=Developer ID Application: A (S5W3985ZD8)\n"
         #expect(UpdateTools.spctlAccepts(result(0, good)))
         #expect(!UpdateTools.spctlAccepts(result(3, good)))
         #expect(!UpdateTools.spctlAccepts(result(0, "/x: accepted\nsource=Unnotarized Developer ID\n")))
@@ -369,11 +369,11 @@ struct AppUpdaterTests {
             return
         }
         #expect(rig.preferences.appUpdateCheckedAt == at)
-        #expect(rig.updater.state.line(app: SemVer(0, 6, 1)) == "Tether is up to date (checked \(Ages.clock(at)))")
+        #expect(rig.updater.state.line(app: SemVer(0, 6, 1)) == "Mooring is up to date (checked \(Ages.clock(at)))")
         try rig.world.publish("0.6.2")
         await rig.updater.check(manual: true)
         #expect(rig.updater.state == .available(Self.release("0.6.2")))
-        #expect(rig.updater.state.line(app: SemVer(0, 6, 1)) == "Tether 0.6.2 is available")
+        #expect(rig.updater.state.line(app: SemVer(0, 6, 1)) == "Mooring 0.6.2 is available")
         #expect(rig.updater.state.button == .update(SemVer(0, 6, 2)))
         #expect(rig.updater.availableVersion == SemVer(0, 6, 2))
     }
@@ -382,7 +382,7 @@ struct AppUpdaterTests {
         let rig = try Rig(world: UpdateWorld())
         try rig.world.answer("view.json", #"{"assets":[],"isDraft":false,"isPrerelease":false,"tagName":"v0.6.1"}"#)
         await rig.updater.check(manual: true)
-        #expect(rig.updater.state.line(app: SemVer(0, 5, 0)) == "Release v0.6.1 has no Tether download.")
+        #expect(rig.updater.state.line(app: SemVer(0, 5, 0)) == "Release v0.6.1 has no Mooring download.")
     }
 
     @Test func ghMissingSignedOutNotFoundAndNetworkTexts() async throws {
@@ -395,7 +395,7 @@ struct AppUpdaterTests {
         let long = String(repeating: "x", count: 300)
         #expect(UpdateFailureText.gh(exit: 1, stderr: long) == .network("Cannot reach GitHub: " + String(repeating: "x", count: 200)))
         #expect(UpdateFailureText.signedOut == "Sign in to GitHub CLI first: run gh auth login in Terminal.")
-        #expect(UpdateFailureText.ghMissing == "Install GitHub CLI in Tools to update Tether from here.")
+        #expect(UpdateFailureText.ghMissing == "Install GitHub CLI in Tools to update Mooring from here.")
 
         let rig = try Rig(world: UpdateWorld())
         rig.ghFound = false
@@ -416,7 +416,7 @@ struct AppUpdaterTests {
         try rig.world.answer("view.exit", "1")
         await rig.updater.check(manual: true)
         #expect(rig.updater.state.line(app: SemVer(0, 5, 0))
-            == "This GitHub account cannot see a Tether release in v-murygin/tether.")
+            == "This GitHub account cannot see a Mooring release in v-murygin/mooring.")
         #expect(rig.updater.state.button == .tryAgain)
     }
 
@@ -494,7 +494,7 @@ struct AppUpdaterTests {
 
     @Test func aLeftoverStagedCopyFromACrashedRunIsRemovedAtLaunch() async throws {
         let world = try UpdateWorld()
-        let leftover = world.apps.appending(path: ".Tether-update-\(UUID().uuidString)")
+        let leftover = world.apps.appending(path: ".Mooring-update-\(UUID().uuidString)")
         try UpdateWorld.makeApp(at: leftover, version: "0.6.1", id: UpdateWorld.bundleID, payload: "half")
         let rig = Rig(world: world)
         await rig.updater.launch()
@@ -502,7 +502,7 @@ struct AppUpdaterTests {
         #expect(FileManager.default.fileExists(atPath: world.bundle.path))
     }
 
-    @Test func theLaunchSweepDetachesMountsUnderTheCacheRemovesUpdateDirsAndOnlyTetherUpdateUuidEntries() async throws {
+    @Test func theLaunchSweepDetachesMountsUnderTheCacheRemovesUpdateDirsAndOnlyMooringUpdateUuidEntries() async throws {
         let world = try UpdateWorld()
         let manager = FileManager.default
         let download = world.cache.appending(path: "update-0.6.1-\(UUID().uuidString)")
@@ -510,16 +510,16 @@ struct AppUpdaterTests {
         try manager.createDirectory(at: mount, withIntermediateDirectories: true)
         let otherCache = world.cache.appending(path: "logs")
         try manager.createDirectory(at: otherCache, withIntermediateDirectories: true)
-        let uuidCopy = world.apps.appending(path: ".Tether-update-\(UUID().uuidString)")
-        let lowerCase = world.apps.appending(path: ".Tether-update-\(UUID().uuidString.lowercased())")
-        let otherName = world.apps.appending(path: ".Tether-update-notes")
-        let withApp = world.apps.appending(path: ".Tether-update-\(UUID().uuidString).app")
+        let uuidCopy = world.apps.appending(path: ".Mooring-update-\(UUID().uuidString)")
+        let lowerCase = world.apps.appending(path: ".Mooring-update-\(UUID().uuidString.lowercased())")
+        let otherName = world.apps.appending(path: ".Mooring-update-notes")
+        let withApp = world.apps.appending(path: ".Mooring-update-\(UUID().uuidString).app")
         let otherApp = world.apps.appending(path: "Other.app")
         for folder in [uuidCopy, lowerCase, otherName, withApp, otherApp] {
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
         }
         let rig = Rig(world: world)
-        rig.mounts = ["/", "/Volumes/Tether", mount.path, world.cache.path + "-other/update-1/dmg.x"]
+        rig.mounts = ["/", "/Volumes/Mooring", mount.path, world.cache.path + "-other/update-1/dmg.x"]
 
         await rig.updater.launch()
 
@@ -543,12 +543,12 @@ struct AppUpdaterTests {
         rig.updater.relaunch()
         try await waitUntil { rig.events.lines.last == "terminate" }
         #expect(rig.events.lines == [
-            "swap \(staged.lastPathComponent) Tether.app", "notice 0.6.1", "relaunch 4242 Tether.app", "terminate",
+            "swap \(staged.lastPathComponent) Mooring.app", "notice 0.6.1", "relaunch 4242 Mooring.app", "terminate",
         ])
         // The old bundle went once the swap was done; the new one keeps the old one's mode.
         #expect(rig.world.staged().isEmpty)
         #expect(try FileManager.default.attributesOfItem(atPath: rig.world.bundle.path)[.posixPermissions] as? Int == mode)
-        #expect(UpdateWorld.digest(of: rig.world.bundle) == UpdateWorld.digest(of: rig.world.image.appending(path: "Tether.app")))
+        #expect(UpdateWorld.digest(of: rig.world.bundle) == UpdateWorld.digest(of: rig.world.image.appending(path: "Mooring.app")))
         #expect(rig.preferences.appUpdatePending == "0.6.1")
 
         let next = Rig(world: rig.world, app: SemVer(0, 6, 1))
@@ -557,8 +557,8 @@ struct AppUpdaterTests {
         #expect(RelaunchNotice.id == "app-update-relaunch")
         let request = RelaunchNotice.request(version: SemVer(0, 6, 1))
         #expect(request.identifier == "app-update-relaunch")
-        #expect(request.content.title == "Tether did not open again")
-        #expect(request.content.body == "Tether 0.6.1 is installed. Open it from the Applications folder.")
+        #expect(request.content.title == "Mooring did not open again")
+        #expect(request.content.body == "Mooring 0.6.1 is installed. Open it from the Applications folder.")
         #expect((request.trigger as? UNTimeIntervalNotificationTrigger)?.timeInterval == 30)
     }
 
@@ -567,7 +567,7 @@ struct AppUpdaterTests {
         try await rig.ready("0.6.1")
         let staged = try #require(rig.world.staged().first)
         await rig.updater.finishAtQuit()
-        #expect(rig.events.lines == ["swap \(staged.lastPathComponent) Tether.app"])
+        #expect(rig.events.lines == ["swap \(staged.lastPathComponent) Mooring.app"])
         #expect(rig.world.staged().isEmpty)
         #expect(rig.preferences.appUpdatePending == "0.6.1")
         let info = try #require(NSDictionary(contentsOf: rig.world.bundle.appending(path: "Contents/Info.plist")))
@@ -595,7 +595,7 @@ struct AppUpdaterTests {
             Issue.record("\(rig.updater.state)")
             return
         }
-        #expect(failure.message == "Cannot replace Tether in \(rig.world.apps.path): No such file or directory. Update by hand:")
+        #expect(failure.message == "Cannot replace Mooring in \(rig.world.apps.path): No such file or directory. Update by hand:")
         #expect(failure.byHand)
         #expect(!rig.events.lines.contains("terminate"))
         #expect(rig.world.staged().isEmpty)
@@ -658,12 +658,12 @@ struct AppUpdaterTests {
         let release = Self.release("0.6.1")
         let at = Date(timeIntervalSince1970: 1_795_000_000)
         let rows: [(AppUpdateState, String, AppUpdateButton?)] = [
-            (.idle, "Tether 0.6.0", .check),
+            (.idle, "Mooring 0.6.0", .check),
             (.checking, "Checking for updates", nil),
-            (.upToDate(checkedAt: at), "Tether is up to date (checked \(Ages.clock(at)))", .check),
-            (.available(release), "Tether 0.6.1 is available", .update(SemVer(0, 6, 1))),
+            (.upToDate(checkedAt: at), "Mooring is up to date (checked \(Ages.clock(at)))", .check),
+            (.available(release), "Mooring 0.6.1 is available", .update(SemVer(0, 6, 1))),
             (.verifying(release), "Checking the download", nil),
-            (.ready(release), "Tether 0.6.1 is ready", .relaunch),
+            (.ready(release), "Mooring 0.6.1 is ready", .relaunch),
             (.failed(UpdateFailure(message: "Boom.", release: nil)), "Boom.", .tryAgain),
             (.needsGh(UpdateFailureText.ghMissing), UpdateFailureText.ghMissing, .openTools),
         ]
@@ -678,11 +678,11 @@ struct AppUpdaterTests {
         #expect(AppUpdateButton.openTools.title == "Open Tools")
         #expect(AppUpdateButton.relaunch.title == "Relaunch")
         #expect(AppUpdateButton.stop.title == "Stop")
-        #expect(AppUpdateText.readyTitle(SemVer(0, 6, 1)) == "Tether 0.6.1 is ready")
-        #expect(AppUpdateText.readyMessage == "Tether quits and opens again. The agent keeps running.")
+        #expect(AppUpdateText.readyTitle(SemVer(0, 6, 1)) == "Mooring 0.6.1 is ready")
+        #expect(AppUpdateText.readyMessage == "Mooring quits and opens again. The agent keeps running.")
     }
 
-    @Test func theMenuOffersUpdateTetherWhileAnUpdateIsAvailable() throws {
+    @Test func theMenuOffersUpdateMooringWhileAnUpdateIsAvailable() throws {
         let banners = MenuBanners.evaluate(
             state: .waiting(1),
             wm: try ContractFiles.decode(WmStatus.self, "wm-status-v1.json") { _ in },
@@ -692,7 +692,7 @@ struct AppUpdaterTests {
             now: Date(), appUpdate: SemVer(0, 6, 1)
         )
         #expect(banners.contains(MenuBanner(
-            message: "Tether 0.6.1 is available", button: "Update Tether", action: .settings(.general, .updateApp),
+            message: "Mooring 0.6.1 is available", button: "Update Mooring", action: .settings(.general, .updateApp),
             isUpdate: true
         )))
     }
@@ -712,9 +712,9 @@ struct AppUpdaterTests {
         let manager = FileManager.default
         switch how {
         case .changedFile:
-            try Data("another launcher".utf8).write(to: staged.appending(path: "Contents/MacOS/Tether"))
+            try Data("another launcher".utf8).write(to: staged.appending(path: "Contents/MacOS/Mooring"))
             rig.checker.set { url in
-                url.lastPathComponent.hasPrefix(".Tether-update-") ? .fail("a sealed resource is missing or invalid") : .pass
+                url.lastPathComponent.hasPrefix(".Mooring-update-") ? .fail("a sealed resource is missing or invalid") : .pass
             }
         case .symlink:
             let elsewhere = rig.world.root.url.appending(path: "elsewhere", directoryHint: .isDirectory)
@@ -822,11 +822,11 @@ struct AppUpdaterTests {
         let now = Date(timeIntervalSince1970: 1_795_400_000)
         let earlier = now.addingTimeInterval(-3 * 86_400)
         #expect(AppUpdateState.upToDate(checkedAt: earlier).line(app: SemVer(0, 6, 0), now: now)
-            == "Tether is up to date (checked \(Ages.moment(earlier, now: now)))")
+            == "Mooring is up to date (checked \(Ages.moment(earlier, now: now)))")
         #expect(Ages.moment(earlier, now: now) != Ages.clock(earlier))
         let today = now.addingTimeInterval(-60)
         #expect(AppUpdateState.upToDate(checkedAt: today).line(app: SemVer(0, 6, 0), now: now)
-            == "Tether is up to date (checked \(Ages.clock(today)))")
+            == "Mooring is up to date (checked \(Ages.clock(today)))")
     }
 
     enum ImageApp: String, CaseIterable, Sendable {
@@ -834,11 +834,11 @@ struct AppUpdaterTests {
     }
 
     @Test(arguments: ImageApp.allCases)
-    func theImageMustHoldARealTetherApp(kind: ImageApp) async throws {
+    func theImageMustHoldARealMooringApp(kind: ImageApp) async throws {
         let rig = try Rig(world: UpdateWorld())
         try rig.world.publish("0.6.1")
         let manager = FileManager.default
-        let app = rig.world.image.appending(path: "Tether.app")
+        let app = rig.world.image.appending(path: "Mooring.app")
         switch kind {
         case .symlink:
             let real = rig.world.root.url.appending(path: "real.app", directoryHint: .isDirectory)
@@ -862,7 +862,7 @@ struct AppUpdaterTests {
         let download = world.cache.appending(path: "update-0.6.1-\(UUID().uuidString)")
         let mount = download.appending(path: "dmg.q7I6Jl")
         try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
-        let fresh = world.apps.appending(path: ".Tether-update-\(UUID().uuidString)")
+        let fresh = world.apps.appending(path: ".Mooring-update-\(UUID().uuidString)")
         // The detach takes long enough for an update to stage a copy meanwhile.
         try world.answer("detach.mkdir", fresh.path)
         let rig = Rig(world: world)
@@ -876,7 +876,7 @@ struct AppUpdaterTests {
     /// Answers `pass` for the staged copy only after `delay`; every other path at once.
     private static func slowOnStaged(_ delay: TimeInterval) -> @Sendable (URL) -> CodeCheckResult {
         { url in
-            if url.lastPathComponent.hasPrefix(".Tether-update-") { Thread.sleep(forTimeInterval: delay) }
+            if url.lastPathComponent.hasPrefix(".Mooring-update-") { Thread.sleep(forTimeInterval: delay) }
             return .pass
         }
     }
@@ -916,7 +916,7 @@ struct AppUpdaterTests {
         rig.updater.relaunch()
         #expect(rig.updater.finishesAtQuit)
         await rig.updater.finishAtQuit()
-        #expect(rig.events.lines == ["swap \(staged.lastPathComponent) Tether.app", "notice 0.6.1", "relaunch 4242 Tether.app"])
+        #expect(rig.events.lines == ["swap \(staged.lastPathComponent) Mooring.app", "notice 0.6.1", "relaunch 4242 Mooring.app"])
         #expect(rig.preferences.appUpdatePending == "0.6.1")
         try await Task.sleep(for: .milliseconds(200))
         // The app is quitting already: Relaunch does not ask for a second terminate.

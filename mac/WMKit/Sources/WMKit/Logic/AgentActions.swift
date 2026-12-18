@@ -188,12 +188,12 @@ public enum AgentActions {
         failure.code == "background_disabled" ? LoginItemsText.blocked : failure.message
     }
 
-    /// "pid 4321 (through Tether's launcher, pid 4320)" while the agent's file names the launcher
+    /// "pid 4321 (through Mooring's launcher, pid 4320)" while the agent's file names the launcher
     /// launchd runs, else launchd's pid alone.
     public static func pidText(launchd pid: Int?, agent: AgentStatus?) -> String? {
         guard let pid else { return nil }
         if let agent, let launcher = agent.launcherPID, launcher == pid, agent.pid != launcher {
-            return "pid \(agent.pid) (through Tether's launcher, pid \(launcher))"
+            return "pid \(agent.pid) (through Mooring's launcher, pid \(launcher))"
         }
         return "pid \(pid)"
     }

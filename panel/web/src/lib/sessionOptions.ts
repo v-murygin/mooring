@@ -2,7 +2,7 @@
  *  an agent offers, and its default one, come from its entry (`lib/agents`); the models and
  *  their efforts are the Mac's own (`lib/agentModels`). */
 
-/** Tether's permission modes, in the order every picker shows them: the names the stored
+/** Mooring's permission modes, in the order every picker shows them: the names the stored
  *  sessions, core, schedules and the bot use, whatever the agent calls them. */
 export const PERMISSION_MODES = ['ask', 'auto_edit', 'plan', 'auto', 'allowed_only', 'full']
 

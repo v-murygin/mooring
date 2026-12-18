@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// The Rename sheet's value and its one action, `tether machine rename`. The name core answers
+/// The Rename sheet's value and its one action, `mooring machine rename`. The name core answers
 /// shows at once; the agent's own reading takes over once it has moved on.
 @MainActor
 @Observable
@@ -12,7 +12,7 @@ public final class RenameFlow {
     }
     /// The name the sheet opened with.
     public private(set) var current: String?
-    /// core's or tether's reason the last Rename failed, shown under the field.
+    /// core's or mooring's reason the last Rename failed, shown under the field.
     public private(set) var failure: String?
     public private(set) var renaming = false
     private var renamed: (before: String?, name: String)?

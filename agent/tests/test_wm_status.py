@@ -49,8 +49,8 @@ class Mac:
         self.codesign_hangs = False
         self.calls: list[list[str]] = []
         self.battery = SimpleNamespace(percent=81, secsleft=3600, power_plugged=True)
-        fakes.install(env.bin_dir, env.fake_log, names=("tether", "wm"))
-        self.wm = str(env.bin_dir / "tether")
+        fakes.install(env.bin_dir, env.fake_log, names=("mooring", "wm"))
+        self.wm = str(env.bin_dir / "mooring")
         self.root = env.home / "Development"
         self.root.mkdir()
         paths.config_dir().mkdir(parents=True, exist_ok=True)
@@ -113,8 +113,8 @@ class Mac:
                                                install.launchd_path_env()))
 
     def install_app(self, folder: Path | None = None) -> Path:
-        """An installed Tether whose launcher the fake codesign passes."""
-        path = Path(str((folder or launcher.SYSTEM_APPLICATIONS) / "Tether.app")
+        """An installed Mooring whose launcher the fake codesign passes."""
+        path = Path(str((folder or launcher.SYSTEM_APPLICATIONS) / "Mooring.app")
                     + launcher.SUFFIX)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("#!/bin/sh\n")
@@ -311,11 +311,11 @@ def test_plist_current_uses_the_chooser(mac):
 
     assert current() == (True, True)
     path = mac.install_app()
-    assert current() == (False, False)          # tether install would switch to the launcher
+    assert current() == (False, False)          # mooring install would switch to the launcher
     mac.use_launcher(path)
     assert current() == (True, True)
     mac.codesign_rc = 3
-    assert current() == (False, False)          # it would fall back to tether directly
+    assert current() == (False, False)          # it would fall back to mooring directly
     for label in mac.jobs:
         mac.write_plist(label, mac.wm)
     assert current() == (True, True)
@@ -506,7 +506,7 @@ def test_always_exit_0(agent_env, capsys, monkeypatch, breakage):
 
 def test_human_form(mac, monkeypatch):
     assert status_cli.human(mac.collect(), now=lambda: NOW).splitlines() == [
-        f"tether {cli.agent_version()} - paired with https://agents.murygin.app as machine 3 (MacBook)",
+        f"mooring {cli.agent_version()} - paired with https://agents.murygin.app as machine 3 (MacBook)",
         ("agent     running, pid 4321, alive 3 s ago, core ok (last beat 7 s ago), "
          "panel link open"),
         "watchdog  running, pid 811, 0 restarts in the last hour",
@@ -525,9 +525,9 @@ def test_human_form(mac, monkeypatch):
     assert lines[1].endswith(" (unreachable), panel link open")
     assert lines[2] == "watchdog  not loaded"
     assert "keep awake off: no live session" in lines
-    assert lines[-1] == "restart   needed: the agent runs other code or roots than tether on disk"
+    assert lines[-1] == "restart   needed: the agent runs other code or roots than mooring on disk"
     paths.credentials_path().unlink()
     mac.jobs[install.AGENT_LABEL].update(loaded=False, pid=None, disabled=True)
     lines = status_cli.human(mac.collect(), now=lambda: NOW).splitlines()
-    assert lines[0] == f"tether {cli.agent_version()} - not paired (tether pair)"
+    assert lines[0] == f"mooring {cli.agent_version()} - not paired (mooring pair)"
     assert lines[1] == "agent     stopped by you"

@@ -166,7 +166,7 @@ final class AppServices {
                     let gh = scenario.appending(path: "bin/gh")
                     return ToolLocator.isExecutableFile(gh) ? gh : nil
                 }
-                // The gh that `tether tools` found, else the first on the launchd PATH.
+                // The gh that `mooring tools` found, else the first on the launchd PATH.
                 if let path = tools.report?.tools.first(where: { $0.id == "gh" && $0.found })?.path {
                     let row = URL(fileURLWithPath: path)
                     if ToolLocator.isExecutableFile(row) { return row }
@@ -224,11 +224,11 @@ final class AppServices {
         await status.refresh()
         if status.builtInUse(appBundle: environment.bundleURL) == .inUse,
            status.agent?.agentVersion != version.description {
-            _ = await runner.run(.ctl(.restart), key: .agent(.updateAgent), title: "Restart the agent on Tether \(version)")
+            _ = await runner.run(.ctl(.restart), key: .agent(.updateAgent), title: "Restart the agent on Mooring \(version)")
         }
         if preferences.appUpdatesAutomatic {
             await poster.post(HealthNotice(
-                id: "updated", title: "Tether updated to \(version)",
+                id: "updated", title: "Mooring updated to \(version)",
                 body: "The app and its agent run \(version).", opens: .general
             ))
         }
@@ -269,11 +269,11 @@ final class AppServices {
         switch environment {
         case .live(let stateDir):
             let sshAuthSock = ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"]
-            let builtInURL = BuiltInAgent.tether(appBundle: environment.bundleURL)
+            let builtInURL = BuiltInAgent.mooring(appBundle: environment.bundleURL)
             // The built-in agent is arm64 only: an Intel Mac runs this app's x86_64 slice and uv's agent.
             let builtInFound = Self.appleSilicon && ToolLocator.isExecutableFile(builtInURL)
             let client = { (wm: URL) in WmClient(wm: wm, home: home, user: NSUserName(), sshAuthSock: sshAuthSock) }
-            // With no tether installed the one this app carries runs the setup.
+            // With no mooring installed the one this app carries runs the setup.
             let locate = { (WmLocator.locate(home: home) ?? (builtInFound ? builtInURL : nil)).map(client) }
             return StatusStore(
                 stateDir: stateDir, client: locate(), isAlive: StatusStore.processIsAlive, relocate: locate,

@@ -256,7 +256,7 @@ def test_building_blocks(ctx):
 
 def test_core_down_and_refused_offer_retry_and_home():
     text, markup = ui.core_down("sl:n:0:0")
-    assert text == "Tether's server is unreachable"
+    assert text == "Mooring's server is unreachable"
     assert markup == {"inline_keyboard": [[{"text": "Retry", "callback_data": "sl:n:0:0"},
                                            {"text": "Home", "callback_data": "h"}]]}
     assert ui.core_down("h")[1] == {"inline_keyboard": [[{"text": "Retry",
@@ -315,10 +315,10 @@ def test_actions_post_once_and_say_cores_answer(world, fake_core):
         ("/api/machines/1/watchdog/commands", {"command": "update", "tag": "bad"}),
     ]
     fake_core.stop()
-    assert actions.stop(world, 43) == (False, "Tether's server is unreachable - not stopped")
-    assert actions.resume(world, 42) == (False, "Tether's server is unreachable - not resumed")
+    assert actions.stop(world, 43) == (False, "Mooring's server is unreachable - not stopped")
+    assert actions.resume(world, 42) == (False, "Mooring's server is unreachable - not resumed")
     assert actions.watchdog(world, 1, "stop", "MacBook") == (
-        False, "Tether's server is unreachable - not sent")
+        False, "Mooring's server is unreachable - not sent")
 
 
 def test_the_model_chip_text_says_it_changes_a_running_session():

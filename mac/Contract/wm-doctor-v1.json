@@ -6,7 +6,7 @@
       "id": "wm_path",
       "ok": false,
       "severity": "error",
-      "title": "tether is the one launchd runs",
+      "title": "mooring is the one launchd runs",
       "detail": "launchd runs /Users/owner/.local/share/old/bin/wm, not /Users/owner/.local/bin/wm",
       "fix": {
         "kind": "action",
@@ -35,8 +35,8 @@
       "id": "launcher",
       "ok": true,
       "severity": "error",
-      "title": "The agent's launcher is Tether's",
-      "detail": "Starts tether directly",
+      "title": "The agent's launcher is Mooring's",
+      "detail": "Starts mooring directly",
       "fix": null
     },
     {
@@ -144,7 +144,7 @@
       "id": "hooks",
       "ok": true,
       "severity": "error",
-      "title": "Claude Code's hooks point at tether",
+      "title": "Claude Code's hooks point at mooring",
       "detail": "13 of 13",
       "fix": null
     },

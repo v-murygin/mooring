@@ -50,7 +50,7 @@ function LinkChatForm({ onLinked, onCancel }: { onLinked: () => void; onCancel: 
           onChange={(e) => setCode(e.target.value)} />
       </Field>
       {error && <Notice>{error}</Notice>}
-      <p className="text-meta text-muted-foreground">A linked chat can do everything you can do in Tether.</p>
+      <p className="text-meta text-muted-foreground">A linked chat can do everything you can do in Mooring.</p>
       <DialogFooter>
         <Button variant="ghost" type="button" onClick={onCancel}>Cancel</Button>
         <Button type="submit" disabled={busy || typed.length !== 8}>Link</Button>

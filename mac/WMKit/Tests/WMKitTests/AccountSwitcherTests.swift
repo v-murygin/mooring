@@ -101,7 +101,7 @@ struct AccountSwitcherTests {
 
         await switcher.switchTo(number: 1, name: "work")
 
-        #expect(switcher.recentFailure == "Switch failed: tether was not found")
+        #expect(switcher.recentFailure == "Switch failed: mooring was not found")
         #expect(switcher.headerLine == nil)
     }
 

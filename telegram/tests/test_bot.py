@@ -138,7 +138,7 @@ def test_start_opens_home_and_help_answers_the_help_text(ctx, tg, handlers):
     bot.handle_update(ctx, message("/help"))
     assert [(kw["text"], kw["parse_mode"]) for kw in tg.sent()] == [(bot.HELP, "HTML")]
     assert bot.HELP == (
-        "<b>Tether</b>\n"
+        "<b>Mooring</b>\n"
         "/home - counts and shortcuts\n"
         "/inbox - sessions that need input\n"
         "/sessions - active sessions\n"
@@ -348,7 +348,7 @@ def run_loop(ctx, log, passes=1, topics=False):
     held = BotHolder(make_client=lambda _token: ctx.tg)
     held.swap("7000001:" + "A" * 35, 7000001, 1)
     if topics:
-        held.set_profile(True, "tether_test_bot")
+        held.set_profile(True, "mooring_test_bot")
     linked = LinkedChats(None)
     linked.update([{"chat_id": OWNER, "muted": False}])
     bot.poll_loop(ctx, held, linked, stop, log=log.append)
@@ -370,7 +370,7 @@ def test_the_poll_loop_carries_the_bots_topic_mode(ctx, tg, monkeypatch):
     run_loop(ctx, [])
     tg.updates = [message("/sessions")]
     run_loop(ctx, [], topics=True)
-    assert seen == [(False, None, None), (True, "tether_test_bot", None)]
+    assert seen == [(False, None, None), (True, "mooring_test_bot", None)]
 
 
 def test_an_unlinked_chat_in_the_poll_loop_reaches_no_screen(ctx, tg, monkeypatch):
@@ -794,7 +794,7 @@ def test_a_draft_card_in_an_unbound_topic_is_sent_into_it(tctx, tg, fake_core):
         ("Studio: which folder?", TOPIC)]
 
 
-@pytest.mark.parametrize("command", ["/home", "/sessions", "/start", "/help@tether_test_bot"])
+@pytest.mark.parametrize("command", ["/home", "/sessions", "/start", "/help@mooring_test_bot"])
 def test_a_command_in_a_topic_opens_its_screen_in_that_topic(tctx, tg, fake_core, topics,
                                                             command):
     topics.bound[(OWNER, 5)] = TOPIC

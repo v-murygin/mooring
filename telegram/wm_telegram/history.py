@@ -48,7 +48,7 @@ def failure_text(result: str, name: str) -> str:
         return f"{esc(name)} is offline - no history"
     if result == "timeout":
         return f"{esc(name)} did not answer in 10 s"
-    return "Tether's panel is unreachable"
+    return "Mooring's panel is unreachable"
 
 
 def find(items: list, h: str) -> dict | None:
@@ -207,7 +207,7 @@ def signed_out_text(mach: dict, agent: str) -> str | None:
     entry = actions.agent_entry(mach, agent)
     if actions.is_off(entry):
         return (f"{esc(actions.agent_label(agent, entry))} is off on "
-                f"{esc(ui.short(mach['name'], 60))} - turn it on in Tether's Agents settings")
+                f"{esc(ui.short(mach['name'], 60))} - turn it on in Mooring's Agents settings")
     if entry is None or entry.get("signed_in"):
         return None
     if update := ui.update_text(actions.agent_label(agent), ui.short(mach["name"], 60), entry):

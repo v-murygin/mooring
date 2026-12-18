@@ -18,7 +18,7 @@ from wm_agent import assemble, paths
 SESSION = "machine-shell"
 # Typed into the shell. The echo of a typed line never contains what the command prints, so a
 # printed result proves the command ran.
-OUT_MARKER = "tether-shell-42"
+OUT_MARKER = "mooring-shell-42"
 KEPT = "kept-7c1e"
 COLS, ROWS = 80, 24
 
@@ -116,7 +116,7 @@ def session_alive() -> bool:
 @pytest.fixture
 def agent_log(agent_env, short_state):
     """The agent's own log setup (stderr and `agent.log` in the state folder) on the root
-    logger, as `tether agent` installs it; removed at teardown."""
+    logger, as `mooring agent` installs it; removed at teardown."""
     root = logging.getLogger()
     before, level = list(root.handlers), root.level
     assemble._setup_logging()
@@ -165,7 +165,7 @@ def shell_notices() -> list[dict]:
 def test_shell_round_trip(shell_agent, tabs):
     tab = tabs()
     tab.open()
-    tab.type_line("echo tether-shell-$((40+2))")
+    tab.type_line("echo mooring-shell-$((40+2))")
     tab.wait_output(OUT_MARKER)
     assert session_alive()
     notices = shell_notices()
@@ -217,7 +217,7 @@ def test_two_tabs(shell_agent, tabs):
 def test_marker_absent_from_logs(shell_agent, agent_log, panel, core_server, tabs):
     tab = tabs()
     tab.open()
-    tab.type_line("echo tether-shell-$((40+2))")
+    tab.type_line("echo mooring-shell-$((40+2))")
     tab.type_line(f"X={KEPT}")
     tab.type_line("echo got-$X")
     tab.wait_output(OUT_MARKER)
@@ -227,7 +227,7 @@ def test_marker_absent_from_logs(shell_agent, agent_log, panel, core_server, tab
     wait_for(lambda: not session_alive(), 15, f"{SESSION} gone from the test socket")
     shell_agent.stop()
 
-    needles = ("tether-shell", KEPT)
+    needles = ("mooring-shell", KEPT)
     where = [panel.log, core_server.log, agent_log]
     where += [p for p in paths.state_dir().rglob("*") if p.is_file() and p not in where]
     scanned = 0

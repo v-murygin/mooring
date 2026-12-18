@@ -24,7 +24,7 @@ log = logging.getLogger("wm-telegram")
 
 # Telegram refuses a toast above 200 characters.
 TOAST_CHARS = 200
-CORE_DOWN = "Tether's server is unreachable"
+CORE_DOWN = "Mooring's server is unreachable"
 # `/model` and `/effort` as the first word of any text the bot would hand to Claude, typed or as
 # a first prompt: either saves the Mac's default model or effort. `\s` and `strip`
 # cover any Unicode whitespace. The one place the rule lives; `replies` re-exports it.
@@ -326,7 +326,7 @@ def ago(iso: str | None, now: float | None = None) -> str:
     return tg_time(then.timestamp(), "r", text if text == "now" else f"{text} ago")
 
 
-ASLEEP_HINT = "open its lid, or turn on Remote access in the Tether app"
+ASLEEP_HINT = "open its lid, or turn on Remote access in the Mooring app"
 
 
 def reachable(machine: dict) -> bool:

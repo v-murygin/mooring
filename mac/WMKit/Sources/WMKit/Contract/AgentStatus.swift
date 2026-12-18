@@ -30,7 +30,7 @@ public struct AgentStatus: Decodable, Sendable, Equatable {
     public let keepAwake: KeepAwakeState?
     private let storedHandoffs: [HandoffRow]?
 
-    /// Sessions handed over to this Mac whose record `tether continue` reads; none from an
+    /// Sessions handed over to this Mac whose record `mooring continue` reads; none from an
     /// agent before handoffs.
     public var handoffs: [HandoffRow] { storedHandoffs ?? [] }
 

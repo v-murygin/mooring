@@ -1,4 +1,4 @@
-"""The `claude -p` argv a session starts, resumes or forks with, Tether's mode names and their
+"""The `claude -p` argv a session starts, resumes or forks with, Mooring's mode names and their
 Claude names, and the validation of the command that asks for a session of any agent
 (`adapters.registry`).
 
@@ -19,7 +19,7 @@ if TYPE_CHECKING:  # config imports this module's mode names
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
-# Tether's mode names, which the panel, the bot, schedules, core and `forbidden_modes` use.
+# Mooring's mode names, which the panel, the bot, schedules, core and `forbidden_modes` use.
 PERMISSION_MODES = ("ask", "auto_edit", "plan", "auto", "allowed_only", "full")
 
 # Each mode as `claude --permission-mode` names it (2.1.329). `full` also needs a session started
@@ -27,9 +27,9 @@ PERMISSION_MODES = ("ask", "auto_edit", "plan", "auto", "allowed_only", "full")
 CLAUDE_MODE = {"ask": "manual", "auto_edit": "acceptEdits", "plan": "plan", "auto": "auto",
                "allowed_only": "dontAsk", "full": "bypassPermissions"}
 
-# Claude's names back to Tether's. Claude's `init` and `status` messages and its hook payloads
+# Claude's names back to Mooring's. Claude's `init` and `status` messages and its hook payloads
 # report `manual` as `default`.
-TETHER_MODE = {claude: mode for mode, claude in CLAUDE_MODE.items()} | {"default": "ask"}
+MOORING_MODE = {claude: mode for mode, claude in CLAUDE_MODE.items()} | {"default": "ask"}
 
 # A headless session: stream-json in and out, each prompt echoed back with its transcript uuid
 # (so a live chat item has the transcript's id), and every permission question asked of the
@@ -144,7 +144,7 @@ def _uuid(args: dict, key: str) -> str:
 
 
 def _session_id(args: dict, key: str, kind) -> str:
-    """A conversation's id as `kind` names them: a UUID for an agent whose ids Tether picks,
+    """A conversation's id as `kind` names them: a UUID for an agent whose ids Mooring picks,
     else the agent's own id (`AGENT_SESSION_ID_RX`)."""
     if kind.capabilities["chosen_session_id"]:
         return _uuid(args, key)
@@ -192,7 +192,7 @@ def _stop_external(value: object) -> dict:
 def validate_handoff(value: object) -> dict:
     """A `stop`'s `handoff` (Continue on the Mac), or `Refused`: the agent, the conversation's
     id, an absolute folder and an account number of that agent from 1, or None. The folder is never
-    argv: `tether continue` changes into it."""
+    argv: `mooring continue` changes into it."""
     from wm_agent.adapters import registry  # the registry's adapters import this module
     if not isinstance(value, dict):
         raise Refused("handoff is not an object")
@@ -238,7 +238,7 @@ def validate(args: dict, config: "AgentConfig", catalog: ModelCatalog, *,
     """A `start` or `resume` command's args, normalized, or `Refused`; only a `resume` takes
     `stop_external`. A command without `agent`, or for an agent this Mac does not run
     (`adapters.registry`), is refused before anything else. `agent_session_id` is a UUID for an
-    agent whose ids Tether picks (`chosen_session_id`); for any other agent a start carries none,
+    agent whose ids Mooring picks (`chosen_session_id`); for any other agent a start carries none,
     and a resume the id the agent named the session with, if it named one; `resume_from` and
     `fork_from` are ids as the agent names them, and `fork_at` only for an agent that forks at a
     message. The mode is one the agent keeps and the Mac does not forbid. The model is one the

@@ -57,7 +57,7 @@ export function Settings() {
         <PageHeader title="Settings" />
         <div className="flex flex-col items-center gap-1 py-2 text-center">
           <Brand className="[&>span]:hidden [&>svg]:size-14" />
-          <p className="text-lead font-semibold">Tether Panel</p>
+          <p className="text-lead font-semibold">Mooring Panel</p>
           <p className="text-meta text-muted-foreground">Agents on your Macs</p>
         </div>
         <ItemGroup title="System">

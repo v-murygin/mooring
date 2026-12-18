@@ -321,7 +321,7 @@ def machine_down(name: str, since: str, age: str, dedupe_key: str) -> Notice:
     """`since` is the clock time of the last beat, `age` how long ago it was."""
     return Notice(
         kind="machine_down", title=headline(OFFLINE, "Offline", name),
-        text=f"No word from its Tether agent since {since} ({age}). "
+        text=f"No word from its Mooring agent since {since} ({age}). "
              "Its sessions show as unknown until it is back.",
         dedupe_key=dedupe_key, silent=False, facts=(), marker_id=None, source="scheduler",
     )

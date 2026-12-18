@@ -159,9 +159,9 @@ def collect(*, run=watchdog.run, battery=None, now=time.time) -> dict:
 
 
 def _header(status: dict) -> str:
-    head = f"tether {status['wm_version']}"
+    head = f"mooring {status['wm_version']}"
     if not status["paired"]:
-        return head + " - not paired (tether pair)"
+        return head + " - not paired (mooring pair)"
     name = (status["agent"] or {}).get("machine_name")
     return (head + f" - paired with {status['server']} as machine {status['machine_id']}"
             + (f" ({name})" if name else ""))
@@ -180,7 +180,7 @@ def _agent_line(status: dict, at: float) -> str:
     if fuse_state["tripped"]:
         return f"stopped by the crash-loop fuse at {cliout.clock(fuse_state['since'])}"
     if not job["plist"]:
-        return "not installed (tether install)"
+        return "not installed (mooring install)"
     if job["loaded"] is None:
         return f"unknown: {watchdog.NO_ANSWER}"
     if not job["loaded"]:
@@ -202,7 +202,7 @@ def _agent_line(status: dict, at: float) -> str:
 def _watchdog_line(status: dict) -> str:
     job, file = status["jobs"]["watchdog"], status["watchdog"]
     if not job["plist"]:
-        return "not installed (tether install --watchdog)"
+        return "not installed (mooring install --watchdog)"
     if job["loaded"] is None:
         return f"unknown: {watchdog.NO_ANSWER}"
     if not job["running"]:
@@ -243,7 +243,7 @@ def human(status: dict, now=time.time) -> str:
     if status.get("power") is not None:
         lines.append(f"power     {_power_line(status['power'])}")
     if status["restart_needed"]:
-        lines.append("restart   needed: the agent runs other code or roots than tether on disk")
+        lines.append("restart   needed: the agent runs other code or roots than mooring on disk")
     if status["busy"] is not None:
         busy = cliout.busy_fields(status["busy"])
         lines.append(f"busy      {busy['action']} since {busy['since']}")
@@ -251,7 +251,7 @@ def human(status: dict, now=time.time) -> str:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="tether status")
+    parser = argparse.ArgumentParser(prog="mooring status")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     status = collect()

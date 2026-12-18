@@ -39,7 +39,7 @@ export interface SessionSocket {
   decide(requestId: string, outcome: string | Answers): Promise<Ack>
   /** Stops the turn that runs. */
   interrupt(): Promise<Ack>
-  /** Changes the permission mode of the running session (one of Tether's names). */
+  /** Changes the permission mode of the running session (one of Mooring's names). */
   setMode(mode: string): Promise<Ack>
   /** Changes the model of the running session, with no restart (a catalog `value`), and with
    *  `effort` its effort too, for an agent with `live_effort`. */

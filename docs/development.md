@@ -11,7 +11,7 @@ How to set up the repository, run the tests, run the server side on your own Mac
 | Node.js 22 and npm | the web app in `panel/web/` (the panel image builds it with `node:22-alpine`) |
 | Docker | the throwaway Postgres for tests ([below](#the-test-database)) |
 | tmux | the agent tests that drive a real tmux on a private socket |
-| Xcode | `mac/`: Tether.app and the WMKit package, which target macOS 15 or later |
+| Xcode | `mac/`: Mooring.app and the WMKit package, which target macOS 15 or later |
 
 Install each component's dependencies once:
 
@@ -89,8 +89,8 @@ uv run pytest tests -q
 No test runs a real `claude`, `codex`, `hermes`, `agy` or `opencode`. Each protocol has a fake, and each CLI's real protocol is kept as recorded fixtures.
 
 - **One fake per protocol**, in `agent/tests`, each driven by a script of what to send and what to expect. `fakes_claude.py` is a scripted Claude stream-json peer that runs no process. `fakes_codex.py` writes an executable `codex app-server`, and `fakes_acp.py` an executable `<program> acp` for every ACP agent: each replays a fixture on its stdio and compares what the client sends with the recorded line as JSON. `codex_peer.py` and `acp_peer.py` drive an adapter with a fixture the same way. The integration tests' stand-in agents are described under [test isolation](#test-isolation).
-- **Recorded, redacted fixtures per CLI version.** The fixtures are sessions of the real CLI at the version Tether pins, with ids, paths, accounts and keys redacted, replayed against the adapter: Codex 0.151.0, agy 1.5.25 and OpenCode 2.4.5 are recordings, Hermes 0.23.4 is written by hand. Claude's are Claude Code transcripts under `agent/tests/fixtures/claude/transcripts`, and the lines of the stream-json peer follow what Claude 2.1.337 writes, trimmed to the fields the adapter reads, with ids, paths and the account replaced. A new CLI version is recorded again in a folder of its own, so a changed protocol breaks the adapter's tests, not a session.
-- **The recorder.** `tether dev record` writes a fixture and `tether dev redact` redacts one again; [Recording an agent's protocol](#recording-an-agents-protocol) has the commands and the leak checks.
+- **Recorded, redacted fixtures per CLI version.** The fixtures are sessions of the real CLI at the version Mooring pins, with ids, paths, accounts and keys redacted, replayed against the adapter: Codex 0.151.0, agy 1.5.25 and OpenCode 2.4.5 are recordings, Hermes 0.23.4 is written by hand. Claude's are Claude Code transcripts under `agent/tests/fixtures/claude/transcripts`, and the lines of the stream-json peer follow what Claude 2.1.337 writes, trimmed to the fields the adapter reads, with ids, paths and the account replaced. A new CLI version is recorded again in a folder of its own, so a changed protocol breaks the adapter's tests, not a session.
+- **The recorder.** `mooring dev record` writes a fixture and `mooring dev redact` redacts one again; [Recording an agent's protocol](#recording-an-agents-protocol) has the commands and the leak checks.
 - **The Codex schema.** The experimental JSON schema of the pinned `codex app-server` is kept beside its fixtures, with its version, and every fixture line is checked against it.
 - **The bridge.** `agent/tests/test_bridge.py` runs the bridge in a real tmux pane on a private `wm-test-*` socket with a fake child: the replay after a client disconnects, the acknowledgement window, the overflow and its gap, the exit status and the stop.
 - **Core.** `core/tests/test_states.py` checks the `agent.*` rules of the state machine against the order rules in [Invariants](architecture.md#invariants), and `core/tests/test_events.py` and `test_sessions.py` apply the events to the test database.
@@ -135,7 +135,7 @@ Core, the panel and the web app run on your Mac against the test database. Run e
    WM_PANEL_PUBLIC_URL=http://127.0.0.1:8080 \
    WM_ACCESS_TEAM_DOMAIN=dev.example.invalid \
    WM_ACCESS_AUD=dev-aud \
-   uv run python ../agent/tests/integration/panel_launcher.py /tmp/tether-dev-assertion
+   uv run python ../agent/tests/integration/panel_launcher.py /tmp/mooring-dev-assertion
    ```
 
    Run it from `panel/`: the panel serves the app from `web/dist` relative to its working directory. `WM_PANEL_PUBLIC_URL` must be the URL you open, because the panel refuses a state-changing request or a socket whose `Origin` differs. The team domain and audience can be any values; the launcher signs for them.
@@ -153,7 +153,7 @@ Core, the panel and the web app run on your Mac against the test database. Run e
 
 Stop core, the panel and the bot with Ctrl-C, then remove the database with `scripts/test_db.sh stop wm-dev-pg`.
 
-To see an agent work against this stack, run the agent integration tests ([above](#test-isolation)). A `tether` paired by hand on your Mac uses your real `~/.config`, `~/.claude` settings, LaunchAgents and tmux, which is what the tests avoid.
+To see an agent work against this stack, run the agent integration tests ([above](#test-isolation)). A `mooring` paired by hand on your Mac uses your real `~/.config`, `~/.claude` settings, LaunchAgents and tmux, which is what the tests avoid.
 
 ## The web app against a backend
 
@@ -162,7 +162,7 @@ The Vite dev server (`npm run dev`, port 5173) has no proxy: the app calls `/_ap
 Every request to the panel needs the assertion in the `cf-access-jwt-assertion` header. A browser does not send it by itself, so add it with a request-header extension scoped to `http://127.0.0.1:8080`, using the contents of the assertion file. From a shell:
 
 ```bash
-A=$(cat /tmp/tether-dev-assertion)
+A=$(cat /tmp/mooring-dev-assertion)
 curl -H "cf-access-jwt-assertion: $A" http://127.0.0.1:8080/_api/sessions
 curl -X POST -H "cf-access-jwt-assertion: $A" -H "Origin: http://127.0.0.1:8080" \
      -H "Content-Type: application/json" -d '{"name": "dev-mac"}' \
@@ -182,17 +182,17 @@ The assertion expires after an hour; restart the panel for a new one.
 
 ## Recording an agent's protocol
 
-The agent's tests replay what each agent CLI really sends, recorded at the CLI version Tether pins and kept in `agent/tests/fixtures/<agent>/<version>/`, one fixture per case, beside that version's protocol schema where the CLI has one. For Codex only one schema file is kept per version, `schema/codex_app_server_protocol.schemas.json` from `codex app-server generate-json-schema --experimental --out <dir>`, the experimental schema, since the adapter and the one-shot reads initialize with the experimental API: it holds every definition, and the tests check each fixture line against it; the other files that command writes are left out. The tests run only fakes, so a recording is made by hand on a Mac where the CLI is installed and signed in, in a throwaway git repository, with [`tether dev record`](reference/cli.md#tether-dev):
+The agent's tests replay what each agent CLI really sends, recorded at the CLI version Mooring pins and kept in `agent/tests/fixtures/<agent>/<version>/`, one fixture per case, beside that version's protocol schema where the CLI has one. For Codex only one schema file is kept per version, `schema/codex_app_server_protocol.schemas.json` from `codex app-server generate-json-schema --experimental --out <dir>`, the experimental schema, since the adapter and the one-shot reads initialize with the experimental API: it holds every definition, and the tests check each fixture line against it; the other files that command writes are left out. The tests run only fakes, so a recording is made by hand on a Mac where the CLI is installed and signed in, in a throwaway git repository, with [`mooring dev record`](reference/cli.md#mooring-dev):
 
 ```bash
 cd agent
-uv run tether dev record --out tests/fixtures/codex/0.151.0/turn-command-approvals.jsonl \
+uv run mooring dev record --out tests/fixtures/codex/0.151.0/turn-command-approvals.jsonl \
   --script tests/fixtures/codex/record/turn-command-approvals.jsonl \
   --set cwd=/tmp/throwaway-repo --set model=gpt-5.5-codex \
   --agent codex --cli-version 0.151.0 --ignore-key clientInfo -- codex app-server
 ```
 
-Each script in `agent/tests/fixtures/codex/record/` names the fixture it records and the `--set` values it needs in its first lines. The turn scripts use the Tether mode pairs (`ask` is `untrusted` with `workspace-write`) and decline any approval they do not wait for; `turn-question` runs its turn in Codex's `plan` collaboration mode, the only one in which Codex asks a question. The recorder redacts what it writes (emails, home paths, the login name, the Mac's host name and the repository's git author, credentials, account, thread and session ids) and writes the fixture readable by its owner only; read the fixture before committing it, and redact again with extra patterns if something personal is left: `uv run tether dev redact <fixture> --redact '<regex>'`. `tests/test_codex_fixtures.py` checks every line against the schema and fails, by patterns of its own, on an email, a home path, a credential, the login name, this Mac's host name or a word the header's `redacted_sha256` names. A new CLI version gets a new folder named by its version, a new schema and new recordings; the old folder goes once the adapter moves to the new version.
+Each script in `agent/tests/fixtures/codex/record/` names the fixture it records and the `--set` values it needs in its first lines. The turn scripts use the Mooring mode pairs (`ask` is `untrusted` with `workspace-write`) and decline any approval they do not wait for; `turn-question` runs its turn in Codex's `plan` collaboration mode, the only one in which Codex asks a question. The recorder redacts what it writes (emails, home paths, the login name, the Mac's host name and the repository's git author, credentials, account, thread and session ids) and writes the fixture readable by its owner only; read the fixture before committing it, and redact again with extra patterns if something personal is left: `uv run mooring dev redact <fixture> --redact '<regex>'`. `tests/test_codex_fixtures.py` checks every line against the schema and fails, by patterns of its own, on an email, a home path, a credential, the login name, this Mac's host name or a word the header's `redacted_sha256` names. A new CLI version gets a new folder named by its version, a new schema and new recordings; the old folder goes once the adapter moves to the new version.
 
 The ACP agents (Hermes, agy and OpenCode, one adapter and a profile each) are recorded the same way, one folder per agent and version, `agent/tests/fixtures/acp/<agent>/<version>/`, with the scripts in `agent/tests/fixtures/acp/record/<agent>/`. ACP has no schema file to keep: the tests check every line as JSON-RPC 2.0 against the method names, tool kinds, option kinds and stop reasons of the [ACP schema](https://agentclientprotocol.com/protocol/schema). Each agent has the same eight fixtures: a file edit approved, one denied, a cancel with a permission request open, a failed turn, a shell command in the strictest mode (whether the agent asks first), `session/list` filtered to the throwaway folder then `session/load` and its replay, `session/set_config_option` for mode, model and effort where the agent offers it, and `session/set_mode` (what an agent that offers modes that way answers, and its `current_mode_update`). A script names its fixture and its `--set` values in its first lines, and a session list is always filtered to `${cwd}`, so no title of a real conversation is recorded. The config ids a script sets (`--set mode_id=...`, `--set model_id=...`, `--set effort_id=...`) and the permission option ids (`--set allow=...`, `--set deny=...`) belong to the agent: read the ids from the `configOptions` of a first `session/new` answer (the option whose `category` is `mode`, `model` or `thought_level`) and the option ids from the `session/request_permission` the agent raises. An agent that offers its modes through `session/set_mode` takes the `session/set_mode` step of the `set-mode` script in place of each script's mode step, with the same value.
 
@@ -221,7 +221,7 @@ A cancel is recorded in the order the protocol needs, and the fake enforces it: 
 
 ```bash
 cd agent
-uv run tether dev record --out tests/fixtures/acp/hermes/0.23.4/turn-edit-approved.jsonl \
+uv run mooring dev record --out tests/fixtures/acp/hermes/0.23.4/turn-edit-approved.jsonl \
   --script tests/fixtures/acp/record/hermes/turn-edit-approved.jsonl \
   --set cwd=/tmp/throwaway-repo --set mode_id=edit_approval_policy --set mode_ask=ask \
   --set allow=allow_once --agent hermes --cli-version 0.23.4 \
@@ -234,7 +234,7 @@ The leak check is the Codex one (`tests/fixture_leaks.py`). `tests/fakes_acp.py`
 
 ## Issues and labels
 
-The backlog is GitHub Issues on [v-murygin/tether](https://github.com/v-murygin/tether/issues). These labels are in use:
+The backlog is GitHub Issues on [v-murygin/mooring](https://github.com/v-murygin/mooring/issues). These labels are in use:
 
 | Label | Means |
 |---|---|

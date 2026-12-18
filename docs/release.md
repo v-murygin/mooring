@@ -51,7 +51,7 @@ On `develop`, in one commit:
 
 1. Set `version` in the four `pyproject.toml` files and `MARKETING_VERSION` in `mac/Config/Version.xcconfig` to the new number.
 2. Run `uv lock` in `core`, `agent`, `panel` and `telegram`.
-3. `uv run --with pytest pytest tests/test_versions.py -q` passes, and `cd agent && uv run tether --version` prints the new version.
+3. `uv run --with pytest pytest tests/test_versions.py -q` passes, and `cd agent && uv run mooring --version` prints the new version.
 4. Commit with the message `Release X.Y.Z`. A commit message carries no AI attribution line.
 5. Before tagging, on the release commit: `scripts/build_mac_app.sh --preflight`. It archives the Release build, exports it with the Developer ID, runs `codesign --verify --deep --strict` and checks the Team ID, the Developer ID authority, the hardened runtime and the version in the bundle. Output goes to `mac/build/preflight/`; nothing is notarized or uploaded.
 
@@ -62,7 +62,7 @@ Never switch the local checkout to `main`. Move `main` to the release commit wit
 ```bash
 git push origin develop
 git push origin develop:main          # refused unless it is a fast-forward; never force it
-git tag -a vX.Y.Z -m "Tether X.Y.Z" develop
+git tag -a vX.Y.Z -m "Mooring X.Y.Z" develop
 git push origin vX.Y.Z
 ```
 
@@ -70,7 +70,7 @@ Coolify builds from `main`, and the docs on GitHub's default branch change at th
 
 ## 4. Deploy
 
-If the install line changed, set `WM_AGENT_INSTALL` on the panel to the new tag first: `git+https://github.com/v-murygin/tether.git@vX.Y.Z#subdirectory=agent`. The Add machine dialog hands out this line.
+If the install line changed, set `WM_AGENT_INSTALL` on the panel to the new tag first: `git+https://github.com/v-murygin/mooring.git@vX.Y.Z#subdirectory=agent`. The Add machine dialog hands out this line.
 
 Deploy by hand in Coolify, one app at a time, in this order: **core, panel, telegram**. Core goes first because it applies the schema at start; a panel one version behind a new core only lacks the new screens. Telegram logs a few `poll error: HTTPError` lines while its rolling swap runs (two pollers briefly overlap); they stop by themselves.
 
@@ -87,9 +87,9 @@ Checks:
 
 Until a Mac's agent is updated, the version gate applies to it.
 
-- **Built-in agent** (Apple silicon with the app): installing the new Tether.app (step 7) updates it, and the first launch restarts it; the watchdog's Update refuses it.
+- **Built-in agent** (Apple silicon with the app): installing the new Mooring.app (step 7) updates it, and the first launch restarts it; the watchdog's Update refuses it.
 - **With the watchdog** (a uv install): Machines > the machine's Watchdog section > Tag `vX.Y.Z` > Update, or Update on the machine's Telegram card. Only release tags are accepted. The watchdog installs from the source the agent was installed from, restarts the agent, reports the result and re-executes itself on the new code.
-- **Without it:** `uv tool install --force '<WM_AGENT_INSTALL>'`, then `tether install`. Keep the quotes in zsh. `--force` is always needed because the old and the new distribution share an entry point.
+- **Without it:** `uv tool install --force '<WM_AGENT_INSTALL>'`, then `mooring install`. Keep the quotes in zsh. `--force` is always needed because the old and the new distribution share an entry point.
 
 The watchdog's Update does not re-render the LaunchAgents. After the app is installed (below), run Settings > Service > Repair install > Repair once on each Mac.
 
@@ -109,9 +109,9 @@ The release build, with the notary profile available and the screen unlocked:
 2. `xcodebuild archive` (Release), then `-exportArchive` with method `developer-id`. The archive's Embed Agent phase (`scripts/embed_agent_bundle.sh`, Apple silicon only) puts the agent into `Contents/Resources/agent`: `scripts/build_agent_bundle.sh` downloads the pinned python-build-standalone Python 3.13 once into `mac/build/cache` and checks its sha256, installs the dependencies at the versions `agent/uv.lock` pins and the agent itself, trims what the agent never uses and compiles every `.pyc`. Each Mach-O in it is signed with the Developer ID, the hardened runtime and a timestamp before Xcode signs the app. The bundle is rebuilt only when the agent, its lock or the script change. To move to a newer Python, change `PBS_RELEASE`, `PBS_NAME` and `PBS_SHA256` in that script together.
 3. `codesign --verify --deep --strict` and the Team ID check, the launcher's signature, and every binary of the built-in agent: signed by the team, with the hardened runtime and a timestamp; the agent must start and say this version.
 4. Notarizes the app (`ditto` zip, `xcrun notarytool submit --keychain-profile wm-notary --wait`) and staples it, so a copy taken out of the disk image opens offline too.
-5. Builds `Tether-<version>.dmg` with `hdiutil create ... -format UDZO` (the app and an Applications link), signs it with the Developer ID, notarizes and staples it. On macOS 27 `hdiutil` prints a deprecation warning that names `diskutil image create`; it is expected, and `hdiutil` stays because it is the path measured end to end through notarization and Gatekeeper.
+5. Builds `Mooring-<version>.dmg` with `hdiutil create ... -format UDZO` (the app and an Applications link), signs it with the Developer ID, notarizes and staples it. On macOS 27 `hdiutil` prints a deprecation warning that names `diskutil image create`; it is expected, and `hdiutil` stays because it is the path measured end to end through notarization and Gatekeeper.
 6. `spctl` must say `source=Notarized Developer ID` for the disk image (`-t open --context context:primary-signature`) and the app (`-t exec`).
-7. Writes `Tether-<version>.dmg.sha256`, which names the file without a folder, so `shasum -a 256 -c` works in the download folder.
+7. Writes `Mooring-<version>.dmg.sha256`, which names the file without a folder, so `shasum -a 256 -c` works in the download folder.
 8. Prints the `gh release create` line; it publishes nothing itself.
 
 Each submission takes about a minute. On a failure the script names the step and why. For a notarization Apple did not accept it prints the `xcrun notarytool log <id> --keychain-profile wm-notary` line that shows the reason; a wait that ended before Apple finished prints `xcrun notarytool wait <id> --keychain-profile wm-notary`. Build copies of the app are unregistered from LaunchServices, so they never take the `wm-murygin://` links from the installed app. Output is in `mac/build/release/`.
@@ -119,11 +119,11 @@ Each submission takes about a minute. On a failure the script names the step and
 ## 7. Publish the GitHub release
 
 ```bash
-gh release create vX.Y.Z -R v-murygin/tether --verify-tag --latest --title "vX.Y.Z" \
-  --notes-file <notes> mac/build/release/Tether-X.Y.Z.dmg mac/build/release/Tether-X.Y.Z.dmg.sha256
+gh release create vX.Y.Z -R v-murygin/mooring --verify-tag --latest --title "vX.Y.Z" \
+  --notes-file <notes> mac/build/release/Mooring-X.Y.Z.dmg mac/build/release/Mooring-X.Y.Z.dmg.sha256
 ```
 
-- The release carries exactly two assets, `Tether-<version>.dmg` and `Tether-<version>.dmg.sha256`; the app's own update looks for those names.
+- The release carries exactly two assets, `Mooring-<version>.dmg` and `Mooring-<version>.dmg.sha256`; the app's own update looks for those names.
 - The newest release is created with `--latest`. A back-port of an older version uses `--latest=false`, because the app reads the repository's Latest release.
 - The notes say what changed and how to install, and carry no secrets.
 
@@ -133,9 +133,9 @@ Remove the build worktree when the release is out: `git worktree remove .worktre
 
 The server checks of step 4 are the first half. The rest needs a person at a device:
 
-- **Each Mac:** the agent is updated, the app is installed from the release, and Repair install ran once. `tether --version` prints the new version, the panel shows the Mac online with that version, `tmux -L wm ls` lists the same sessions as before, and `tether doctor` is clean.
-- **The app on a Mac:** notifications are allowed and Open at login is approved. After Update Login Items, System Settings shows one Tether item with both jobs. A protected folder's prompt names Tether, and Quit leaves the agent running.
-- **Update from the app:** Settings > General finds the new release, and the download passes `spctl -a -vv -t exec /Applications/Tether.app` with `source=Notarized Developer ID`.
+- **Each Mac:** the agent is updated, the app is installed from the release, and Repair install ran once. `mooring --version` prints the new version, the panel shows the Mac online with that version, `tmux -L wm ls` lists the same sessions as before, and `mooring doctor` is clean.
+- **The app on a Mac:** notifications are allowed and Open at login is approved. After Update Login Items, System Settings shows one Mooring item with both jobs. A protected folder's prompt names Mooring, and Quit leaves the agent running.
+- **Update from the app:** Settings > General finds the new release, and the download passes `spctl -a -vv -t exec /Applications/Mooring.app` with `source=Notarized Developer ID`.
 - **Panel push:** on the iPhone, open the panel from its Home Screen icon, Settings > "Push notifications on this device" > Allow, then "Send a test".
 - **Telegram:** a watchdog Update from the panel shows one message edited from "Updating" to "updated".
 - **Access:** sign in once from a private window; a login method you rely on still works.

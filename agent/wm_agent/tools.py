@@ -69,7 +69,7 @@ class Tool:
     required: bool
     vendor: str
     site: str
-    # What the tool is for: `agent` (an agent Tether runs), `accounts`, `helper` or `system`.
+    # What the tool is for: `agent` (an agent Mooring runs), `accounts`, `helper` or `system`.
     group: str
 
 
@@ -157,7 +157,7 @@ CATALOG = (
           "uv tool install 'claude-swap[menubar]'", found=False, needs="uv"),
     Entry("cswap", "update", "run", ("<uv>", "tool", "upgrade", "claude-swap"),
           "uv tool upgrade claude-swap", found=True, managed_by="uv", needs="uv"),
-    Entry("cswap", "check", "check", (), "tether tools prepare cswap", found=True),
+    Entry("cswap", "check", "check", (), "mooring tools prepare cswap", found=True),
     Entry("tmux", "install", "run", ("<brew>", "install", "tmux"), "brew install tmux",
           found=False, needs="brew"),
     Entry("tmux", "update", "run", ("<brew>", "upgrade", "tmux"), "brew upgrade tmux",
@@ -298,7 +298,7 @@ def _choose(tool_id: str, action_id: str, rows: Mapping[str, dict]) -> tuple[Ent
     entry the action is not offered here at all."""
     entries = [e for e in CATALOG if e.tool == tool_id and e.action == action_id]
     if not entries:
-        return None, "tether has no such action for it"
+        return None, "mooring has no such action for it"
     holding = [e for e in entries if _state_holds(e, rows[tool_id])]
     for entry in holding:
         if entry.needs is None or rows[entry.needs]["found"]:
@@ -352,7 +352,7 @@ def discover(*, home: Path | None = None, path_env: str | None = None,
 
 
 def shown(rows: list[dict]) -> list[dict]:
-    """The rows worth listing: uv only for an agent installed with uv (the one inside Tether.app
+    """The rows worth listing: uv only for an agent installed with uv (the one inside Mooring.app
     never uses it), Homebrew only while it is missing and a missing tmux or gh needs it. Both stay
     in `discover`, which the installers read their paths from."""
     found = {row["id"]: row["found"] for row in rows}
@@ -469,7 +469,7 @@ def _failed_entry(row: dict, detail: str) -> dict:
 
 def _latest_entry(row: dict, source: Source, fetcher) -> dict:
     try:
-        body = fetcher(source.url, user_agent=f"tether/{agent_version()}",
+        body = fetcher(source.url, user_agent=f"mooring/{agent_version()}",
                        timeout=LATEST_TIMEOUT_SECONDS, limit=LATEST_LIMIT_BYTES)
         return {"version": _version_from(source, body), "error": None}
     except (OSError, http.client.HTTPException, TimeoutError) as error:
@@ -684,7 +684,7 @@ def _run_locked(tool_id: str, action_id: str, emit, live_sessions, timeout: floa
     if entry is not None and not why and entry.kind == "copy":
         why = "copy the command and run it in Terminal"
     elif entry is not None and not why and entry.kind == "check":
-        why = "it runs as tether tools prepare cswap"
+        why = "it runs as mooring tools prepare cswap"
     if why:
         return _refuse(emit, "no_action", tool=tool.name,
                        action=LABELS.get(action_id, action_id).lower(), why=why)
@@ -810,7 +810,7 @@ def _print_rows(rows: list[dict]) -> None:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="tether tools")
+    parser = argparse.ArgumentParser(prog="mooring tools")
     parser.add_argument("--json", action="store_true")
     commands = parser.add_subparsers(dest="command")
     run_parser = commands.add_parser("run")

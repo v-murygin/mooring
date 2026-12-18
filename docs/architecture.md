@@ -1,15 +1,15 @@
 # Architecture
 
-Tether runs and watches coding agent sessions (Claude Code, Codex, Hermes, agy and OpenCode) on the owner's Macs from a web panel and a Telegram bot. This page shows the parts, how one session's data moves between them, and the rules the code keeps. How a session lives is in [sessions.md](sessions.md); tokens, Access and what is never stored are in [security.md](security.md); the wire formats are in [reference/protocol.md](reference/protocol.md).
+Mooring runs and watches coding agent sessions (Claude Code, Codex, Hermes, agy and OpenCode) on the owner's Macs from a web panel and a Telegram bot. This page shows the parts, how one session's data moves between them, and the rules the code keeps. How a session lives is in [sessions.md](sessions.md); tokens, Access and what is never stored are in [security.md](security.md); the wire formats are in [reference/protocol.md](reference/protocol.md).
 
 ## System context
 
 ```mermaid
 flowchart LR
   owner(["Owner<br/>browser, phone, Mac"])
-  subgraph tether ["Tether"]
+  subgraph mooring ["Mooring"]
     server["Server apps<br/>core, panel, telegram"]
-    macs["Each paired Mac<br/>agent, watchdog, Tether.app"]
+    macs["Each paired Mac<br/>agent, watchdog, Mooring.app"]
   end
   access["Cloudflare Access"]
   tgapi["Telegram Bot API"]
@@ -30,7 +30,7 @@ flowchart LR
 ```
 
 - **One owner.** Every linked Telegram chat and every signed-in browser has the owner's full control. There are no other users and no roles.
-- **Account and project agnostic.** Tether drives whatever agents and accounts a Mac has, in any folder: Claude's accounts through cswap, Codex's through its home folders. It calls cswap and never reimplements it.
+- **Account and project agnostic.** Mooring drives whatever agents and accounts a Mac has, in any folder: Claude's accounts through cswap, Codex's through its home folders. It calls cswap and never reimplements it.
 - **The Macs dial out.** No Mac accepts a connection. Each agent reaches the server over HTTPS and holds one outbound websocket.
 
 ## Containers
@@ -38,7 +38,7 @@ flowchart LR
 ```mermaid
 flowchart TB
   subgraph browser ["Browser or installed web app"]
-    spa["Tether Panel SPA<br/>React, panel/web"]
+    spa["Mooring Panel SPA<br/>React, panel/web"]
   end
   subgraph edge ["Cloudflare and Traefik"]
     acc["Access<br/>browser paths only"]
@@ -50,12 +50,12 @@ flowchart TB
     tg["telegram<br/>stdlib bot, outbox delivery"]
   end
   subgraph mac ["A paired Mac"]
-    app["Tether.app<br/>menu bar controller"]
-    launcher["agent-launcher<br/>inside Tether.app"]
-    agent["tether agent<br/>daemon"]
-    wd["tether watchdog"]
+    app["Mooring.app<br/>menu bar controller"]
+    launcher["agent-launcher<br/>inside Mooring.app"]
+    agent["mooring agent<br/>daemon"]
+    wd["mooring watchdog"]
     tmux["tmux -L wm<br/>cs-ID panes: bridge and the agent CLI"]
-    hook["tether hook<br/>spool files, external sessions"]
+    hook["mooring hook<br/>spool files, external sessions"]
   end
 
   spa -- "/_api/*, /ws/session/:id, /ws/shell/:id" --> acc --> panel
@@ -69,7 +69,7 @@ flowchart TB
   agent --> tmux
   tmux -- "protocol over the bridge socket" --> agent
   hook -- "spool lines" --> agent
-  app -- "runs tether --json,<br/>reads status files" --> agent
+  app -- "runs mooring --json,<br/>reads status files" --> agent
   launcher -. "launchd starts" .-> agent
   launcher -. "launchd starts" .-> wd
 ```
@@ -80,9 +80,9 @@ flowchart TB
 | Postgres | Postgres 17 | core only | The schema in [db/schema.sql](../db/schema.sql) |
 | panel | FastAPI and uvicorn | core (HTTP), each agent (websocket in), browsers, push services | Nothing durable: socket registrations live in memory |
 | telegram | Python stdlib only, three threads | core, the panel's internal listener, Telegram | Nothing durable; it follows core's bot config |
-| agent | `tether agent`, a LaunchAgent in the owner's GUI session | core, the panel, tmux, cswap, git | The spool, offsets, the bridge sockets, attachments and status files under the agent's state folder |
-| watchdog | `tether watchdog`, a second LaunchAgent | core, launchctl | `watchdog.json` and its own markers |
-| Tether.app | SwiftUI menu bar app | the `tether` CLI and two status files, never the server | Its own preferences, and on Apple silicon the built-in agent in `Contents/Resources/agent` |
+| agent | `mooring agent`, a LaunchAgent in the owner's GUI session | core, the panel, tmux, cswap, git | The spool, offsets, the bridge sockets, attachments and status files under the agent's state folder |
+| watchdog | `mooring watchdog`, a second LaunchAgent | core, launchctl | `watchdog.json` and its own markers |
+| Mooring.app | SwiftUI menu bar app | the `mooring` CLI and two status files, never the server | Its own preferences, and on Apple silicon the built-in agent in `Contents/Resources/agent` |
 
 The server apps, their ports and domains are set up as in [deploy.md](deploy.md). Every environment variable is in [reference/configuration.md](reference/configuration.md).
 
@@ -97,9 +97,9 @@ flowchart LR
       bridge["bridge<br/>owns the agent process"]
       cli["agent CLI<br/>claude -p, codex app-server,<br/>hermes acp, agy acp, opencode acp"]
     end
-    daemon["tether agent<br/>adapter per session"]
+    daemon["mooring agent<br/>adapter per session"]
     spool[("spool")]
-    hook["tether hook<br/>external sessions"]
+    hook["mooring hook<br/>external sessions"]
   end
   core["core"]
   panel["panel relay"]
@@ -114,9 +114,9 @@ flowchart LR
 
 - **Bridge** (`wm_agent.bridge`). The first and only process a pane starts. It reads and deletes the 0600 launch spec, starts the agent CLI as its child with the spec's argv, folder and environment, and serves the child's stdio on a unix socket. It knows no protocol: it moves lines.
 - **Adapter** (one per protocol, in the daemon). It speaks the agent's protocol over the bridge socket and turns it into events and chat items, and turns the owner's commands into protocol messages. It is pure: it takes lines and commands and returns the lines to write, the events, the acks and the chat updates, and the runtime owns the sockets, the clock and the spool. There are three: `claude` (stream-json), `codex` (the app-server's JSON-RPC) and `acp` (the Agent Client Protocol, for Hermes, agy and OpenCode).
-- **Registry** (`adapters/registry`). One entry per agent: its adapter, its launch (argv, environment, the names it removes), its capabilities, the Tether modes it keeps, its model probe and its history reader. The runtime, the commands, the catalog and the chat look an agent up there and name none themselves, and every session map entry names its agent. An agent name matches `^[a-z][a-z0-9-]{0,31}$`. Core keeps no list of agents: an agent is valid on a Mac when that Mac's heartbeat `agents` lists it, with the `modes` and `capabilities` of its entry, and core refuses a start for an agent the Mac does not list (`agent_not_reported`).
-- **Profile** (`adapters/acp_profiles`). The data of one ACP agent: the program and its arguments, the version command and the minimum version, the environment to set and to strip, the config option value each Tether mode sets, the permission file each mode starts an agent with when the agent reads its permissions at start (OpenCode), whether it asks before shell commands (`gates_commands`), whether it lists slash commands, its sign-in arguments and the terminal command that reopens a session by id. A profile holds no code: what needs code belongs to the ACP adapter, for every profile.
-- **tmux** is only the supervisor. A session's processes outlive a restart of the Tether agent, launchd and an update, and the snapshot, generation and reconcile logic keeps working. Nobody types into these panes and nobody streams them.
+- **Registry** (`adapters/registry`). One entry per agent: its adapter, its launch (argv, environment, the names it removes), its capabilities, the Mooring modes it keeps, its model probe and its history reader. The runtime, the commands, the catalog and the chat look an agent up there and name none themselves, and every session map entry names its agent. An agent name matches `^[a-z][a-z0-9-]{0,31}$`. Core keeps no list of agents: an agent is valid on a Mac when that Mac's heartbeat `agents` lists it, with the `modes` and `capabilities` of its entry, and core refuses a start for an agent the Mac does not list (`agent_not_reported`).
+- **Profile** (`adapters/acp_profiles`). The data of one ACP agent: the program and its arguments, the version command and the minimum version, the environment to set and to strip, the config option value each Mooring mode sets, the permission file each mode starts an agent with when the agent reads its permissions at start (OpenCode), whether it asks before shell commands (`gates_commands`), whether it lists slash commands, its sign-in arguments and the terminal command that reopens a session by id. A profile holds no code: what needs code belongs to the ACP adapter, for every profile.
+- **tmux** is only the supervisor. A session's processes outlive a restart of the Mooring agent, launchd and an update, and the snapshot, generation and reconcile logic keeps working. Nobody types into these panes and nobody streams them.
 
 ### The bridge
 
@@ -124,7 +124,7 @@ flowchart LR
 - **Sequence numbers.** Every line the child writes gets the next number of its generation. The bridge keeps the lines the client has not acknowledged, up to 8 MiB counted with a small overhead per line, and replays all of them in order when a client connects. The runtime acknowledges a number once the events of that line are in the spool, holding back the lines a restarted runtime must see: the last line, a running turn, a request the agent waits on, and every line until the agent answered `initialize`. The bridge also remembers, in memory and by id only, the requests a client answered with a `control_response` while the request's line may still be replayed, and names them in the `hello` as `answered`, so a replayed request that was answered is neither held nor answered again.
 - **Overflow.** The bridge keeps the newest lines and sends a `gap` with the last number lost. The runtime logs it and goes on: the lines lost make no events.
 - **Identity.** The pane pid is the bridge's pid. The `hello` carries the child's pid and start time, and an `exit` message its exit status and signal. After the child exits the bridge waits until the client has acknowledged every line, at most 60 s, then exits with the child's status (128 plus the signal for a child a signal ended), so the heartbeat snapshot and `end_session` keep working.
-- **Restart of the Tether agent.** The bridge and the agent CLI keep running. The daemon adopts every live session on start, reconnects to its socket and resumes from the replay. A reboot ends sessions (`rebooted`).
+- **Restart of the Mooring agent.** The bridge and the agent CLI keep running. The daemon adopts every live session on start, reconnects to its socket and resumes from the replay. A reboot ends sessions (`rebooted`).
 - **Startup.** A session whose agent has not answered the adapter's first request (`initialize`) 30 s after a start or resume gets the `startup` marker: "`<Agent>` did not start on `<Mac>`. Check that it is signed in there." It has no buttons; Stop ends the session.
 - **Stop.** The adapter's `shutdown` writes the protocol's own last lines (`session/cancel` and the cancelled answers for an ACP agent, nothing for Claude and Codex), then the runtime closes the agent's input. After that close the bridge sends SIGTERM to the child's process group at 5 s and SIGKILL at 15 s. A stop that carries `handoff` (Continue on the Mac) is the same stop, and the agent then keeps the handoff record.
 
@@ -178,28 +178,28 @@ Names, not links: search for them. Each component's README has its run and test 
 
 ### agent (`agent/wm_agent`)
 
-- `cli` is the `tether` entry point (also installed as `wm`). It imports a subcommand's module only when that subcommand runs. Subcommands: [reference/cli.md](reference/cli.md).
+- `cli` is the `mooring` entry point (also installed as `wm`). It imports a subcommand's module only when that subcommand runs. Subcommands: [reference/cli.md](reference/cli.md).
 - `assemble` wires the daemon. `daemon` runs the claim loop, the heartbeat, the pane monitor and the alive rule. `channel` is the one websocket to the panel. `agents_probe` asks each agent for its models with the agent's own probe (Claude: an `initialize` with no prompt) at start and after an update, for the heartbeat's `agents`. `cswap` reads the accounts and builds the `cswap run` prefix of a session pinned to an account.
-- `adapters/registry` names each agent's adapter, launch (argv, environment and the names it removes), capabilities, modes, probe and history reader; the runtime, `commands`, `argv`, `agents_probe` and `chat` look an agent up there, and every session map entry, like its pane (`@wm_agent`), names its agent. Claude, Codex, Hermes, agy and OpenCode are in it. `adapters/acp_profiles` holds one data-only profile per ACP agent (program, environment to set and strip, modes as config option values, OpenCode's permission file per mode, whether it gates commands, its sign-in argv and the terminal command that reopens a session by id); one `adapters/acp` adapter runs every ACP agent with its profile, and tells the agent it has no file system and no terminal of Tether's to use. `agents_probe` asks an ACP agent for its models with an `initialize` and an empty `session/new` through `oneshot`. `adapters/codex_launch` runs `codex app-server` in the session's account folder (`CODEX_HOME`, from `codex_homes`) and asks it for the models through `oneshot`; `codex_accounts` reads each folder's account and limits every 5 minutes on its own thread, and the heartbeat's `accounts` joins them to cswap's.
+- `adapters/registry` names each agent's adapter, launch (argv, environment and the names it removes), capabilities, modes, probe and history reader; the runtime, `commands`, `argv`, `agents_probe` and `chat` look an agent up there, and every session map entry, like its pane (`@wm_agent`), names its agent. Claude, Codex, Hermes, agy and OpenCode are in it. `adapters/acp_profiles` holds one data-only profile per ACP agent (program, environment to set and strip, modes as config option values, OpenCode's permission file per mode, whether it gates commands, its sign-in argv and the terminal command that reopens a session by id); one `adapters/acp` adapter runs every ACP agent with its profile, and tells the agent it has no file system and no terminal of Mooring's to use. `agents_probe` asks an ACP agent for its models with an `initialize` and an empty `session/new` through `oneshot`. `adapters/codex_launch` runs `codex app-server` in the session's account folder (`CODEX_HOME`, from `codex_homes`) and asks it for the models through `oneshot`; `codex_accounts` reads each folder's account and limits every 5 minutes on its own thread, and the heartbeat's `accounts` joins them to cswap's.
 - `commands` runs machine commands. `argv` validates a start or resume against the agent's capabilities and modes, and builds the `claude -p` command line. `tmux` is the only tmux surface. `bridge` is the first process in a pane: it owns the agent's process (`claude -p`, `codex app-server`, an ACP agent's `acp`) and serves its stdio on a socket. `adapters/jsonrpc` is the line codec of Codex and the ACP agents, `oneshot` a short-lived JSON-RPC child (one at a time per Mac, 20 s at most) for the probes, the Codex accounts and Codex history, and `adapters/classify` names a failed turn's error class from its message when the agent gives no code. `runtime` connects to each bridge, feeds lines to the adapter of the session's agent (`adapters/claude` for Claude, `adapters/codex` for Codex, `adapters/acp` with the agent's profile for Hermes, agy and OpenCode), spools its events, hands its chat items to `chat`, writes the adapter's last lines (an ACP agent's `session/cancel` and its cancelled requests) when it stops a session and closes the agent's input only after them, once the bridge is connected and greeted, and sends the agent the owner's prompts, decisions, interrupts and mode and model changes. `shell` runs the machine shell: a tmux client on a pty the agent owns, attached to the `machine-shell` session.
-- `hook` is the global Claude Code hook, for external sessions. `spool` and `forwarder` carry its records and the runtime's events to core. `attribution` decides which session a record belongs to. `external` tracks sessions started outside Tether, by generation.
-- `handoff` moves a conversation between the panel and the Mac: it stops a hand-started `claude` for Continue in panel, keeps the handoff record after Continue on the Mac, and runs `tether continue`.
+- `hook` is the global Claude Code hook, for external sessions. `spool` and `forwarder` carry its records and the runtime's events to core. `attribution` decides which session a record belongs to. `external` tracks sessions started outside Mooring, by generation.
+- `handoff` moves a conversation between the panel and the Mac: it stops a hand-started `claude` for Continue in panel, keeps the handoff record after Continue on the Mac, and runs `mooring continue`.
 - `chat` sends a viewer chat items through the history reader of the session's agent (`chat_frames`): a replay, then the runtime's live items or what the reader still owes. Claude's reader (`chat_claude`) replays and tails the transcript; Codex's (`codex_history`) asks the running session's adapter for `thread/read` (`Runtime.history_for`), or a one-shot `codex app-server` in the session's home for a thread no process runs, and has no tail. An ACP agent's (`acp_history`) asks the running session's adapter for the items it made, or runs a one-shot `<agent> acp` with `session/load` in the session's folder for a session no process runs. `history` lists Claude's transcripts and, through `codex_history.Threads`, each Codex home's `thread/list`. `adapters/claude_items` makes Claude's items from transcript entries and stream-json lines alike, `adapters/codex_items` Codex's from its `item/*` notifications and `thread/read` alike, `adapters/acp_items` an ACP agent's from its `session/update` notifications, and `chat_items` holds the format. `transcript` reads Claude Code's transcripts.
 - `queries`, `gitinfo` and `folders` answer the panel's read-only questions (Changes, files, folders); the `commands` query reads the live session's slash commands from the runtime. `attachments` receives uploads. `worktrees` and `git` handle session worktrees.
 - `watchdog`, `fuse`, `ctl`, `control_lock` and `launcher` keep the daemon alive and controllable. `install` writes the hooks and the LaunchAgents from `templates/`.
 - `status_cli`, `localstatus`, `statefile`, `doctor`, `tools`, `config_cli`, `accounts_cli`, `machine_cli`, `pairing` and `join` are the local contract the Mac app uses.
 - `prs` reads each live session's pull request with `gh` for the heartbeat.
-- `keepawake` and `power` hold the Mac awake while sessions run; `lidguard` holds `SleepDisabled` for remote access; `power.sleep_state` reads the heartbeat's `power`; `bundle` links `tether` and `wm` to the built-in agent.
+- `keepawake` and `power` hold the Mac awake while sessions run; `lidguard` holds `SleepDisabled` for remote access; `power.sleep_state` reads the heartbeat's `power`; `bundle` links `mooring` and `wm` to the built-in agent.
 
 ### Mac app (`mac/`)
 
-- `Tether/` is the app target: scenes and views only.
-- `WMKit/Sources/WMKit` is a Swift package with the contract models (`Contract`), the `tether` client (`Client`), the logic (`Logic`), self-update (`Update`), signature checks (`Signing`), the remote access permission (`Lid`) and the Login Items status (`Launcher`).
+- `Mooring/` is the app target: scenes and views only.
+- `WMKit/Sources/WMKit` is a Swift package with the contract models (`Contract`), the `mooring` client (`Client`), the logic (`Logic`), self-update (`Update`), signature checks (`Signing`), the remote access permission (`Lid`) and the Login Items status (`Launcher`).
 - `WMKit/Sources/AgentLauncher` is the signed `agent-launcher` that launchd starts.
 - `Contract/` holds JSON samples of the CLI's answers, the two status files and `gh release view`. The agent's tests and the Swift tests both read them, so the two sides cannot drift.
-- **Tools by group.** `tether tools` rows carry a `group` (`agent`, `accounts`, `system`, `helper`). `Logic/AgentListRows` makes the Settings > Agents list from the `agent` rows, then the owner's `custom_agents`, so an agent the app does not know yet still lists there. `Logic/ToolGroups` sections Settings > Tools by the rest: Tools leaves out `agent` and `accounts` (cswap, which is on Claude Code's page), and a row of a group the app does not know goes under Helpers. Install, update and sign-in commands come from the agent's fixed catalog, never from the app.
-- **Accounts per agent.** `status.json` carries `agents` (version, signed in, models, minimum version) and `accounts` for every agent, and `cswap` for cswap's own read. `Logic/AccountsDisplay` and `MenuRows` group the accounts by agent, Claude first; only Claude's rows switch. `Logic/CodexHomesEdit` edits `codex_homes`, written through `tether config set`.
-- **Doctor and sign-in.** The doctor's checks per agent come from the registry; a fix is `tool:<agent>` (Install), `tool:<agent>:update`, `signin:<agent>:<id>` or `open_settings:agents:<agent>`. Sign In writes `wm-signin-<agent>-<id>.command` (`Logic/SignInTerminalFile`), which holds only the path of `tether`, an agent name from the registry and an integer, and opens it with Terminal.
+- **Tools by group.** `mooring tools` rows carry a `group` (`agent`, `accounts`, `system`, `helper`). `Logic/AgentListRows` makes the Settings > Agents list from the `agent` rows, then the owner's `custom_agents`, so an agent the app does not know yet still lists there. `Logic/ToolGroups` sections Settings > Tools by the rest: Tools leaves out `agent` and `accounts` (cswap, which is on Claude Code's page), and a row of a group the app does not know goes under Helpers. Install, update and sign-in commands come from the agent's fixed catalog, never from the app.
+- **Accounts per agent.** `status.json` carries `agents` (version, signed in, models, minimum version) and `accounts` for every agent, and `cswap` for cswap's own read. `Logic/AccountsDisplay` and `MenuRows` group the accounts by agent, Claude first; only Claude's rows switch. `Logic/CodexHomesEdit` edits `codex_homes`, written through `mooring config set`.
+- **Doctor and sign-in.** The doctor's checks per agent come from the registry; a fix is `tool:<agent>` (Install), `tool:<agent>:update`, `signin:<agent>:<id>` or `open_settings:agents:<agent>`. Sign In writes `wm-signin-<agent>-<id>.command` (`Logic/SignInTerminalFile`), which holds only the path of `mooring`, an agent name from the registry and an integer, and opens it with Terminal.
 
 ### Shared
 
@@ -256,7 +256,7 @@ Two streams leave an adapter, and they never mix:
 - **Events go to core through the spool.** They are `agent.*` records with allowlisted fields only: names, ids, labels, hashes and states, never a prompt, a message, a command line, a diff or a tool's output. A record's `event_id` is `uuid5(EVENT_NAMESPACE, "<session>-<generation>-<bridge sequence>-<n>")`, `n` being the event's index among those one line produced, so a replay after a restart writes the same ids and core's `ON CONFLICT (event_id)` drops the copies. An event a command makes, with no line behind it, gets a random id.
 - **Chat items go over the agent socket to the one viewer that attached.** They are never stored, never logged and never sent to core or Telegram. The agent reads past items from where the agent keeps them and makes the same items the live stream makes: Claude's transcript (for platform and external sessions alike), Codex's `thread/read`, an ACP agent's `session/load` replay. History is read live and never stored. Live items come from the adapter's own stream (Claude's stream-json messages, Codex's `item/*` notifications, ACP's `session/update`), which the runtime hands to the chat service after it spooled the line's events. The format is in [reference/chat-items.md](reference/chat-items.md).
 
-Hook records of external sessions keep their own types, and core treats a type as a hook record only when it starts with none of `wm.`, `agent.` and `core.`. Claude runs the global hooks inside `claude -p` too, so the bridge starts the child with `WM_BRIDGED=1`, and `tether hook` and `hook_fast.sh` exit at once when it is set; otherwise every platform session would register a second, external row.
+Hook records of external sessions keep their own types, and core treats a type as a hook record only when it starts with none of `wm.`, `agent.` and `core.`. Claude runs the global hooks inside `claude -p` too, so the bridge starts the child with `WM_BRIDGED=1`, and `mooring hook` and `hook_fast.sh` exit at once when it is set; otherwise every platform session would register a second, external row.
 
 The details of each step are in [sessions.md](sessions.md).
 
@@ -274,10 +274,10 @@ These rules are easy to break and hard to see in any one file.
 **Commands and input**
 
 - Machine commands are argv templates on the agent. Owner text never enters an argv: a prompt or a resume message reaches the agent as a protocol message on its stdin, one JSON string inside the protocol. It never reaches a shell, and it never becomes a tmux argument.
-- The machine shell is the one place where the owner's keys reach a shell: as bytes on a pty the agent owns, never as an argv item or a tmux argument. Inside that shell, `TMUX` points at Tether's private tmux server, so a bare `tmux` command there acts on Tether's sessions.
+- The machine shell is the one place where the owner's keys reach a shell: as bytes on a pty the agent owns, never as an argv item or a tmux argument. Inside that shell, `TMUX` points at Mooring's private tmux server, so a bare `tmux` command there acts on Mooring's sessions.
 - A command is claimed once and answered once; it is never offered again and has no attempts. A command left pending for 60 s is `expired`. A claimed command with no result in time is `failed`: 90 s for `start`, `resume`, `stop` and `switch_account`, 60 s for `worktree_remove`, 15 s for `list_dir`. A late result is stored in `late_result` and changes nothing.
 - A resume keeps the conversation id: `claude -p ... --resume <id>`. A fork makes a copy: `claude -p ... --resume <source> --fork-session --session-id <new>`. A fork from a chosen message resumes a copy the agent cut from the source's transcript: `claude -p ... --resume <new>`. The message or prompt is the first input. A fork may run while its source runs.
-- A handoff keeps the conversation one row. Continue in panel is a `resume` carrying the hand-started process's pid and start time; the agent stops that process only after checking both and that it runs a `claude`, and never signals a reused pid. Continue on the Mac is a `stop` carrying ids only (the agent, the conversation's id, the folder and the account); its end reads `handed_off`, and the next hand-started run of the same `agent_session_id` on the same Mac attaches to the row as its next generation. Every command Tether shows or writes for it (`tether continue <id>`, the agent's own resume command such as `claude --resume <uuid>`, Tether.app's `.command` file) holds only ids and the path of `tether`.
+- A handoff keeps the conversation one row. Continue in panel is a `resume` carrying the hand-started process's pid and start time; the agent stops that process only after checking both and that it runs a `claude`, and never signals a reused pid. Continue on the Mac is a `stop` carrying ids only (the agent, the conversation's id, the folder and the account); its end reads `handed_off`, and the next hand-started run of the same `agent_session_id` on the same Mac attaches to the row as its next generation. Every command Mooring shows or writes for it (`mooring continue <id>`, the agent's own resume command such as `claude --resume <uuid>`, Mooring.app's `.command` file) holds only ids and the path of `mooring`.
 - A mode or model change on a running session is live where the agent's `live_mode` and `live_model` capabilities say so: a `mode` or `model` frame, the protocol's own message (Claude's `set_permission_mode` or `set_model`), and `agent.mode` or `agent.model` once the agent accepted it. A Claude effort change (`live_effort` is false there), and going on as another account for a session pinned to one, is a confirmed restart: stop, wait for the end, then resume with the new value. Neither front types `/model` or `/effort`, with or without words after them, and core refuses a prompt that opens with either. Typed, they would save the Mac's default for every new session.
 - The composer completes or refuses a partial `/word`; the bot sends a lone `/word` as a prompt like any other.
 - A prompt is one frame. Before the agent answered its first request (`initialize`) the agent acks it `busy`; during a turn the prompt is held for the turn's end and the ack is `queued`, so each prompt is one turn (Claude reads it then; an ACP agent's adapter holds one and acks another `busy`), except that Codex takes it into the running turn (`steered`). An open request is answered by a decision, never by a prompt: Telegram replies while one is open get "Use the buttons above", and a reply to a startup notice is never sent.
@@ -314,8 +314,8 @@ These rules are easy to break and hard to see in any one file.
 **Components**
 
 - telegram is stdlib only and has no database.
-- No front keeps a list of models or efforts: they come from the Mac's `agents` report. The permission modes are one list per front, with Tether's six names (`panel/web/src/lib/sessionOptions.ts` in the web app).
-- Mixed versions are normal between a server release and each Mac's update. Core gates fork, worktree starts and worktree removal on agent 0.4.0 or later (`AGENT_FEATURES_VERSION`), and an unknown version counts as older. Live mode and model, queued prompts and the `/` list from Claude have no version gate of their own: core refuses a start or resume on a Mac whose agent has not reported its models (`agent_not_reported`), and an agent from before the heartbeat's `agents` never does, so a platform session always runs on an agent that has them. The Mac app turns a feature on only when `tether status` lists its command. Contract changes are additive and keep `"v": 1`.
+- No front keeps a list of models or efforts: they come from the Mac's `agents` report. The permission modes are one list per front, with Mooring's six names (`panel/web/src/lib/sessionOptions.ts` in the web app).
+- Mixed versions are normal between a server release and each Mac's update. Core gates fork, worktree starts and worktree removal on agent 0.4.0 or later (`AGENT_FEATURES_VERSION`), and an unknown version counts as older. Live mode and model, queued prompts and the `/` list from Claude have no version gate of their own: core refuses a start or resume on a Mac whose agent has not reported its models (`agent_not_reported`), and an agent from before the heartbeat's `agents` never does, so a platform session always runs on an agent that has them. The Mac app turns a feature on only when `mooring status` lists its command. Contract changes are additive and keep `"v": 1`.
 - Owner-commanded watchdog starts never count toward the crash-loop fuse.
 - The Mac app's disk image is built with `hdiutil`. Its deprecation warning is accepted, because this path passes notarization and Gatekeeper end to end.
 
@@ -328,15 +328,15 @@ These rules are easy to break and hard to see in any one file.
 | panel and telegram to core | the two server fronts | the panel token and the telegram token, each with fixed scopes | [security.md](security.md) |
 | telegram to the panel's internal listener | the bot | the telegram token, on the Docker network only | [security.md](security.md) |
 | A Mac to Claude Code | every `claude` on the Mac | the hook's field allowlist; the adapter's event allowlist; tmux sees no owner text | [security.md](security.md) |
-| Tether.app to the agent | the menu bar app | argv and `--json` only; the app holds no token and makes no network request | [security.md](security.md) |
-| The agent to root | remote access | `sudo -n /usr/bin/pmset -a disablesleep 0` or `1` only, allowed by `/etc/sudoers.d/tether`, which the app writes once | [security.md](security.md) |
+| Mooring.app to the agent | the menu bar app | argv and `--json` only; the app holds no token and makes no network request | [security.md](security.md) |
+| The agent to root | remote access | `sudo -n /usr/bin/pmset -a disablesleep 0` or `1` only, allowed by `/etc/sudoers.d/mooring`, which the app writes once | [security.md](security.md) |
 
 ## Data model
 
 | Table | What it holds |
 |---|---|
 | `machines` | Paired Macs: name, state (`pairing`, `active`, `removed`), token hash, agent and cswap versions, boot time, roots, recent folders, `accounts` (one list for every agent), `agents` (what the Mac reported per agent: version, signed in, models and their efforts, default model, `modes`, `capabilities`, minimum version and whether the installed one is below it, and for Claude the automatic account switch state `auto_switch`; null until the first heartbeat that carries it), the last `power` state, last heartbeat |
-| `sessions` | One row per session: `origin` (`platform` or `external`), `agent`, folder, model, effort, mode (Tether's names), `account` (the number of an account of the session's agent: the cswap number for Claude, the `codex_homes` folder for Codex; null for the agent's default: the Mac's active Claude account, Codex's first home), `agent_session_id`, `capabilities` (as `agent.identified` reported them), tmux name, pane pid, `agent_pid` and its start, generation, state, open markers, end reason, report, worktree, fork source, schedule |
+| `sessions` | One row per session: `origin` (`platform` or `external`), `agent`, folder, model, effort, mode (Mooring's names), `account` (the number of an account of the session's agent: the cswap number for Claude, the `codex_homes` folder for Codex; null for the agent's default: the Mac's active Claude account, Codex's first home), `agent_session_id`, `capabilities` (as `agent.identified` reported them), tmux name, pane pid, `agent_pid` and its start, generation, state, open markers, end reason, report, worktree, fork source, schedule |
 | `session_events` | Every accepted event, append-only, unique by `event_id` |
 | `machine_commands` | `start`, `stop`, `resume`, `switch_account`, `list_dir`, `worktree_remove`, with status and result |
 | `notifications` | The outbox: title, text, quote, buttons, dedupe key, kind, thread, push lane stamps |
@@ -353,22 +353,22 @@ These rules are easy to break and hard to see in any one file.
 
 The names say what a field is for, whichever agent it belongs to; nothing in the schema, the API, the spool, the socket or the fronts is named after Claude except what is Claude's own (`cswap_version`). Notes on the columns:
 
-- `agent` is the agent kind, `agent_session_id` the conversation's id as the agent names it (a UUID for Claude, whose ids Tether picks; any other agent's id matches `^[A-Za-z0-9_.:][A-Za-z0-9_.:-]{0,127}$`), and `capabilities` the flags the session was identified with.
+- `agent` is the agent kind, `agent_session_id` the conversation's id as the agent names it (a UUID for Claude, whose ids Mooring picks; any other agent's id matches `^[A-Za-z0-9_.:][A-Za-z0-9_.:-]{0,127}$`), and `capabilities` the flags the session was identified with.
 - `agent_pid` and `agent_pid_start` identify the hand-started process of an `external` session. A `platform` session is identified by its pane (`pane_pid`, the bridge's pid), and its agent process is the bridge's child.
 - A marker carries the `request_id` of the request it waits on, inside the `markers` JSON; there is no column.
 - `start` and `resume` commands carry `agent`. The agent refuses a command without one, or for an agent it does not run (`missing_agent`, `unknown_agent`), and core refuses a start for an agent the Mac's `agents` does not list.
 
 ## Glossary
 
-- **`platform` session.** Started by the panel, Telegram or a schedule, for any agent (Claude, Codex, Hermes, agy, OpenCode). Tether runs it: the agent runs headless behind a bridge in the agent's tmux, speaks its protocol, and Tether starts, prompts, answers, interrupts and stops it. It has chat and no terminal; the machine shell covers what needs one.
-- **`external` session.** A plain `claude` started by hand outside Tether: a terminal, Claude Code Desktop or an IDE. Tether watches it through the hook (state, chat read-only, notices); its needs-input notices still reach Telegram and are answered where the session runs. Continue in panel turns it into a `platform` session on the same row.
+- **`platform` session.** Started by the panel, Telegram or a schedule, for any agent (Claude, Codex, Hermes, agy, OpenCode). Mooring runs it: the agent runs headless behind a bridge in the agent's tmux, speaks its protocol, and Mooring starts, prompts, answers, interrupts and stops it. It has chat and no terminal; the machine shell covers what needs one.
+- **`external` session.** A plain `claude` started by hand outside Mooring: a terminal, Claude Code Desktop or an IDE. Mooring watches it through the hook (state, chat read-only, notices); its needs-input notices still reach Telegram and are answered where the session runs. Continue in panel turns it into a `platform` session on the same row.
 - **`cs-<id>`.** The tmux session name of a platform session on the private `wm` socket. `<id>` is core's session id.
 - **Generation.** A counter on a session that each resume, and each attach of a hand-started run to a handed-over row, increments. Events and snapshot entries of an older generation change nothing.
 - **Handoff.** Moving one conversation between the panel and the Mac: Continue in panel (external to platform) or Continue on the Mac (platform to external, through the `handed_off` end and the handoff record).
 - **Marker.** An open request or wait that core tracks on a session row (permission, question, elicitation, notify, ask, startup, quota).
 - **Display state.** The state the fronts show. It is the stored state, except that a live session on an offline machine reads "unknown - machine offline", and on a Mac asleep "unknown - machine asleep".
 - **Bridge.** The first process in a platform session's pane. It owns the agent's process (`claude -p`, `codex app-server`, an ACP agent's `acp`) and serves its stdin and stdout on `<state>/b/<id>.sock`, with a replay window, so an agent restart loses no line.
-- **Adapter.** The translation of one protocol into Tether's events, chat items and acks, and of the owner's commands into protocol messages: `adapters/claude`, `adapters/codex` and `adapters/acp`, each made per session by an entry of `adapters/registry`.
+- **Adapter.** The translation of one protocol into Mooring's events, chat items and acks, and of the owner's commands into protocol messages: `adapters/claude`, `adapters/codex` and `adapters/acp`, each made per session by an entry of `adapters/registry`.
 - **Profile.** The data of one ACP agent in `adapters/acp_profiles`: its program, environment, modes, permission files and terminal command. The one `acp` adapter runs every ACP agent with its profile.
 - **Capability.** A flag in `agent.identified` and in the heartbeat's `agents` that says what a session of an agent can do (`live_mode`, `live_model`, `live_effort`, `questions`, `plan_mode`, `resume`, `fork`, `fork_at`, `chosen_session_id`, `gates_commands`, `usage_windows`, `slash_commands`, `continue_on_mac`). The fronts read the flag, never the agent's name.
 - **Chat item.** One entry of the panel's chat in the one format every agent shares (`user`, `message`, `thinking`, `tool`, `plan`, `todo`, `subagent`, `notice`), made on the Mac and sent over the agent socket to the one viewer, never stored: [Chat items](reference/chat-items.md).
@@ -378,5 +378,5 @@ The names say what a field is for, whichever agent it belongs to; nothing in the
 - **Topic.** A session's own Telegram forum topic in the bot's private chat. Not a thread.
 - **Thread.** The rows of one multi-step action, shown as one Telegram message edited in place.
 - **Alive file.** `agent.alive` in the agent's state folder, touched only while every daemon thread makes progress.
-- **Crash-loop fuse.** `agent.crashloop`: set after 5 agent starts in 10 minutes. While it is set, a starting agent exits 0 at once, so launchd stops restarting it. An owner start (panel, Telegram, the Mac app or `tether ctl start`) clears it.
-- **Launcher.** `agent-launcher` inside Tether.app, the signed program the LaunchAgents start the agent and watchdog through.
+- **Crash-loop fuse.** `agent.crashloop`: set after 5 agent starts in 10 minutes. While it is set, a starting agent exits 0 at once, so launchd stops restarting it. An owner start (panel, Telegram, the Mac app or `mooring ctl start`) clears it.
+- **Launcher.** `agent-launcher` inside Mooring.app, the signed program the LaunchAgents start the agent and watchdog through.

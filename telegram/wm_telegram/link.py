@@ -17,13 +17,13 @@ from .tgapi import esc
 
 log = logging.getLogger("wm-telegram")
 
-CODE_TEXT = ("<b>Link this chat to Tether</b>\n"
+CODE_TEXT = ("<b>Link this chat to Mooring</b>\n"
              "Code: <code>{code}</code>\n"
-             "Enter it in Tether's panel: Settings &gt; Telegram &gt; Link a chat. "
+             "Enter it in Mooring's panel: Settings &gt; Telegram &gt; Link a chat. "
              "It works once, within 10 minutes.")
 RATE_TEXT = "A code was sent a moment ago - use that one, or try again in a few minutes."
-NOT_LINKED = "This chat is not linked to Tether. Send /start to get a link code."
-NOT_LINKED_TOAST = "This chat is not linked to Tether"
+NOT_LINKED = "This chat is not linked to Mooring. Send /start to get a link code."
+NOT_LINKED_TOAST = "This chat is not linked to Mooring"
 NOT_LINKED_EVERY_SECONDS = 3600
 # At most one look-up in core for unknown chats in this window: a flood of messages from
 # strangers costs no more core reads than one.

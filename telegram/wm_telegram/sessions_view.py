@@ -262,7 +262,7 @@ def _notes(row: dict, answer: dict) -> list[str]:
     if row.get("handoff_pending") and row.get("state") != "ended":
         notes.append(f"Continues on {mac} once this turn ends")
     if row.get("state") == "ended" and row.get("end_reason") == "handed_off":
-        notes.append(f"Continued on {mac}: <code>tether continue {esc(row['id'])}</code>")
+        notes.append(f"Continued on {mac}: <code>mooring continue {esc(row['id'])}</code>")
     if row.get("state") == "needs_input" and row.get("origin") != "external":
         kind = _kind(row)
         if kind in TERMINAL_KINDS:

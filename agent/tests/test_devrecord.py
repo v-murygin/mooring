@@ -248,7 +248,7 @@ def test_dev_record_and_redact_commands(tmp_path, monkeypatch, capsys):
     assert cli.main(["dev"]) == 2
     assert cli.main(["dev", "record", "--out", str(out)]) == 2
     assert cli.main(["dev", "record", "--out", str(out), "--set", "novalue", "--", "x"]) == 2
-    assert "usage: tether dev" in capsys.readouterr().err
+    assert "usage: mooring dev" in capsys.readouterr().err
 
 
 def test_secret_keys_are_redacted_whatever_their_value():

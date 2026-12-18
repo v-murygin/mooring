@@ -1,10 +1,10 @@
-# Contributing to Tether
+# Contributing to Mooring
 
-Thanks for looking. Tether is a small project run by volunteers, and help of any size is welcome: a bug report with clear steps, a docs fix, a test, or a feature that was agreed in an issue first.
+Thanks for looking. Mooring is a small project run by volunteers, and help of any size is welcome: a bug report with clear steps, a docs fix, a test, or a feature that was agreed in an issue first.
 
 ## Before you start
 
-- **Questions and ideas** go to [GitHub Discussions](https://github.com/v-murygin/tether/discussions). **Bugs and agreed features** go to [Issues](https://github.com/v-murygin/tether/issues), using the forms there.
+- **Questions and ideas** go to [GitHub Discussions](https://github.com/v-murygin/mooring/discussions). **Bugs and agreed features** go to [Issues](https://github.com/v-murygin/mooring/issues), using the forms there.
 - **Open an issue before a large change** (a new component, a new auth method, a change to the protocol or `db/schema.sql`), so the design is agreed before you spend time on code. Schema changes are additive only; see the invariants in [docs/architecture.md](docs/architecture.md#invariants).
 - **Security problems** go through private reporting, never a public issue: [SECURITY.md](SECURITY.md).
 

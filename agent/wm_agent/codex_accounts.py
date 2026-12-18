@@ -3,7 +3,7 @@
 `account/rateLimits/read`), every `READ_SECONDS` on a thread of its own, never inside a beat.
 
 An account's email reaches core only as its label; the plan, the auth mode and every other field
-of the answers stay here. Tether never reads a Codex auth file.
+of the answers stay here. Mooring never reads a Codex auth file.
 """
 import logging
 import threading

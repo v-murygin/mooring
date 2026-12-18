@@ -90,7 +90,7 @@ public enum MenuHeader {
         switch problem {
         case .wmMissing: "Agent not installed"
         case .agentTooOld: "Agent needs an update"
-        case .appTooOld: "Tether needs an update"
+        case .appTooOld: "Mooring needs an update"
         case .notPaired: "Not paired"
         case .crashLoop: "Agent stopped after crashes"
         case .agentNotRunning: "Agent not running"

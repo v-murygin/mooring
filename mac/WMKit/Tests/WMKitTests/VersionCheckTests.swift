@@ -100,36 +100,36 @@ struct VersionCheckTests {
 
     @Test func theAboutLineIsOneShortLine() {
         #expect(
-            VersionCheck.aboutLine(app: app, running: "0.5.0", onDisk: "0.5.0", availability: .ready, cli: "tether")
-                == "Tether 0.5.0 · Agent 0.5.0"
+            VersionCheck.aboutLine(app: app, running: "0.5.0", onDisk: "0.5.0", availability: .ready, cli: "mooring")
+                == "Mooring 0.5.0 · Agent 0.5.0"
         )
         #expect(
-            VersionCheck.aboutLine(app: app, running: "0.5.0", onDisk: "0.6.0", availability: .ready, cli: "tether")
-                == "Tether 0.5.0 · Agent 0.5.0 · tether 0.6.0 installed"
+            VersionCheck.aboutLine(app: app, running: "0.5.0", onDisk: "0.6.0", availability: .ready, cli: "mooring")
+                == "Mooring 0.5.0 · Agent 0.5.0 · mooring 0.6.0 installed"
         )
         #expect(
-            VersionCheck.aboutLine(app: app, running: nil, onDisk: nil, availability: .missing, cli: "tether")
-                == "Tether 0.5.0 · Agent not running · tether not found"
+            VersionCheck.aboutLine(app: app, running: nil, onDisk: nil, availability: .missing, cli: "mooring")
+                == "Mooring 0.5.0 · Agent not running · mooring not found"
         )
         #expect(
             VersionCheck.aboutLine(app: app, running: nil, onDisk: nil, availability: .preContract, cli: "wm")
-                == "Tether 0.5.0 · Agent version unknown · wm older than 0.5.0"
+                == "Mooring 0.5.0 · Agent version unknown · wm older than 0.5.0"
         )
         #expect(
-            VersionCheck.aboutLine(app: app, running: nil, onDisk: nil, availability: .ready, cli: "tether")
-                == "Tether 0.5.0 · Agent not running"
+            VersionCheck.aboutLine(app: app, running: nil, onDisk: nil, availability: .ready, cli: "mooring")
+                == "Mooring 0.5.0 · Agent not running"
         )
     }
 
     @Test func theAppInstallLinesNameTheReleaseAndUseAFreshFolder() {
-        let download = #"d=$(mktemp -d) && gh release download v0.6.0 -R v-murygin/tether"#
-            + #" -p 'Tether-*.dmg*' -D "$d" \"#
-        let check = #"  && cd "$d" && shasum -a 256 -c Tether-0.6.0.dmg.sha256 && open Tether-0.6.0.dmg"#
+        let download = #"d=$(mktemp -d) && gh release download v0.6.0 -R v-murygin/mooring"#
+            + #" -p 'Mooring-*.dmg*' -D "$d" \"#
+        let check = #"  && cd "$d" && shasum -a 256 -c Mooring-0.6.0.dmg.sha256 && open Mooring-0.6.0.dmg"#
         #expect(VersionCheck.appInstallLines(version: SemVer(0, 6, 0)) == download + "\n" + check)
 
         let latest = VersionCheck.appInstallLines(version: nil)
-        #expect(latest.hasPrefix("d=$(mktemp -d) && gh release download -R v-murygin/tether -p 'Tether-*.dmg*'"))
-        #expect(latest.contains("shasum -a 256 -c Tether-*.dmg.sha256 && open Tether-*.dmg"))
+        #expect(latest.hasPrefix("d=$(mktemp -d) && gh release download -R v-murygin/mooring -p 'Mooring-*.dmg*'"))
+        #expect(latest.contains("shasum -a 256 -c Mooring-*.dmg.sha256 && open Mooring-*.dmg"))
         #expect(!latest.contains("~/Downloads"))
     }
 

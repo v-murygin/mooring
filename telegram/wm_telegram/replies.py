@@ -38,7 +38,7 @@ _OUTCOMES = {
     "model_command": USE_MODEL_CHIP,
     "offline": "{machine} is offline - not sent",
     "not_platform": "This session was started outside the platform - read-only",
-    "unreachable": "Tether's panel is unreachable - not sent",
+    "unreachable": "Mooring's panel is unreachable - not sent",
     "core_unreachable": f"{ui.CORE_DOWN} - not sent",
 }
 

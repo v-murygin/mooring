@@ -226,7 +226,7 @@ struct ConnectionTab: View {
             ConnectOffer.evaluate(status.wm) == .code
                 ? "Not paired: use a code from the panel's Machines > Add machine"
                 : "Not paired: ask to connect, then approve this Mac in the panel"
-        case nil: "Not known until tether answers"
+        case nil: "Not known until mooring answers"
         }
     }
 

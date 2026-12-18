@@ -7,7 +7,7 @@ public protocol TerminalOpening {
 }
 
 /// The `.command` file Terminal opens to continue a handed-over session on this Mac. It holds
-/// the path of `tether` and the session number, nothing else.
+/// the path of `mooring` and the session number, nothing else.
 public enum HandoffTerminalFile {
     public static let prefix = "wm-continue-"
     public static let maxAge: TimeInterval = 86_400

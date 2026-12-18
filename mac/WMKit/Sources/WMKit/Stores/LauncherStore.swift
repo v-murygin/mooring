@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// This copy of the app and the agent's Login Items: whether the owner switched Tether off there,
+/// This copy of the app and the agent's Login Items: whether the owner switched Mooring off there,
 /// whether this copy's launcher verifies, and what the app offers from it.
 @MainActor
 @Observable
@@ -52,10 +52,10 @@ public final class LauncherStore {
         }.value
     }
 
-    /// The owner chose Start Without Tether, and Repair keeps that choice.
+    /// The owner chose Start Without Mooring, and Repair keeps that choice.
     public var launcherOff: Bool { status.wm?.launcherOff ?? false }
 
-    /// The menu's offer: none while the owner's choice to start tether directly stands.
+    /// The menu's offer: none while the owner's choice to start mooring directly stands.
     public var bannerOffer: LauncherOffer {
         LauncherEligibility.bannerOffer(offer, launcherOff: launcherOff)
     }

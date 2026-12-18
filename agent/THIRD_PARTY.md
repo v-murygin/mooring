@@ -97,7 +97,7 @@ handling of safety checks in `full` (`dangerous_removal`) from
 `crates/herder-adapters/src/claude/session.rs`, at commit
 `497cad0250eba8575721f75997c717a8a0294b6d` of https://github.com/herder-sh/herder.
 
-`wm_agent/devrecord.py` (`tether dev record` and `tether dev redact`: the fixture's record
+`wm_agent/devrecord.py` (`mooring dev record` and `mooring dev redact`: the fixture's record
 format, the recorder between a terminal and the child, and the redactor's default token and email
 patterns) is adapted from `crates/herder-adapters/src/record.rs` and
 `crates/herder-adapters/src/fixture.rs`, and `tests/fakes_codex.py` (the replay of a fixture that

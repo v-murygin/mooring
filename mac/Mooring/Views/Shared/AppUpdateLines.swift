@@ -19,7 +19,7 @@ struct AppUpdateLines: View {
                 .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
             HStack {
-                Text("Then drag Tether to Applications, replace the old copy and open it.")
+                Text("Then drag Mooring to Applications, replace the old copy and open it.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()

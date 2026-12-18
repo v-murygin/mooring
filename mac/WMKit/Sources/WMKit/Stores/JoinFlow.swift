@@ -47,7 +47,7 @@ public enum JoinButton: Equatable, Sendable {
 public enum ConnectOffer: Equatable, Sendable {
     case connect
     case connectAgain
-    /// An agent before `tether join`: the code path only.
+    /// An agent before `mooring join`: the code path only.
     case code
 
     public static func evaluate(_ wm: WmStatus?) -> ConnectOffer {
@@ -104,9 +104,9 @@ public enum JoinText {
     }
 }
 
-/// The Connect sheet's values and its run of `tether join`: ask, wait for the owner's answer in
-/// the panel, then start the agent again with the new pairing in the Connection tab. tether keeps
-/// the secret; the app only shows the code tether printed.
+/// The Connect sheet's values and its run of `mooring join`: ask, wait for the owner's answer in
+/// the panel, then start the agent again with the new pairing in the Connection tab. mooring keeps
+/// the secret; the app only shows the code mooring printed.
 @MainActor
 @Observable
 public final class JoinFlow {
@@ -114,7 +114,7 @@ public final class JoinFlow {
     public var name = ""
     public var usesOtherServer = false
     public var otherServer = AppIdentity.builtInServer.absoluteString
-    /// A `tether join` is on its way.
+    /// A `mooring join` is on its way.
     public private(set) var asking = false
     /// The join or the follow-up after it is on its way.
     public private(set) var isRunning = false
@@ -229,7 +229,7 @@ public final class JoinFlow {
         await start(server: requestServer, name: requestName)
     }
 
-    /// Runs `tether join` to its end; on approval the agent starts again with the new pairing.
+    /// Runs `mooring join` to its end; on approval the agent starts again with the new pairing.
     public func start(server: URL, name: String) async {
         guard !isRunning else { return }
         guard let client = status.wmClient() else {
@@ -284,14 +284,14 @@ public final class JoinFlow {
         endWaiters = []
     }
 
-    /// Stops the request: SIGTERM, and tether withdraws it from the panel.
+    /// Stops the request: SIGTERM, and mooring withdraws it from the panel.
     public func cancel() {
         guard asking, let stop else { return }
         cancelling = true
         Task { await stop() }
     }
 
-    /// Cancels the request and waits until tether has withdrawn it. A request approved meanwhile
+    /// Cancels the request and waits until mooring has withdrawn it. A request approved meanwhile
     /// ends connected, and this waits for its follow-up too, so the agent never keeps the old pairing.
     public func withdraw() async {
         guard isRunning else { return }
@@ -302,7 +302,7 @@ public final class JoinFlow {
     private func ended(_ last: JoinEvent?, _ end: WmOutcome, name: String) -> JoinState {
         if case .done(let ok, _, let named, let error)? = last {
             if ok { return .connected(name: named ?? name) }
-            // The app stopped it after its time-out: tether's done line would say "Stopped by you".
+            // The app stopped it after its time-out: mooring's done line would say "Stopped by you".
             if case .timedOut = end { return .failed(end.problem ?? "") }
             switch error?.code {
             case "join_denied": return .denied

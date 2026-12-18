@@ -26,7 +26,7 @@ COMMANDS: dict[str, str] = {
     "dev": "wm_agent.devrecord:main",
 }
 
-# The commands added after 0.5.0, as `tether status --json` lists them under `commands`: the app
+# The commands added after 0.5.0, as `mooring status --json` lists them under `commands`: the app
 # turns a feature on only when its entry is there, so an entry is added only once it runs.
 # Sorted, one per line.
 ADDED_COMMANDS: tuple[str, ...] = (
@@ -42,30 +42,30 @@ ADDED_COMMANDS: tuple[str, ...] = (
 
 # One line per command, for `wm --help` and each command's own `-h`/`--help`.
 USAGE: dict[str, str] = {
-    "pair": "tether pair <code> --server <url>  pair this Mac with the platform, once",
-    "install": "tether install [--watchdog] [--launcher <path> | --no-launcher]  "
+    "pair": "mooring pair <code> --server <url>  pair this Mac with the platform, once",
+    "install": "mooring install [--watchdog] [--launcher <path> | --no-launcher]  "
                "install the hooks and the LaunchAgents",
-    "hook": "tether hook <event>  run by Claude Code's hooks, not by hand",
-    "agent": "tether agent  the agent; launchd runs it",
-    "watchdog": "tether watchdog  the watchdog; launchd runs it",
-    "ask": "tether ask <text...>  inside a session: ask the owner a question",
-    "report": "tether report --status done|failed --summary-file <file> [--attach <json file>]...",
-    "meta": "tether meta key=value...  inside a session: label it",
-    "status": "tether status [--json]  the agent, the watchdog and power on this Mac",
-    "doctor": "tether doctor [--json]  check the install and the agent, with a fix for each failure",
-    "ctl": "tether ctl start|stop|restart|update <tag> [--json]  control the agent's launchd job",
-    "config": "tether config get|set <key> <json value> [--json]  read or change config.toml",
-    "agents": "tether agents check [--env NAME=VALUE] [--json] -- <command> [args]  "
+    "hook": "mooring hook <event>  run by Claude Code's hooks, not by hand",
+    "agent": "mooring agent  the agent; launchd runs it",
+    "watchdog": "mooring watchdog  the watchdog; launchd runs it",
+    "ask": "mooring ask <text...>  inside a session: ask the owner a question",
+    "report": "mooring report --status done|failed --summary-file <file> [--attach <json file>]...",
+    "meta": "mooring meta key=value...  inside a session: label it",
+    "status": "mooring status [--json]  the agent, the watchdog and power on this Mac",
+    "doctor": "mooring doctor [--json]  check the install and the agent, with a fix for each failure",
+    "ctl": "mooring ctl start|stop|restart|update <tag> [--json]  control the agent's launchd job",
+    "config": "mooring config get|set <key> <json value> [--json]  read or change config.toml",
+    "agents": "mooring agents check [--env NAME=VALUE] [--json] -- <command> [args]  "
               "whether a command speaks ACP",
-    "tools": "tether tools [run <tool> <action> | prepare cswap | latest] [--json]  "
+    "tools": "mooring tools [run <tool> <action> | prepare cswap | latest] [--json]  "
              "the tools the agent uses",
-    "accounts": "tether accounts switch <number> [--json] | signin <agent> <id>  "
+    "accounts": "mooring accounts switch <number> [--json] | signin <agent> <id>  "
                 "make a cswap account the active one, or sign an account in",
-    "machine": "tether machine rename <name> [--json]  rename this Mac on the platform",
-    "join": "tether join --server <url> --name <name> [--json]  "
+    "machine": "mooring machine rename <name> [--json]  rename this Mac on the platform",
+    "join": "mooring join --server <url> --name <name> [--json]  "
             "ask to connect this Mac; approve it in the panel",
-    "continue": "tether continue <session>  open a session handed over to this Mac here",
-    "dev": "tether dev record|redact ...  record an agent CLI's protocol for the tests",
+    "continue": "mooring continue <session>  open a session handed over to this Mac here",
+    "dev": "mooring dev record|redact ...  record an agent CLI's protocol for the tests",
 }
 
 
@@ -82,13 +82,13 @@ def print_usage(command: str, note: str = "") -> int:
 def agent_version() -> str:
     metadata = importlib.import_module("importlib.metadata")
     try:
-        return metadata.version("tether")
+        return metadata.version("mooring")
     except metadata.PackageNotFoundError:
         return "0+unknown"
 
 
 def _usage() -> str:
-    return "usage:\n" + "".join(f"  {line}\n" for line in USAGE.values()) + "  tether --version"
+    return "usage:\n" + "".join(f"  {line}\n" for line in USAGE.values()) + "  mooring --version"
 
 
 def _refuse_root(args: list[str]) -> int:
@@ -105,7 +105,7 @@ def _refuse_root(args: list[str]) -> int:
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if args[:1] == ["--version"]:
-        print(f"tether {agent_version()}")
+        print(f"mooring {agent_version()}")
         return 0
     if asks_for_help(args):
         print(_usage())

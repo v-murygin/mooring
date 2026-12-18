@@ -1,9 +1,9 @@
 /// A release of the app that can be downloaded: its version and the two assets by name.
 public struct AppRelease: Equatable, Sendable {
     public let version: SemVer
-    /// `Tether-<X.Y.Z>.dmg`.
+    /// `Mooring-<X.Y.Z>.dmg`.
     public let dmg: String
-    /// `Tether-<X.Y.Z>.dmg.sha256`.
+    /// `Mooring-<X.Y.Z>.dmg.sha256`.
     public let sha: String
     /// The DMG's size in bytes, from the release.
     public let size: Int
@@ -32,7 +32,7 @@ public enum ReleaseVerdict: Equatable, Sendable {
               release.tagName.wholeMatch(of: /v\d{1,9}\.\d{1,9}\.\d{1,9}/) != nil,
               let version = SemVer(release.tagName), version > app
         else { return .upToDate }
-        let dmg = "Tether-\(version).dmg"
+        let dmg = "Mooring-\(version).dmg"
         let sha = dmg + ".sha256"
         guard let image = release.assets.first(where: { $0.name == dmg }), image.size > 0,
               release.assets.contains(where: { $0.name == sha })

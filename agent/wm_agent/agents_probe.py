@@ -54,7 +54,7 @@ TERM_GRACE_SECONDS = 2.0
 LOOP_SECONDS = 60.0
 PROGRESS_SECONDS = 10.0
 THREAD_BOUND_SECONDS = 120.0
-REQUEST_ID = "tether-models"
+REQUEST_ID = "mooring-models"
 ANSWER_ERROR = "initialize answered with an error"
 API_KEY_ENV = "ANTHROPIC_API_KEY"
 
@@ -291,7 +291,7 @@ def _numbers(version: str) -> tuple[int, ...]:
 
 
 def min_version(agent: str) -> str | None:
-    """The first version of `agent` Tether runs: an ACP profile's `min_version`, else None."""
+    """The first version of `agent` Mooring runs: an ACP profile's `min_version`, else None."""
     profile = acp_profiles.PROFILES.get(agent)
     return None if profile is None else profile.min_version
 
