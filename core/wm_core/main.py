@@ -11,7 +11,7 @@ import time
 
 from . import api, db, http, scheduler
 
-REQUIRED_ENV = ("WM_DATABASE_URL", "WM_PANEL_TOKEN", "WM_TELEGRAM_TOKEN")
+REQUIRED_ENV = ("WM_DATABASE_URL", "WM_PANEL_TOKEN", "WM_TELEGRAM_TOKEN", "WM_PANEL_PUBLIC_URL")
 
 log = logging.getLogger("wm-core")
 

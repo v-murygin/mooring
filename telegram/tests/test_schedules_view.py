@@ -369,7 +369,7 @@ def test_presets_post_from_session_once(ctx, tg, fake_core, world):
     bot.handle_update(ctx, press("ts:42:la.0.0"))
     screen = edits(tg)[0]
     assert screen["text"] == ("<b>Repeat cs-42 on a schedule</b>\nThe same machine, folder, "
-                              "model and first prompt. Times are New York time.")
+                              "model and first prompt. Times are in the server's time zone.")
     assert rows(screen["reply_markup"]) == [
         [("Every day 09:00", "tsp:42:d"), ("Weekdays 09:00", "tsp:42:w")],
         [("Mondays 09:00", "tsp:42:m"), ("Every hour", "tsp:42:h")],

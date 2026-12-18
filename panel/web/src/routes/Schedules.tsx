@@ -60,7 +60,7 @@ function EnabledSwitch({ checked, label, disabled, onChange }: {
 
 /** One schedule: the project's face, the name, "<describe> . machine .
  *  folder", the next run on the schedule's own clock (core's describe names a
- *  zone other than New York beside it) or Paused / Finished, a lamp for the
+ *  zone other than the server's beside it) or Paused / Finished, a lamp for the
  *  last run, and the Enabled switch. The link is named by the name alone, and
  *  carries the list's filter, so the schedule's back link returns to it. */
 function ScheduleRow({ schedule: s, busy, onToggle }: {

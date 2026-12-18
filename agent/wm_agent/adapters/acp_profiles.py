@@ -6,6 +6,9 @@ config option value, the permission file a mode starts the agent with, whether t
 before a shell command, and the terminal command that reopens one of its sessions by id.
 Anything that needs code is the adapter's or the launch's, for every profile alike.
 
+Adapted from herder-sh/herder@9602a7f7c618346313aa25dc5b119a5b098bd442
+crates/herder-adapters/src/acp/profile.rs (Apache-2.0).
+
 | Agent    | Command        | Modes (config option: Tether mode = value)                    | Asks before a command | Reopens in a terminal |
 | -------- | -------------- | ------------------------------------------------------------- | --------------------- | --------------------- |
 | Hermes   | `hermes acp`   | `edit_approval_policy`: ask = ask, auto_edit = workspace_session, full = session | no | `hermes --resume <id>` |

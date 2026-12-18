@@ -1,6 +1,6 @@
 # Deploy
 
-How Tether's server side is set up from nothing: the database, the deploy key, three apps on Coolify, the DNS record and Cloudflare Access. Everything here is done by hand once; shipping a new version afterwards is [release.md](release.md). Every environment variable is described in [reference/configuration.md](reference/configuration.md).
+How Tether's server side is set up from nothing: the database, the source, three apps on Coolify, the DNS record and Cloudflare Access. The steps use Coolify; any Docker host with a reverse proxy that routes by path works the same way, with the same images, routes and variables. Everything here is done by hand once; shipping a new version afterwards is [release.md](release.md). Every environment variable is described in [reference/configuration.md](reference/configuration.md).
 
 Tether runs as three containers and one database on a single Coolify server:
 
@@ -11,49 +11,53 @@ Tether runs as three containers and one database on a single Coolify server:
 | telegram | The Telegram bot, outbound calls only | [telegram/](../telegram) |
 | `tether-pg` | PostgreSQL 17 | none (Coolify standalone database) |
 
-## Production
+## Layout
+
+The examples below use `tether.example.com` for the panel's host: put your own everywhere it appears.
 
 | Piece | Fact |
 |---|---|
-| Host | `agents.murygin.app`, a proxied Cloudflare `A` record to the Coolify server (section 3) |
-| Coolify | Project "Personal", environment `production`, server `localhost`; all apps and the database sit on the shared `coolify` network |
-| Source | `git@github.com:v-murygin/tether.git`, branch `main`, through a read-only deploy key (section 2) |
+| Host | One host name, for example `tether.example.com`, a proxied Cloudflare `A` record to the Coolify server (section 3) |
+| Coolify | One project and environment of your choice, on one server; all apps and the database sit on the shared `coolify` network |
+| Source | This repository (or your fork), branch `main` (section 2) |
 
-| App | Coolify name | uuid | Dockerfile | Ports Exposes | Domain | Network alias | Watch paths |
-|---|---|---|---|---|---|---|---|
-| core | `tether-core` | `<coolify-uuid>` | `/core/Dockerfile` | `8000` | `https://agents.murygin.app/api` | `wm-core` | `core/**`, `db/**` |
-| panel | `tether-panel` | `<coolify-uuid>` | `/panel/Dockerfile` | `8080` | `https://agents.murygin.app` | `wm-panel` | `panel/**` |
-| telegram | `tether-telegram` | `<coolify-uuid>` | `/telegram/Dockerfile` | none | none | none | `telegram/**` |
-| database | `tether-pg` | `<coolify-uuid>` | Postgres 17 | not public | none | none | none |
+| App | Coolify name | Dockerfile | Ports Exposes | Domain | Network alias | Watch paths |
+|---|---|---|---|---|---|---|
+| core | `tether-core` | `/core/Dockerfile` | `8000` | `https://tether.example.com/api` | `wm-core` | `core/**`, `db/**` |
+| panel | `tether-panel` | `/panel/Dockerfile` | `8080` | `https://tether.example.com` | `wm-panel` | `panel/**` |
+| telegram | `tether-telegram` | `/telegram/Dockerfile` | none | none | none | `telegram/**` |
+| database | `tether-pg` | Postgres 17 | not public | none | none | none |
 
 The ports match the images: core's Dockerfile exposes 8000, the panel's exposes 8080 (public) and 8001 (internal input listener, never routed), and the telegram image exposes nothing.
 
 ## 1. Database
 
-In project "Personal", environment `production`: New Resource > PostgreSQL 17 (standalone), name `tether-pg`, not public. Copy its internal URL into core's `WM_DATABASE_URL`. Core applies [db/schema.sql](../db/schema.sql) when it starts, so there is nothing to create by hand. Backups are your call: Coolify offers scheduled backups on the database's page.
+In your project and environment: New Resource > PostgreSQL 17 (standalone), name `tether-pg`, not public. Copy its internal URL into core's `WM_DATABASE_URL`. Core applies [db/schema.sql](../db/schema.sql) when it starts, so there is nothing to create by hand. Backups are your call: Coolify offers scheduled backups on the database's page.
 
-## 2. Deploy key
+## 2. Source
 
-One read-only deploy key for `v-murygin/tether`, made on your Mac and given to both sides:
+A public repository needs nothing: create each app from the public URL `https://github.com/v-murygin/tether` (or your fork's), branch `main`.
+
+A private fork needs one read-only deploy key, made on your Mac and given to both sides:
 
 ```bash
 ssh-keygen -t ed25519 -N '' -f ~/.ssh/coolify_tether_deploy
-gh repo deploy-key add ~/.ssh/coolify_tether_deploy.pub --repo v-murygin/tether --title 'coolify (tether apps)'
+gh repo deploy-key add ~/.ssh/coolify_tether_deploy.pub --repo <owner>/<repo> --title 'coolify (tether apps)'
 ```
 
-`gh repo deploy-key add` makes a read-only key unless told otherwise. The private half goes into Coolify as a private key named "tether deploy key" (Keys & Tokens > Private Keys, or `POST /api/v1/security/keys`), and each app is created with it (in the API, `POST /api/v1/applications/private-deploy-key`). The three apps use the SSH URL `git@github.com:v-murygin/tether.git`, branch `main`. Coolify never needs the key's file name or its GitHub title, so an install made earlier keeps the names it was created with.
+`gh repo deploy-key add` makes a read-only key unless told otherwise. The private half goes into Coolify as a private key (Keys & Tokens > Private Keys, or `POST /api/v1/security/keys`), and each app is created with it (in the API, `POST /api/v1/applications/private-deploy-key`) from the SSH URL `git@github.com:<owner>/<repo>.git`, branch `main`.
 
 ## 3. Applications
 
-**DNS first.** `agents.murygin.app` needs its own proxied `A` record in Cloudflare to the server, the same target as `api.murygin.app`. The zone's `*.murygin.app` wildcard is a proxied CNAME to a parking page, so without the record the name still resolves (a `dig` proves nothing) while every request, and Let's Encrypt's HTTP-01 challenge, reaches the parking page: no certificate is issued and HTTPS answers 526. Check:
+**DNS first.** The panel's host needs its own proxied `A` record in Cloudflare to the server. If the zone has a wildcard record that points elsewhere (a parking page, for example), the name still resolves without it (a `dig` proves nothing) while every request, and Let's Encrypt's HTTP-01 challenge, reaches that target: no certificate is issued and HTTPS answers 526. Check:
 
 ```bash
-curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' http://agents.murygin.app/
+curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' http://tether.example.com/
 ```
 
-The answer must not be a 301 to `murygin.app`. A record added after core's first deploy needs one more core deploy, so Traefik asks for the certificate again.
+The answer must not be a redirect to another host. A record added after core's first deploy needs one more core deploy, so Traefik asks for the certificate again.
 
-Settings common to all three apps (values per app are in the [Production](#production) table):
+Settings common to all three apps (values per app are in the [Layout](#layout) table):
 
 - Build pack Dockerfile, base directory `/`.
 - Dashboard Healthcheck **off**. A dashboard check replaces the Dockerfile `HEALTHCHECK`, and an HTTP check needs `curl` or `wget`, which `python:3.13-slim` lacks. Each Dockerfile carries a Python `HEALTHCHECK`.
@@ -72,12 +76,12 @@ Routing without custom labels:
 If you prefer custom labels, put the same two rules in the core app's custom labels, with no strip-prefix middleware on the core router:
 
 ```
-traefik.http.routers.wm-core.rule=Host(`agents.murygin.app`) && PathPrefix(`/api`)
+traefik.http.routers.wm-core.rule=Host(`tether.example.com`) && PathPrefix(`/api`)
 traefik.http.routers.wm-core.service=wm-core
 traefik.http.services.wm-core.loadbalancer.server.port=8000
 ```
 
-and a panel router `Host(`agents.murygin.app`)` to port 8080. Keep the router entrypoints and TLS settings Coolify generates for the app. Traefik ranks routers by rule length, so `/api` outranks the bare host.
+and a panel router `Host(`tether.example.com`)` to port 8080. Keep the router entrypoints and TLS settings Coolify generates for the app. Traefik ranks routers by rule length, so `/api` outranks the bare host.
 
 ## 4. Environment
 
@@ -93,13 +97,14 @@ What to set on each app (meaning and defaults of each variable: [reference/confi
 | `WM_SECRET_KEY` | yes | | | 32 random bytes, base64url (below) | yes |
 | `WM_CORE_URL` | | yes | yes | `http://wm-core:8000` | no |
 | `WM_PANEL_INTERNAL_URL` | | yes | | `http://wm-panel:8001` | no |
-| `WM_PANEL_PUBLIC_URL` | yes | yes | yes | `https://agents.murygin.app` | no |
+| `WM_PANEL_PUBLIC_URL` | yes | yes | yes | `https://tether.example.com` | no |
 | `WM_CORE_PORT` | yes | | | `8000` | no |
 | `WM_PANEL_PORT` | | | yes | `8080` | no |
 | `WM_PANEL_INTERNAL_PORT` | | | yes | `8001` | no |
 | `WM_ACCESS_TEAM_DOMAIN` | | | yes | the Access team domain (section 5) | no |
 | `WM_ACCESS_AUD` | | | yes | the Access application AUD (section 5) | no |
-| `WM_AGENT_INSTALL` | | | yes | the install line, for example `git+ssh://git@github.com/v-murygin/tether.git@vX.Y.Z#subdirectory=agent` | no |
+| `WM_AGENT_INSTALL` | | | yes | the install line, for example `git+https://github.com/v-murygin/tether.git@vX.Y.Z#subdirectory=agent` | no |
+| `WM_TZ` | yes | | | your IANA time zone, for example `Europe/Berlin` (UTC when unset) | no |
 | `WM_VAPID_PUBLIC_KEY`, `WM_VAPID_PRIVATE_KEY` | | | optional | web push key pair ([VAPID keys](reference/configuration.md#vapid-keys)) | private: yes |
 | `WM_TELEGRAM_BOT_TOKEN`, `WM_TELEGRAM_CHAT_ID` | | optional | | seed a new install only (below) | token: yes |
 
@@ -131,8 +136,8 @@ Keep it only in core's Coolify env as a runtime secret (not in `~/.credentials/t
 
 Access policies have no paths, so the split is by application; the more specific application wins.
 
-1. One self-hosted application "Tether" on `agents.murygin.app` covering everything, with one Allow policy (your email).
-2. Two self-hosted applications, "Tether API" and "Tether agent socket", on the paths `agents.murygin.app/api/*` and `agents.murygin.app/ws/agent`, each with one Bypass (Everyone) policy. These are the machine routes; they authenticate with their own tokens.
+1. One self-hosted application "Tether" on `tether.example.com` covering everything, with one Allow policy (your email).
+2. Two self-hosted applications, "Tether API" and "Tether agent socket", on the paths `tether.example.com/api/*` and `tether.example.com/ws/agent`, each with one Bypass (Everyone) policy. These are the machine routes; they authenticate with their own tokens.
 3. A long session duration (for example 1 month), which also keeps the installed web app from asking for a login at each launch.
 4. Copy the team domain and the application AUD into the panel env (`WM_ACCESS_TEAM_DOMAIN`, `WM_ACCESS_AUD`). The panel verifies the Access JWT itself. Renaming an Access application keeps its AUD.
 
@@ -142,12 +147,12 @@ Never put a browser path under `/api/*`: it is open to the internet. The panel's
 
 ## 6. First deploy and checks
 
-Order: the `agents` DNS record, database, deploy key, core, telegram, panel, Access.
+Order: the DNS record, database, the source (a deploy key for a private fork), core, telegram, panel, Access.
 
 After each deploy:
 
-- `curl -sS https://agents.murygin.app/api/health` returns 200 with `"db": "ok"` (a 526 is the missing DNS record of section 3).
+- `curl -sS https://tether.example.com/api/health` returns 200 with `"db": "ok"` (a 526 is the missing DNS record of section 3).
 - Coolify status is `running:healthy` for each app.
-- Once Access is in place, `curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' https://agents.murygin.app/` is a 302 to `<team>.cloudflareaccess.com`.
+- Once Access is in place, `curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' https://tether.example.com/` is a 302 to `<team>.cloudflareaccess.com`.
 
 Then pair a Mac: [guides/install.md](guides/install.md).

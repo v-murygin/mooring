@@ -28,7 +28,7 @@ The panel does not trust that a request came through Access. On every browser re
 
 - **The assertion.** The `Cf-Access-Jwt-Assertion` header must be an RS256 token signed by a key from `https://<team domain>/cdn-cgi/access/certs`, for the configured audience and issuer, with `exp` and `iat`. Keys are fetched again for an unknown key id at most once a minute. A request that reaches the container around Cloudflare has no valid assertion and is refused.
 - **The Origin.** A `POST`, `PUT`, `PATCH` or `DELETE` must carry the panel's own origin (`WM_PANEL_PUBLIC_URL`). Access cookies ride along on cross-site requests from any sibling host under the same registrable domain, so the Origin is the control. A browser socket needs the assertion and the Origin too, because a websocket handshake is not subject to the same-origin policy.
-- **No configuration, no access.** Without `WM_ACCESS_TEAM_DOMAIN` and `WM_ACCESS_AUD`, every browser path is refused.
+- **No configuration, no access.** Without `WM_ACCESS_TEAM_DOMAIN` and `WM_ACCESS_AUD`, the panel logs a warning at start and refuses every browser path.
 
 Only `/healthz` (the container probe) and `/ws/agent` skip these checks. A browser path never moves under `/api/*`, because `/api/*` is open to the internet as far as Access goes. When the Access session expires, the SPA reloads the page so Access can sign the owner in again, at most once every 30 seconds.
 

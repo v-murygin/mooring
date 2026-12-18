@@ -809,7 +809,7 @@ def test_join_routes_sit_behind_access(core, monkeypatch, web_dir):
     assert core.calls == []
     # With a valid assertion and the panel's origin the same calls reach core: the routes are
     # mounted in the real app, and what refused them above was Access.
-    headers = {"Cf-Access-Jwt-Assertion": _access_token(), "Origin": "https://agents.murygin.app"}
+    headers = {"Cf-Access-Jwt-Assertion": _access_token(), "Origin": "https://panel.example.test"}
     for method, path, body in calls:
         assert anonymous.request(method, path, json=body, headers=headers).status_code == 200
     assert [c[1] for c in core.calls] == [

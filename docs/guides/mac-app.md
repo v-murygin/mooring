@@ -15,7 +15,7 @@ It shows whether this Mac's agent runs and reaches the server, starts, stops and
 
 **What quitting does.** Nothing to the agent. The agent and the watchdog are the LaunchAgents `tether install` loaded, and the app is never their parent (the launcher is): Quit ("The agent keeps running"), a crash or deleting the app leaves them running, and the panel and Telegram keep working. Only a confirmed Stop Agent stops the agent.
 
-**Install.** Each release carries a notarized disk image and its checksum. The repo is private: download with an authenticated `gh` (or a browser signed in to GitHub). In Terminal:
+**Install.** Each release carries a notarized disk image and its checksum. Download both from the release page in a browser, or with `gh` in Terminal:
 
 ```bash
 d=$(mktemp -d) && gh release download v0.6.0 -R v-murygin/tether -p 'Tether-*.dmg*' -D "$d" \

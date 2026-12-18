@@ -19,9 +19,6 @@ PERMANENT: tuple[tuple[str, re.Pattern], ...] = (
     ("*", _rx(r"agents\.<NAME>\.app")),
     ("*", _rx(r"com\.<NAME>\.workflow-<NAME>\.(app|agent|watchdog)")),
     ("*", _rx(r"v-<NAME>/tether")),
-    ("panel/tests/*", _rx(r"evil\.<NAME>\.app")),
-    ("panel/wm_panel/access.py", _rx(r"\*\.<NAME>\.app")),
-    ("docs/deploy.md", _rx(r"(\*|api)\.<NAME>\.app|\b<NAME>\.app")),
 )
 
 # Kept for the current phase only; this list only shrinks.

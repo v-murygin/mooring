@@ -178,6 +178,7 @@ def test_the_real_server_answers_put(conn):
     env = {
         "PATH": os.environ["PATH"], "WM_DATABASE_URL": os.environ["WM_TEST_DSN"], "WM_PANEL_TOKEN": "p",
         "WM_TELEGRAM_TOKEN": "t", "WM_CORE_HOST": "127.0.0.1", "WM_CORE_PORT": port,
+        "WM_PANEL_PUBLIC_URL": "https://panel.example.test",
     }
     proc = subprocess.Popen(
         [sys.executable, "-m", "wm_core.main"], cwd=Path(__file__).resolve().parents[1],

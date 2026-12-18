@@ -145,7 +145,7 @@ def core_server(_database, tmp_path):
     log = tmp_path / "core.log"
     env = {"PATH": os.environ["PATH"], "WM_DATABASE_URL": DSN, "WM_PANEL_TOKEN": PANEL_TOKEN,
            "WM_TELEGRAM_TOKEN": TELEGRAM_TOKEN, "WM_CORE_HOST": "127.0.0.1",
-           "WM_CORE_PORT": "0"}
+           "WM_CORE_PORT": "0", "WM_PANEL_PUBLIC_URL": "http://127.0.0.1:8080"}
     with open(log, "wb") as out:
         proc = subprocess.Popen([str(CORE_PYTHON), "-m", "wm_core.main"], cwd=CORE_DIR, env=env,
                                 stdout=out, stderr=subprocess.STDOUT)

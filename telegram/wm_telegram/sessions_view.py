@@ -71,7 +71,7 @@ PRESETS = {
 }
 TOPIC_FAILED = "Telegram did not make the topic - try again"
 TOPICS_OFF = "Topics are off - turn on topic mode for this bot in BotFather"
-SCHEDULE_NOTE = "The same machine, folder, model and first prompt. Times are New York time."
+SCHEDULE_NOTE = "The same machine, folder, model and first prompt. Times are in the server's time zone."
 
 
 def _selected(label: str, on: bool) -> str:

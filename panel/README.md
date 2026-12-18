@@ -21,6 +21,7 @@ uv sync
 WM_CORE_URL=http://127.0.0.1:8000 \
 WM_PANEL_TOKEN=panel-token \
 WM_TELEGRAM_TOKEN=telegram-token \
+WM_PANEL_PUBLIC_URL=http://127.0.0.1:8080 \
 uv run python -m wm_panel.main
 ```
 
@@ -30,20 +31,20 @@ Run it from `panel/`: the app is served from `web/dist` relative to the working 
 curl http://127.0.0.1:8080/healthz
 ```
 
-Every path except `/healthz` and `/ws/agent` requires a Cloudflare Access assertion, which the panel verifies with `WM_ACCESS_TEAM_DOMAIN` and `WM_ACCESS_AUD`. Without them a request for the app is refused with 403, so this recipe only proves `/healthz`. For a usable local panel, see [run the server side locally](../docs/development.md#run-the-server-side-locally).
+Every path except `/healthz` and `/ws/agent` requires a Cloudflare Access assertion, which the panel verifies with `WM_ACCESS_TEAM_DOMAIN` and `WM_ACCESS_AUD`. Without them the panel logs a warning at start and refuses every request for the app with 403, so this recipe only proves `/healthz`. For a usable local panel, see [run the server side locally](../docs/development.md#run-the-server-side-locally).
 
 | Variable | Required | Meaning |
 |---|---|---|
 | `WM_CORE_URL` | yes | core's base URL |
 | `WM_PANEL_TOKEN` | yes | bearer token for core; must equal core's |
 | `WM_TELEGRAM_TOKEN` | yes | bearer token the Telegram bot presents on the internal listener |
-| `WM_ACCESS_TEAM_DOMAIN`, `WM_ACCESS_AUD` | in production | Cloudflare Access team domain and application audience |
+| `WM_ACCESS_TEAM_DOMAIN`, `WM_ACCESS_AUD` | for the browser | Cloudflare Access team domain and application audience |
 | `WM_PANEL_PORT`, `WM_PANEL_INTERNAL_PORT` | no | default 8080 and 8001 |
-| `WM_PANEL_PUBLIC_URL` | no | the panel's public URL |
+| `WM_PANEL_PUBLIC_URL` | yes | the panel's public URL; a state-changing request or a socket must come from this origin |
 | `WM_AGENT_INSTALL` | no | install command shown for a new Mac |
 | `WM_VAPID_PUBLIC_KEY`, `WM_VAPID_PRIVATE_KEY`, `WM_VAPID_SUBJECT` | no | web push; without both keys push is off |
 
-Without the three required variables the module raises `unset: ...` at import. See [docs/reference/configuration.md](../docs/reference/configuration.md).
+Without the four required variables the module raises `unset: ...` at import. See [docs/reference/configuration.md](../docs/reference/configuration.md).
 
 ## Test
 

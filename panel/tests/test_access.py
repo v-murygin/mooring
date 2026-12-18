@@ -11,7 +11,7 @@ from wm_panel import access, config, main
 
 TEAM = "team.cloudflareaccess.com"
 AUD = "aud-tag-for-tests"
-ORIGIN = "https://agents.murygin.app"
+ORIGIN = "https://panel.example.test"
 
 
 def _key_pair():
@@ -92,7 +92,7 @@ def test_state_changing_requests_need_the_panels_origin(client):
     for method in ("POST", "PUT", "PATCH", "DELETE"):
         r = client.request(method, "/_api/machines", headers=h, json={})
         assert r.status_code == 403 and r.json() == {"detail": "bad_origin"}
-    h["Origin"] = "https://evil.murygin.app"
+    h["Origin"] = "https://evil.example.test"
     assert client.post("/_api/machines", headers=h, json={}).json() == {"detail": "bad_origin"}
     h["Origin"] = ORIGIN
     assert client.post("/_api/machines", headers=h, json={}).status_code != 403
@@ -180,7 +180,7 @@ def test_the_browser_socket_is_refused_without_an_assertion(monkeypatch):
     access.configure(TEAM, AUD, fetch_jwks=lambda: JWKS)
     client = _socket_app()
     assert _refused_code(client, {"Origin": ORIGIN}) == 1008
-    assert _refused_code(client, ok() | {"Origin": "https://evil.murygin.app"}) == 1008
+    assert _refused_code(client, ok() | {"Origin": "https://evil.example.test"}) == 1008
     assert _refused_code(client, ok()) == 1008  # no Origin at all
     bad = {"Cf-Access-Jwt-Assertion": BAD["wrong_aud"](), "Origin": ORIGIN}
     assert _refused_code(client, bad) == 1008
@@ -203,8 +203,9 @@ def test_ws_agent_and_healthz_need_no_assertion(client):
     assert client.get("/healthz/x").status_code == 403  # exact paths only
 
 
-def test_missing_access_config_fails_closed(client):
+def test_missing_access_config_fails_closed(client, caplog):
     access.configure("", AUD)
+    assert "Cloudflare Access is not configured" in caplog.text
     r = client.get("/", headers=ok())
     assert r.status_code == 403 and r.json() == {"detail": "Access not configured"}
     access.configure(TEAM, "")

@@ -299,13 +299,10 @@ function TextField({ label, value, onChange, hint, type = 'text', className }: {
   )
 }
 
-/** America/New_York first, then this browser's zone, then every IANA name,
- *  in a searchable list. A stored zone the browser does not list stays
- *  offered. */
+/** This browser's zone first, then every IANA name, in a searchable list.
+ *  A stored zone the browser does not list stays offered. */
 function zoneList(current: string): string[] {
   const first = [DEFAULT_TZ]
-  const browser = Intl.DateTimeFormat().resolvedOptions().timeZone
-  if (browser && browser !== DEFAULT_TZ) first.push(browser)
   const rest = Intl.supportedValuesOf('timeZone').filter((z) => !first.includes(z))
   if (current && !first.includes(current) && !rest.includes(current)) first.push(current)
   return [...first, ...rest]

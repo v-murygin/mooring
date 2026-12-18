@@ -84,8 +84,6 @@ def test_one_boot_is_one_key_whatever_its_offset():
 
 
 def test_open_button_uses_the_public_url(monkeypatch):
-    monkeypatch.delenv("WM_PANEL_PUBLIC_URL", raising=False)
-    assert notify.open_button(7) == {"text": "Open in panel", "url": "https://agents.murygin.app/sessions/7"}
     monkeypatch.setenv("WM_PANEL_PUBLIC_URL", "https://panel.example.test/")
     assert notify.open_button(9) == {"text": "Open in panel", "url": "https://panel.example.test/sessions/9"}
 
@@ -124,7 +122,6 @@ def test_write_passes_buttons_callbacks_and_source_platform(monkeypatch):
         return 41, True
 
     monkeypatch.setattr(notify.db, "insert_notification", recorder)
-    monkeypatch.delenv("WM_PANEL_PUBLIC_URL", raising=False)
     n = notify.paused(view(), "e-1")
     assert notify.write("CONN", n, session_id=7) == 41
     conn, title, text, kw = calls[-1]

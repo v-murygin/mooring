@@ -14,6 +14,7 @@ uv sync
 WM_DATABASE_URL=postgresql://postgres:test@127.0.0.1:5432/postgres \
 WM_PANEL_TOKEN=panel-token \
 WM_TELEGRAM_TOKEN=telegram-token \
+WM_PANEL_PUBLIC_URL=http://127.0.0.1:8080 \
 uv run python -m wm_core.main
 ```
 
@@ -23,13 +24,15 @@ Then check it:
 curl http://127.0.0.1:8000/api/health
 ```
 
-Without the three required variables the process prints `missing required env: ...` and exits with status 1.
+Without the four required variables the process prints `missing required env: ...` and exits with status 1.
 
 | Variable | Required | Meaning |
 |---|---|---|
 | `WM_DATABASE_URL` | yes | Postgres DSN |
 | `WM_PANEL_TOKEN` | yes | bearer token the panel presents |
 | `WM_TELEGRAM_TOKEN` | yes | bearer token the Telegram bot presents |
+| `WM_PANEL_PUBLIC_URL` | yes | the panel's public URL, for the "Open in panel" links of notices |
+| `WM_TZ` | no | the owner's IANA time zone, default `UTC` |
 | `WM_SECRET_KEY` | no | 32 bytes, base64url; without it core cannot keep a bot token |
 | `WM_CORE_HOST` | no | bind address, default `127.0.0.1` (the Docker image sets `0.0.0.0`) |
 | `WM_CORE_PORT` | no | port, default `8000` |
