@@ -1,12 +1,21 @@
-# Mooring
+<p align="center">
+  <img src="docs/assets/logo.png" width="128" height="128" alt="Mooring">
+</p>
 
-**Run and watch your coding agents on your own Macs, from a self-hosted web panel and a Telegram bot.**
+<h1 align="center">Mooring</h1>
+
+<p align="center"><strong>Run and watch your coding agents on your own Macs, from a self-hosted web panel and a Telegram bot.</strong></p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/status-early-orange.svg" alt="Status: early">
+  <img src="https://img.shields.io/badge/agents%20run%20on-macOS-lightgrey.svg" alt="Agents run on macOS">
+  <img src="https://img.shields.io/badge/Claude%20Code-supported-d97757.svg" alt="Claude Code: supported">
+  <img src="https://img.shields.io/badge/Codex-supported-111111.svg" alt="Codex: supported">
+  <img src="https://img.shields.io/badge/ACP-supported-6e56cf.svg" alt="ACP: supported">
+</p>
 
 Mooring starts Claude Code, Codex, Hermes Agent, Antigravity CLI (agy), OpenCode and any agent that speaks the Agent Client Protocol (ACP) headless on the Macs you pair with it, and lets you drive them from a browser or a phone: start, chat, answer permission prompts, interrupt, resume and stop. You get a ping when a session needs you, ends or is lost. The server is yours, the Macs dial out to it, and prompts and transcripts never leave the Mac except to the one browser that is watching.
-
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Status: early](https://img.shields.io/badge/status-early-orange.svg)
-![Agents run on macOS](https://img.shields.io/badge/agents%20run%20on-macOS-lightgrey.svg)
 
 <!-- Screenshot placeholder: the panel's session list and a chat, desktop and phone side by side (1280x640). -->
 <!-- Screenshot placeholder: a Telegram "needs input" notice with its answer buttons. -->

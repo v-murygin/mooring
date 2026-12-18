@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<!-- Source of social-preview.png (1280x640). Render: Chrome headless, window 1280x640, --screenshot. -->
+<html><head><meta charset="utf-8"><style>
+  * { margin: 0; box-sizing: border-box; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    font-family: -apple-system, "SF Pro Display", system-ui, sans-serif;
+    color: #f2f2f5;
+    background:
+      radial-gradient(900px 600px at 18% 30%, #2a2f45 0%, transparent 60%),
+      radial-gradient(700px 500px at 100% 110%, #3a2140 0%, transparent 55%),
+      linear-gradient(160deg, #23273a 0%, #1c1f2c 45%, #13151e 100%);
+    position: relative;
+  }
+  .grid {
+    position: absolute; inset: 0;
+    background-image: radial-gradient(rgba(255,255,255,0.07) 1.2px, transparent 1.2px);
+    background-size: 28px 28px;
+    mask-image: linear-gradient(90deg, transparent 0%, #000 45%, #000 100%);
+  }
+  .arcs { position: absolute; right: -170px; top: 50%; transform: translateY(-50%); }
+  .arcs div {
+    position: absolute; border-radius: 50%; border: 22px solid transparent;
+    border-left-color: currentColor; top: 50%; left: 0; transform: translate(-50%, -50%);
+  }
+  .wrap { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 88px; gap: 72px; }
+  .icon { width: 300px; height: 300px; flex: none; filter: drop-shadow(0 30px 60px rgba(0,0,0,0.55)) drop-shadow(0 0 80px rgba(240,106,178,0.18)); }
+  h1 { font-size: 112px; font-weight: 800; letter-spacing: -4px; line-height: 1; }
+  .tag { margin-top: 22px; font-size: 34px; line-height: 1.25; color: #c3c6d4; font-weight: 500; max-width: 720px; }
+  .tag b { color: #f06ab2; font-weight: 600; }
+  .chips { margin-top: 38px; display: flex; flex-wrap: nowrap; gap: 10px; }
+  .chip {
+    font-size: 19px; font-weight: 600; padding: 8px 15px; white-space: nowrap; border-radius: 999px;
+    background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.12); color: #e6e7ee;
+  }
+  .foot { margin-top: 30px; font-size: 19px; letter-spacing: 2.5px; text-transform: uppercase; color: #9a6a88; font-weight: 600; }
+</style></head><body>
+  <div class="grid"></div>
+  <div class="arcs" style="height:640px">
+    <div style="width:520px;height:520px;color:rgba(240,106,178,0.10)"></div>
+    <div style="width:780px;height:780px;color:rgba(146,74,116,0.12)"></div>
+  </div>
+  <div class="wrap">
+    <img class="icon" src="../../mac/Mooring/Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png" alt="">
+    <div>
+      <h1>Mooring</h1>
+      <p class="tag">Run and watch your coding agents on <b>your own Macs</b>, from a phone.</p>
+      <div class="chips">
+        <span class="chip">Claude Code</span><span class="chip">Codex</span><span class="chip">OpenCode</span>
+        <span class="chip">Hermes</span><span class="chip">agy</span><span class="chip">any ACP agent</span>
+      </div>
+      <p class="foot">Self-hosted · Web panel · Telegram · Menu bar app</p>
+    </div>
+  </div>
+</body></html>
