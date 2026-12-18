@@ -1,0 +1,63 @@
+name: Bug report
+description: Something in Tether does not work as its docs say.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please never paste a token, a prompt, transcript text or a real domain you want to keep private; redact them.
+        A vulnerability goes through private reporting instead (SECURITY.md).
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: Where you see the problem. Pick all that apply.
+      multiple: true
+      options:
+        - web panel
+        - Telegram bot
+        - agent on the Mac (tether CLI, daemon, watchdog)
+        - Tether.app (menu bar app)
+        - core (server API, scheduler)
+        - deploy or install
+        - docs
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tether version
+      description: "`tether --version` on the Mac, and the release tag your server was deployed from."
+      placeholder: "0.13.5"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: macOS version and chip, the coding agent and its version, and how the server runs (Coolify, plain Docker, other).
+      placeholder: "macOS 26.2 on Apple silicon, Claude Code 2.1.0, server on plain Docker"
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start a Codex session from the panel on ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: "Relevant output of `tether doctor`, `tether status --json` or a log excerpt. The agent log never holds prompts, but check it for anything private before you paste."
+      render: text

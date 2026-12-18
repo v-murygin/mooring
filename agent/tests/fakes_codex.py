@@ -1,5 +1,7 @@
 """A scripted `codex app-server` for tests: an executable the test writes, which replays a fixture
 (`wm_agent.devrecord`'s format) on its stdio and checks what the client sends against it.
+Adapted from herder-sh/herder@497cad0250eba8575721f75997c717a8a0294b6d
+crates/herder-adapters/src/fixture.rs (Apache-2.0).
 
 An `out` record is written to stdout. An `in` record is read from stdin and compared with the
 recorded line as JSON, with the header's `ignore_keys` left out at any depth. A request's id is
