@@ -1,5 +1,9 @@
 import os
 
+# Before wm_core is imported: core reads its zone once, and refuses to start without a public URL.
+os.environ.setdefault("WM_TZ", "America/New_York")
+os.environ.setdefault("WM_PANEL_PUBLIC_URL", "https://panel.example.test")
+
 import helpers
 import psycopg
 import pytest

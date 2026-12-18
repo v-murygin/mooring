@@ -6,6 +6,7 @@ idle-in-transaction connection; each step is its own savepoint.
 """
 
 import copy
+import os
 import time
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
@@ -25,7 +26,15 @@ TICK_SECONDS = 15
 # make the outbox, not this process's memory, the record of whether an outage was announced.
 DOWN_KEY = "machine-down:"
 BACK_KEY = "machine-back:"
-OWNER_TZ = ZoneInfo("America/New_York")
+
+
+def owner_tz(environ=os.environ) -> ZoneInfo:
+    """The owner's zone, `WM_TZ` (an IANA name), UTC when unset: quiet hours, the clock times in
+    notices and a new schedule's zone. A name the system does not know stops core at start."""
+    return ZoneInfo(environ.get("WM_TZ") or "UTC")
+
+
+OWNER_TZ = owner_tz()
 
 
 def _duration(seconds):

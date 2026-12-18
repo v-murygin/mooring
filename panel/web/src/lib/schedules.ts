@@ -1,8 +1,8 @@
 import type { Recurrence, RunStatus, Schedule } from '@/api/schedules'
 import type { Tone } from '@/lib/tone'
 
-/** The owner's zone: core's default for a schedule, first in the picker. */
-export const DEFAULT_TZ = 'America/New_York'
+/** This browser's zone: a new schedule's zone, first in the picker. */
+export const DEFAULT_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 

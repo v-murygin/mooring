@@ -14,7 +14,8 @@ A variable marked **required** stops the app at start (core, telegram) or raises
 | `WM_PANEL_TOKEN` | yes | none | Bearer token of the panel. Secret. Same value on the panel. |
 | `WM_TELEGRAM_TOKEN` | yes | none | Bearer token of the telegram service. Secret. Same value on telegram and the panel. |
 | `WM_SECRET_KEY` | no | unset | 32 random bytes, base64url. Encrypts the bot token saved in the panel (AES-256-GCM). Unset or malformed: everything works except saving or reading that token, and the panel says so. Secret; lives only in core's environment. Make one with `python3 -c 'import os,base64;print(base64.urlsafe_b64encode(os.urandom(32)).decode())'`. |
-| `WM_PANEL_PUBLIC_URL` | no | `https://agents.murygin.app` | The panel's public origin; core builds the "Open" link of a notice from it. |
+| `WM_PANEL_PUBLIC_URL` | yes | none | The panel's public origin, for example `https://tether.example.com`; core builds the "Open" link of a notice from it. |
+| `WM_TZ` | no | `UTC` | The owner's time zone, an IANA name such as `Europe/Berlin`: quiet hours, the clock times in notices, a schedule's zone when none is given, and the zone a schedule's rule leaves unnamed. A name the system does not know stops core at start. |
 | `WM_CORE_HOST` | no | `127.0.0.1` | Bind address. The image sets `0.0.0.0`; leave it out of Coolify. |
 | `WM_CORE_PORT` | no | `8000` | Listen port. |
 | `WM_SCHEMA_PATH` | no | `db/schema.sql` at the repo root | The schema file applied at start. The image sets `/app/schema.sql`. |
@@ -39,15 +40,15 @@ The app writes `/tmp/wm-telegram.alive` while its workers run; the image's `HEAL
 | `WM_CORE_URL` | yes | none | Core's base URL, `http://wm-core:8000`. |
 | `WM_PANEL_TOKEN` | yes | none | Same value as core's. Secret. |
 | `WM_TELEGRAM_TOKEN` | yes | none | Same value as core's. Secret. |
-| `WM_ACCESS_TEAM_DOMAIN` | no | empty | Cloudflare Access team domain; the panel verifies the Access JWT against it. |
-| `WM_ACCESS_AUD` | no | empty | The Access application AUD the JWT must carry. |
-| `WM_AGENT_INSTALL` | no | empty | The agent install line the Add machine dialog shows, for example `git+ssh://git@github.com/v-murygin/tether.git@vX.Y.Z#subdirectory=agent`. Set it to the release tag before deploying the panel. |
-| `WM_PANEL_PUBLIC_URL` | no | `https://agents.murygin.app` | The panel's public origin, used for the browser origin check. |
+| `WM_ACCESS_TEAM_DOMAIN` | for the browser | empty | Cloudflare Access team domain, `<team>.cloudflareaccess.com`; the panel verifies the Access JWT against it. Without it and `WM_ACCESS_AUD` the panel starts, logs a warning, and answers 403 on every browser path ([security](../security.md#cloudflare-access)). |
+| `WM_ACCESS_AUD` | for the browser | empty | The Access application AUD the JWT must carry. |
+| `WM_AGENT_INSTALL` | no | empty | The agent install line the Add machine dialog shows, for example `git+https://github.com/v-murygin/tether.git@vX.Y.Z#subdirectory=agent` (or the `git+ssh://git@github.com/...` form for a private fork). Set it to the release tag before deploying the panel. Empty: the dialog shows no install line. |
+| `WM_PANEL_PUBLIC_URL` | yes | none | The panel's public origin, for example `https://tether.example.com`, used for the browser origin check. |
 | `WM_PANEL_PORT` | no | `8080` | Public listener; `/healthz` answers here. |
 | `WM_PANEL_INTERNAL_PORT` | no | `8001` | Internal input listener for telegram; never routed publicly. |
 | `WM_VAPID_PUBLIC_KEY` | no | empty | Web push public key, base64url. Without both keys push is off and Settings says "Push is not configured on this panel". |
 | `WM_VAPID_PRIVATE_KEY` | no | empty | Web push private key, base64url. Secret. A pair that does not match is refused at start with a log line. |
-| `WM_VAPID_SUBJECT` | no | `https://agents.murygin.app` | The VAPID `sub` claim. A URL, never a personal address: push services see it. |
+| `WM_VAPID_SUBJECT` | no | `WM_PANEL_PUBLIC_URL` | The VAPID `sub` claim. A URL, never a personal address: push services see it. |
 
 #### VAPID keys
 

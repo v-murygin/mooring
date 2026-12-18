@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # put panel/ on sy
 os.environ.setdefault("WM_CORE_URL", "http://127.0.0.1:1")
 os.environ.setdefault("WM_PANEL_TOKEN", "panel-token-for-tests")
 os.environ.setdefault("WM_TELEGRAM_TOKEN", "telegram-token-for-tests")
+os.environ.setdefault("WM_PANEL_PUBLIC_URL", "https://panel.example.test")
 
 import pytest
 

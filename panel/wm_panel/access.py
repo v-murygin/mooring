@@ -5,6 +5,7 @@ lets through. The panel verifies that assertion itself, so a request that
 reaches the container some other way (a Coolify route, a misconfigured Access
 application) is refused. Nothing about the assertion is ever logged.
 """
+import logging
 import threading
 import time
 from collections.abc import Callable
@@ -25,6 +26,7 @@ REFETCH_MIN_SECONDS = 60
 LEEWAY_SECONDS = 10
 
 _monotonic = time.monotonic
+log = logging.getLogger("wm-panel")
 
 
 class AccessDenied(Exception):
@@ -120,6 +122,8 @@ def configure(
     global _verifier
     if not _normalize(team_domain) or not audience:
         _verifier = None
+        log.warning("Cloudflare Access is not configured (WM_ACCESS_TEAM_DOMAIN, WM_ACCESS_AUD): "
+                    "every browser path answers 403")
         return
     _verifier = AccessVerifier(team_domain, audience, fetch_jwks)
 
@@ -155,8 +159,8 @@ def install(app: FastAPI) -> None:
         if not await run_in_threadpool(_assertion_ok, verifier, assertion):
             return _refuse("access_required")
         # Access cookies ride along on a cross-site form post or fetch, and
-        # SameSite is computed on the registrable domain, so every *.murygin.app
-        # host is same-site with this panel. The Origin check is the control.
+        # SameSite is computed on the registrable domain, so every sibling host
+        # under it is same-site with this panel. The Origin check is the control.
         if request.method in STATE_CHANGING and request.headers.get("origin") != config.PUBLIC_URL:
             return _refuse("bad_origin")
         return await call_next(request)

@@ -18,7 +18,6 @@ if TYPE_CHECKING:
     from wm_core.states import SessionView
 
 _PUBLIC_URL_ENV = "WM_PANEL_PUBLIC_URL"
-_DEFAULT_PUBLIC_URL = "https://agents.murygin.app"
 REPORT_EXCERPT_CHARS = 600
 MEANING_CHARS = 200
 REASON_CHARS = 160
@@ -93,7 +92,7 @@ def key_boot(machine_id: int, boot_time: datetime) -> str:
 
 
 def open_button(session_id: int) -> dict:
-    base = os.environ.get(_PUBLIC_URL_ENV) or _DEFAULT_PUBLIC_URL
+    base = os.environ[_PUBLIC_URL_ENV]
     return {"text": "Open in panel", "url": f"{base.rstrip('/')}/sessions/{session_id}"}
 
 

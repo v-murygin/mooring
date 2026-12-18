@@ -24,6 +24,7 @@ Database changes ship only as additive, idempotent statements appended to [db/sc
 The Mac app is built, signed and notarized on a MacBook with Xcode (a Mac that only runs the agent never needs Xcode). It needs:
 
 - The `Developer ID Application` certificate of team `S5W3985ZD8` in the login keychain; `security find-identity -v -p codesigning` lists it.
+  The team id is also pinned in `mac/Config/Signing.xcconfig`, `scripts/build_mac_app.sh`, the app's and the agent's launcher code requirement and `tests/test_versions.py`; a fork that signs with its own Developer ID changes all of them together.
 - The notarytool profile `wm-notary` in the login keychain, made from an App Store Connect API key:
 
 ```bash
@@ -69,13 +70,13 @@ Coolify builds from `main`, and the docs on GitHub's default branch change at th
 
 ## 4. Deploy
 
-If the install line changed, set `WM_AGENT_INSTALL` on the panel to the new tag first: `git+ssh://git@github.com/v-murygin/tether.git@vX.Y.Z#subdirectory=agent`. The Add machine dialog hands out this line.
+If the install line changed, set `WM_AGENT_INSTALL` on the panel to the new tag first: `git+https://github.com/v-murygin/tether.git@vX.Y.Z#subdirectory=agent`. The Add machine dialog hands out this line.
 
 Deploy by hand in Coolify, one app at a time, in this order: **core, panel, telegram**. Core goes first because it applies the schema at start; a panel one version behind a new core only lacks the new screens. Telegram logs a few `poll error: HTTPError` lines while its rolling swap runs (two pollers briefly overlap); they stop by themselves.
 
 Checks:
 
-- `curl -sS https://agents.murygin.app/api/health` answers 200 with `"db": "ok"` (a 526 means the DNS record is missing, see [deploy.md](deploy.md#3-applications));
+- `curl -sS https://<your host>/api/health` answers 200 with `"db": "ok"` (a 526 means the DNS record is missing, see [deploy.md](deploy.md#3-applications));
 - `/` answers 302 to the Access login;
 - the three apps are `running:healthy` in Coolify;
 - the panel log shows `agent channel attached` for each online machine;
@@ -125,7 +126,6 @@ gh release create vX.Y.Z -R v-murygin/tether --verify-tag --latest --title "vX.Y
 - The release carries exactly two assets, `Tether-<version>.dmg` and `Tether-<version>.dmg.sha256`; the app's own update looks for those names.
 - The newest release is created with `--latest`. A back-port of an older version uses `--latest=false`, because the app reads the repository's Latest release.
 - The notes say what changed and how to install, and carry no secrets.
-- The repository is private, so only an authenticated `gh` or a signed-in browser fetches the release.
 
 Remove the build worktree when the release is out: `git worktree remove .worktrees/release-X.Y.Z`.
 

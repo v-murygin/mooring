@@ -30,5 +30,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: './src/test-setup.ts',
+    // A fixed zone, so a new schedule's default zone (the browser's) is the same on every machine.
+    env: { TZ: 'America/New_York' },
   },
 })

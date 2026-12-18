@@ -112,6 +112,7 @@ Core, the panel and the web app run on your Mac against the test database. Run e
    WM_DATABASE_URL=postgresql://postgres:test@127.0.0.1:56200/postgres \
    WM_PANEL_TOKEN=dev-panel-token \
    WM_TELEGRAM_TOKEN=dev-telegram-token \
+   WM_PANEL_PUBLIC_URL=http://127.0.0.1:8080 \
    uv run python -m wm_core.main
    ```
 

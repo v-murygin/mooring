@@ -13,24 +13,26 @@ Prerequisites: macOS, [uv](https://docs.astral.sh/uv/), tmux and Claude Code. gi
    uv tool install '<WM_AGENT_INSTALL>'
    ```
 
-   The agent's source is the private repository `v-murygin/tether`, so the install line is the git+ssh form pinned to a release tag, and the Mac needs an SSH key that GitHub accepts for that repository. `WM_AGENT_INSTALL` has this shape:
+   The agent installs from this repository's source, pinned to a release tag. `WM_AGENT_INSTALL` has this shape:
 
    ```text
-   git+ssh://git@github.com/v-murygin/tether.git@<tag>#subdirectory=agent
+   git+https://github.com/v-murygin/tether.git@<tag>#subdirectory=agent
    ```
 
    For example:
 
    ```bash
-   uv tool install 'git+ssh://git@github.com/v-murygin/tether.git@v0.6.0#subdirectory=agent'
+   uv tool install 'git+https://github.com/v-murygin/tether.git@v0.13.5#subdirectory=agent'
    ```
+
+   For a private fork use the `git+ssh://git@github.com/<owner>/<repo>.git@<tag>#subdirectory=agent` form; the Mac then needs an SSH key GitHub accepts for that repository.
 
    Keep the quotes: zsh would read the `#subdirectory=agent` part as a glob.
 
 3. Pair, once per machine. The code is single-use:
 
    ```bash
-   tether pair <code> --server https://agents.murygin.app
+   tether pair <code> --server https://<your panel host>
    ```
 
    The credentials land in `~/.config/workflow-murygin/credentials.json`.
