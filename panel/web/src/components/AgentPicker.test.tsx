@@ -41,11 +41,11 @@ describe('AgentPicker', () => {
     render(<MemoryRouter><AgentPicker machine={{ ...machine, agents: [entry('claude', true), off, goose] }}
       value="claude" onChange={() => {}} /></MemoryRouter>)
     expect(screen.getByRole('radio', { name: 'Hermes' })).toBeDisabled()
-    expect(screen.getByText("Hermes is off on studio - turn it on in Tether's Agents settings")).toBeInTheDocument()
+    expect(screen.getByText("Hermes is off on studio - turn it on in Mooring's Agents settings")).toBeInTheDocument()
     // an agent the owner added goes by its label, and warns it runs commands unasked
     expect(screen.getByRole('radio', { name: 'Goose' }))
       .toHaveAttribute('title', 'Goose runs shell commands without asking, in every mode')
-    expect(screen.getByText("Goose is off on studio - turn it on in Tether's Agents settings")).toBeInTheDocument()
+    expect(screen.getByText("Goose is off on studio - turn it on in Mooring's Agents settings")).toBeInTheDocument()
     expect(screen.queryByText(/Sign in on/)).toBeNull()
   })
 

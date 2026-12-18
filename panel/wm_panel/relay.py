@@ -57,7 +57,7 @@ MAX_REQUEST_ID_CHARS = 200
 MAX_DECISION_CHARS = 64
 MAX_ANSWERS_JSON_CHARS = 64 * 1024
 
-# Tether's six permission mode names, and what a `model` may be: a catalog value, a short token
+# Mooring's six permission mode names, and what a `model` may be: a catalog value, a short token
 # (the agent's own check). Anything else is refused here as `bad_frame`; neither ever reaches
 # a shell, as the agent validates them again before they reach argv.
 MODES = ("ask", "auto_edit", "plan", "auto", "allowed_only", "full")

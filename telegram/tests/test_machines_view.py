@@ -310,7 +310,7 @@ def test_one_agent_is_not_named_on_the_card(ctx, core, tg):
 def test_a_confirm_core_cannot_answer_posts_nothing(ctx, core, tg):
     core.stop()
     bot.handle_update(ctx, press("wdc:1:r"))
-    assert last_edit(tg)["text"] == "Tether's server is unreachable"
+    assert last_edit(tg)["text"] == "Mooring's server is unreachable"
     assert data_of(last_edit(tg)["reply_markup"]) == ["wd:1:r", "h"]
 
 
@@ -351,7 +351,7 @@ def test_details_core_cannot_answer_is_toasted(ctx, core, tg):
     bot.handle_update(ctx, press("we:7"))
     core.stop()
     bot.handle_update(ctx, press("we:7"))
-    assert answers(tg) == ["Not done: scope <read>", "Tether's server is unreachable"]
+    assert answers(tg) == ["Not done: scope <read>", "Mooring's server is unreachable"]
     assert tg.sent() == []
 
 
@@ -375,7 +375,7 @@ def test_core_down_on_the_card_offers_retry(ctx, core, tg):
     core.stop()
     bot.handle_update(ctx, press("m:1"))
     edit = last_edit(tg)
-    assert edit["text"] == "Tether's server is unreachable"
+    assert edit["text"] == "Mooring's server is unreachable"
     assert data_of(edit["reply_markup"]) == ["m:1", "h"]
     bot.handle_update(ctx, press("ml"))
     assert data_of(last_edit(tg)["reply_markup"]) == ["ml", "h"]
@@ -440,7 +440,7 @@ def test_asleep_machine_card_says_asleep_and_what_wakes_it(ctx, core, tg):
     assert "<b>MacBook</b> · asleep · seen" in text
     assert text.endswith(
         "Asleep: nothing starts or answers until it wakes. Sessions keep their state.\n"
-        "To reach it, open its lid, or turn on Remote access in the Tether app.")
+        "To reach it, open its lid, or turn on Remote access in the Mooring app.")
     assert HELP_1 not in text
     bot.handle_update(ctx, press("ml:0"))
     assert "<b>MacBook</b> · asleep " in last_edit(tg)["text"]

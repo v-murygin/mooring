@@ -45,7 +45,7 @@ QUERY_FRAMES = ("query",)
 UPLOAD_FRAMES = ("upload-begin", "upload-chunk", "upload-end")
 LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_BACKUPS = 3
-NOT_PAIRED = "not paired - run tether pair"
+NOT_PAIRED = "not paired - run mooring pair"
 
 _WS_SCHEMES = {"https": "wss", "http": "ws"}
 
@@ -243,7 +243,7 @@ def _setup_logging() -> None:
         handlers.append(logging.handlers.RotatingFileHandler(
             paths.state_dir() / "agent.log", maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUPS))
     except OSError as error:
-        print(f"tether agent: no log file ({type(error).__name__})", file=sys.stderr)
+        print(f"mooring agent: no log file ({type(error).__name__})", file=sys.stderr)
     for handler in handlers:
         handler.setFormatter(form)
         root.addHandler(handler)
@@ -262,7 +262,7 @@ def _line_buffered_stdout() -> None:
 
 
 def main(argv: list[str]) -> int:
-    argparse.ArgumentParser(prog="tether agent").parse_args(argv)
+    argparse.ArgumentParser(prog="mooring agent").parse_args(argv)
     _setup_logging()
     _line_buffered_stdout()
     crashloop = fuse.crashloop_path()
@@ -288,7 +288,7 @@ def main(argv: list[str]) -> int:
 
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
-    log.info("tether agent starting as machine %s", creds.machine_id)
+    log.info("mooring agent starting as machine %s", creds.machine_id)
     daemon.run(stop)
-    log.info("tether agent stopped")
+    log.info("mooring agent stopped")
     return 0

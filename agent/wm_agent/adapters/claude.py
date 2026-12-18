@@ -11,9 +11,9 @@ control protocol: `control_request` and `control_response` lines in both directi
 
 - `begin` sends `initialize`, and the start's first prompt, if any, right after it: Claude reads
   its input in order, so it answers `initialize` before it reads the prompt, and the prompt waits
-  in Claude's own input, not in Tether. `agent.identified` goes out with the `initialize`
+  in Claude's own input, not in Mooring. `agent.identified` goes out with the `initialize`
   response, and only then that prompt's `agent.turn_started`. `agent.identified` carries the
-  session id, model, mode and effort the session was started with (Tether names the session id
+  session id, model, mode and effort the session was started with (Mooring names the session id
   itself). Claude writes its `system` `init` line once a turn starts, and perhaps after a
   `set_model`; where it reports a mode or model other than the last one reported, `agent.mode`
   or `agent.model` follows. An `init` never opens a turn.
@@ -62,7 +62,7 @@ control protocol: `control_request` and `control_response` lines in both directi
 - `resets_at` is the Unix time, in seconds, that Claude's rate limit info gives. A turn that
   fails after a `rate_limit_event` with status `rejected`, or with `errorCode`
   `credits_required`, ends as `limit`; `allowed_warning` is not a limit.
-- `adopt` is for a session that ran before this adapter was made (the Tether agent restarted,
+- `adopt` is for a session that ran before this adapter was made (the Mooring agent restarted,
   or the runtime rebuilt the adapter). The bridge replays the lines not yet acknowledged, and the
   runtime holds the acknowledgement from a turn's first line to its end, so a turn still running
   is in the replay. A replayed turn line opens that turn silently (its `agent.turn_started` went
@@ -102,9 +102,9 @@ from wm_agent.adapters import AgentEvent, Outgoing
 from wm_agent.adapters.claude_items import ClaudeItems
 from wm_agent.argv import (
     CLAUDE_MODE,
+    MOORING_MODE,
     PERMISSION_MODES,
     SAVES_DEFAULT,
-    TETHER_MODE,
     TEXT_MAX_BYTES,
 )
 from wm_agent.chat_items import FACT_KEYS
@@ -146,9 +146,9 @@ COMMAND_TOOLS = ("Bash",)
 
 ALLOW, ALLOW_ALWAYS, DENY = "allow", "allow_always", "deny"
 ANSWERED, CANCELLED = "answered", "cancelled"
-DENIED = "Denied in Tether"
-UNREADABLE_QUESTIONS = "Tether could not read these questions"
-UNHANDLED = "Tether does not handle this request"
+DENIED = "Denied in Mooring"
+UNREADABLE_QUESTIONS = "Mooring could not read these questions"
+UNHANDLED = "Mooring does not handle this request"
 
 # Rate limit statuses under which requests still go through.
 LIMIT_OK = ("allowed", "allowed_warning")
@@ -156,7 +156,7 @@ LIMIT_OK = ("allowed", "allowed_warning")
 CREDITS_REQUIRED = "credits_required"
 LOGIN_RX = re.compile(r"\blog(?:ged)? ?in\b", re.IGNORECASE)
 # The id `begin` gives `initialize`: an adapter's first request.
-INITIALIZE_ID = "tether-1"
+INITIALIZE_ID = "mooring-1"
 # A model name as `set_model` takes it: a catalog value or a model id.
 MODEL_RX = re.compile(r"^[A-Za-z0-9._\[\]-]{1,64}$")
 # The usage windows `agent.usage` carries, in its order.
@@ -317,7 +317,7 @@ class ClaudeAdapter:
         self.model = model
         self.agent_session_id = agent_session_id
         # The adapter's own request ids, other than `begin`'s `initialize`, are
-        # `tether-<token>-<n>`: an answer to an earlier adapter's request is never one of these.
+        # `mooring-<token>-<n>`: an answer to an earlier adapter's request is never one of these.
         self._token = uuid.uuid4().hex[:8]
         self._next_request = 0
         self._initialize_id: str | None = None
@@ -709,7 +709,7 @@ class ClaudeAdapter:
         out.acks.append(_ack(ack))
         if subtype == SET_MODE:
             claude_mode = body.get("mode")
-            mode = TETHER_MODE.get(claude_mode) if isinstance(claude_mode, str) else None
+            mode = MOORING_MODE.get(claude_mode) if isinstance(claude_mode, str) else None
             self._mode_now(mode or value, out, learn=False)
         else:
             reported = body.get("model")
@@ -766,7 +766,7 @@ class ClaudeAdapter:
 
     def _reported_mode(self, claude_mode: object, out: Outgoing) -> None:
         """The mode Claude's `init` or `status` message reports."""
-        mode = TETHER_MODE.get(claude_mode) if isinstance(claude_mode, str) else None
+        mode = MOORING_MODE.get(claude_mode) if isinstance(claude_mode, str) else None
         if mode is None:
             log.warning("session %s: Claude reports an unknown mode %r; keeping %s",
                         self.session_id, claude_mode, self.mode)
@@ -950,7 +950,7 @@ class ClaudeAdapter:
 
     def _request_id(self) -> str:
         self._next_request += 1
-        return f"tether-{self._token}-{self._next_request}"
+        return f"mooring-{self._token}-{self._next_request}"
 
     @staticmethod
     def _control_request(request_id: str, request: dict) -> str:

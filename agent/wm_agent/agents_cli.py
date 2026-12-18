@@ -1,4 +1,4 @@
-"""`tether agents check`: whether a command speaks ACP, before the owner adds it as an agent.
+"""`mooring agents check`: whether a command speaks ACP, before the owner adds it as an agent.
 
 It runs the probe the heartbeat runs for an ACP agent: `initialize` and one `session/new` in a
 scratch folder of the agent's state, no prompt, ended within the probe's timeout. The answer
@@ -19,7 +19,7 @@ CHECK_NAME = "check"
 def _parse(argv: list[str]) -> argparse.Namespace:
     """Options come before `--`; everything after it is the agent's command, untouched."""
     parser = argparse.ArgumentParser(
-        prog="tether agents", usage="tether agents check [--env NAME=VALUE] [--json] -- "
+        prog="mooring agents", usage="mooring agents check [--env NAME=VALUE] [--json] -- "
                                     "<command> [args]")
     parser.add_argument("action", choices=("check",))
     parser.add_argument("--env", action="append", default=[], metavar="NAME=VALUE")

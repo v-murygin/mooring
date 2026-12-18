@@ -65,7 +65,7 @@ function asleepHelp(machine: Machine, seen: number, now: number) {
     : `${machine.name} is asleep - last heartbeat ${secondsLabel((now - seen) / 1000)} ago.`
   const steps: HelpStep[] = [
     { text: 'Nothing starts or answers until it wakes. Sessions keep their state and show again.' },
-    { text: 'To reach it with the lid closed, turn on Remote access in the Tether app (Settings > Power).' },
+    { text: 'To reach it with the lid closed, turn on Remote access in the Mooring app (Settings > Power).' },
   ]
   return { title, steps, action: null }
 }

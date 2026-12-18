@@ -46,7 +46,7 @@ public final class AccountSwitcher {
         failure = nil
         settling = nil
         guard let client = status.wmClient() else {
-            failure = (AccountSwitchText.failure(WmOutcome.notFound.problem ?? "tether was not found"), now())
+            failure = (AccountSwitchText.failure(WmOutcome.notFound.problem ?? "mooring was not found"), now())
             return
         }
         switching = name

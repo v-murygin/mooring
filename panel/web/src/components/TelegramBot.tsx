@@ -212,7 +212,7 @@ export function TelegramBot({ bot, chatCount, onChanged, footer, children }: {
       {removing && (
         <Confirm
           title={`Remove ${name}?`}
-          detail="Tether stops sending to Telegram and every linked chat is unlinked. The bot itself stays in Telegram; delete it with @BotFather if you no longer need it."
+          detail="Mooring stops sending to Telegram and every linked chat is unlinked. The bot itself stays in Telegram; delete it with @BotFather if you no longer need it."
           confirmLabel="Remove bot"
           destructive
           onCancel={() => setRemoving(false)}

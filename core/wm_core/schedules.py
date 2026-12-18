@@ -348,7 +348,7 @@ def _missed_text(schedule: dict, machine: dict, due: datetime, now: datetime, ca
     if cause == "offline":
         return f"{machine['name']} was offline at {at}."
     if cause == "core_down":
-        return f"Tether's server was down at {at}."
+        return f"Mooring's server was down at {at}."
     if cause == "busy":
         return f"The previous run was still going at {at}."
     if cause == "removed":

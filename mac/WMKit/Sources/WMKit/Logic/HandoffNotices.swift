@@ -17,7 +17,7 @@ public enum HandoffNotices {
         )
     }
 
-    /// Only an agent whose `commands` lists `continue` has `tether continue`.
+    /// Only an agent whose `commands` lists `continue` has `mooring continue`.
     public static func supports(commands: [String]) -> Bool {
         commands.contains("continue")
     }

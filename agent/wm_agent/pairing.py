@@ -15,7 +15,7 @@ _LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
 
 
 def save_credentials(server: str, machine_id: int, token: str) -> Path:
-    """The one writer of this Mac's credentials, for `tether pair` and `tether join`: 0600."""
+    """The one writer of this Mac's credentials, for `mooring pair` and `mooring join`: 0600."""
     config.save_credentials(Credentials(server, machine_id, token))
     return credentials_path()
 
@@ -44,7 +44,7 @@ def _fail(as_json: bool, code: str, exit_code: int = 1, note: str = "", **fields
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="tether pair")
+    parser = argparse.ArgumentParser(prog="mooring pair")
     parser.add_argument("code")
     parser.add_argument("--server", required=True)
     parser.add_argument("--json", action="store_true")

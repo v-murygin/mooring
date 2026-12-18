@@ -189,7 +189,7 @@ function SessionFrame({ id }: { id: string }) {
   useEffect(() => () => clearRestart(sessionId), [sessionId])
   // "Fork from here" on a prompt with a `fork_at` opens the Fork dialog with it, as Session
   // info's Fork does for the whole conversation. Only for a session whose agent forks at a
-  // message (`fork_at`) on a Tether agent that cuts a fork (0.8.0); otherwise no key.
+  // message (`fork_at`) on a Mooring agent that cuts a fork (0.8.0); otherwise no key.
   const [forkAt, setForkAt] = useState<string | null>(null)
   const cuts = supportsFeatures(machine0?.agent_version, FORK_AT_VERSION) && detail.data != null && canSession(detail.data.session, machine0, 'fork_at')
   const forkFromChat = useMemo(() => (cuts ? { fork: setForkAt } : null), [cuts])
@@ -416,7 +416,7 @@ function HandedOff({ session }: { session: SessionDetail['session'] }) {
     <div className="flex min-w-0 flex-col gap-2 px-2">
       <p className="text-body">{`Continued on ${session.machine_name}`}</p>
       <p className="machine break-all text-meta text-muted-foreground" translate="no">{session.cwd}</p>
-      <CopyLine block value={`tether continue ${session.id}`} label="tether continue" />
+      <CopyLine block value={`mooring continue ${session.id}`} label="mooring continue" />
       {session.continue_command && (
         <CopyLine block value={session.continue_command} label="continue command" />
       )}

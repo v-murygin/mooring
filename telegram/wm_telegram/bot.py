@@ -50,7 +50,7 @@ COMMANDS = (
 )
 
 HELP = (
-    "<b>Tether</b>\n"
+    "<b>Mooring</b>\n"
     "/home - counts and shortcuts\n"
     "/inbox - sessions that need input\n"
     "/sessions - active sessions\n"

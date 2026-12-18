@@ -1,6 +1,6 @@
 # core
 
-The Tether platform's HTTP API and the only component that talks to Postgres. The panel, the Telegram bot and the agents on each Mac reach the data over HTTP. core also runs the scheduler (recurring and one-off schedules, the delivery outbox, the watchdog checks).
+The Mooring platform's HTTP API and the only component that talks to Postgres. The panel, the Telegram bot and the agents on each Mac reach the data over HTTP. core also runs the scheduler (recurring and one-off schedules, the delivery outbox, the watchdog checks).
 
 core is a standard-library HTTP server (`wm_core/http.py`) with two dependencies: `psycopg` and `cryptography`. It is not FastAPI. It applies `db/schema.sql` to the database at start, retrying while the database comes up. It encrypts exactly one column, `telegram_bot.token_enc`, with `WM_SECRET_KEY`, in `wm_core/secrets.py` only.
 
@@ -67,7 +67,7 @@ Line length is 100.
 The Docker image builds from the repo root:
 
 ```sh
-docker build -f core/Dockerfile -t tether-core .
+docker build -f core/Dockerfile -t mooring-core .
 ```
 
 It installs the locked dependencies, copies `wm_core` and `db/schema.sql`, runs as a non-root user and listens on 8000. The container health check requests `/api/health`.

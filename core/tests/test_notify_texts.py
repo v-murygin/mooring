@@ -162,7 +162,7 @@ GAVE_UP = (
     "Start it from here, the panel or the Mac."
 )
 DOWN = (
-    "No word from its Tether agent since 10:42 (15 min). "
+    "No word from its Mooring agent since 10:42 (15 min). "
     "Its sessions show as unknown until it is back."
 )
 
@@ -226,8 +226,8 @@ def test_watchdog_event_texts():
          "The watchdog tries again on its next pass."),
         ("gave_up", {"restarts": 3}, None, "⚠️ Agent keeps stopping · MacBook",
          GAVE_UP),
-        ("launcher_fallback", None, None, "⚠️ Agent starts without Tether · MacBook",
-         "Tether.app is gone from the Mac, so the agent now starts directly."),
+        ("launcher_fallback", None, None, "⚠️ Agent starts without Mooring · MacBook",
+         "Mooring.app is gone from the Mac, so the agent now starts directly."),
         ("disk_full", None, "The disk is full.\nmore", "⚠️ Watchdog: disk full · MacBook",
          "The disk is full."),
         ("disk_full", None, None, "⚠️ Watchdog: disk full · MacBook", ""),
@@ -259,7 +259,7 @@ def test_schedule_texts(monkeypatch):
         "schedule", True, ("⏭️ Skipped · Daily review", "The previous run is still going.", "", ()))
     rows = [
         ("offline", "", "MacBook was offline at 09:00."),
-        ("core_down", "", "Tether's server was down at 09:00."),
+        ("core_down", "", "Mooring's server was down at 09:00."),
         ("removed", "", "Its machine was removed."),
         ("failed", "The folder is outside every root.\nx", "The folder is outside every root."),
     ]
@@ -317,7 +317,7 @@ def test_times_use_the_owner_zone_not_utc():
     assert notify.clock(summer, zone, summer) == "11:42"
     sched = {**SCHEDULE, "tz": "Europe/Berlin"}
     text = schedules._missed_text(sched, STUDIO, DUE, NOW_SAME_DAY, "core_down", "")
-    assert text == "Tether's server was down at 15:00."
+    assert text == "Mooring's server was down at 15:00."
 
 
 def test_stop_failure_table_and_unknown_value():

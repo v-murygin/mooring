@@ -27,6 +27,7 @@ BUSY = ("Too many Macs are waiting to connect. Approve or deny them in the panel
         "or pair with a code.")
 ENDED = "The request has ended"
 _NOT_FOUND = "not found"
+# A fixed hash label, kept from the first release: changing it changes every fingerprint.
 _FP_PREFIX = b"tether-join-fp:"
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")

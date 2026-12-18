@@ -19,7 +19,7 @@ from wm_agent import devrecord
 from wm_agent.adapters import acp_items
 from wm_agent.devrecord import Redactor
 
-# The agents Tether runs over ACP and the version each one's fixtures are for.
+# The agents Mooring runs over ACP and the version each one's fixtures are for.
 AGENTS = {"hermes": "0.23.4", "agy": "1.5.25", "opencode": "2.4.5"}
 FILES = sorted(p for agent in AGENTS for p in (FIXTURES / agent).glob("*/*.jsonl"))
 # What is recorded, one fixture each, for every agent.
@@ -30,7 +30,7 @@ EXPECTED = {
 # What the ACP adapter makes of each `sessionUpdate` kind, and the kinds it ignores.
 HANDLED_UPDATES = set(acp_items.HANDLED_UPDATES)
 IGNORED_UPDATES = set(acp_items.IGNORED_UPDATES)
-# Client to agent: requests and the one notification; agent to client: what Tether leaves open
+# Client to agent: requests and the one notification; agent to client: what Mooring leaves open
 # (it advertises no file system and no terminal).
 CLIENT_REQUESTS = {
     "initialize", "authenticate", "session/new", "session/load", "session/list",
@@ -242,7 +242,7 @@ def _recording_param(path: Path, name: str):
     if path.parent.parent.name not in HAND_WRITTEN_AGENTS or not _hand_written(path):
         return pytest.param(path, id=name)
     reason = (f"{path.parent.parent.name}/{path.parent.name}/{path.name} is hand-written until the "
-              "owner records it on a Mac with `tether dev record` (docs/development.md)")
+              "owner records it on a Mac with `mooring dev record` (docs/development.md)")
     return pytest.param(path, id=name, marks=pytest.mark.skip(reason=reason))
 
 

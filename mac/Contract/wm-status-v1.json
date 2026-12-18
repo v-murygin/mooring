@@ -25,7 +25,7 @@
       "pid": 4321,
       "enabled": true,
       "program": "launcher",
-      "launcher": "/Applications/Tether.app/Contents/MacOS/agent-launcher",
+      "launcher": "/Applications/Mooring.app/Contents/MacOS/agent-launcher",
       "launcher_ok": true
     },
     "watchdog": {
@@ -37,7 +37,7 @@
       "pid": 811,
       "enabled": true,
       "program": "launcher",
-      "launcher": "/Applications/Tether.app/Contents/MacOS/agent-launcher",
+      "launcher": "/Applications/Mooring.app/Contents/MacOS/agent-launcher",
       "launcher_ok": true
     }
   },

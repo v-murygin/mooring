@@ -10,7 +10,7 @@ from tests.fakes_codex import FakeCodex, expect, out
 from wm_agent import oneshot
 from wm_agent.adapters.jsonrpc import JsonRpcError
 
-INIT = {"clientInfo": {"name": "tether", "version": "0.12.0"}}
+INIT = {"clientInfo": {"name": "mooring", "version": "0.12.0"}}
 HANDSHAKE = [("initialize", INIT), ("initialized", None)]
 SECRET = "a thread title nobody may log"
 

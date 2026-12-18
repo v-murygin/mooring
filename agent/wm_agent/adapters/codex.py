@@ -20,7 +20,7 @@ One `codex app-server` per session, one JSON-RPC message per line without the `j
   at once (`agent.turn_started`). A `turn/start` carries `approvalPolicy` and `sandboxPolicy`
   only when the mode changed them since the thread's start or the last turn, each alone, since
   Codex keeps them for later turns and a bare `sandboxPolicy` drops `config.toml`'s network
-  access and writable roots. Every `turn/start` carries `collaborationMode`: `plan` in Tether's
+  access and writable roots. Every `turn/start` carries `collaborationMode`: `plan` in Mooring's
   `plan` mode (on-request, read-only), `default` in any other, so leaving plan mode leaves
   Codex's too; its settings hold the model and the effort, since it takes precedence over
   both, and null developer instructions, Codex's own for the mode. Codex asks questions
@@ -105,7 +105,7 @@ CAPABILITIES = {
     "continue_on_mac": True,
 }
 
-# Tether mode to Codex's approval policy and sandbox. `plan` also runs Codex's `plan`
+# Mooring mode to Codex's approval policy and sandbox. `plan` also runs Codex's `plan`
 # collaboration mode, the only one in which Codex asks questions.
 CODEX_MODE = {
     "ask": ("untrusted", "workspace-write"),
@@ -133,9 +133,9 @@ DECLINED = {
     "item/permissions/requestApproval": {"permissions": {}, "scope": "turn"},
     "mcpServer/elicitation/request": {"action": "decline"},
 }
-DECLINED_NOTICE = "Codex asked for more access; Tether declined it"
+DECLINED_NOTICE = "Codex asked for more access; Mooring declined it"
 METHOD_NOT_FOUND = -32601
-UNHANDLED = "Tether does not handle this request"
+UNHANDLED = "Mooring does not handle this request"
 
 # `codexErrorInfo` values that name a class; any other falls to the phrases.
 LIMIT_INFO = ("usageLimitExceeded",)
@@ -150,8 +150,8 @@ MODEL_RX = re.compile(r"^[A-Za-z0-9._\[\]-]{1,64}$")
 EFFORT_RX = re.compile(r"^[a-z]{1,16}$")
 # The ids of `begin`'s requests, so an adapter that adopts a process before its answers came
 # knows them.
-INITIALIZE_ID = "tether-init"
-THREAD_ID = "tether-thread"
+INITIALIZE_ID = "mooring-init"
+THREAD_ID = "mooring-thread"
 ANSWERED_MAX = 1024
 # A turn's end to the status of its tools still running (docs/reference/chat-items.md).
 TOOL_END = {"interrupted": "cancelled", "failed": "error"}
@@ -159,7 +159,7 @@ TOOL_END = {"interrupted": "cancelled", "failed": "error"}
 
 def _client_version() -> str:
     try:
-        return metadata.version("tether")
+        return metadata.version("mooring")
     except metadata.PackageNotFoundError:
         return "0+unknown"
 
@@ -220,7 +220,7 @@ def _class_of(error: object) -> str:
 
 
 def _offered(listed: object) -> dict[str, object]:
-    """Tether's decisions to the answers Codex takes, from a request's `availableDecisions`."""
+    """Mooring's decisions to the answers Codex takes, from a request's `availableDecisions`."""
     if not isinstance(listed, list):
         return dict(DECISIONS)
     offered: dict[str, object] = {DENY: DECISIONS[DENY]}
@@ -295,7 +295,7 @@ class CodexAdapter:
         self._identified = False
         self._agent_version: str | None = None
         self._closed = False
-        # The open turn: Tether's number and Codex's id, once known.
+        # The open turn: Mooring's number and Codex's id, once known.
         self._turn_id = 0
         self._turn: int | None = None
         self._codex_turn: str | None = None
@@ -862,7 +862,7 @@ class CodexAdapter:
 
     def _initialize(self) -> str:
         return _line({"id": INITIALIZE_ID, "method": "initialize", "params": {
-            "clientInfo": {"name": "tether", "version": CLIENT_VERSION},
+            "clientInfo": {"name": "mooring", "version": CLIENT_VERSION},
             "capabilities": {"experimentalApi": True}}})
 
     def _turn_params(self, text: str) -> dict:
@@ -915,7 +915,7 @@ class CodexAdapter:
         until Codex answers, for a steer that has to become a turn; `after`, for a history
         read, the turns whose items it leaves out."""
         self._next_request += 1
-        request_id = f"tether-{self._token}-{self._next_request}"
+        request_id = f"mooring-{self._token}-{self._next_request}"
         self._own[request_id] = (method, ack, text)
         if method == "thread/read":
             self._reads[request_id] = after

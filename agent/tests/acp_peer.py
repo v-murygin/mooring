@@ -47,7 +47,7 @@ def needs_recording(agent: str, *names: str):
     written = [f"{agent}/{n}" for n in names if hand_written(agent, n)]
     return pytest.mark.skipif(bool(written), reason=(
         f"{', '.join(written)} hand-written until the owner records it on a Mac with "
-        "`tether dev record` (docs/development.md); the test checks the wire, not the schema"))
+        "`mooring dev record` (docs/development.md); the test checks the wire, not the schema"))
 
 
 def records(agent: str, name: str) -> list[tuple[str, dict]]:

@@ -45,8 +45,8 @@ const STATES: { value: string; label: string }[] = [
   { value: 'starting', label: 'Starting' },
 ]
 const ORIGINS: { value: SessionOrigin; label: string }[] = [
-  { value: 'platform', label: 'Started in Tether' },
-  { value: 'external', label: 'Started outside Tether' },
+  { value: 'platform', label: 'Started in Mooring' },
+  { value: 'external', label: 'Started outside Mooring' },
 ]
 
 /** From here the shell has its sidebar, and the list lives there. */

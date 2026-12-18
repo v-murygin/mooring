@@ -1,7 +1,7 @@
-"""What differs between the ACP agents Tether runs: one frozen `Profile` per agent, data only.
+"""What differs between the ACP agents Mooring runs: one frozen `Profile` per agent, data only.
 
 The Agent Client Protocol is JSON-RPC 2.0 over stdio, the same for every agent; a profile names
-the program and its arguments, the environment to set and to strip, which Tether mode sets which
+the program and its arguments, the environment to set and to strip, which Mooring mode sets which
 config option value, the permission file a mode starts the agent with, whether the agent asks
 before a shell command, and the terminal command that reopens one of its sessions by id.
 Anything that needs code is the adapter's or the launch's, for every profile alike.
@@ -9,7 +9,7 @@ Anything that needs code is the adapter's or the launch's, for every profile ali
 Adapted from herder-sh/herder@9602a7f7c618346313aa25dc5b119a5b098bd442
 crates/herder-adapters/src/acp/profile.rs (Apache-2.0).
 
-| Agent    | Command        | Modes (config option: Tether mode = value)                    | Asks before a command | Reopens in a terminal |
+| Agent    | Command        | Modes (config option: Mooring mode = value)                    | Asks before a command | Reopens in a terminal |
 | -------- | -------------- | ------------------------------------------------------------- | --------------------- | --------------------- |
 | Hermes   | `hermes acp`   | `edit_approval_policy`: ask = ask, auto_edit = workspace_session, full = session | no | `hermes --resume <id>` |
 | agy      | `agy acp`      | `mode`: ask = default, auto_edit = accept-edits, plan = plan, auto = auto | yes (ask) | `agy --conversation <id>` |
@@ -17,7 +17,7 @@ crates/herder-adapters/src/acp/profile.rs (Apache-2.0).
 
 agy 1.5.25 asks in its `default` mode before a file edit and before a shell command (`allow` /
 `deny`), so its modes are its own `mode` option. Its `auto` approves edits and safe commands
-and still asks before irreversible actions, Tether's `auto`; agy has no mode that never asks,
+and still asks before irreversible actions, Mooring's `auto`; agy has no mode that never asks,
 so it offers no `full`. OpenCode 2.4.5 never asks with its default
 permissions: edits and shell commands run unasked whatever its `mode` (`build`, `plan`) is. It
 asks only when its config sets `permission.edit` or `permission.bash` to `ask`, and it reads
@@ -29,7 +29,7 @@ A profile claims `gates_commands` only from a recorded turn in which its agent a
 shell command (agy's and OpenCode's `turn-shell` recordings do). `resume_argv` is the command
 each CLI's own help names for reopening a session by id (Hermes 0.23.4, agy 1.5.25, OpenCode
 2.4.5). Each agent keeps its own provider login in its own config, so no profile sets a login,
-and every launch strips the API keys of the providers Tether's other agents use.
+and every launch strips the API keys of the providers Mooring's other agents use.
 """
 import json
 from collections.abc import Mapping
@@ -57,9 +57,9 @@ class Profile:
     program: str
     args: tuple[str, ...]
     version_args: tuple[str, ...]
-    # The first version that speaks ACP as Tether does; an older one is offered no models.
+    # The first version that speaks ACP as Mooring does; an older one is offered no models.
     min_version: str | None
-    # A Tether mode to the `(configId, value)` that sets it; a mode not named is not offered.
+    # A Mooring mode to the `(configId, value)` that sets it; a mode not named is not offered.
     modes: Mapping[str, tuple[str, str]]
     modes_by: Literal["config", "set_mode"]
     gates_commands: bool
@@ -72,7 +72,7 @@ class Profile:
     # The arguments after `program` that sign the agent in to its provider, in a terminal.
     signin_args: tuple[str, ...] = ()
     # An agent that reads its permissions from a config file at start: the variable that names
-    # the file, and each Tether mode's file content (JSON). Its mode is fixed for the session.
+    # the file, and each Mooring mode's file content (JSON). Its mode is fixed for the session.
     mode_files_env: str | None = None
     mode_files: Mapping[str, str] = MappingProxyType({})
 
@@ -121,13 +121,13 @@ PROFILES: dict[str, Profile] = {
 }
 
 
-# The ACP agents Tether ships, before any custom agent is added (`registry.install_custom`).
+# The ACP agents Mooring ships, before any custom agent is added (`registry.install_custom`).
 BUILT_IN = tuple(PROFILES)
 
 
 def custom_profile(agent: "CustomAgent") -> Profile:
     """The profile of an ACP agent the owner added: its own command, arguments and variables;
-    no Tether mode mapped (so it offers `ask` alone and stays in its own default mode), never
+    no Mooring mode mapped (so it offers `ask` alone and stays in its own default mode), never
     claimed to ask before a shell command, no terminal resume and no sign-in command."""
     return Profile(agent=agent.name, label=agent.label, program=agent.command,
                    args=agent.args, version_args=("--version",), min_version=None,
@@ -137,7 +137,7 @@ def custom_profile(agent: "CustomAgent") -> Profile:
 
 
 def offered_modes(profile: Profile) -> tuple[str, ...]:
-    """The Tether modes a session of the agent may run in: the mapped ones, else `ask` alone,
+    """The Mooring modes a session of the agent may run in: the mapped ones, else `ask` alone,
     which leaves the agent in its own default."""
     return tuple(profile.modes) or ("ask",)
 
@@ -147,12 +147,12 @@ def unset_env(profile: Profile) -> tuple[str, ...]:
 
 
 def initialize_params() -> dict:
-    """`initialize`'s params: ACP version 1, Tether's client info, and no client file system
+    """`initialize`'s params: ACP version 1, Mooring's client info, and no client file system
     and no terminal, so the agent uses its own tools."""
     return {"protocolVersion": 1,
             "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False},
                                    "terminal": False},
-            "clientInfo": {"name": "tether", "version": cli.agent_version()}}
+            "clientInfo": {"name": "mooring", "version": cli.agent_version()}}
 
 
 def config_option(seen: Mapping | None, category: str) -> dict | None:

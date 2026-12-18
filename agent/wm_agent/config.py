@@ -12,7 +12,7 @@ from wm_agent.paths import config_dir, config_path, credentials_path
 
 log = logging.getLogger("wm.config")
 
-# Every top-level key config.toml may hold, in the order `tether config` writes them.
+# Every top-level key config.toml may hold, in the order `mooring config` writes them.
 MANAGED_KEYS = ("roots", "forbidden_modes", "machine_shell", "claude_api_key", "codex_homes",
                 "disabled_agents", "custom_agents", "keep_awake")
 # An agent's id, as the registry and core take it.
@@ -33,9 +33,9 @@ ROOTS_PROTECTED_NOTE = (
 
 
 def roots_protected_note(program: str | None) -> str:
-    """The note for the identity macOS asks about: Tether when the jobs start through its
+    """The note for the identity macOS asks about: Mooring when the jobs start through its
     launcher, else Python."""
-    return ROOTS_PROTECTED_NOTE.format(who="Tether" if program == "launcher" else "Python")
+    return ROOTS_PROTECTED_NOTE.format(who="Mooring" if program == "launcher" else "Python")
 
 
 @dataclass(frozen=True)
@@ -169,7 +169,7 @@ def keep_awake_from(data: dict) -> KeepAwakeConfig:
 
 
 def _modes(data: dict) -> tuple[str, ...]:
-    """`forbidden_modes`, every one of them a Tether mode name."""
+    """`forbidden_modes`, every one of them a Mooring mode name."""
     modes = _strings(data, "forbidden_modes", ())
     for mode in modes:
         if mode not in PERMISSION_MODES:
@@ -194,7 +194,7 @@ def _codex_homes(data: dict) -> tuple[Path, ...]:
 
 
 def built_in_agents() -> tuple[str, ...]:
-    """The agents Tether ships: Claude, Codex and the ACP profiles."""
+    """The agents Mooring ships: Claude, Codex and the ACP profiles."""
     from wm_agent.adapters.acp_profiles import BUILT_IN
     return ("claude", "codex", *BUILT_IN)
 

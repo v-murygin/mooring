@@ -1,4 +1,4 @@
-/// After `tether join` or `tether pair` the agent must start again to use the new pairing.
+/// After `mooring join` or `mooring pair` the agent must start again to use the new pairing.
 public enum ConnectFollowUp {
     /// Installs the LaunchAgents with `launcher` when the agent's plist is missing, else restarts
     /// a running agent or starts a stopped one.

@@ -1,4 +1,4 @@
-"""`tether dev record` and `tether dev redact`: record an agent CLI's stdio into a fixture for the
+"""`mooring dev record` and `mooring dev redact`: record an agent CLI's stdio into a fixture for the
 tests, and redact it.
 
 The recorder runs the agent's command as a child and sits between it and the terminal (or a
@@ -515,7 +515,7 @@ def record(argv: list[str], *, out: Path, script: list[dict] | None, terminal_in
                     if not session.send(line.rstrip("\n")):
                         break
         except _ScriptError as err:
-            print(f"tether dev record: {err}", file=sys.stderr)
+            print(f"mooring dev record: {err}", file=sys.stderr)
             failed = 1
         except KeyboardInterrupt:
             failed = 130
@@ -528,10 +528,10 @@ def record(argv: list[str], *, out: Path, script: list[dict] | None, terminal_in
     return 1 if code is None else code
 
 
-USAGE = ("tether dev record --out <file> [--script <file> [--set <name>=<value>]...] "
+USAGE = ("mooring dev record --out <file> [--script <file> [--set <name>=<value>]...] "
          "[--agent <name>] [--cli-version <v>] [--ignore-key <key>]... [--redact <regex>]... "
          "-- <command...>\n"
-         "       tether dev redact <file> [--redact <regex>]...")
+         "       mooring dev redact <file> [--redact <regex>]...")
 
 
 def _usage() -> int:
@@ -583,7 +583,7 @@ def _record_main(args: list[str]) -> int:
             script = [json.loads(line) for line in text.splitlines()
                       if line.strip() and not line.lstrip().startswith("#")]
     except (OSError, ValueError) as err:
-        print(f"tether dev record: {err}", file=sys.stderr)
+        print(f"mooring dev record: {err}", file=sys.stderr)
         return 1
     header: dict[str, Any] = {"agent": opts.get("--agent", Path(command[0]).name)}
     if "--cli-version" in opts:
@@ -602,7 +602,7 @@ def _redact_main(args: list[str]) -> int:
         redact_file(Path(opts["args"][0]),
                     Redactor(names=git_identity(os.getcwd()), extra=opts["--redact"]))
     except (FixtureError, ValueError, OSError) as err:
-        print(f"tether dev redact: {err}", file=sys.stderr)
+        print(f"mooring dev redact: {err}", file=sys.stderr)
         return 1
     return 0
 

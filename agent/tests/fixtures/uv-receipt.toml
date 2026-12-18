@@ -1,6 +1,6 @@
 [tool]
-requirements = [{ name = "tether", git = "file:///scratch/repo?subdirectory=pkg&rev=v0.0.1" }]
+requirements = [{ name = "mooring", git = "file:///scratch/repo?subdirectory=pkg&rev=v0.0.1" }]
 entrypoints = [
-    { name = "tether", install-path = "/scratch/bin/tether", from = "tether" },
-    { name = "wm", install-path = "/scratch/bin/wm", from = "tether" },
+    { name = "mooring", install-path = "/scratch/bin/mooring", from = "mooring" },
+    { name = "wm", install-path = "/scratch/bin/wm", from = "mooring" },
 ]

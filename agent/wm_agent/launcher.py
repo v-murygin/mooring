@@ -1,8 +1,8 @@
-"""Tether's signed launcher, the program both LaunchAgents may start `tether` through.
+"""Mooring's signed launcher, the program both LaunchAgents may start `mooring` through.
 
 A launcher is used only when it verifies: an executable file at `Contents/MacOS/agent-launcher`
 inside an app directly in /Applications or ~/Applications, signed with the Developer ID. macOS
-then names the jobs after Tether and asks for folder access on its behalf, not Python's."""
+then names the jobs after Mooring and asks for folder access on its behalf, not Python's."""
 import os
 import plistlib
 import time
@@ -17,7 +17,7 @@ REQUIREMENT = (
     'certificate leaf[subject.OU] = "S5W3985ZD8"')
 CODESIGN = "/usr/bin/codesign"
 SUFFIX = "/Contents/MacOS/agent-launcher"
-APP_NAME = "Tether.app"
+APP_NAME = "Mooring.app"
 SYSTEM_APPLICATIONS = Path("/Applications")
 VERIFY_TIMEOUT_SECONDS = 5
 PID_ENV = "WM_LAUNCHER_PID"
@@ -59,7 +59,7 @@ def verify(path: Path, *, run=None, home: Path | None = None) -> str | None:
 
 
 def defaults(home: Path) -> tuple[Path, Path]:
-    """Where an installed Tether's launcher is looked for, in order."""
+    """Where an installed Mooring's launcher is looked for, in order."""
     return (Path(str(SYSTEM_APPLICATIONS / APP_NAME) + SUFFIX),
             Path(str(home / "Applications" / APP_NAME) + SUFFIX))
 
@@ -103,9 +103,9 @@ def save_choice(*, off: bool, now=time.time) -> None:
 
 def choose(*, flag: str | None, no_launcher: bool, plist: Path, home: Path,
            run=None) -> Path | None:
-    """The launcher `tether install` writes into both plists, or None for `tether` directly:
+    """The launcher `mooring install` writes into both plists, or None for `mooring` directly:
     `--no-launcher` or the owner's saved choice of it; else `--launcher <path>` (Refused when it
-    does not verify); else the launcher the agent plist names, then an installed Tether's,
+    does not verify); else the launcher the agent plist names, then an installed Mooring's,
     whichever verifies first."""
     if no_launcher or (flag is None and turned_off()):
         return None
@@ -124,7 +124,7 @@ def choose(*, flag: str | None, no_launcher: bool, plist: Path, home: Path,
 
 def take_pid(environ=os.environ) -> int | None:
     """The launcher this process was started through, taken out of its environment so that
-    nothing it starts inherits it (a `tether agent` run by hand in a session would otherwise
+    nothing it starts inherits it (a `mooring agent` run by hand in a session would otherwise
     read itself as orphaned)."""
     value = environ.pop(PID_ENV, None)
     try:

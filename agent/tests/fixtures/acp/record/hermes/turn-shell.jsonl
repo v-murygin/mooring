@@ -2,7 +2,7 @@
 # Set: cwd, allow, mode_id, mode_strict.
 # mode_id: the id of the agent's config option for the mode (category mode) in its session/new answer (edit_approval_policy for hermes, unless a first run shows another).
 # A request is answered with allow; a run with none records an agent that does not gate commands.
-{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"tether","version":"0.12.0"}}}
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"mooring","version":"0.12.0"}}}
 {"$wait":{"id":1}}
 {"$auto":{"session/request_permission":{"outcome":{"outcome":"selected","optionId":"${allow}"}}}}
 {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"${cwd}","mcpServers":[]}}

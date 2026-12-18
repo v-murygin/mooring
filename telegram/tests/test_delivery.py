@@ -63,7 +63,7 @@ def run(fake_core, tg, passes=1, log=None, core=None, topics=False):
     sleeps = []
     held = holding(tg)
     if topics:
-        held.set_profile(True, "tether_test_bot")
+        held.set_profile(True, "mooring_test_bot")
     delivery.delivery_loop(
         core or Core(fake_core.url, "tok"), held,
         lambda: len(sleeps) >= passes,

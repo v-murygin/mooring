@@ -51,16 +51,16 @@ struct StatusStoreTests {
 
     @Test func cliNameFollowsTheClientsFile() throws {
         let fake = try statusWm()
-        let tether = WmClient(
-            wm: URL(fileURLWithPath: "/Users/owner/.local/bin/tether"), home: home, user: "owner", sshAuthSock: nil
+        let mooring = WmClient(
+            wm: URL(fileURLWithPath: "/Users/owner/.local/bin/mooring"), home: home, user: "owner", sshAuthSock: nil
         )
 
         #expect(store(fake).cliName == "wm")
-        #expect(StatusStore(stateDir: state.url, client: tether, isAlive: { _ in true }).cliName == "tether")
-        #expect(store(nil).cliName == "tether")
+        #expect(StatusStore(stateDir: state.url, client: mooring, isAlive: { _ in true }).cliName == "mooring")
+        #expect(store(nil).cliName == "mooring")
     }
 
-    @Test func cliNameIsTetherOnceTheWmFileIsGone() async throws {
+    @Test func cliNameIsMooringOnceTheWmFileIsGone() async throws {
         let fake = try statusWm()
         let store = store(fake)
         #expect(store.cliName == "wm")
@@ -69,7 +69,7 @@ struct StatusStoreTests {
         await store.refresh()
 
         #expect(store.availability == .missing)
-        #expect(store.cliName == "tether")
+        #expect(store.cliName == "mooring")
     }
 
     @Test func anAtomicRenameInIsPickedUpThroughTheDirectoryWatch() async throws {

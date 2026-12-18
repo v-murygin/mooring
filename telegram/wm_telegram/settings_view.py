@@ -62,7 +62,7 @@ def render(answer: dict, topics: bool = False) -> tuple[str, dict]:
                    else "<b>Topics</b> off - turn on topic mode for this bot in BotFather to "
                         "give each session its own topic")
     text = (f"<b>Settings</b>\n{quiet_text}\n{topics_text}\n\n<b>Notifications</b>\n"
-            "normal = as Tether sends it · silent = no sound · off = not sent")
+            "normal = as Mooring sends it · silent = no sound · off = not sent")
     current = _preset_of(quiet)
     names = {0: "Off", 1: "22-08", 2: "23-07", 3: "00-08"}
     rows = [[ui.button(("• " if n == current else "") + name, nav.settings_quiet(n))

@@ -1,6 +1,6 @@
 import Foundation
 
-/// The code requirement Tether trusts: a Developer ID Application certificate of Tether's team and
+/// The code requirement Mooring trusts: a Developer ID Application certificate of Mooring's team and
 /// the exact identifier. An Apple Development build of the same team fails it.
 public enum CodeRequirement {
     public static let teamID = "S5W3985ZD8"

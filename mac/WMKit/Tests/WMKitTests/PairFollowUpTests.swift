@@ -53,7 +53,7 @@ struct PairFollowUpTests {
 struct FollowUpLauncherTests {
     private let home = URL(fileURLWithPath: "/Users/owner", isDirectory: true)
     private let state = TempFolder()
-    private let own = URL(fileURLWithPath: "/Users/owner/Applications/Tether.app/Contents/MacOS/agent-launcher")
+    private let own = URL(fileURLWithPath: "/Users/owner/Applications/Mooring.app/Contents/MacOS/agent-launcher")
 
     /// A Mac whose LaunchAgents are not installed yet.
     private func status() async throws -> (StatusStore, ActionRunner, FakeWm) {
@@ -84,7 +84,7 @@ struct FollowUpLauncherTests {
         // Started from Terminal behind the switch, a running agent may restart: a restart never loads a job.
         #expect(ConnectFollowUp.next(jobs: stopped, running: true, launcher: .keep, blocked: true) == .ctl(.restart))
         #expect(ConnectFollowUp.next(jobs: stopped, running: false, launcher: .keep, blocked: false) == .ctl(.start))
-        #expect(PairFollowUp.note(nil) == "After pairing, turn Tether on in Login Items to start the agent.")
+        #expect(PairFollowUp.note(nil) == "After pairing, turn Mooring on in Login Items to start the agent.")
     }
 
     @Test func aBlockedPairingFinishesWithoutStartingTheAgent() async throws {
@@ -112,7 +112,7 @@ struct FollowUpLauncherTests {
         let result = await pair.runFollowUp()
 
         #expect(!result.ok)
-        #expect(result.message == "macOS blocks Tether's background items: turn Tether on in System Settings > "
+        #expect(result.message == "macOS blocks Mooring's background items: turn Mooring on in System Settings > "
             + "General > Login Items & Extensions")
         #expect(pair.followUpBlocked)
         #expect(!fake.calls().contains { $0.hasPrefix("ctl|") || $0.hasPrefix("install|") })

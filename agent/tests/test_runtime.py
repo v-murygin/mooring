@@ -823,8 +823,8 @@ def test_adopted_session_sends_initialize(lab):
     second.attach(lab.map.get(9))
     initializes = wait_for(lambda: (found := _controls(lab, "initialize"))
                            and len(found) == 2 and found)
-    assert initializes[0]["request_id"] == "tether-1"
-    assert initializes[1]["request_id"] != "tether-1"
+    assert initializes[0]["request_id"] == "mooring-1"
+    assert initializes[1]["request_id"] != "mooring-1"
     assert wait_for(lambda: second.commands(9))[0]["name"] == "review"
     assert len(lab.records()) == len({r["event_id"] for r in lab.records()})
     assert [r["type"] for r in lab.records()].count("agent.identified") == 1

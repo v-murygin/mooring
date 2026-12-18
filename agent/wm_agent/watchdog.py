@@ -68,7 +68,7 @@ GONE_POLLS = 50
 HEAL_PASSES = 2
 
 _ROUTE = "/api/machine/watchdog"
-_TOOL = "tether"
+_TOOL = "mooring"
 
 log = logging.getLogger("wm-watchdog")
 
@@ -435,7 +435,7 @@ class Watchdog:
                                  run=self.run)
         if chosen == gone:
             return None
-        detail = (f"{gone} is gone; the jobs start tether directly" if chosen is None
+        detail = (f"{gone} is gone; the jobs start mooring directly" if chosen is None
                   else f"{gone} is gone; the jobs start through {chosen}")
         ok = True
         try:
@@ -485,7 +485,7 @@ class Watchdog:
 
         (ok, step log, error code): `bundled`, `bad_tag`, `no_install_source`, `install_failed`
         or None. Only a release tag is installed: the tag becomes part of a git URL. The agent
-        inside Tether.app is updated with the app, never by uv."""
+        inside Mooring.app is updated with the app, never by uv."""
         if bundle.agent_dir() is not None:
             return False, cliout.message("bundled"), "bundled"
         if not isinstance(tag, str) or not _TAG.fullmatch(tag):
@@ -526,12 +526,12 @@ class Watchdog:
         return ok
 
     def reexec(self) -> NoReturn:
-        log.info("re-executing tether watchdog on the updated install")
+        log.info("re-executing mooring watchdog on the updated install")
         for handler in logging.getLogger().handlers:
             handler.flush()
         sys.stdout.flush()
         sys.stderr.flush()
-        wm = shutil.which("tether") or shutil.which("wm") or str(Path(sys.argv[0]).resolve())
+        wm = shutil.which("mooring") or shutil.which("wm") or str(Path(sys.argv[0]).resolve())
         if self.launcher_pid is not None:
             # The new image is still the launcher's child; it reads the pid as a fresh start does.
             os.environ[launcher.PID_ENV] = str(self.launcher_pid)
@@ -780,7 +780,7 @@ def main(argv: list[str]) -> int:
               if creds else None)
     # before the first pass, so no write of this process's own is in flight
     statefile.clear_leftovers(paths.watchdog_status_path())
-    log.info("tether watchdog %s starting%s", agent_version(),
+    log.info("mooring watchdog %s starting%s", agent_version(),
              "" if client else " (no credentials: watching locally only)")
     Watchdog(client, install.AGENT_LABEL, paths.state_dir(),
              launcher_pid=launcher.take_pid()).run_forever()

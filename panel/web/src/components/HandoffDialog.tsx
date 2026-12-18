@@ -11,7 +11,7 @@ import type { SessionSocket } from '@/lib/sessionSocket'
 import { errorText } from '@/lib/utils'
 
 /** Continue on the Mac: the session ends here and its conversation opens again in a
- *  terminal on its Mac (`tether continue`). Idle, one button sends it at once. In a turn
+ *  terminal on its Mac (`mooring continue`). Idle, one button sends it at once. In a turn
  *  (`running` or `needs_input`) there are two: "After this turn" waits for the turn to end,
  *  "Interrupt and continue" sends the socket's own interrupt first and posts the handoff
  *  once the interrupt is acked - core never interrupts. A refusal, core's text or the
@@ -53,7 +53,7 @@ export function HandoffDialog({ session, socket, onCancel, onSent }: {
         <DialogHeader>
           <DialogTitle>Continue on the Mac</DialogTitle>
           <DialogDescription>
-            {`Ends ${sessionTitle(session)} here and opens the same conversation in a terminal on ${session.machine_name}: run \`tether continue ${session.id}\` there.`}
+            {`Ends ${sessionTitle(session)} here and opens the same conversation in a terminal on ${session.machine_name}: run \`mooring continue ${session.id}\` there.`}
             {inTurn && ' It is in a turn now.'}
           </DialogDescription>
         </DialogHeader>

@@ -149,7 +149,7 @@ class Walk:
         self.ctx = BotContext(core=Core(self.core.url, "token", timeout=2), tg=self.tg,
                               chat_id=OWNER, panel=PanelInput(self.panel.url, "tok", timeout=2),
                               panel_url="https://panel.example", topics=True,
-                              bot_username="tether_test_bot")
+                              bot_username="mooring_test_bot")
         self.items = items
 
     def close(self):

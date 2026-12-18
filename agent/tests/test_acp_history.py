@@ -127,7 +127,7 @@ def test_no_load_capability_gives_empty():
     history = acp_history.read(PROFILES["hermes"], "s-1", FOLDER, env={}, cwd=FOLDER, run=run)
     assert history.reason == acp_history.NO_LOAD and history.items == []
     assert chat_items.check(acp_history.NO_HISTORY) is None
-    assert acp_history.NO_HISTORY["text"] == "This agent keeps no history Tether can read"
+    assert acp_history.NO_HISTORY["text"] == "This agent keeps no history Mooring can read"
 
 
 @pytest.mark.parametrize("answers", [

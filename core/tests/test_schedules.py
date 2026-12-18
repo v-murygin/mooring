@@ -189,7 +189,7 @@ def test_create_and_validation(conn):
     assert count == 3
 
 
-def test_schedule_takes_tether_mode_names_and_a_reported_agent(conn):
+def test_schedule_takes_mooring_mode_names_and_a_reported_agent(conn):
     mid, _ = machine(conn)
     modes = "permission_mode must be one of ask, auto_edit, plan, auto, allowed_only, full"
     agent = "agent must be an agent name (a-z, 0-9, -, from a letter)"

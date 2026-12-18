@@ -256,7 +256,7 @@ def test_create_refuses_effort_the_model_lacks(conn):
     status, detail = refused(conn, mid, model="opus", effort="max")
     assert status == 400 and detail.startswith("bad_effort")
     start(conn, mid, model="opus", effort="low")
-    # a model with no efforts of its own takes any of Tether's
+    # a model with no efforts of its own takes any of Mooring's
     start(conn, mid, model="haiku", effort="xhigh")
     status, _ = call(conn, "POST", "/api/sessions", PANEL_TOKEN,
                      body(mid, model="haiku", effort="huge"))
@@ -271,7 +271,7 @@ def test_an_effort_is_checked_against_the_models_own_list(conn):
     set_agents(conn, mid, [{**CLAUDE_ENTRY, "models": [
         {"value": "opus", "label": "Opus", "efforts": ["minimal", "default"]},
         {"value": "haiku", "label": "Haiku", "efforts": []}]}])
-    # an effort outside Tether's levels that the model lists starts
+    # an effort outside Mooring's levels that the model lists starts
     sid, _ = start(conn, mid, model="opus", effort="minimal")
     for model, effort in (("opus", "high"), ("haiku", "default")):
         status, out = call(conn, "POST", "/api/sessions", PANEL_TOKEN,
@@ -468,7 +468,7 @@ def test_session_json_account_is_the_sessions_own(conn):
     assert listed == {mine: 2, plain: None}
 
 
-def test_create_takes_tether_mode_names_and_agent_names_only(conn):
+def test_create_takes_mooring_mode_names_and_agent_names_only(conn):
     mid, _ = machine(conn)
     for mode in ("manual", "acceptEdits", "dontAsk", "bypassPermissions", "default"):
         assert call(conn, "POST", "/api/sessions", PANEL_TOKEN,

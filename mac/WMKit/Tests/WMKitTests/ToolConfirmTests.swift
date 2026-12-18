@@ -67,6 +67,6 @@ struct ToolConfirmTests {
     }
 
     @Test func otherConfirmsHaveNoThirdButton() {
-        #expect(CommandConfirm.installLaunchAgents(cli: "tether").alternate == nil)
+        #expect(CommandConfirm.installLaunchAgents(cli: "mooring").alternate == nil)
     }
 }

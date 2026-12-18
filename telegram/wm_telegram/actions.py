@@ -15,7 +15,7 @@ CLAUDE = "claude"
 # What the owner reads for an agent; any other name is shown as the Mac reports it.
 AGENT_LABELS = {"claude": "Claude", "codex": "Codex", "hermes": "Hermes", "agy": "Antigravity",
                 "opencode": "OpenCode"}
-# Tether's modes in a fixed order: a callback carries a mode's place in it.
+# Mooring's modes in a fixed order: a callback carries a mode's place in it.
 MODES = ("ask", "auto_edit", "plan", "auto", "allowed_only", "full")
 # The mode the short form starts with; an agent that does not keep it lets the owner pick.
 START_MODE = "auto"
@@ -28,7 +28,7 @@ DEFAULT_EFFORT = "high"
 
 def agent_label(agent: str, entry: dict | None = None) -> str:
     """An agent's name for the owner: the label its Mac reported for an agent the owner added
-    there, else Tether's own, else its id."""
+    there, else Mooring's own, else its id."""
     return (entry or {}).get("label") or AGENT_LABELS.get(agent, agent)
 
 
@@ -56,7 +56,7 @@ def models(machine: dict, agent: str) -> list[dict]:
 
 
 def modes(machine: dict, agent: str) -> list[str]:
-    """The Tether modes `agent` keeps on the machine, in the order of `MODES`."""
+    """The Mooring modes `agent` keeps on the machine, in the order of `MODES`."""
     kept = (agent_entry(machine, agent) or {}).get("modes") or []
     return [mode for mode in MODES if mode in kept]
 

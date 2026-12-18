@@ -1,32 +1,32 @@
 {
   "assets": [
     {
-      "apiUrl": "https://api.github.com/repos/v-murygin/tether/releases/assets/1001",
+      "apiUrl": "https://api.github.com/repos/v-murygin/mooring/releases/assets/1001",
       "contentType": "application/x-apple-diskimage",
       "createdAt": "2026-11-22T09:00:00Z",
       "digest": null,
       "downloadCount": 0,
       "id": "RA_kwDOAAAAAc4AAAA1",
       "label": "",
-      "name": "Tether-0.6.1.dmg",
+      "name": "Mooring-0.6.1.dmg",
       "size": 9123456,
       "state": "uploaded",
       "updatedAt": "2026-11-22T09:00:01Z",
-      "url": "https://github.com/v-murygin/tether/releases/download/v0.6.1/Tether-0.6.1.dmg"
+      "url": "https://github.com/v-murygin/mooring/releases/download/v0.6.1/Mooring-0.6.1.dmg"
     },
     {
-      "apiUrl": "https://api.github.com/repos/v-murygin/tether/releases/assets/1002",
+      "apiUrl": "https://api.github.com/repos/v-murygin/mooring/releases/assets/1002",
       "contentType": "application/octet-stream",
       "createdAt": "2026-11-22T09:00:00Z",
       "digest": null,
       "downloadCount": 0,
       "id": "RA_kwDOAAAAAc4AAAA2",
       "label": "",
-      "name": "Tether-0.6.1.dmg.sha256",
+      "name": "Mooring-0.6.1.dmg.sha256",
       "size": 83,
       "state": "uploaded",
       "updatedAt": "2026-11-22T09:00:01Z",
-      "url": "https://github.com/v-murygin/tether/releases/download/v0.6.1/Tether-0.6.1.dmg.sha256"
+      "url": "https://github.com/v-murygin/mooring/releases/download/v0.6.1/Mooring-0.6.1.dmg.sha256"
     }
   ],
   "isDraft": false,

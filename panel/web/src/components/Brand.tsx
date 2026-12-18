@@ -27,14 +27,14 @@ export function BrandMark({ className }: { className?: string }) {
   )
 }
 
-/** The mark and the "Tether" wordmark on one line: the sidebar's brand row
+/** The mark and the "Mooring" wordmark on one line: the sidebar's brand row
  *  (768+). Not a link by itself - the sidebar wraps it in its "Sessions home"
  *  link, so the name a reader hears is where it goes. */
 export function Brand({ className }: { className?: string }) {
   return (
     <span className={cn('flex items-center gap-2 text-foreground', className)}>
       <BrandMark className="size-7" />
-      <span className="text-body font-[650]">Tether</span>
+      <span className="text-body font-[650]">Mooring</span>
     </span>
   )
 }

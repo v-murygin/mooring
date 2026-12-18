@@ -32,7 +32,7 @@ from wm_agent.argv import Refused
 from wm_agent.hook import BRIDGED_ENV
 from wm_agent.paths import state_dir
 
-# What Claude Code, its hooks and an IDE's terminal set for a child, and Tether's launcher for the
+# What Claude Code, its hooks and an IDE's terminal set for a child, and Mooring's launcher for the
 # agent: one session's identity, never configuration. The tmux server keeps the environment of
 # whatever started it, and one started from inside a Claude Code shell would hand these to every
 # pane's child. A denylist, so what the owner sets on purpose (ANTHROPIC_BASE_URL,
@@ -552,7 +552,7 @@ def main(argv: list[str]) -> int:
         child = subprocess.Popen(command, cwd=cwd, env=child_env, stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, start_new_session=True)
     except Exception as exc:  # noqa: BLE001 - any failure is a dead pane with status 127
-        message = " ".join(f"tether bridge: {type(exc).__name__}: {exc}".split())
+        message = " ".join(f"mooring bridge: {type(exc).__name__}: {exc}".split())
         print(message, file=sys.stderr, flush=True)
         for sig, handler in previous.items():
             signal.signal(sig, handler)

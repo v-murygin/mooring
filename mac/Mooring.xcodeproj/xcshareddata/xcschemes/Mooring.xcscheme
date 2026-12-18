@@ -16,9 +16,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "AA000000000000000000000B"
-               BuildableName = "Tether.app"
-               BlueprintName = "Tether"
-               ReferencedContainer = "container:Tether.xcodeproj">
+               BuildableName = "Mooring.app"
+               BlueprintName = "Mooring"
+               ReferencedContainer = "container:Mooring.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -45,9 +45,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "AA000000000000000000000B"
-            BuildableName = "Tether.app"
-            BlueprintName = "Tether"
-            ReferencedContainer = "container:Tether.xcodeproj">
+            BuildableName = "Mooring.app"
+            BlueprintName = "Mooring"
+            ReferencedContainer = "container:Mooring.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -62,9 +62,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "AA000000000000000000000B"
-            BuildableName = "Tether.app"
-            BlueprintName = "Tether"
-            ReferencedContainer = "container:Tether.xcodeproj">
+            BuildableName = "Mooring.app"
+            BlueprintName = "Mooring"
+            ReferencedContainer = "container:Mooring.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

@@ -264,7 +264,7 @@ def test_continue_when_the_item_vanished_says_so(ctx, tg, panel, world):
 @pytest.mark.parametrize("answer, text", [
     ((503, {"reason": "offline"}), "Mac Studio is offline - no history"),
     ((504, {"reason": "timeout"}), "Mac Studio did not answer in 10 s"),
-    ((401, {"reason": "unauthorized"}), "Tether's panel is unreachable"),
+    ((401, {"reason": "unauthorized"}), "Mooring's panel is unreachable"),
 ])
 def test_offline_timeout_and_unreachable_are_said(ctx, tg, panel, world, answer, text):
     panel.status[1] = answer
@@ -288,7 +288,7 @@ def test_offline_timeout_and_unreachable_are_said(ctx, tg, panel, world, answer,
 def test_a_stopped_panel_is_unreachable(ctx, tg, panel):
     panel.stop()
     press(ctx, "hm:1:0")
-    assert screen(tg)["text"] == "Tether's panel is unreachable"
+    assert screen(tg)["text"] == "Mooring's panel is unreachable"
 
 
 def test_core_down_on_the_continue_post_says_it_may_have_started(ctx, tg, panel, world,
@@ -326,7 +326,7 @@ def test_a_refused_continue_says_why_and_can_be_tried_again(ctx, tg, panel, worl
 def test_core_down_on_a_read_offers_retry(ctx, tg, panel, world):
     world.stop()
     press(ctx, "hm:1:0")
-    assert screen(tg)["text"] == "Tether's server is unreachable"
+    assert screen(tg)["text"] == "Mooring's server is unreachable"
     assert rows(screen(tg)["reply_markup"]) == [[("Retry", "hm:1:0"), ("Home", "h")]]
     assert answers(tg) == [None]
     command(ctx, "/history")
@@ -442,7 +442,7 @@ def test_an_item_of_an_off_agent_has_no_continue(ctx, tg, panel, world):
     codex = {**item(5), "agent": "codex"}
     panel.items[1] = [codex]
     press(ctx, f"hi:1:{h(codex)}:0")
-    off = "Codex is off on Mac Studio - turn it on in Tether's Agents settings"
+    off = "Codex is off on Mac Studio - turn it on in Mooring's Agents settings"
     assert screen(tg)["text"].split("\n")[-1] == off
     assert rows(screen(tg)["reply_markup"]) == [[("Back", "hm:1:0"), ("Home", "h")]]
     # a Continue pressed before the agent was turned off starts nothing

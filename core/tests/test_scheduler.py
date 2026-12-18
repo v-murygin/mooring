@@ -76,7 +76,7 @@ def test_down_once_per_outage_and_back_silent(conn):
     assert down["title"] == "🔴 Offline · Studio"
     # the owner's New York wall clock, not UTC: 14:40 UTC is 09:40 there
     assert down["text"] == (
-        "No word from its Tether agent since 09:40 (20 min). "
+        "No word from its Mooring agent since 09:40 (20 min). "
         "Its sessions show as unknown until it is back."
     )
     assert down["source"] == "scheduler"
@@ -108,7 +108,7 @@ def test_old_notification_rows_keep_their_text(conn):
     texts = [(a["dedupe_key"], a["text"]) for a in _alerts(conn)]
     assert texts[0] == (earlier, old)
     assert len(texts) == 2
-    assert texts[1][1].startswith("No word from its Tether agent since 09:40 (20 min). ")
+    assert texts[1][1].startswith("No word from its Mooring agent since 09:40 (20 min). ")
 
 
 def test_machine_down_and_back_rows_carry_their_kind(conn):
@@ -153,7 +153,7 @@ def test_a_second_outage_is_its_own_alert(conn):
     assert [a["title"] for a in alerts] == [
         "🔴 Offline · Studio", "🟢 Back online · Studio", "🔴 Offline · Studio",
     ]
-    assert alerts[2]["text"].startswith("No word from its Tether agent since 08:00 (2 h 0 min).")
+    assert alerts[2]["text"].startswith("No word from its Mooring agent since 08:00 (2 h 0 min).")
     assert alerts[2]["dedupe_key"] != alerts[0]["dedupe_key"]
 
 

@@ -174,7 +174,7 @@ struct MenuBannersTests {
         let banners = try scene.banners()
 
         #expect(banners.map(\.action) == [.refresh])
-        #expect(banners.map(\.message) == ["Agent state unknown - waiting for tether"])
+        #expect(banners.map(\.message) == ["Agent state unknown - waiting for mooring"])
     }
 
     private static func probe(loaded: Bool?, enabled: Bool?) -> (inout [String: Any]) -> Void {
@@ -351,14 +351,14 @@ struct MenuBannersTests {
         var scene = Scene()
         scene.launcher = .switchToLauncher
         #expect(try scene.banners() == [MenuBanner(
-            message: "Show the agent as Tether in Login Items", button: "Update Login Items…",
+            message: "Show the agent as Mooring in Login Items", button: "Update Login Items…",
             action: .settings(.agent, .loginItems)
         )])
 
-        let other = "/Applications/Tether.app/Contents/MacOS/agent-launcher"
+        let other = "/Applications/Mooring.app/Contents/MacOS/agent-launcher"
         scene.launcher = .useThisCopy(other: other)
         #expect(try scene.banners() == [MenuBanner(
-            message: "The agent starts through another copy of Tether in /Applications", button: "Use This Copy…",
+            message: "The agent starts through another copy of Mooring in /Applications", button: "Use This Copy…",
             action: .settings(.agent, .loginItems)
         )])
     }
@@ -399,7 +399,7 @@ struct MenuBannersTests {
             "Server refused this Mac's token",
             "This app (0.4.1) is older than the agent (0.5.0)",
             "3 problems found",
-            "Show the agent as Tether in Login Items",
+            "Show the agent as Mooring in Login Items",
         ])
     }
 
@@ -421,7 +421,7 @@ struct MenuBannersTests {
 
         #expect(banners.map(\.message) == [
             "Install the tools",
-            "macOS blocks Tether's background items",
+            "macOS blocks Mooring's background items",
             "Agent stopped after crashes - 3 crashes in 10 minutes",
         ])
         #expect(banners[1].button == "Open Login Items")

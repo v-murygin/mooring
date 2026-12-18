@@ -1,9 +1,9 @@
 """How a Codex session is launched and how the catalog asks Codex for its models.
 
 A Codex account is a `CODEX_HOME` folder (`AgentConfig.codex_homes`): account `n` is the `n`-th
-folder, and a session without an account runs in the first. Every Codex process Tether starts,
+folder, and a session without an account runs in the first. Every Codex process Mooring starts,
 a session's `codex app-server` and each one-shot, runs without `OPENAI_API_KEY`, `CODEX_API_KEY`
-and `ANTHROPIC_API_KEY`, so a signed-out home never bills an API key. Tether never reads a
+and `ANTHROPIC_API_KEY`, so a signed-out home never bills an API key. Mooring never reads a
 Codex auth file: it asks the app-server.
 """
 import re
@@ -33,10 +33,10 @@ _VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 
 def handshake(*, experimental: bool = False) -> list[tuple[str, dict | None]]:
-    """`initialize` with Tether's client info, then the `initialized` notification. With
+    """`initialize` with Mooring's client info, then the `initialized` notification. With
     `experimental`, `initialize` asks for the experimental API, as the adapter does, so a
     thread read shows the items a session's adapter sees (a `plan` item is experimental)."""
-    params: dict = {"clientInfo": {"name": "tether", "version": cli.agent_version()}}
+    params: dict = {"clientInfo": {"name": "mooring", "version": cli.agent_version()}}
     if experimental:
         params["capabilities"] = {"experimentalApi": True}
     return [("initialize", params), ("initialized", None)]

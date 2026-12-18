@@ -7,27 +7,27 @@ struct Sha256FileTests {
     private static let hex = String(repeating: "0123456789abcdef", count: 4)
 
     @Test func oneLineWithTwoSpaces() {
-        let parsed = Sha256File.parse("\(Self.hex)  Tether-0.6.1.dmg\n")
+        let parsed = Sha256File.parse("\(Self.hex)  Mooring-0.6.1.dmg\n")
         #expect(parsed?.hex == Self.hex)
-        #expect(parsed?.name == "Tether-0.6.1.dmg")
+        #expect(parsed?.name == "Mooring-0.6.1.dmg")
         // Upper-case hex reads as the same digest.
-        #expect(Sha256File.parse("\(Self.hex.uppercased())  Tether-0.6.1.dmg")?.hex == Self.hex)
+        #expect(Sha256File.parse("\(Self.hex.uppercased())  Mooring-0.6.1.dmg")?.hex == Self.hex)
     }
 
     @Test func theNameMustEqualTheDmg() {
-        let text = "\(Self.hex)  Tether-0.6.1.dmg\n"
-        #expect(Sha256File.expected(text, dmg: "Tether-0.6.1.dmg") == Self.hex)
-        #expect(Sha256File.expected(text, dmg: "Tether-0.6.2.dmg") == nil)
-        #expect(Sha256File.expected("\(Self.hex)  dist/Tether-0.6.1.dmg\n", dmg: "Tether-0.6.1.dmg") == nil)
+        let text = "\(Self.hex)  Mooring-0.6.1.dmg\n"
+        #expect(Sha256File.expected(text, dmg: "Mooring-0.6.1.dmg") == Self.hex)
+        #expect(Sha256File.expected(text, dmg: "Mooring-0.6.2.dmg") == nil)
+        #expect(Sha256File.expected("\(Self.hex)  dist/Mooring-0.6.1.dmg\n", dmg: "Mooring-0.6.1.dmg") == nil)
     }
 
     @Test(arguments: [
         "",
         "garbage",
-        "0123  Tether-0.6.1.dmg",
-        String(repeating: "g", count: 64) + "  Tether-0.6.1.dmg",
-        String(repeating: "a", count: 64) + " Tether-0.6.1.dmg",
-        String(repeating: "a", count: 64) + " *Tether-0.6.1.dmg",
+        "0123  Mooring-0.6.1.dmg",
+        String(repeating: "g", count: 64) + "  Mooring-0.6.1.dmg",
+        String(repeating: "a", count: 64) + " Mooring-0.6.1.dmg",
+        String(repeating: "a", count: 64) + " *Mooring-0.6.1.dmg",
         String(repeating: "a", count: 64) + "  ",
         String(repeating: "a", count: 64) + "  a.dmg\n" + String(repeating: "b", count: 64) + "  b.dmg\n",
     ])

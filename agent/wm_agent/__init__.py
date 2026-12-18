@@ -1,1 +1,1 @@
-"""wm_agent: the Tether Mac agent and its tether CLI."""
+"""wm_agent: the Mooring Mac agent and its mooring CLI."""

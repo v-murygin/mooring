@@ -1,4 +1,4 @@
-"""The ACP profiles: one data-only `Profile` per agent, the Tether modes each maps, the
+"""The ACP profiles: one data-only `Profile` per agent, the Mooring modes each maps, the
 capabilities a probe's answers give it and the terminal command that resumes one of its
 sessions."""
 import dataclasses
@@ -80,7 +80,7 @@ def test_opencode_modes_are_permission_files():
         "full": {"permission": {"edit": "allow", "bash": "allow"}}}
 
 
-def test_offered_modes_are_tether_s():
+def test_offered_modes_are_mooring_s():
     for profile in PROFILES.values():
         assert set(acp_profiles.offered_modes(profile)) <= set(argv.PERMISSION_MODES)
     bare = dataclasses.replace(PROFILES["agy"], modes={})
@@ -149,7 +149,7 @@ def test_capabilities_from_what_the_probe_saw():
     resumes = {"agentCapabilities": {"sessionCapabilities": {"resume": {}}}}
     caps = acp_profiles.capabilities(hermes, resumes)
     assert caps["resume"] is True and caps["fork"] is False and caps["live_model"] is False
-    # a mode option is live only for a profile that maps Tether's modes onto it
+    # a mode option is live only for a profile that maps Mooring's modes onto it
     bare = dataclasses.replace(PROFILES["agy"], modes={})
     assert acp_profiles.capabilities(bare, INIT)["live_mode"] is False
     agy_init = {**INIT, "configOptions": [{"id": "mode", "category": "mode", "type": "select",

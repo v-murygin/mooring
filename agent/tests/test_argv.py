@@ -72,8 +72,8 @@ def test_mode_names_map_to_claude_and_back():
                                     "auto": "auto", "allowed_only": "dontAsk",
                                     "full": "bypassPermissions"}
     for mode, claude in argv_mod.CLAUDE_MODE.items():
-        assert argv_mod.TETHER_MODE[claude] == mode
-    assert argv_mod.TETHER_MODE["default"] == "ask"
+        assert argv_mod.MOORING_MODE[claude] == mode
+    assert argv_mod.MOORING_MODE["default"] == "ask"
 
 
 def _claude(**over):
@@ -226,7 +226,7 @@ def test_validate_model_from_catalog(tmp_path):
                    catalog) == "unknown_model"
     assert refused(argv_mod.validate, _start(tmp_path, model="opus", effort="max"), config,
                    catalog) == "bad_effort"
-    # a model with no effort levels takes Tether's own
+    # a model with no effort levels takes Mooring's own
     assert argv_mod.validate(_start(tmp_path, model="haiku", effort="max"), config,
                              catalog)["effort"] == "max"
     assert refused(argv_mod.validate, _start(tmp_path, model="haiku", effort="ultra"), config,

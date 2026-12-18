@@ -23,7 +23,7 @@ struct AppEnvironmentTests {
         let suite = ThrowawayDefaults()
         suite.defaults.set("/tmp/wm-test/scenario/state", forKey: AppEnvironment.Argument.stateDir)
         suite.defaults.set("/tmp/wm-test/scenario/bin/wm", forKey: AppEnvironment.Argument.wmPath)
-        suite.defaults.set("/Applications/Tether.app", forKey: AppEnvironment.Argument.bundlePath)
+        suite.defaults.set("/Applications/Mooring.app", forKey: AppEnvironment.Argument.bundlePath)
 
         let environment = AppEnvironment.resolve(defaults: suite.defaults, home: home, allowOverrides: false)
 
@@ -46,11 +46,11 @@ struct AppEnvironmentTests {
         let suite = ThrowawayDefaults()
         suite.defaults.set("/tmp/wm-test/scenario/state", forKey: AppEnvironment.Argument.stateDir)
         suite.defaults.set("/tmp/wm-test/scenario/bin/wm", forKey: AppEnvironment.Argument.wmPath)
-        suite.defaults.set("~/Applications/Tether.app", forKey: AppEnvironment.Argument.bundlePath)
+        suite.defaults.set("~/Applications/Mooring.app", forKey: AppEnvironment.Argument.bundlePath)
 
         let environment = AppEnvironment.resolve(defaults: suite.defaults, home: home, allowOverrides: true)
 
-        let expanded = ("~/Applications/Tether.app" as NSString).expandingTildeInPath
+        let expanded = ("~/Applications/Mooring.app" as NSString).expandingTildeInPath
         #expect(environment.bundleURL == URL(fileURLWithPath: expanded, isDirectory: true))
     }
 

@@ -66,7 +66,7 @@ struct SettingsRouterTests {
 
     @Test func aLinkThatArrivesWhileHeldStaysPendingUntilTheRelease() {
         let router = SettingsRouter(tab: .connection)
-        let url = URL(string: "tether://pair?server=https%3A%2F%2Fagents.murygin.app&code=ABCD2345")!
+        let url = URL(string: "mooring://pair?server=https%3A%2F%2Fagents.murygin.app&code=ABCD2345")!
         router.hold()
 
         router.pendingURL = url
@@ -79,7 +79,7 @@ struct SettingsRouterTests {
 
     @Test func aHeldLinkWinsOverARouteThatFollowsIt() {
         let router = SettingsRouter(tab: .connection)
-        let url = URL(string: "tether://pair?server=https%3A%2F%2Fagents.murygin.app&code=ABCD2345")!
+        let url = URL(string: "mooring://pair?server=https%3A%2F%2Fagents.murygin.app&code=ABCD2345")!
         router.hold()
 
         router.pendingURL = url

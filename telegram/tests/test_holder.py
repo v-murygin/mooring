@@ -468,44 +468,44 @@ def test_a_status_report_for_a_removed_bot_is_404(fake_core):
 
 def test_a_verified_bot_with_topic_mode_sets_the_profile(fake_core, clock):
     config = BotConfig(token=TOKEN_A, chats=[OWNER])
-    bots = Bots({TOKEN_A: me(7000001, "tether_test_bot", topics=True)})
+    bots = Bots({TOKEN_A: me(7000001, "mooring_test_bot", topics=True)})
     follow, held, _ = follower(fake_core, config, bots, clock, [])
     assert held.profile() == Profile(False, None)
     follow.turn()
-    assert held.profile() == Profile(True, "tether_test_bot")
+    assert held.profile() == Profile(True, "mooring_test_bot")
 
 
 @pytest.mark.parametrize("flag", [False, "yes", None, 1])
 def test_topic_mode_is_off_when_getme_omits_it_or_says_false(fake_core, clock, flag):
     config = BotConfig(token=TOKEN_A, chats=[OWNER])
-    answer = me(7000001, "tether_test_bot")
+    answer = me(7000001, "mooring_test_bot")
     if flag is None:
         del answer["has_topics_enabled"]
     else:
         answer["has_topics_enabled"] = flag
     follow, held, _ = follower(fake_core, config, Bots({TOKEN_A: answer}), clock, [])
     follow.turn()
-    assert held.profile() == Profile(False, "tether_test_bot")
+    assert held.profile() == Profile(False, "mooring_test_bot")
 
 
 def test_a_toggle_is_seen_on_the_next_check_without_a_new_version(fake_core, clock):
     config = BotConfig(token=TOKEN_A, chats=[OWNER])
-    bots = Bots({TOKEN_A: me(7000001, "tether_test_bot", topics=False)})
+    bots = Bots({TOKEN_A: me(7000001, "mooring_test_bot", topics=False)})
     follow, held, _ = follower(fake_core, config, bots, clock, [])
     follow.turn()
     assert held.profile().topics is False
-    bots.me[TOKEN_A] = me(7000001, "tether_test_bot", topics=True)
+    bots.me[TOKEN_A] = me(7000001, "mooring_test_bot", topics=True)
     follow.turn()  # not due yet: getMe is not asked again
     assert held.profile().topics is False
     clock.now += holder.CHECK_SECONDS
     follow.turn()
     assert held.version == 1
-    assert held.profile() == Profile(True, "tether_test_bot")
+    assert held.profile() == Profile(True, "mooring_test_bot")
 
 
 def test_clear_and_a_refused_token_reset_the_profile(fake_core, clock):
     config = BotConfig(token=TOKEN_A, chats=[OWNER])
-    bots = Bots({TOKEN_A: me(7000001, "tether_test_bot", topics=True)})
+    bots = Bots({TOKEN_A: me(7000001, "mooring_test_bot", topics=True)})
     follow, held, _ = follower(fake_core, config, bots, clock, [])
     follow.turn()
     assert held.profile().topics is True
@@ -524,14 +524,14 @@ def test_clear_and_a_refused_token_reset_the_profile(fake_core, clock):
 
 def test_swap_resets_the_profile(fake_core, clock):
     held = BotHolder(make_client=Bots({}))
-    held.set_profile(True, "tether_test_bot")
+    held.set_profile(True, "mooring_test_bot")
     held.swap(TOKEN_A, 7000001, 1)
     assert held.profile() == Profile(False, None)
 
 
 def test_the_env_pair_sets_the_profile_too(fake_core, clock):
     config = BotConfig()
-    bots = Bots({TOKEN_A: me(7000001, "tether_test_bot", topics=True)})
+    bots = Bots({TOKEN_A: me(7000001, "mooring_test_bot", topics=True)})
     follow, held, _ = follower(fake_core, config, bots, clock, [], env=(TOKEN_A, OWNER))
     follow.turn()
-    assert held.profile() == Profile(True, "tether_test_bot")
+    assert held.profile() == Profile(True, "mooring_test_bot")

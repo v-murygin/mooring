@@ -18,7 +18,7 @@ def _rx(pattern: str) -> re.Pattern:
 PERMANENT: tuple[tuple[str, re.Pattern], ...] = (
     ("*", _rx(r"agents\.<NAME>\.app")),
     ("*", _rx(r"com\.<NAME>\.workflow-<NAME>\.(app|agent|watchdog)")),
-    ("*", _rx(r"v-<NAME>/tether")),
+    ("*", _rx(r"v-<NAME>/mooring")),
 )
 
 # Kept for the current phase only; this list only shrinks.

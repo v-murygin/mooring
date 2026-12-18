@@ -38,7 +38,7 @@ describe('TelegramChats', () => {
     mount([])
     expect(chatsFooter('@mybot', 0)).toBe(
       'No chat is linked yet. Send /start to @mybot in Telegram, then Link a chat with the code it answers.')
-    expect(chatsFooter('@mybot', 1)).toMatch(/gets the notices and can control Tether/)
+    expect(chatsFooter('@mybot', 1)).toMatch(/gets the notices and can control Mooring/)
     expect(screen.getByRole('button', { name: 'Link a chat' })).toBeInTheDocument()
   })
 
@@ -78,7 +78,7 @@ describe('TelegramChats', () => {
     mount([chat(42, 'Alex Doe (@alex)')])
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Unlink Alex Doe (@alex)' })) })
     const dialog = screen.getByRole('dialog', { name: 'Unlink Alex Doe?' })
-    expect(dialog).toHaveTextContent('This chat stops getting notices and can no longer control Tether.')
+    expect(dialog).toHaveTextContent('This chat stops getting notices and can no longer control Mooring.')
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
     expect(api.unlinkChat).not.toHaveBeenCalled()
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Unlink' })) })

@@ -1,6 +1,6 @@
 """A machine's new name reaches this Mac's status: the assembled agent against a real core,
-renamed by `tether machine rename` or by the owner in the real panel, read back through
-`status.json` and `tether status --json`."""
+renamed by `mooring machine rename` or by the owner in the real panel, read back through
+`status.json` and `mooring status --json`."""
 import json
 import time
 

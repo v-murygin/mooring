@@ -9,7 +9,7 @@ import WMKit
 final class UpdateWorld: @unchecked Sendable {
     let root = TempFolder()
     var apps: URL { root.url.appending(path: "Apps", directoryHint: .isDirectory) }
-    var bundle: URL { apps.appending(path: "Tether.app", directoryHint: .isDirectory) }
+    var bundle: URL { apps.appending(path: "Mooring.app", directoryHint: .isDirectory) }
     var cache: URL { root.url.appending(path: "cache", directoryHint: .isDirectory) }
     var bin: URL { root.url.appending(path: "bin", directoryHint: .isDirectory) }
     var answers: URL { root.url.appending(path: "answers", directoryHint: .isDirectory) }
@@ -47,13 +47,13 @@ final class UpdateWorld: @unchecked Sendable {
         try? manager.removeItem(at: image)
         try manager.createDirectory(at: releaseFolder, withIntermediateDirectories: true)
         try manager.createDirectory(at: image, withIntermediateDirectories: true)
-        let dmg = "Tether-\(version).dmg"
+        let dmg = "Mooring-\(version).dmg"
         let bytes = Data((0..<4000).map { UInt8(truncatingIfNeeded: $0 &* 7 &+ version.count) })
         try bytes.write(to: releaseFolder.appending(path: dmg))
         let hex = sum ?? SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
         try Data("\(hex)  \(dmg)\n".utf8).write(to: releaseFolder.appending(path: dmg + ".sha256"))
         try Self.makeApp(
-            at: image.appending(path: "Tether.app"), version: appVersion ?? version, id: id,
+            at: image.appending(path: "Mooring.app"), version: appVersion ?? version, id: id,
             payload: "the new app \(version)"
         )
         try FileManager.default.createSymbolicLink(
@@ -79,10 +79,10 @@ final class UpdateWorld: @unchecked Sendable {
         try? String(contentsOf: root.file(name), encoding: .utf8)
     }
 
-    /// The `.Tether-update-*` entries beside the app.
+    /// The `.Mooring-update-*` entries beside the app.
     func staged() -> [URL] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: apps.path)) ?? []
-        return names.filter { $0.hasPrefix(".Tether-update-") }.sorted().map { apps.appending(path: $0) }
+        return names.filter { $0.hasPrefix(".Mooring-update-") }.sorted().map { apps.appending(path: $0) }
     }
 
     /// The `update-*` folders in the cache.
@@ -116,7 +116,7 @@ final class UpdateWorld: @unchecked Sendable {
         let plist: [String: Any] = ["CFBundleShortVersionString": version, "CFBundleIdentifier": id]
         let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
         try data.write(to: contents.appending(path: "Info.plist"))
-        try Data(payload.utf8).write(to: contents.appending(path: "MacOS/Tether"))
+        try Data(payload.utf8).write(to: contents.appending(path: "MacOS/Mooring"))
     }
 
     private func script(_ name: String, _ body: String) throws {
@@ -149,7 +149,7 @@ final class UpdateWorld: @unchecked Sendable {
         "release download")
           TAG=$3
           while [ $# -gt 0 ]; do [ "$1" = -D ] && OUT=$2; shift; done
-          ls -a "$APPS" | grep -c '^\\.Tether-update-' > "$DIR/staged-at-download.txt"
+          ls -a "$APPS" | grep -c '^\\.Mooring-update-' > "$DIR/staged-at-download.txt"
           if [ -f "$A/download.wait" ]; then
             for f in "$DIR/published/"*.dmg; do head -c 1000 "$f" > "$OUT/$(basename "$f")"; done
             n=0; while [ ! -f "$DIR/go" ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done
@@ -170,7 +170,7 @@ final class UpdateWorld: @unchecked Sendable {
         for a; do LAST=$a; done
         if [ -f "$A/spctl-$KIND-staged" ]; then
           case "$(basename "$LAST")" in
-          .Tether-update-*) printf '%s: rejected\\nsource=no usable signature\\n' "$LAST" >&2; exit 3 ;;
+          .Mooring-update-*) printf '%s: rejected\\nsource=no usable signature\\n' "$LAST" >&2; exit 3 ;;
           esac
         fi
         if [ -f "$A/spctl-$KIND.err" ]; then

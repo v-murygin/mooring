@@ -274,7 +274,7 @@ def test_a_mac_asleep_is_named_with_what_wakes_it(ctx, tg, world):
     newsession.handle_draft(ctx, draft_message())
     assert card(tg)["text"] == (
         "MacBook is asleep - open its lid, or turn on Remote access in the "
-        "Tether app - nothing started")
+        "Mooring app - nothing started")
 
 
 def test_a_power_nap_beat_is_not_a_machine_to_start_on(ctx, tg, world):
@@ -438,13 +438,13 @@ def test_cancel_after_start_does_not_say_nothing_started(ctx, tg, world):
     assert card(tg)["text"] == "Started cs-9 on MacBook"
 
 
-def test_core_down_before_anything_starts_says_tethers_server(ctx, tg, world):
+def test_core_down_before_anything_starts_says_moorings_server(ctx, tg, world):
     confirm = _to_confirm(ctx, tg)
     world.stop()
     press(ctx, confirm["Start"])
-    assert card(tg)["text"] == "Not started: Tether's server is unreachable"
+    assert card(tg)["text"] == "Not started: Mooring's server is unreachable"
     newsession.handle_draft(ctx, draft_message())
-    assert tg.sent()[-1]["text"] == "Tether's server is unreachable - nothing started"
+    assert tg.sent()[-1]["text"] == "Mooring's server is unreachable - nothing started"
     assert world.posts == []
 
 
@@ -881,7 +881,7 @@ def _topic_ctx(ctx, tg, topic_id=None):
 
     from wm_telegram.tgapi import TopicSender
     sender = TopicSender(tg, topic_id) if topic_id is not None else tg
-    return replace(ctx, topics=True, bot_username="tether_test_bot", topic_id=topic_id,
+    return replace(ctx, topics=True, bot_username="mooring_test_bot", topic_id=topic_id,
                    tg=sender)
 
 
@@ -906,7 +906,7 @@ def test_start_from_the_main_chat_makes_the_session_topic(ctx, tg, topic_world):
     final = card(tg)
     assert final["text"] == "Started cs-9 on MacBook"
     assert final["reply_markup"]["inline_keyboard"][-1] == [
-        {"text": "Open topic", "url": "https://t.me/tether_test_bot/9000"}]
+        {"text": "Open topic", "url": "https://t.me/mooring_test_bot/9000"}]
 
 
 def test_a_topic_bound_to_another_session_still_starts(ctx, tg, topic_world):

@@ -8,12 +8,12 @@ Continue on the Mac: once a handoff `stop` sees the pane dead, the agent stages
 `<state>/handoffs/<session id>-<generation>.staged`, and the pane monitor publishes it as
 `<session id>.json` once core acknowledged that generation's `wm.ended`, so the next run of the
 conversation finds the row ended and attaches to it. Folder 0700, files 0600; ids, a folder and
-a time, nothing else. `tether continue <session>` reads it and execs, in that folder, `claude
+a time, nothing else. `mooring continue <session>` reads it and execs, in that folder, `claude
 --resume <id>` (behind `cswap run <n> --share-history --` for a pinned session), `codex resume
 <id>` with `CODEX_HOME` set to the session's account, or an ACP agent's profile's `resume_argv`
 with the id in it and its launch's environment changes; no shell runs. An ACP agent whose
-profile has no `resume_argv` cannot continue in a terminal: `tether continue` says so. A record goes
-when `tether continue` execs, when core attaches the next run to the session, when a start or
+profile has no `resume_argv` cannot continue in a terminal: `mooring continue` says so. A record goes
+when `mooring continue` execs, when core attaches the next run to the session, when a start or
 resume of the session opens its pane (one that fails first keeps it), and `KEEP_DAYS` after it
 was written.
 """
@@ -231,7 +231,7 @@ def resume_argv(record: Handoff, cswap: str = "cswap") -> list[str]:
     return [cswap, "run", str(int(record.account)), "--share-history", "--", *claude]
 
 
-# --- tether continue --------------------------------------------------------------------------
+# --- mooring continue --------------------------------------------------------------------------
 
 def _say(message: str) -> None:
     print(message, file=sys.stderr)
@@ -247,7 +247,7 @@ def _ask_core(session_id: int, client) -> bool | None:
     except CoreUnreachable as error:
         if error.maybe_sent:
             _say(f"{client.server} did not answer ({error}); the request may have reached the "
-                 f"platform: run tether continue {session_id} to check again")
+                 f"platform: run mooring continue {session_id} to check again")
         else:
             _say(f"{client.server} cannot be reached ({error}); nothing was asked")
         return None
@@ -280,7 +280,7 @@ def _gone_wrong(session_id: int, client) -> str | None:
         return f"Session {session_id} ended ({reason}) and does not continue on this Mac"
     if body.get("handoff_pending") is True or body.get("stopping") is True:
         return None
-    return (f"Session {session_id} was not stopped and still runs in the panel: run tether "
+    return (f"Session {session_id} was not stopped and still runs in the panel: run mooring "
             f"continue {session_id} to ask again")
 
 
@@ -341,7 +341,7 @@ def continue_main(argv_list: list[str], *, client=None,
             from wm_agent.http import CoreClient
             creds = load_credentials()
             if creds is None:
-                _say("This Mac is not paired (tether pair)")
+                _say("This Mac is not paired (mooring pair)")
                 return 1
             client = CoreClient(creds.server, creds.token, timeout=REQUEST_TIMEOUT_SECONDS)
         try:
@@ -353,7 +353,7 @@ def continue_main(argv_list: list[str], *, client=None,
             record = _wait(session_id, client, sleep)
         except KeyboardInterrupt:
             _say(f"Stopped waiting. Session {session_id} still continues on this Mac after its "
-                 f"turn: run tether continue {session_id} then.")
+                 f"turn: run mooring continue {session_id} then.")
             return 130
         if isinstance(record, str):
             _say(record)

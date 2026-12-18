@@ -40,7 +40,7 @@ public final class RecordingUpdateFinisher: UpdateFinishing {
 }
 
 /// The app's own update through gh: check the latest release, download it, check it against
-/// Tether's Developer ID on the image and again once staged beside the app, and swap it in on
+/// Mooring's Developer ID on the image and again once staged beside the app, and swap it in on
 /// Relaunch or at quit. The app never asks the network itself and never sees gh's token.
 @MainActor
 @Observable
@@ -443,12 +443,12 @@ public final class AppUpdater {
         }
     }
 
-    /// The image holds one app, a real `Tether.app` folder: `ditto` and the swap only ever see a
+    /// The image holds one app, a real `Mooring.app` folder: `ditto` and the swap only ever see a
     /// real bundle, never a link or a file.
     private func oneApp(on mount: URL) throws -> URL {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: mount.path)) ?? []
-        let app = mount.appending(path: "Tether.app", directoryHint: .isDirectory)
-        guard names.filter({ $0.hasSuffix(".app") }) == ["Tether.app"], Self.isRealFolder(app) else {
+        let app = mount.appending(path: "Mooring.app", directoryHint: .isDirectory)
+        guard names.filter({ $0.hasSuffix(".app") }) == ["Mooring.app"], Self.isRealFolder(app) else {
             throw fail(UpdateFailureText.notOneApp, currentRelease)
         }
         return app
@@ -460,7 +460,7 @@ public final class AppUpdater {
     }
 
     /// The staged copy is still the one checked: a real folder of this user that only this user can
-    /// reach into, sealed by Tether's Developer ID with the release's version and bundle id.
+    /// reach into, sealed by Mooring's Developer ID with the release's version and bundle id.
     private func checkStagedAgain(_ copy: URL, release: AppRelease) async throws {
         var info = stat()
         guard lstat(copy.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == getuid(),
@@ -469,7 +469,7 @@ public final class AppUpdater {
         try await checkApp(copy, release: release)
     }
 
-    /// Tether's Developer ID and identifier in the signature, notarized for Gatekeeper, and the
+    /// Mooring's Developer ID and identifier in the signature, notarized for Gatekeeper, and the
     /// version and bundle id the release promised.
     private func checkApp(_ app: URL, release: AppRelease) async throws {
         let notTrusted = fail(UpdateFailureText.notTrusted, release)
@@ -486,7 +486,7 @@ public final class AppUpdater {
 
     /// Copies the app beside the running one, on the same volume, under a hidden name without
     /// `.app`: LaunchServices registers any `.app` there within seconds, and a second registered
-    /// Tether could answer the app's links.
+    /// Mooring could answer the app's links.
     private func stage(_ app: URL, release: AppRelease) async throws -> URL {
         let parent = setup.bundle.deletingLastPathComponent()
         guard Darwin.access(parent.path, W_OK) == 0 else {
@@ -495,7 +495,7 @@ public final class AppUpdater {
                 release, byHand: true
             )
         }
-        let copy = parent.appending(path: ".Tether-update-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let copy = parent.appending(path: ".Mooring-update-\(UUID().uuidString)", directoryHint: .isDirectory)
         let result = await setup.runner.run(setup.tools.ditto, [app.path, copy.path], timeout: .seconds(600))
         guard result.exit == 0, !result.timedOut, !result.cancelled else {
             try? FileManager.default.removeItem(at: copy)

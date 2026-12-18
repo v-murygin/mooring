@@ -16,12 +16,12 @@ from wm_telegram.link import LinkedChats
 OWNER = 42
 STRANGER = 555
 TOKEN = "7000001:" + "A" * 35
-CODE_TEXT = ("<b>Link this chat to Tether</b>\n"
+CODE_TEXT = ("<b>Link this chat to Mooring</b>\n"
              f"Code: <code>{CODE}</code>\n"
-             "Enter it in Tether's panel: Settings &gt; Telegram &gt; Link a chat. "
+             "Enter it in Mooring's panel: Settings &gt; Telegram &gt; Link a chat. "
              "It works once, within 10 minutes.")
 RATE_TEXT = "A code was sent a moment ago - use that one, or try again in a few minutes."
-NOT_LINKED = "This chat is not linked to Tether. Send /start to get a link code."
+NOT_LINKED = "This chat is not linked to Mooring. Send /start to get a link code."
 
 
 class Clock:
@@ -67,7 +67,7 @@ def core_paths(world):
     return [path for _, path, _ in world["core"].calls]
 
 
-@pytest.mark.parametrize("text", ["/start", "/start s42", "/start@tether_bot"])
+@pytest.mark.parametrize("text", ["/start", "/start s42", "/start@mooring_bot"])
 def test_start_in_an_unlinked_private_chat_sends_the_code_text(world, tg, caplog, text):
     caplog.set_level(logging.INFO, logger="wm-telegram")
     dispatch(world, message(text, first_name="Ann", last_name="Lee", username="ann"))
@@ -94,7 +94,7 @@ def test_a_start_core_cannot_answer_says_so(world, tg, fake_core):
     fake_core.stop()
     dispatch(world, message("/start", first_name="Ann"))
     assert [kw["text"] for kw in tg.sent()] == [
-        "Tether's server is unreachable - send /start again"]
+        "Mooring's server is unreachable - send /start again"]
 
 
 @pytest.mark.parametrize("update", [
@@ -141,7 +141,7 @@ def test_unlinked_message_answered_at_most_once_an_hour(world, tg, caplog):
 def test_unlinked_callback_toast_without_a_core_call(world, tg):
     dispatch(world, callback(data="h"))
     assert tg.calls == [("answer_callback", {"callback_id": "cb1",
-                                             "text": "This chat is not linked to Tether"})]
+                                             "text": "This chat is not linked to Mooring"})]
     assert core_paths(world) == []
 
 
@@ -194,7 +194,7 @@ def test_an_unlinked_chat_is_dropped_from_the_set(world, tg):
     world["linked"].refresh()
     dispatch(world, callback(chat=OWNER))
     assert tg.calls == [("answer_callback", {"callback_id": "cb1",
-                                             "text": "This chat is not linked to Tether"})]
+                                             "text": "This chat is not linked to Mooring"})]
 
 
 def test_commands_registered_once_per_new_chat(world, tg):

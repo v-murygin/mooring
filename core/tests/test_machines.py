@@ -458,7 +458,7 @@ def test_heartbeat_agents_malformed_is_400(conn):
         with_model(value=""), with_model(value=7), with_model(label=None),
         with_model(efforts="low"), with_model(efforts=["low", 2]),
         [{**entry, "models": [{**model, "value": "a\x00"}]}],
-        # modes: required, Tether mode names only
+        # modes: required, Mooring mode names only
         [{k: v for k, v in entry.items() if k != "modes"}], [{**entry, "modes": "ask"}],
         [{**entry, "modes": ["manual"]}], [{**entry, "modes": ["acceptEdits"]}],
         [{**entry, "modes": ["ask", 3]}], [{**entry, "modes": None}],

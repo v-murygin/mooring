@@ -103,7 +103,7 @@ def test_ctl_busy_exits_4(launchd, capsys):
     with ctl.control_lock.hold("tools run", now=lambda: NOW):
         got = failed(capsys, ["restart", "--json"], "busy", exit_code=4)
     since = datetime.fromtimestamp(NOW).strftime("%H:%M")
-    assert got["error"]["message"] == f"Another tether action is running: tools run since {since}"
+    assert got["error"]["message"] == f"Another mooring action is running: tools run since {since}"
     assert launchd.calls == []
     assert marker() is None
 
@@ -135,7 +135,7 @@ def test_an_unnamed_holder_reads_unknown(launchd, capsys, monkeypatch):
         got = failed(capsys, ["restart", "--json"], "busy", exit_code=4)
     finally:
         os.close(fd)
-    assert got["error"]["message"] == "Another tether action is running: unknown since --:--"
+    assert got["error"]["message"] == "Another mooring action is running: unknown since --:--"
 
 
 def test_ctl_holds_the_lock_while_it_acts(launchd, capsys):
@@ -337,14 +337,14 @@ def test_ctl_makes_no_core_call(launchd, receipt, capsys, monkeypatch):
 def test_human_form(launchd, capsys):
     assert ctl.main(["restart"]) == 0
     out, err = capsys.readouterr()
-    assert lines(out) == ["tether ctl restart: done", "kickstart -k: rc=0"] and err == ""
+    assert lines(out) == ["mooring ctl restart: done", "kickstart -k: rc=0"] and err == ""
     launchd.loaded = False
     assert ctl.main(["restart"]) == 1
     out, err = capsys.readouterr()
     assert out == "" and err.splitlines()[0] == "The agent is not loaded - use Start"
     with ctl.control_lock.hold("tools run"):
         assert ctl.main(["start"]) == 4
-    assert capsys.readouterr().err.startswith("Another tether action is running: tools run since ")
+    assert capsys.readouterr().err.startswith("Another mooring action is running: tools run since ")
 
 
 @pytest.mark.parametrize("argv", [[], ["reboot"], ["update"], ["restart", "v0.5.0"]])
@@ -353,13 +353,13 @@ def test_usage_errors_exit_2(argv, capsys, launchd):
         ctl.main(argv)
     assert raised.value.code == 2
     out, err = capsys.readouterr()
-    assert out == "" and err.startswith("usage: tether ctl")
+    assert out == "" and err.startswith("usage: mooring ctl")
     assert launchd.calls == []
 
 
-def test_update_of_the_agent_inside_tether_app_is_refused(launchd, receipt, capsys, monkeypatch, tmp_path):
+def test_update_of_the_agent_inside_mooring_app_is_refused(launchd, receipt, capsys, monkeypatch, tmp_path):
     from wm_agent import bundle
-    monkeypatch.setattr(bundle, "agent_dir", lambda executable=None: tmp_path / "Tether.app")
+    monkeypatch.setattr(bundle, "agent_dir", lambda executable=None: tmp_path / "Mooring.app")
     got = failed(capsys, ["update", "v0.5.0", "--json"], "bundled")
-    assert got["error"]["message"] == "This agent ships inside Tether.app: update the app instead"
+    assert got["error"]["message"] == "This agent ships inside Mooring.app: update the app instead"
     assert launchd.calls == []

@@ -40,7 +40,7 @@ describe('LinkChatDialog', () => {
       'Send /start to @mybot in the chat you want to link. Enter the code the bot answers with.')
     expect(field()).toHaveAttribute('placeholder', 'XXXX-XXXX')
     expect(field()).toHaveAttribute('autocomplete', 'off')
-    const line = screen.getByText('A linked chat can do everything you can do in Tether.')
+    const line = screen.getByText('A linked chat can do everything you can do in Mooring.')
     expect(field().compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
     expect(link()).toBeDisabled()

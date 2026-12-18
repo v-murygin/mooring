@@ -1,4 +1,4 @@
-"""The Tether Panel: SPA, browser API shim and sockets."""
+"""The Mooring Panel: SPA, browser API shim and sockets."""
 import asyncio
 import contextlib
 import logging

@@ -1,4 +1,4 @@
-"""`tether join` end to end: the real command in a subprocess with a scratch home, a real core
+"""`mooring join` end to end: the real command in a subprocess with a scratch home, a real core
 on a real Postgres, and the owner's Approve or Deny through the real panel behind Access."""
 import json
 import os
@@ -14,17 +14,17 @@ from wm_agent import cli, paths
 from wm_agent.config import load_credentials
 from wm_agent.http import CoreClient
 
-TETHER = WM.parent / "tether"
+MOORING = WM.parent / "mooring"
 # Core asks for a poll every 3 s; an answer lands within two polls.
 DONE_SECONDS = 15
 
 
 class Join:
-    """A `tether join --json` run; its stdout read line by line on a thread of its own."""
+    """A `mooring join --json` run; its stdout read line by line on a thread of its own."""
 
     def __init__(self, server: str, name: str):
         self.process = subprocess.Popen(
-            [str(TETHER), "join", "--server", server, "--name", name, "--json"],
+            [str(MOORING), "join", "--server", server, "--name", name, "--json"],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, env=dict(os.environ))
         self._lines: queue.Queue = queue.Queue()

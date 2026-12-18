@@ -60,7 +60,7 @@ function AddMachineForm({ onAdded }: { onAdded: () => void }) {
         {isMacDesktop() && (
           <div className="flex flex-col gap-1.5">
             <Button asChild variant="pill" className="self-start">
-              <a href={pairLink(window.location.origin, created.code)} aria-describedby="open-in-app-hint">Open in Tether</a>
+              <a href={pairLink(window.location.origin, created.code)} aria-describedby="open-in-app-hint">Open in Mooring</a>
             </Button>
             <p id="open-in-app-hint" className="text-meta text-muted-foreground">
               Opens the Mac app with the code filled in. Needs the app on this Mac.
@@ -72,8 +72,8 @@ function AddMachineForm({ onAdded }: { onAdded: () => void }) {
           {/* The panel's WM_AGENT_INSTALL is a uv requirement (a pinned tag of the
               repo), quoted: zsh would read its `#subdirectory` as a glob. */}
           <CopyLine value={installCommand ? `uv tool install '${installCommand}'` : null} label="install command" block />
-          <CopyLine value={`tether pair ${created.code} --server ${window.location.origin}`} label="pair command" block />
-          <CopyLine value="tether install --watchdog" label="watchdog command" block />
+          <CopyLine value={`mooring pair ${created.code} --server ${window.location.origin}`} label="pair command" block />
+          <CopyLine value="mooring install --watchdog" label="watchdog command" block />
         </div>
       </div>
     )

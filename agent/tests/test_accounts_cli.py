@@ -129,7 +129,7 @@ def test_main_prints_the_json_answer_and_exits_by_it(monkeypatch, capsys):
     assert "accounts switch: to account 2" in log_text
 
 
-# --- tether accounts signin --------------------------------------------------------------
+# --- mooring accounts signin --------------------------------------------------------------
 
 class Exec:
     """`os.execvpe`'s stand-in: records the call; nothing is started."""

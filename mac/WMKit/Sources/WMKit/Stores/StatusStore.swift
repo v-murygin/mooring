@@ -60,7 +60,7 @@ public final class StatusStore {
     /// Why the last `wm status` gave no answer; nil after one that did.
     public private(set) var wmProblem: String?
     /// The name of the CLI file the app runs, for its commands and versions: `wm` for an agent
-    /// older than the `tether` name, else `tether`, also while there is none.
+    /// older than the `mooring` name, else `mooring`, also while there is none.
     public private(set) var cliName: String
     /// A `wm status` is on its way.
     public private(set) var refreshing = false
@@ -225,8 +225,8 @@ public final class StatusStore {
         BuiltInAgent.use(located: wmClient()?.wm, appBundle: appBundle, isExecutable: ToolLocator.isExecutableFile)
     }
 
-    /// The `tether` this app runs, looked for again while there is none.
-    public func tetherCLI() -> URL? {
+    /// The `mooring` this app runs, looked for again while there is none.
+    public func mooringCLI() -> URL? {
         wmClient()?.wm
     }
 

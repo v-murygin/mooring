@@ -121,8 +121,8 @@ struct GeneralTab: View {
         case (.tools, .done): return "Found: " + requiredTools.joined(separator: ", ")
         case (.tools, .unknown): return notChecked
         case (.tools, _): return "Not found: " + missingTools.joined(separator: ", ")
-        case (.agentInstalled, .done): return "tether found"
-        case (.agentInstalled, .unknown): return "Looking for tether"
+        case (.agentInstalled, .done): return "mooring found"
+        case (.agentInstalled, .unknown): return "Looking for mooring"
         case (.agentInstalled, _):
             return "Copy the install line from the panel's Add machine dialog"
         case (.paired, .done): return status.wm?.machineId.map { "Paired as machine \($0)" } ?? "Paired"

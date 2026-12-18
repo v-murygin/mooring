@@ -147,7 +147,7 @@ describe('NewSession', () => {
       { agent: 'claude', model: 'opus', effort: 'high', permission_mode: 'auto' })
   })
 
-  it("offers Tether's permission modes, with their labels, and starts with the value", async () => {
+  it("offers Mooring's permission modes, with their labels, and starts with the value", async () => {
     const fetchMock = stub()
     renderAt('/new?machine=4')
     fireEvent.click(await folder('/work/b'))

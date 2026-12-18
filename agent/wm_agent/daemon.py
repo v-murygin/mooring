@@ -247,7 +247,7 @@ class Daemon:
         return True
 
     def _tick_accounts_marker(self) -> None:
-        """`tether accounts switch` leaves a marker: the next beat reads cswap again."""
+        """`mooring accounts switch` leaves a marker: the next beat reads cswap again."""
         try:
             paths.accounts_reread_path().unlink()
         except OSError:
@@ -622,7 +622,7 @@ class Daemon:
                 if not self._c.forwarder.acked(end.event_id):
                     continue
                 end.acked_at = self._mono()
-            # core has the end: a handoff of this generation is ready for `tether continue`
+            # core has the end: a handoff of this generation is ready for `mooring continue`
             handoff.publish(session_id, generation or 0)
             # A crash's last screen stays a while; an owner's stop leaves nothing to read,
             # so its pane goes at the ack.

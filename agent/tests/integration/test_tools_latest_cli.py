@@ -1,6 +1,6 @@
-"""`tether tools latest` through the CLI and the agent's real HTTPS client, with the internet
+"""`mooring tools latest` through the CLI and the agent's real HTTPS client, with the internet
 replaced by a fake transport under urllib: what is asked, what the answer and the cache say, and
-that `tether tools` then reads the cache without asking again."""
+that `mooring tools` then reads the cache without asking again."""
 import email.message
 import io
 import json
@@ -57,7 +57,7 @@ def ok(answers: dict) -> dict:
     return {url: (200, body) for url, body in answers.items()}
 
 
-def tether_json(capsys, *argv: str) -> dict:
+def mooring_json(capsys, *argv: str) -> dict:
     assert cli.main([*argv, "--json"]) == 0
     return json.loads(capsys.readouterr().out)
 
@@ -68,7 +68,7 @@ def test_tools_latest_asks_each_source_once_and_tools_then_reads_the_cache(
     internet = FakeInternet(ok(ALL_ANSWERS))
     internet.install(monkeypatch)
 
-    answer = tether_json(capsys, "tools", "latest")
+    answer = mooring_json(capsys, "tools", "latest")
     fixture = contract.load("wm-tools-latest-v1.json")
     contract.assert_shape(answer, fixture)
     rows, expected = by_id(answer["tools"]), by_id(fixture["tools"])
@@ -82,14 +82,14 @@ def test_tools_latest_asks_each_source_once_and_tools_then_reads_the_cache(
     assert sorted(r["url"] for r in internet.requests) == sorted(ALL_ANSWERS)
     assert internet.plain_http == []
     for request in internet.requests:
-        assert request["headers"] == {"User-agent": f"tether/{cli.agent_version()}",
+        assert request["headers"] == {"User-agent": f"mooring/{cli.agent_version()}",
                                       "Host": request["url"].split("/")[2]}, request["url"]
     cache = paths.tools_latest_path()
     assert stat.S_IMODE(cache.stat().st_mode) == 0o600
     assert json.loads(cache.read_text())["checked_at"] == answer["latest_checked_at"]
 
     internet.requests.clear()
-    listed = tether_json(capsys, "tools")
+    listed = mooring_json(capsys, "tools")
     contract.assert_shape(listed, contract.load("wm-tools-v1.json"))
     assert internet.requests == []
     assert listed["tools"] == answer["tools"]
@@ -110,7 +110,7 @@ def test_a_refusing_redirecting_or_odd_source_is_unknown_for_its_own_tool_only(
     internet = FakeInternet(answers)
     internet.install(monkeypatch)
 
-    rows = by_id(tether_json(capsys, "tools", "latest")["tools"])
+    rows = by_id(mooring_json(capsys, "tools", "latest")["tools"])
     assert internet.plain_http == []
     assert {i: (r["update"], r["latest"] and r["latest"]["error"] and
                 r["latest"]["error"]["message"]) for i, r in rows.items()} == {

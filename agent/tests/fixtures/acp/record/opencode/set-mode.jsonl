@@ -1,7 +1,7 @@
 # Records set-mode.jsonl: session/set_mode for a mode and an invalid mode (an agent that offers modes through session/set_mode, or its error)
 # Set: cwd, mode_other.
 # mode_other: a modeId from the `modes` of session/new's answer other than the current one. When the agent offers modes through session/set_mode, the other scripts' session/set_config_option step for the mode becomes a session/set_mode with the same value.
-{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"tether","version":"0.12.0"}}}
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"mooring","version":"0.12.0"}}}
 {"$wait":{"id":1}}
 {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"${cwd}","mcpServers":[]}}
 {"$wait":{"id":2},"$save":{"session":"result.sessionId"}}

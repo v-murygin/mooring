@@ -1,5 +1,5 @@
 """End to end: one conversation moves between the panel and the Mac and stays one row. Continue
-on the Mac ends a platform session as `handed_off`, the agent keeps the handoff record, `tether
+on the Mac ends a platform session as `handed_off`, the agent keeps the handoff record, `mooring
 continue` (with a fake `execvpe`) gets the resume argv, and the next hand-started run attaches to
 the row. Continue in panel stops an idle hand-started `claude` by SIGINT and resumes it headless
 on the same row."""
@@ -87,7 +87,7 @@ def test_continue_on_mac_then_attach(core_server, owner, paired, real_tmux, agen
     assert [r["id"] for r in rows if r["agent_session_id"] == agent_session_id] == [sid]
 
 
-def test_tether_continue_hands_over_a_running_session(core_server, owner, paired, real_tmux,
+def test_mooring_continue_hands_over_a_running_session(core_server, owner, paired, real_tmux,
                                                       agent, work, scenario):
     gate = work / "gate-turn"
     scenario([{"prompt": True}, {"init": True}, {"wait_for": str(gate)},
@@ -103,7 +103,7 @@ def test_tether_continue_hands_over_a_running_session(core_server, owner, paired
     outcome: list[int] = []
 
     def sleep(seconds: float) -> None:
-        assert time.monotonic() < deadline, "tether continue waited 60 s"
+        assert time.monotonic() < deadline, "mooring continue waited 60 s"
         time.sleep(seconds)
 
     def run() -> None:

@@ -64,11 +64,11 @@ struct PairFlowTests {
         #expect(pairCalls(fake) == ["pair|ABCD2345|--server|https://agents.murygin.app|--json|"])
     }
 
-    @Test func aTetherLinkFillsTheSheetAndNeverPairs() async throws {
+    @Test func aMooringLinkFillsTheSheetAndNeverPairs() async throws {
         let fake = try fakeWm()
         let (flow, _, _) = await flow(fake)
 
-        flow.receive(URL(string: "tether://pair?server=https%3A%2F%2Fagents.murygin.app&code=abcd2345")!)
+        flow.receive(URL(string: "mooring://pair?server=https%3A%2F%2Fagents.murygin.app&code=abcd2345")!)
         try await Task.sleep(for: .milliseconds(300))
 
         #expect(flow.fromLink)

@@ -95,7 +95,7 @@ def test_claude_api_key_must_be_a_bool(agent_env):
 
 
 @pytest.mark.parametrize("mode", ["bypassPermissions", "manual", "default", "Full"])
-def test_a_forbidden_mode_that_is_not_a_tether_mode_is_refused(agent_env, mode):
+def test_a_forbidden_mode_that_is_not_a_mooring_mode_is_refused(agent_env, mode):
     config_dir().mkdir(parents=True)
     config_path().write_text(f'forbidden_modes = ["ask", "{mode}"]\n')
     with pytest.raises(ValueError, match=f"forbidden_modes: unknown mode '{mode}'"):

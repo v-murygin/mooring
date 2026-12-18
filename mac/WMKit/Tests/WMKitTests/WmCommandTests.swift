@@ -4,7 +4,7 @@ import WMKit
 
 struct WmCommandTests {
     private let server = URL(string: "https://agents.example.com")!
-    private let launcher = URL(fileURLWithPath: "/Applications/Tether.app/Contents/MacOS/agent-launcher")
+    private let launcher = URL(fileURLWithPath: "/Applications/Mooring.app/Contents/MacOS/agent-launcher")
 
     @Test func everyAddedCommandHasItsArgvAndTimeout() {
         let table: [(WmCommand, [String], Duration)] = [
@@ -28,9 +28,9 @@ struct WmCommandTests {
         #expect(WmCommand.install(watchdog: true).argv == ["install", "--watchdog"])
         #expect(WmCommand.install(watchdog: true, launcher: .keep) == .install(watchdog: true))
         #expect(WmCommand.install(watchdog: true, launcher: .use(launcher)).argv
-            == ["install", "--watchdog", "--launcher", "/Applications/Tether.app/Contents/MacOS/agent-launcher"])
+            == ["install", "--watchdog", "--launcher", "/Applications/Mooring.app/Contents/MacOS/agent-launcher"])
         #expect(WmCommand.install(watchdog: false, launcher: .use(launcher)).argv
-            == ["install", "--launcher", "/Applications/Tether.app/Contents/MacOS/agent-launcher"])
+            == ["install", "--launcher", "/Applications/Mooring.app/Contents/MacOS/agent-launcher"])
         #expect(WmCommand.install(watchdog: true, launcher: .noLauncher).argv == ["install", "--watchdog", "--no-launcher"])
         #expect(WmCommand.install(watchdog: false, launcher: .noLauncher).argv == ["install", "--no-launcher"])
         for choice in [LauncherChoice.keep, .use(launcher), .noLauncher] {

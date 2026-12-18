@@ -4,7 +4,7 @@ import Testing
 import WMKit
 
 private let home = URL(fileURLWithPath: "/Users/owner", isDirectory: true)
-private let applications = "/Applications/Tether.app"
+private let applications = "/Applications/Mooring.app"
 private let applicationsLauncher = applications + "/Contents/MacOS/agent-launcher"
 
 /// `wm-status-v1.json` with `change` applied to both jobs.
@@ -51,23 +51,23 @@ struct LauncherEligibilityTests {
 
     static let places: [Place] = [
         Place(name: "/Applications", bundle: applications, expected: .switchToLauncher),
-        Place(name: "~/Applications", bundle: "/Users/owner/Applications/Tether.app", expected: .switchToLauncher),
+        Place(name: "~/Applications", bundle: "/Users/owner/Applications/Mooring.app", expected: .switchToLauncher),
         Place(
             name: "translocated",
-            bundle: "/private/var/folders/xy/abc/T/AppTranslocation/5D1E2F/d/Tether.app",
+            bundle: "/private/var/folders/xy/abc/T/AppTranslocation/5D1E2F/d/Mooring.app",
             translocated: true, expected: .moveToApplications
         ),
         Place(
             name: "translocated although the path reads /Applications", bundle: applications, translocated: true,
             expected: .moveToApplications
         ),
-        Place(name: "a DMG volume", bundle: "/Volumes/Tether 0.6.0/Tether.app", expected: .moveToApplications),
+        Place(name: "a DMG volume", bundle: "/Volumes/Mooring 0.6.0/Mooring.app", expected: .moveToApplications),
         Place(
             name: "DerivedData",
-            bundle: "/Users/owner/Library/Developer/Xcode/DerivedData/Tether-abc/Build/Products/Debug/Tether.app",
+            bundle: "/Users/owner/Library/Developer/Xcode/DerivedData/Mooring-abc/Build/Products/Debug/Mooring.app",
             ownCheck: .fail("code failed to satisfy specified code requirement(s)"), expected: .moveToApplications
         ),
-        Place(name: "a folder inside Applications", bundle: "/Applications/Tools/Tether.app", expected: .moveToApplications),
+        Place(name: "a folder inside Applications", bundle: "/Applications/Tools/Mooring.app", expected: .moveToApplications),
         Place(
             name: "a failed own check", bundle: applications,
             ownCheck: .fail("code failed to satisfy specified code requirement(s)"), expected: .notOffered
@@ -84,7 +84,7 @@ struct LauncherEligibilityTests {
 
     @Test func eachOfferHasItsRow() {
         #expect(LoginItemsRow.make(.switchToLauncher) == LoginItemsRow(
-            text: "Show the agent as Tether in Login Items", button: .updateLoginItems
+            text: "Show the agent as Mooring in Login Items", button: .updateLoginItems
         ))
         // An offer with nothing to press shows no row.
         #expect(LoginItemsRow.make(.moveToApplications) == nil)
@@ -94,11 +94,11 @@ struct LauncherEligibilityTests {
     }
 
     @Test func anotherCopysLauncherOffersUseThisCopyWithItsPath() throws {
-        let offered = offer(bundle: "/Users/owner/Applications/Tether.app", wm: try status())
+        let offered = offer(bundle: "/Users/owner/Applications/Mooring.app", wm: try status())
 
         #expect(offered == .useThisCopy(other: applicationsLauncher))
         #expect(LoginItemsRow.make(offered) == LoginItemsRow(
-            text: "The agent starts through another copy of Tether in /Applications", button: .useThisCopy
+            text: "The agent starts through another copy of Mooring in /Applications", button: .useThisCopy
         ))
         #expect(LoginItemsButton.useThisCopy.title == "Use This Copy…")
     }
@@ -134,9 +134,9 @@ struct LauncherEligibilityTests {
         }
 
         #expect(choice(applications, wm: wm) == .use(URL(fileURLWithPath: applicationsLauncher)))
-        #expect(choice("/Users/owner/Applications/Tether.app", wm: wm)
-            == .use(URL(fileURLWithPath: "/Users/owner/Applications/Tether.app/Contents/MacOS/agent-launcher")))
-        #expect(choice("/Volumes/Tether/Tether.app", wm: wm) == .keep)
+        #expect(choice("/Users/owner/Applications/Mooring.app", wm: wm)
+            == .use(URL(fileURLWithPath: "/Users/owner/Applications/Mooring.app/Contents/MacOS/agent-launcher")))
+        #expect(choice("/Volumes/Mooring/Mooring.app", wm: wm) == .keep)
         #expect(choice(applications, check: .fail("not signed"), wm: wm) == .keep)
         #expect(choice(applications, check: nil, wm: wm) == .keep)
         #expect(choice(applications, wm: try status("wm-status-0.5-v1.json")) == .keep)
@@ -152,13 +152,13 @@ struct LauncherConfirmTests {
 
     @Test func updateLoginItemsAsksWithItsTitleBodyAndButtons() {
         let command = LauncherConfirm.command(ownLauncher: own, watchdog: true)
-        let confirm = LauncherConfirm.make(cli: "tether", command: command)
+        let confirm = LauncherConfirm.make(cli: "mooring", command: command)
 
         #expect(command == .install(watchdog: true, launcher: .use(own)))
         #expect(confirm.title == "Update Login Items?")
         #expect(confirm.intro == "The agent and the watchdog restart once. Sessions keep running in tmux and the "
-            + "panel reconnects in a few seconds. macOS then shows \"App Background Activity\" for Tether.")
-        #expect(confirm.command == "tether install --watchdog --launcher " + applicationsLauncher)
+            + "panel reconnects in a few seconds. macOS then shows \"App Background Activity\" for Mooring.")
+        #expect(confirm.command == "mooring install --watchdog --launcher " + applicationsLauncher)
         #expect(confirm.confirm == "Update")
         #expect(!confirm.defaultsToCancel)
     }
@@ -190,7 +190,7 @@ struct LoginItemsStatusTests {
         for word in ["enabled", "notRegistered", "notFound"] {
             #expect(try !scenario(word).agentBlocked(plist: plist))
         }
-        // A scenario without the file runs as a Mac where Tether is on.
+        // A scenario without the file runs as a Mac where Mooring is on.
         #expect(try !scenario(nil).agentBlocked(plist: plist))
     }
 
@@ -205,7 +205,7 @@ struct LoginItemsStatusTests {
     }
 
     @Test func whileBlockedTheReasonIsTheBlockWhateverElseRuns() {
-        let help = "Turn Tether on in Login Items first."
+        let help = "Turn Mooring on in Login Items first."
         #expect(LoginItemsGate.reason(blocked: true, lockReason: nil) == help)
         #expect(LoginItemsGate.reason(blocked: true, lockReason: "An install of the agent is running") == help)
         #expect(LoginItemsGate.reason(blocked: false, lockReason: "An install of the agent is running")
@@ -214,7 +214,7 @@ struct LoginItemsStatusTests {
     }
 
     @Test func theBlockedLineAndOpenLoginItemsShowInTheAgentTabAndAsAMenuBanner() throws {
-        let line = "macOS blocks Tether's background items: turn Tether on in System Settings > General > "
+        let line = "macOS blocks Mooring's background items: turn Mooring on in System Settings > General > "
             + "Login Items & Extensions"
         #expect(LoginItemsRow.blocked == LoginItemsRow(text: line, button: nil))
         #expect(LoginItemsText.openLoginItems == "Open Login Items")
@@ -225,7 +225,7 @@ struct LoginItemsStatusTests {
             now: utc("2026-11-22T05:01:14Z")
         )
         #expect(banners.first == MenuBanner(
-            message: "macOS blocks Tether's background items", button: "Open Login Items", action: .openLoginItems
+            message: "macOS blocks Mooring's background items", button: "Open Login Items", action: .openLoginItems
         ))
     }
 }
@@ -265,7 +265,7 @@ struct LauncherStoreTests {
         return (store, status)
     }
 
-    /// Jobs that start tether directly, with the owner's saved choice as given.
+    /// Jobs that start mooring directly, with the owner's saved choice as given.
     private func wmShapeAgent(launcherOff: Bool?) throws -> FakeWm {
         var object = try ContractFiles.object("wm-status-v1.json")
         var jobs = object["jobs"] as! [String: [String: Any]]
@@ -322,7 +322,7 @@ struct LauncherStoreTests {
         let (store, status) = store(fake, reader: reader)
         let runner = ActionRunner(status: status)
         #expect(store.blocked)
-        let help = "Turn Tether on in Login Items first."
+        let help = "Turn Mooring on in Login Items first."
 
         // The Doctor's Start and Clear and Start, the menu's and the Agent tab's all reach this call.
         let start = await status.ctl(.start)
@@ -352,9 +352,9 @@ struct LauncherStoreTests {
         let (store, _) = store(fake, reader: reader)
         #expect(store.blocked)
 
-        #expect(store.bootstrapReason(lockReason: nil) == "Turn Tether on in Login Items first.")
+        #expect(store.bootstrapReason(lockReason: nil) == "Turn Mooring on in Login Items first.")
         #expect(store.bootstrapReason(lockReason: "An install of the agent is running")
-            == "Turn Tether on in Login Items first.")
+            == "Turn Mooring on in Login Items first.")
         let own = URL(fileURLWithPath: applicationsLauncher)
         for command in [
             WmCommand.ctl(.start), .ctl(.update(tag: "v0.6.0")), .install(watchdog: true),

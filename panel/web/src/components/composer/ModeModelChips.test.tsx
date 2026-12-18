@@ -172,7 +172,7 @@ describe('ModeModelChips - mode', () => {
   })
 
   it.each([
-    ['bad_mode', 'Not a mode Tether knows'],
+    ['bad_mode', 'Not a mode Mooring knows'],
     ['refused', 'Claude did not take the change'],
     ['start_only', 'Claude keeps its mode for the session - start a new one in another mode'],
     ['busy', 'Claude is still starting - try again in a moment'],

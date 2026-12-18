@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Tether runs and watches coding agent sessions (Claude Code, Codex, Hermes Agent, Antigravity CLI, OpenCode and your own ACP agents) on your Macs from a web panel and a Telegram bot.
+Mooring runs and watches coding agent sessions (Claude Code, Codex, Hermes Agent, Antigravity CLI, OpenCode and your own ACP agents) on your Macs from a web panel and a Telegram bot.
 People start at [README.md](README.md); every doc is listed in [docs/README.md](docs/README.md).
 This file is the only agent instruction file in the repository.
 
@@ -9,10 +9,10 @@ This file is the only agent instruction file in the repository.
 Read a component's README before you change, run or test code there; it has the exact commands.
 
 - `core/` - HTTP API and scheduler, the only Postgres client: [core/README.md](core/README.md)
-- `agent/` - the `tether` CLI, the launchd agent and the watchdog: [agent/README.md](agent/README.md)
+- `agent/` - the `mooring` CLI, the launchd agent and the watchdog: [agent/README.md](agent/README.md)
 - `panel/` - FastAPI shim and socket relay: [panel/README.md](panel/README.md); the web app in `panel/web/`: [panel/web/README.md](panel/web/README.md)
 - `telegram/` - the bot and notification delivery: [telegram/README.md](telegram/README.md)
-- `mac/` - Tether.app, the WMKit package and the agent launcher: [mac/README.md](mac/README.md)
+- `mac/` - Mooring.app, the WMKit package and the agent launcher: [mac/README.md](mac/README.md)
 - `db/schema.sql` - the Postgres schema; core applies it at start
 - `tests/` - repo-wide checks: boundary, names, versions, docs
 
@@ -36,7 +36,7 @@ How the parts talk: [docs/architecture.md](docs/architecture.md). Local runs, th
 - Secrets in code, docs, fixtures, logs or Postgres rows, other than sha256 columns and the one encrypted column `telegram_bot.token_enc`; only `core/wm_core/secrets.py` encrypts or decrypts. Why: [docs/security.md](docs/security.md).
 - Log, store or send prompts, an agent's protocol lines or transcript content; a hook record and an agent event carry only allowlisted fields. The one piece of a conversation core keeps is the title the agent gave it (`agent.title`), never a prompt.
 - Run `claude` or `cswap` in a test.
-- Edit `mac/` while `mac/Tether.xcodeproj` is open in Xcode: Xcode writes its own copy of the project file over yours.
+- Edit `mac/` while `mac/Mooring.xcodeproj` is open in Xcode: Xcode writes its own copy of the project file over yours.
 - Add a CLAUDE.md or CLAUDE.local.md; this file is the only agent file.
 - AI attribution lines in commits.
 

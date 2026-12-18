@@ -4,7 +4,7 @@ import WMKit
 
 /// Codex's accounts: one `CODEX_HOME` folder each, in the order of `codex_homes`, with Sign In,
 /// Make Default and Remove per folder and Add Account... below. Each change goes to
-/// `tether config set codex_homes`.
+/// `mooring config set codex_homes`.
 struct CodexHomesSection: View {
     @Environment(StatusStore.self) private var status
     @Environment(ConfigStore.self) private var config

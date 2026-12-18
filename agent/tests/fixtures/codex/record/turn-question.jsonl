@@ -1,7 +1,7 @@
 # Records turn-question.jsonl: a question answered (item/tool/requestUserInput) in plan mode, the only
 # collaboration mode with the tool; the wait fails if the CLI never raises one
 # Set: cwd, model.
-{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tether","version":"0.12.0"},"capabilities":{"experimentalApi":true}}}
+{"id":1,"method":"initialize","params":{"clientInfo":{"name":"mooring","version":"0.12.0"},"capabilities":{"experimentalApi":true}}}
 {"$wait":{"id":1}}
 {"method":"initialized"}
 {"$auto":{"item/commandExecution/requestApproval":{"decision":"decline"},"item/fileChange/requestApproval":{"decision":"decline"}}}

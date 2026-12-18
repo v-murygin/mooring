@@ -164,7 +164,7 @@ class Lab:
         self.run()
 
     def answer_initialize(self):
-        return self.bridge.emit(fc.initialize_response("tether-1"))[0]
+        return self.bridge.emit(fc.initialize_response("mooring-1"))[0]
 
     def restart(self, prompted=False):
         """The agent restarts: the runtime goes, the map is rebuilt from tmux (`prompted`: the
@@ -709,7 +709,7 @@ def test_a_rebuilt_adapter_answers_the_old_ones_acks_and_initializes_again(lab, 
     assert lab.channel.ack("m1")["reason"] == "stale"
     lab.later()
     (_, again) = requested(lab, "initialize")
-    assert again["request_id"] != "tether-1"
+    assert again["request_id"] != "mooring-1"
     assert [r["fields"] for r in lab.records("agent.mode")] == [{"mode": "auto"}]
     no_id_reused(lab)
 
@@ -722,7 +722,7 @@ def test_an_adopted_session_initializes_again_for_its_commands(lab):
     lab.restart()
     lab.run()
     (_, again) = requested(lab, "initialize")
-    assert again["request_id"] != "tether-1"
+    assert again["request_id"] != "mooring-1"
     lab.bridge.emit(fc.initialize_response(again["request_id"], commands=[
         {"name": "deploy", "description": "Ship it"}]))
     lab.run()

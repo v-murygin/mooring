@@ -1,1 +1,1 @@
-"""wm_telegram: the Tether Telegram bot."""
+"""wm_telegram: the Mooring Telegram bot."""

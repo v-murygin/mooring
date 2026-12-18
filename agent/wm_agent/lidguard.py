@@ -2,9 +2,9 @@
 reachable with its lid closed, so a start from the panel finds it awake.
 
 Only a closed lid needs it: `caffeinate` (keep awake) cannot stop lid sleep. The flag is set and
-cleared with `sudo -n /usr/bin/pmset -a disablesleep 1|0`, which the sudoers rule the Tether app
+cleared with `sudo -n /usr/bin/pmset -a disablesleep 1|0`, which the sudoers rule the Mooring app
 installs allows and nothing else does. A marker file records that this agent set it, so the
-agent, and the watchdog after an agent that died, clear only a flag Tether set, never the owner's
+agent, and the watchdog after an agent that died, clear only a flag Mooring set, never the owner's
 own."""
 import logging
 import re

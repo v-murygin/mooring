@@ -24,7 +24,7 @@ def free_port() -> int:
 
 
 # What a Mac's agent reports for Claude and Codex: the heartbeat's `agents` entries core checks a
-# start against (models, the Tether modes the agent keeps, its capability flags).
+# start against (models, the Mooring modes the agent keeps, its capability flags).
 _ALL_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 CLAUDE_CAPABILITIES = {
     "live_mode": True, "live_model": True, "live_effort": False, "questions": True,

@@ -33,9 +33,9 @@ describe('Settings', () => {
     expect(screen.getByRole('button', { name: 'System' })).toHaveAttribute('aria-pressed')
   })
 
-  it('the header names Tether Panel', () => {
+  it('the header names Mooring Panel', () => {
     render(<MemoryRouter><Settings /></MemoryRouter>)
-    expect(screen.getByText('Tether Panel', { selector: 'p' })).toBeInTheDocument()
+    expect(screen.getByText('Mooring Panel', { selector: 'p' })).toBeInTheDocument()
   })
 
   it('the Telegram section shows the bot and its linked chats', async () => {

@@ -3,6 +3,6 @@
   "ok": false,
   "error": {
     "code": "busy",
-    "message": "Another tether action is running: restart since 05:01"
+    "message": "Another mooring action is running: restart since 05:01"
   }
 }

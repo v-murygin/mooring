@@ -27,7 +27,7 @@ class CoreRefused(Exception):
 
     def __init__(self, status, detail=""):
         self.status = status
-        self.detail = detail or f"Tether's server refused with {status}"
+        self.detail = detail or f"Mooring's server refused with {status}"
         super().__init__(self.detail)
 
 

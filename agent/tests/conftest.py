@@ -110,7 +110,7 @@ def no_network(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def fake_codesign(agent_env, monkeypatch, tmp_path) -> Path:
-    """Launcher checks run a fake `codesign` and look for Tether in scratch Applications folders
+    """Launcher checks run a fake `codesign` and look for Mooring in scratch Applications folders
     only; no test runs as a child of a launcher."""
     fakes.install(agent_env.bin_dir, agent_env.fake_log, names=("codesign",))
     monkeypatch.setattr(launcher, "CODESIGN", str(agent_env.bin_dir / "codesign"))

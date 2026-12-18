@@ -68,9 +68,9 @@ def launchd_path_env() -> str:
 
 
 def current_wm() -> str | None:
-    """The CLI the plists and hooks name, as an absolute path: `tether` anywhere on PATH,
+    """The CLI the plists and hooks name, as an absolute path: `mooring` anywhere on PATH,
     else `wm`."""
-    found = shutil.which("tether") or shutil.which("wm")
+    found = shutil.which("mooring") or shutil.which("wm")
     return None if found is None else os.path.abspath(found)
 
 
@@ -79,7 +79,7 @@ def plist_path(label: str) -> Path:
 
 
 def job_argv(label: str, wm: str, launcher: Path | None) -> list[str]:
-    """ProgramArguments of one job: `tether` directly, or through the launcher."""
+    """ProgramArguments of one job: `mooring` directly, or through the launcher."""
     argv = [wm, _SUBCOMMANDS[label]]
     return argv if launcher is None else [str(launcher), *argv]
 
@@ -93,7 +93,7 @@ def write_plist(label: str, wm: str, launcher: Path | None) -> Path:
 
 
 def starts_line(label: str, launcher: Path | None) -> str:
-    how = "starts tether directly" if launcher is None else f"starts through {launcher}"
+    how = "starts mooring directly" if launcher is None else f"starts through {launcher}"
     return f"{_SUBCOMMANDS[label]}: {how}"
 
 
@@ -119,7 +119,7 @@ def fast_hook_source() -> importlib.resources.abc.Traversable:
 
 
 def _is_our_hook(hook: object) -> bool:
-    """A `tether hook <event>`, `wm hook <event>` or fast-hook command object; never an
+    """A `mooring hook <event>`, `wm hook <event>` or fast-hook command object; never an
     owner's."""
     command = hook.get("command") if isinstance(hook, dict) else None
     if not isinstance(command, str):
@@ -131,7 +131,7 @@ def _is_our_hook(hook: object) -> bool:
     if not words:
         return False
     name = os.path.basename(words[0])
-    return (name in ("tether", "wm") and words[1:2] == ["hook"]) or name == "wm-hook-fast"
+    return (name in ("mooring", "wm") and words[1:2] == ["hook"]) or name == "wm-hook-fast"
 
 
 def _our_positions(entry: object) -> list[int]:
@@ -323,14 +323,14 @@ def _load(label: str, wm: str, launcher: Path | None) -> bool:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="tether install")
+    parser = argparse.ArgumentParser(prog="mooring install")
     parser.add_argument("--watchdog", action="store_true",
                         help="also install the watchdog LaunchAgent")
     shape = parser.add_mutually_exclusive_group()
     shape.add_argument("--launcher", metavar="<path>",
-                       help="start both jobs through this Tether's launcher")
+                       help="start both jobs through this Mooring's launcher")
     shape.add_argument("--no-launcher", action="store_true",
-                       help="start both jobs as tether directly")
+                       help="start both jobs as mooring directly")
     args = parser.parse_args(argv)
     try:
         with control_lock.hold("install", wait=control_lock.CLAIM_WAIT_SECONDS):
@@ -343,7 +343,7 @@ def main(argv: list[str]) -> int:
 def _install(args: argparse.Namespace) -> int:
     creds = load_credentials()
     if creds is None:
-        print("Run tether pair first", file=sys.stderr)
+        print("Run mooring pair first", file=sys.stderr)
         return 1
     agent = bundle.agent_dir()
     if agent is not None:
@@ -352,10 +352,10 @@ def _install(args: argparse.Namespace) -> int:
         except bundle.NotALink as refused:
             print(f"{refused} is not a link; move it away and run again", file=sys.stderr)
             return 1
-        print(f"{', '.join(str(p) for p in links)} -> {agent / 'bin' / 'tether'}")
+        print(f"{', '.join(str(p) for p in links)} -> {agent / 'bin' / 'mooring'}")
     wm = current_wm()
     if wm is None:
-        print("tether is not on PATH; install it with uv tool install first", file=sys.stderr)
+        print("mooring is not on PATH; install it with uv tool install first", file=sys.stderr)
         return 1
     from wm_agent import launcher  # it imports this module
     try:
@@ -406,12 +406,12 @@ def _install(args: argparse.Namespace) -> int:
             status, answer = client.request("POST", "/api/machine/watchdog-installed",
                                             {"installed": True})
         except CoreUnreachable as error:
-            print(f"Cannot reach {creds.server}: {error}; re-run tether install --watchdog",
+            print(f"Cannot reach {creds.server}: {error}; re-run mooring install --watchdog",
                   file=sys.stderr)
             return 1
         if not 200 <= status < 300:
             print(f"{creds.server} refused the watchdog flag (HTTP {status}): "
-                  f"{answer.get('detail', '')}; re-run tether install --watchdog", file=sys.stderr)
+                  f"{answer.get('detail', '')}; re-run mooring install --watchdog", file=sys.stderr)
             return 1
         print(f"Watchdog recorded with {creds.server}")
     return 0

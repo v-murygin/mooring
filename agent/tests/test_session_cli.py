@@ -126,11 +126,11 @@ def test_session_cli_refuses_outside_claude(monkeypatch, tmp_path):
 @pytest.mark.parametrize("flag", ["-h", "--help"])
 def test_help_prints_wm_usage_and_writes_nothing(flag, capsys):
     assert session_cli.ask_main([flag]) == 0
-    assert capsys.readouterr().out.startswith("usage: tether ask <text...>")
+    assert capsys.readouterr().out.startswith("usage: mooring ask <text...>")
     assert session_cli.meta_main([flag]) == 0
-    assert capsys.readouterr().out.startswith("usage: tether meta key=value...")
+    assert capsys.readouterr().out.startswith("usage: mooring meta key=value...")
     assert session_cli.report_main([flag]) == 0      # argparse's own help
-    assert "usage: tether report" in capsys.readouterr().out
+    assert "usage: mooring report" in capsys.readouterr().out
     assert _lines() == [] and _blobs() == []
     assert not spool.default_dir().exists() or not any(spool.default_dir().iterdir())
     # only a leading flag is help: in a question it is text

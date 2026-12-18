@@ -1,6 +1,6 @@
 # Records account-read.jsonl: account/read
 # Set: nothing.
-{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tether","version":"0.12.0"}}}
+{"id":1,"method":"initialize","params":{"clientInfo":{"name":"mooring","version":"0.12.0"}}}
 {"$wait":{"id":1}}
 {"method":"initialized"}
 {"id":2,"method":"account/read","params":{"refreshToken":false}}

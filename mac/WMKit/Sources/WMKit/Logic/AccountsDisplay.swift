@@ -136,7 +136,7 @@ public enum AccountsDisplay {
         // The probe reports an agent below its minimum version as signed out without asking it.
         if entry.belowMin {
             return .tooOld(
-                "\(title(agent: agent)) is older than the version Tether needs. Update it, then sign in if it asks."
+                "\(title(agent: agent)) is older than the version Mooring needs. Update it, then sign in if it asks."
             )
         }
         return .rows([AccountRow(

@@ -69,7 +69,7 @@ Line length is 100.
 The image builds from the repo root. A Node stage builds `panel/web`, and the Python stage serves the result:
 
 ```sh
-docker build -f panel/Dockerfile -t tether-panel .
+docker build -f panel/Dockerfile -t mooring-panel .
 ```
 
 ## Layout

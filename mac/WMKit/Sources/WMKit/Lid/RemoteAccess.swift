@@ -4,7 +4,7 @@ import Observation
 /// The two privileged scripts of remote access. The only value put into them is the account's
 /// short name, and only after it matched `validUser`.
 public enum RemoteAccessScripts {
-    public static let sudoersPath = "/etc/sudoers.d/tether"
+    public static let sudoersPath = "/etc/sudoers.d/mooring"
     /// A macOS short name: letters, digits, `_`, `.` and `-`, starting with a letter or `_`.
     static func isValidUser(_ user: String) -> Bool {
         user.range(of: #"^[A-Za-z_][A-Za-z0-9_.-]{0,31}$"#, options: .regularExpression) != nil
@@ -23,13 +23,13 @@ public enum RemoteAccessScripts {
             + "/usr/bin/install -m 0440 -o root -g wheel \\\"$f\\\" \(sudoersPath); "
             + "r=$?; /bin/rm -f \\\"$f\\\"; exit $r"
         return """
-            do shell script "\(shell)" with prompt "Tether wants to keep this Mac reachable with the lid closed." with administrator privileges
+            do shell script "\(shell)" with prompt "Mooring wants to keep this Mac reachable with the lid closed." with administrator privileges
             """
     }
 
     /// Removes the rule and lets the Mac sleep again, in case the agent was holding it awake.
     public static let remove = """
-        do shell script "/bin/rm -f \(sudoersPath) && /usr/bin/pmset -a disablesleep 0" with prompt "Tether wants to remove its permission to change sleep." with administrator privileges
+        do shell script "/bin/rm -f \(sudoersPath) && /usr/bin/pmset -a disablesleep 0" with prompt "Mooring wants to remove its permission to change sleep." with administrator privileges
         """
 }
 
@@ -41,10 +41,10 @@ public enum RemoteAccessText {
         sessions from the panel or Telegram. It lets the Mac sleep again under the battery floor \
         or when the Mac runs hot, and turns the display off when you close the lid.
         """
-    public static let allowButton = "Allow Tether to Change Sleep…"
+    public static let allowButton = "Allow Mooring to Change Sleep…"
     public static let removeButton = "Remove Permission…"
-    public static let granted = "Tether may change sleep (/etc/sudoers.d/tether)"
-    public static let missing = "Tether needs your permission once to change sleep"
+    public static let granted = "Mooring may change sleep (/etc/sudoers.d/mooring)"
+    public static let missing = "Mooring needs your permission once to change sleep"
     /// The one line Settings shows; `explanation` is its help.
     public static let summary = "Keeps this Mac awake with the lid closed, so sessions start from the panel or Telegram."
     public static let closedDisplayLink = "About closed-display mode"
@@ -93,10 +93,10 @@ public enum RemoteAccessText {
 
     /// Said before macOS shows its own generic prompt.
     public static let confirm = Confirm(
-        title: "Allow Tether to Keep This Mac Awake with the Lid Closed?",
+        title: "Allow Mooring to Keep This Mac Awake with the Lid Closed?",
         text: """
-            Tether adds a rule that lets it run two commands without a password: let this Mac \
-            sleep, and keep it awake. Nothing else. A closed MacBook in a bag can run warm; Tether \
+            Mooring adds a rule that lets it run two commands without a password: let this Mac \
+            sleep, and keep it awake. Nothing else. A closed MacBook in a bag can run warm; Mooring \
             lets it sleep under the battery floor or when it runs hot. Next, macOS asks you to \
             allow administrator access.
             """,

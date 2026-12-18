@@ -37,7 +37,7 @@ extension VersionVerdict {
 /// Local version comparison only; the app never asks the network.
 public enum VersionCheck {
     public static let newerAgentMessage = "This agent is newer than the app - update the app"
-    public static let releaseRepo = "v-murygin/tether"
+    public static let releaseRepo = "v-murygin/mooring"
 
     /// `running` is the agent that writes `status.json`, `onDisk` the wm that answers `wm status`.
     public static func verdict(
@@ -97,7 +97,7 @@ public enum VersionCheck {
         }
     }
 
-    /// "App 0.6.0, agent 0.6.0 (running), tether 0.6.0 (on disk)", with `cli` the name found.
+    /// "App 0.6.0, agent 0.6.0 (running), mooring 0.6.0 (on disk)", with `cli` the name found.
     public static func aboutLine(
         app: SemVer, running: String?, onDisk: String?, availability: WmAvailability, cli: String
     ) -> String {
@@ -112,7 +112,7 @@ public enum VersionCheck {
         case (nil, .preContract): "\(cli) older than \(ContractVersion.minAgent)"
         case (nil, _): nil
         }
-        return (["Tether \(app)", agent] + (wm.map { [$0] } ?? [])).joined(separator: " · ")
+        return (["Mooring \(app)", agent] + (wm.map { [$0] } ?? [])).joined(separator: " · ")
     }
 
     /// The Terminal lines that download, check and open the app's release (the latest one without
@@ -120,8 +120,8 @@ public enum VersionCheck {
     /// never checked or opened in its place.
     public static func appInstallLines(version: SemVer?) -> String {
         let tag = version.map { " " + $0.tag } ?? ""
-        let name = version.map { "Tether-\($0)" } ?? "Tether-*"
-        let download = "gh release download\(tag) -R \(releaseRepo) -p 'Tether-*.dmg*'"
+        let name = version.map { "Mooring-\($0)" } ?? "Mooring-*"
+        let download = "gh release download\(tag) -R \(releaseRepo) -p 'Mooring-*.dmg*'"
         return """
             d=$(mktemp -d) && \(download) -D "$d" \\
               && cd "$d" && shasum -a 256 -c \(name).dmg.sha256 && open \(name).dmg

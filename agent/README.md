@@ -1,19 +1,19 @@
 # agent
 
-The `tether` command-line tool and the two background jobs it installs on each Mac: the agent daemon and the watchdog. The agent polls core over HTTPS (heartbeat, command claims, events) and keeps one websocket to the panel, which carries the chat: the agent makes each conversation into neutral chat items, live from Claude's stream and from its transcripts, and sends them to the one browser that watches. It runs each platform session headless in tmux (`claude -p` behind a bridge), sends Claude the owner's prompts, decisions and interrupts, watches the sessions started by hand through Claude Code's hooks, and forwards their state. The watchdog is a second process with its own launchd job that restarts a hung agent and carries owner commands (start, stop, restart, update) to it.
+The `mooring` command-line tool and the two background jobs it installs on each Mac: the agent daemon and the watchdog. The agent polls core over HTTPS (heartbeat, command claims, events) and keeps one websocket to the panel, which carries the chat: the agent makes each conversation into neutral chat items, live from Claude's stream and from its transcripts, and sends them to the one browser that watches. It runs each platform session headless in tmux (`claude -p` behind a bridge), sends Claude the owner's prompts, decisions and interrupts, watches the sessions started by hand through Claude Code's hooks, and forwards their state. The watchdog is a second process with its own launchd job that restarts a hung agent and carries owner commands (start, stop, restart, update) to it.
 
-`tether` and `wm` are the same entry point (`wm_agent.cli:main`). Python 3.13, with `websockets` and `psutil`.
+`mooring` and `wm` are the same entry point (`wm_agent.cli:main`). Python 3.13, with `websockets` and `psutil`.
 
 ## Run locally
 
 ```sh
 cd agent
 uv sync
-uv run tether --help
-uv run tether --version
+uv run mooring --help
+uv run mooring --version
 ```
 
-Installing and pairing a Mac is a user task, described in [docs/guides/install.md](../docs/guides/install.md). Do not run `tether install` while developing: it writes to `~/.claude` and `~/Library/LaunchAgents`.
+Installing and pairing a Mac is a user task, described in [docs/guides/install.md](../docs/guides/install.md). Do not run `mooring install` while developing: it writes to `~/.claude` and `~/Library/LaunchAgents`.
 
 The commands:
 
@@ -28,7 +28,7 @@ The commands:
 | `continue` | open a session handed over to this Mac in the terminal |
 | `dev` | for development: record an agent CLI's protocol as a test fixture |
 
-Each command's options are in [docs/reference/cli.md](../docs/reference/cli.md) and in `tether <command> --help`.
+Each command's options are in [docs/reference/cli.md](../docs/reference/cli.md) and in `mooring <command> --help`.
 
 ## Test
 
@@ -79,12 +79,12 @@ Line length is 100.
 | `wm_agent/adapters/classify.py` | an agent error's class (`limit`, `auth`, `transient`, `fatal`) from its text |
 | `wm_agent/adapters/claude_items.py` | Claude's transcript entries and stream-json lines as chat items and facts, one converter for both ([docs/reference/chat-items.md](../docs/reference/chat-items.md#claude)) |
 | `wm_agent/install.py`, `templates/*.plist`, `launcher.py` | the install and the LaunchAgents |
-| `wm_agent/keepawake.py`, `power.py`, `lidguard.py`, `bundle.py` | keep awake, the heartbeat's power state, remote access, the agent inside Tether.app |
+| `wm_agent/keepawake.py`, `power.py`, `lidguard.py`, `bundle.py` | keep awake, the heartbeat's power state, remote access, the agent inside Mooring.app |
 | `wm_agent/config.py`, `paths.py`, `statefile.py` | config and state files |
-| `wm_agent/cswap.py`, `accounts_cli.py`, `agents_cli.py`, `tools.py` | cswap accounts, `tether agents check` and the tools the agent uses |
-| `wm_agent/handoff.py` | the hand-over between the panel and the Mac: stopping a hand-started claude, the handoff record, `tether continue` |
+| `wm_agent/cswap.py`, `accounts_cli.py`, `agents_cli.py`, `tools.py` | cswap accounts, `mooring agents check` and the tools the agent uses |
+| `wm_agent/handoff.py` | the hand-over between the panel and the Mac: stopping a hand-started claude, the handoff record, `mooring continue` |
 | `wm_agent/adapters/jsonrpc.py`, `wm_agent/oneshot.py` | JSON-RPC lines with or without the `jsonrpc` field (Codex, ACP), and a short-lived JSON-RPC child that reads models, accounts and threads |
-| `wm_agent/devrecord.py` | `tether dev record` and `tether dev redact`: an agent CLI's stdio recorded and redacted as a fixture |
+| `wm_agent/devrecord.py` | `mooring dev record` and `mooring dev redact`: an agent CLI's stdio recorded and redacted as a fixture |
 | `tests/`, `tests/integration/` | unit and integration suites |
 
 State lives in `~/.local/state/workflow-murygin` and config in `~/.config/workflow-murygin` (override with `WM_STATE_DIR` and `WM_CONFIG_DIR`).

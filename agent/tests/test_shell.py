@@ -176,16 +176,16 @@ def test_close_linger_keeps_then_kills(start):
 def test_reopen_within_grace_reattaches(start):
     run = start()
     opened(run)
-    run.type("a", "X=tether7\r")
-    wait_for(lambda: b"X=tether7" in run.channel.output("a"))
+    run.type("a", "X=mooring7\r")
+    wait_for(lambda: b"X=mooring7" in run.channel.output("a"))
     before = created()
     run.frame("shell-close", viewer="a", linger=True)
     wait_for(lambda: clients() == [])
     run.clock.now += GRACE_SECONDS - 10
     opened(run, "c")
-    # the repaint shows `X=tether7` again; only the shell's answer doubles it
+    # the repaint shows `X=mooring7` again; only the shell's answer doubles it
     run.type("c", "echo $X$X\r")
-    wait_for(lambda: b"tether7tether7" in run.channel.output("c"))
+    wait_for(lambda: b"mooring7mooring7" in run.channel.output("c"))
     assert created() == before
 
 
@@ -326,13 +326,13 @@ def test_no_shell_bytes_logged(start, caplog):
     caplog.set_level(logging.DEBUG)
     run = start()
     opened(run)
-    run.type("a", "echo tether-marker-$((1+1))\r")
-    wait_for(lambda: b"tether-marker-2" in run.channel.output("a"))
+    run.type("a", "echo mooring-marker-$((1+1))\r")
+    wait_for(lambda: b"mooring-marker-2" in run.channel.output("a"))
     run.frame("shell-close", viewer="a", linger=False)
     wait_for(lambda: run.channel.has({"t": "shell-closed", "viewer": "a", "reason": "closed"}))
     text = "\n".join(record.getMessage() for record in caplog.records)
     assert "shell open" in text
-    assert "tether-marker" not in text
+    assert "mooring-marker" not in text
 
 
 def test_a_stopped_client_never_holds_the_channel_thread(start, caplog):

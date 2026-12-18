@@ -225,11 +225,11 @@ def test_https_only_and_the_user_agent(monkeypatch):
         return Answer()
 
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", fake_open)
-    body = REAL_HTTP_GET("https://example.test/v", user_agent=f"tether/{agent_version()}",
+    body = REAL_HTTP_GET("https://example.test/v", user_agent=f"mooring/{agent_version()}",
                          timeout=5.0, limit=10)
     request, timeout = sent[0]
     assert (body, timeout) == (b"3.8", 5.0)
-    assert request.get_header("User-agent") == f"tether/{agent_version()}"
+    assert request.get_header("User-agent") == f"mooring/{agent_version()}"
     assert set(request.headers) == {"User-agent"}
     with pytest.raises(ValueError, match="not https"):
         REAL_HTTP_GET("http://example.test/v", user_agent="x", timeout=5.0, limit=10)
@@ -249,8 +249,8 @@ def test_a_redirect_away_from_https_is_refused():
 
 def test_the_request_carries_the_agent_version(monkeypatch):
     _, fetcher = check([row("tmux", "brew")], {brew_url("tmux"): brew_json("3.8")}, monkeypatch)
-    assert fetcher.calls[0]["user_agent"] == f"tether/{agent_version()}"
-    assert re.fullmatch(r"tether/\S+", fetcher.calls[0]["user_agent"])
+    assert fetcher.calls[0]["user_agent"] == f"mooring/{agent_version()}"
+    assert re.fullmatch(r"mooring/\S+", fetcher.calls[0]["user_agent"])
 
 
 def test_fetches_run_in_parallel_with_5s_each(monkeypatch):

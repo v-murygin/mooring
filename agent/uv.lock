@@ -117,7 +117,7 @@ wheels = [
 ]
 
 [[package]]
-name = "tether"
+name = "mooring"
 version = "0.13.5"
 source = { editable = "." }
 dependencies = [

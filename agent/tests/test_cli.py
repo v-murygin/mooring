@@ -84,27 +84,27 @@ def test_cli_help_prints_one_line_per_command(flag, capsys):
     out = capsys.readouterr().out.splitlines()
     assert out[0] == "usage:"
     assert [line.split()[1] for line in out[1:-1]] == list(cli.COMMANDS)
-    assert out[-1].strip() == "tether --version"
+    assert out[-1].strip() == "mooring --version"
     assert set(cli.USAGE) == set(cli.COMMANDS)
 
 
 def test_cli_reads_sys_argv_when_called_without_arguments(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["wm", "--version"])
     assert cli.main() == 0
-    assert capsys.readouterr().out == f"tether {cli.agent_version()}\n"
+    assert capsys.readouterr().out == f"mooring {cli.agent_version()}\n"
 
 
-def test_agent_version_reads_the_tether_distribution():
+def test_agent_version_reads_the_mooring_distribution():
     from importlib import metadata
-    assert cli.agent_version() == metadata.version("tether")
+    assert cli.agent_version() == metadata.version("mooring")
     assert cli.agent_version() != "0+unknown"
 
 
 def test_both_entry_points_run_the_same_main():
     from importlib import metadata
-    scripts = {point.name: point.value for point in metadata.distribution("tether").entry_points
+    scripts = {point.name: point.value for point in metadata.distribution("mooring").entry_points
                if point.group == "console_scripts"}
-    assert scripts == {"tether": "wm_agent.cli:main", "wm": "wm_agent.cli:main"}
+    assert scripts == {"mooring": "wm_agent.cli:main", "wm": "wm_agent.cli:main"}
 
 
 def test_agent_version_without_the_distribution(monkeypatch):
@@ -124,26 +124,26 @@ def test_new_subcommands_are_listed_with_usage(capsys):
     for name in JSON_COMMANDS:
         module_name, function_name = cli.COMMANDS[name].split(":")
         assert callable(getattr(importlib.import_module(module_name), function_name))
-        assert cli.USAGE[name].startswith(f"tether {name} ")
+        assert cli.USAGE[name].startswith(f"mooring {name} ")
         assert "[--json]" in cli.USAGE[name]
-    assert cli.USAGE["accounts"].startswith("tether accounts switch <number> [--json]")
-    assert cli.USAGE["machine"].startswith("tether machine rename <name> [--json]")
-    assert cli.USAGE["join"].startswith("tether join --server <url> --name <name> [--json]")
+    assert cli.USAGE["accounts"].startswith("mooring accounts switch <number> [--json]")
+    assert cli.USAGE["machine"].startswith("mooring machine rename <name> [--json]")
+    assert cli.USAGE["join"].startswith("mooring join --server <url> --name <name> [--json]")
     assert cli.USAGE["install"].startswith(
-        "tether install [--watchdog] [--launcher <path> | --no-launcher]")
+        "mooring install [--watchdog] [--launcher <path> | --no-launcher]")
     assert cli.main(["--help"]) == 0
     listed = capsys.readouterr().out
-    assert all(f"  tether {name} " in listed for name in JSON_COMMANDS)
+    assert all(f"  mooring {name} " in listed for name in JSON_COMMANDS)
 
 
-def test_version_line_says_tether(monkeypatch, capsys):
+def test_version_line_says_mooring(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["wm", "--version"])
     assert cli.main() == 0
-    assert capsys.readouterr().out == f"tether {cli.agent_version()}\n"
+    assert capsys.readouterr().out == f"mooring {cli.agent_version()}\n"
 
 
-def test_usage_lines_all_start_with_tether():
-    assert all(line.startswith("tether ") for line in cli.USAGE.values())
+def test_usage_lines_all_start_with_mooring():
+    assert all(line.startswith("mooring ") for line in cli.USAGE.values())
 
 
 def test_no_printed_text_names_wm():
@@ -152,7 +152,7 @@ def test_no_printed_text_names_wm():
     assert [text for text in texts if re.search(r"\bwm\b", text)] == []
 
 
-ROOT_REFUSED = "tether must not run as root"
+ROOT_REFUSED = "mooring must not run as root"
 
 
 @pytest.mark.parametrize("command", sorted(set(cli.COMMANDS) - {"hook"}))

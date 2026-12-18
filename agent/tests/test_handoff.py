@@ -1,5 +1,5 @@
 """The hand-over between the panel and this Mac: stopping a hand-started claude for the panel,
-the handoff record, and `tether continue`. No real process is signalled and nothing is exec'd:
+the handoff record, and `mooring continue`. No real process is signalled and nothing is exec'd:
 `procs`, `kill`, the clock, `execvpe` and core are fakes."""
 import json
 import os
@@ -192,7 +192,7 @@ def test_resume_argv():
     assert handoff.resume_argv(pinned, cswap="/opt/bin/cswap")[0] == "/opt/bin/cswap"
 
 
-# --- tether continue ---------------------------------------------------------------------------
+# --- mooring continue ---------------------------------------------------------------------------
 
 class Exec(Exception):
     """What the fake `execvpe` raises: the real one never returns."""
@@ -351,7 +351,7 @@ def test_continue_exec_failure_keeps_the_record(agent_env, tmp_path):
 
 @pytest.mark.parametrize("progress, said", [
     ({"state": "idle", "end_reason": None, "handoff_pending": False, "stopping": False},
-     "Session 7 was not stopped and still runs in the panel: run tether continue 7 to ask again"),
+     "Session 7 was not stopped and still runs in the panel: run mooring continue 7 to ask again"),
     ({"state": "ended", "end_reason": "stopped", "handoff_pending": False, "stopping": False},
      "Session 7 ended (stopped) and does not continue on this Mac"),
 ], ids=["expired-or-gave-up", "cancelled-by-a-stop"])
@@ -420,7 +420,7 @@ def test_continue_unanswered_request_says_it_may_have_reached_the_platform(agent
     recorder = Recorder()
     assert run_continue(["7"], recorder, client=core) == 1
     err = capsys.readouterr().err
-    assert "may have reached the platform" in err and "tether continue 7" in err
+    assert "may have reached the platform" in err and "mooring continue 7" in err
     assert "nothing was asked" not in err
 
 
@@ -473,7 +473,7 @@ def test_continue_refuses_missing_folder(agent_env, tmp_path, capsys):
 
 def test_continue_help_prints_usage(capsys):
     assert handoff.continue_main(["--help"]) == 0
-    assert capsys.readouterr().out.startswith("usage: tether continue <session>")
+    assert capsys.readouterr().out.startswith("usage: mooring continue <session>")
 
 
 def test_continue_not_paired(agent_env, capsys):
@@ -499,7 +499,7 @@ def _with_template(monkeypatch, agent, template):
 def test_acp_resume_argv_from_template(agent_env, tmp_path, monkeypatch):
     record = handoff.Handoff(7, "opencode", "ses_01:ab", "/w", None, NOW)
     assert handoff.resume_argv(record) == ["opencode", "--session", "ses_01:ab"]
-    # `tether continue` execs it in the folder, without the variables the launch strips
+    # `mooring continue` execs it in the folder, without the variables the launch strips
     for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CODEX_HOME"):
         monkeypatch.setenv(name, "sk-test")
     monkeypatch.setenv("WM_SESSION_ID", "3")

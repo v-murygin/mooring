@@ -106,7 +106,7 @@ def test_reply_sends_prompt(ctx, core, panel, tg):
     # The panel itself is down: never "offline", never "Sent".
     panel.stop()
     handle_reply(ctx, reply(to=555, text="go on"))
-    assert tg.sent()[-1]["text"] == "Tether's panel is unreachable - not sent"
+    assert tg.sent()[-1]["text"] == "Mooring's panel is unreachable - not sent"
     assert not any(text.startswith("Sent") for text in answers(tg)[1:])
 
 
@@ -242,7 +242,7 @@ def test_a_non_reply_message_starts_a_draft(ctx, core, panel, tg, seen):
 def test_core_down_is_said_and_nothing_is_typed(ctx, core, panel, tg, seen):
     core.stop()
     handle_reply(ctx, reply())
-    assert answers(tg) == ["Tether's server is unreachable - not sent"]
+    assert answers(tg) == ["Mooring's server is unreachable - not sent"]
     assert panel.calls == [] and seen == []
 
 
@@ -294,7 +294,7 @@ def test_a_lookup_refusal_says_core_failed_or_why(ctx, core, panel, tg, seen):
     core.reply("GET", f"/api/telegram/messages/{OWNER}/556", 403, {"detail": "scope <owner>"})
     handle_reply(ctx, reply(to=555))
     handle_reply(ctx, reply(to=556))
-    assert answers(tg) == ["Tether's server is unreachable - not sent", "Not sent: scope &lt;owner&gt;"]
+    assert answers(tg) == ["Mooring's server is unreachable - not sent", "Not sent: scope &lt;owner&gt;"]
     assert panel.calls == [] and seen == []
 
 
@@ -315,8 +315,8 @@ def test_outcome_text_covers_every_result():
     assert outcome_text("offline", 42, "Mac") == "Mac is offline - not sent"
     assert outcome_text("not_platform", 42, "Mac") == (
         "This session was started outside the platform - read-only")
-    assert outcome_text("unreachable", 42, "Mac") == "Tether's panel is unreachable - not sent"
-    assert outcome_text("core_unreachable", 42, "Mac") == "Tether's server is unreachable - not sent"
+    assert outcome_text("unreachable", 42, "Mac") == "Mooring's panel is unreachable - not sent"
+    assert outcome_text("core_unreachable", 42, "Mac") == "Mooring's server is unreachable - not sent"
     assert outcome_text("rejected", 42, "Mac") == "cs-42 did not accept that - not sent"
 
 

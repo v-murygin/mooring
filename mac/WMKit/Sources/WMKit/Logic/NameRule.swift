@@ -48,7 +48,7 @@ public enum NameRule {
 public enum RenameOffer: Equatable, Sendable {
     /// Rename… opens the sheet.
     case rename
-    /// An agent before `tether machine rename`: the panel's page of this machine.
+    /// An agent before `mooring machine rename`: the panel's page of this machine.
     case inPanel(URL)
     /// Not paired, or nothing to open.
     case none

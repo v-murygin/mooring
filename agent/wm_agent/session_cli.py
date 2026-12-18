@@ -42,7 +42,7 @@ def _record(event_type: str, agent_pid: int, fields: dict) -> dict:
 def _agent_pid(command: str) -> int | None:
     pid = procs.claude_ancestor()
     if pid is None:
-        _say(f"tether {command} must run inside a claude session")
+        _say(f"mooring {command} must run inside a claude session")
     return pid
 
 
@@ -51,13 +51,13 @@ def ask_main(argv: list[str]) -> int:
         return cli.print_usage("ask")
     text = " ".join(argv)
     if not text.strip():
-        _say("usage: tether ask <text...>")
+        _say("usage: mooring ask <text...>")
         return 2
     if len(text) > MAX_ASK_CHARS:
-        _say(f"tether ask: the text is {len(text)} characters; the limit is {MAX_ASK_CHARS}")
+        _say(f"mooring ask: the text is {len(text)} characters; the limit is {MAX_ASK_CHARS}")
         return 2
     if "\x00" in text:
-        _say("tether ask: the text must not contain NUL")
+        _say("mooring ask: the text must not contain NUL")
         return 2
     pid = _agent_pid("ask")
     if pid is None:
@@ -71,23 +71,23 @@ def _read_file(path: str, label: str) -> str | None:
     try:
         size = file.stat().st_size
         if size > MAX_FILE_BYTES:
-            _say(f"tether report: {file.name} is {size} bytes; the limit is {MAX_FILE_BYTES}")
+            _say(f"mooring report: {file.name} is {size} bytes; the limit is {MAX_FILE_BYTES}")
             return None
         text = file.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError) as error:
-        _say(f"tether report: cannot read {label} {file.name}: {type(error).__name__}")
+        _say(f"mooring report: cannot read {label} {file.name}: {type(error).__name__}")
         return None
     if len(text.encode()) > MAX_FILE_BYTES:
-        _say(f"tether report: {file.name} is over {MAX_FILE_BYTES} bytes")
+        _say(f"mooring report: {file.name} is over {MAX_FILE_BYTES} bytes")
         return None
     if "\x00" in text:
-        _say(f"tether report: {file.name} contains NUL")
+        _say(f"mooring report: {file.name} contains NUL")
         return None
     return text
 
 
 def report_main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="tether report")
+    parser = argparse.ArgumentParser(prog="mooring report")
     parser.add_argument("--status", required=True, choices=["done", "failed"])
     parser.add_argument("--summary-file", required=True)
     parser.add_argument("--attach", action="append", default=[])
@@ -106,13 +106,13 @@ def report_main(argv: list[str]) -> int:
         try:
             content = json.loads(text)
         except ValueError:
-            _say(f"tether report: {Path(path).name} is not valid JSON")
+            _say(f"mooring report: {Path(path).name} is not valid JSON")
             return 2
         attachments.append({"name": Path(path).name, "content": content})
     blob = {"summary": summary, "attachments": attachments}
     size = len(json.dumps(blob))
     if size > MAX_REPORT_BYTES:
-        _say(f"tether report: the report is {size} bytes; the limit is {MAX_REPORT_BYTES}")
+        _say(f"mooring report: the report is {size} bytes; the limit is {MAX_REPORT_BYTES}")
         return 2
     pid = _agent_pid("report")
     if pid is None:
@@ -129,16 +129,16 @@ def meta_main(argv: list[str]) -> int:
     if cli.asks_for_help(argv):
         return cli.print_usage("meta")
     if not argv:
-        _say("usage: tether meta key=value...")
+        _say("usage: mooring meta key=value...")
         return 2
     meta: dict[str, str] = {}
     for item in argv:
         key, sep, value = item.partition("=")
         if not sep or not _META_KEY.fullmatch(key):
-            _say(f"tether meta: bad pair {key!r}; keys match [a-z][a-z0-9_]{{0,31}}")
+            _say(f"mooring meta: bad pair {key!r}; keys match [a-z][a-z0-9_]{{0,31}}")
             return 2
         if len(value) > MAX_META_VALUE_CHARS or "\x00" in value:
-            _say(f"tether meta: the value of {key} is over {MAX_META_VALUE_CHARS} characters "
+            _say(f"mooring meta: the value of {key} is over {MAX_META_VALUE_CHARS} characters "
                  "or contains NUL")
             return 2
         meta[key] = value

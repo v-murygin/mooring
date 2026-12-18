@@ -1,6 +1,6 @@
 {
-  "name": "Tether Panel",
-  "short_name": "Tether",
+  "name": "Mooring Panel",
+  "short_name": "Mooring",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

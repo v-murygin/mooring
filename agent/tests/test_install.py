@@ -105,14 +105,14 @@ def core(monkeypatch):
 
 @pytest.fixture
 def ready(agent_env, launchctl, clock, core, monkeypatch, tmp_path):
-    """Paired credentials, `tether` and `wm` on PATH (`tether` is the one the install uses) and
+    """Paired credentials, `mooring` and `wm` on PATH (`mooring` is the one the install uses) and
     the hook template replaced by a temp file."""
     save_credentials(Credentials("https://core.test", 7, "machine-token-value"))
-    for name in ("tether", "wm"):
+    for name in ("mooring", "wm"):
         cli = agent_env.bin_dir / name
         cli.write_text("#!/bin/sh\nexit 0\n")
         cli.chmod(0o755)
-    wm = agent_env.bin_dir / "tether"
+    wm = agent_env.bin_dir / "mooring"
     template = tmp_path / "hook_fast.sh"
     template.write_text('#!/bin/sh\nexec "__WM__" hook "$@"\n# spool ${WM_SPOOL:-__SPOOL__}\n')
     monkeypatch.setattr(install, "fast_hook_source", lambda: template)
@@ -217,28 +217,28 @@ def _executable(path: Path) -> Path:
     return path
 
 
-def test_current_wm_prefers_tether_then_wm(tmp_path, monkeypatch):
+def test_current_wm_prefers_mooring_then_wm(tmp_path, monkeypatch):
     wm = _executable(tmp_path / "first" / "wm")
-    tether = _executable(tmp_path / "second" / "tether")
+    mooring = _executable(tmp_path / "second" / "mooring")
     empty = tmp_path / "empty"
     empty.mkdir()
-    monkeypatch.setenv("PATH", f"{wm.parent}{os.pathsep}{tether.parent}")
-    assert install.current_wm() == str(tether)
+    monkeypatch.setenv("PATH", f"{wm.parent}{os.pathsep}{mooring.parent}")
+    assert install.current_wm() == str(mooring)
     monkeypatch.setenv("PATH", str(wm.parent))
     assert install.current_wm() == str(wm)
     monkeypatch.setenv("PATH", str(empty))
     assert install.current_wm() is None
 
 
-def test_install_replaces_wm_hook_entries_with_tether_entries():
+def test_install_replaces_wm_hook_entries_with_mooring_entries():
     settings = copy.deepcopy(OWNER)
     for event, matcher in install.HOOK_EVENTS:
         command = f"{FAST} {event}" if event in install.FAST_EVENTS else f"/x/wm hook {event}"
         entry = {"matcher": matcher} if matcher else {}
         entry["hooks"] = [{"type": "command", "command": command, "timeout": 10}]
         settings["hooks"].setdefault(event, []).append(entry)
-    merged = install.merge_hooks(settings, "/y/tether hook", FAST)
-    assert install.merge_hooks(copy.deepcopy(merged), "/y/tether hook", FAST) == merged
+    merged = install.merge_hooks(settings, "/y/mooring hook", FAST)
+    assert install.merge_hooks(copy.deepcopy(merged), "/y/mooring hook", FAST) == merged
     owner = {h["command"] for entries in OWNER["hooks"].values() for e in entries
              for h in e["hooks"]}
     for event, _ in install.HOOK_EVENTS:
@@ -246,21 +246,21 @@ def test_install_replaces_wm_hook_entries_with_tether_entries():
         if event in install.FAST_EVENTS:
             assert ours == [f"{FAST} {event}"]
         else:
-            assert ours == [f"/y/tether hook {event}"]
+            assert ours == [f"/y/mooring hook {event}"]
     assert merged["hooks"]["Stop"][0] == OWNER["hooks"]["Stop"][0]
     assert merged["hooks"]["PreToolUse"][0] == OWNER["hooks"]["PreToolUse"][0]
 
 
 def test_owner_hook_named_like_ours_is_kept():
-    owner = [{"type": "command", "command": "tether-notify hook Stop"},
-             {"type": "command", "command": "mytether hook Stop"}]
+    owner = [{"type": "command", "command": "mooring-notify hook Stop"},
+             {"type": "command", "command": "mymooring hook Stop"}]
     settings = {"hooks": {"Stop": [{"hooks": copy.deepcopy(owner)},
                                    {"hooks": [{"type": "command",
-                                               "command": "/old/tether hook Stop"}]}]}}
-    merged = install.merge_hooks(settings, "/y/tether hook", FAST)
+                                               "command": "/old/mooring hook Stop"}]}]}}
+    merged = install.merge_hooks(settings, "/y/mooring hook", FAST)
     assert merged["hooks"]["Stop"] == [
         {"hooks": owner},
-        {"hooks": [{"type": "command", "command": "/y/tether hook Stop", "timeout": 10}]}]
+        {"hooks": [{"type": "command", "command": "/y/mooring hook Stop", "timeout": 10}]}]
 
 
 def test_merge_refuses_hooks_that_are_not_an_object():
@@ -341,7 +341,7 @@ def test_both_plists_carry_the_app_bundle_identifier():
 
 def test_install_needs_credentials(agent_env, launchctl, capsys):
     assert install.main([]) == 1
-    assert "Run tether pair first" in capsys.readouterr().err
+    assert "Run mooring pair first" in capsys.readouterr().err
     assert launchctl.calls() == []
 
 
@@ -354,7 +354,7 @@ def test_install_runs_under_the_control_lock(ready, launchctl, capsys, monkeypat
     assert seen == ["install"] and control_lock.holder() is None
     with control_lock.hold("ctl restart"):
         assert install.main([]) == 4
-    assert capsys.readouterr().err.startswith("Another tether action is running: ctl restart since ")
+    assert capsys.readouterr().err.startswith("Another mooring action is running: ctl restart since ")
     assert seen == ["install"], "a busy install changes nothing"
 
 
@@ -505,23 +505,23 @@ def test_plists_name_the_cli_found(ready, agent_env):
     for label in (install.AGENT_LABEL, install.WATCHDOG_LABEL):
         plist = agent_env.home / "Library" / "LaunchAgents" / f"{label}.plist"
         argv = plistlib.loads(plist.read_bytes())["ProgramArguments"]
-        assert argv[0] == str(agent_env.bin_dir / "tether")
+        assert argv[0] == str(agent_env.bin_dir / "mooring")
 
 
-def test_fast_hook_renders_the_tether_path_and_keeps_its_file(ready, agent_env, monkeypatch):
+def test_fast_hook_renders_the_mooring_path_and_keeps_its_file(ready, agent_env, monkeypatch):
     monkeypatch.setattr(install, "fast_hook_source", FAST_HOOK_SOURCE)
     assert install.main([]) == 0
     fast = paths.state_dir() / "bin" / "wm-hook-fast"
     assert [p.name for p in fast.parent.iterdir()] == ["wm-hook-fast"]
-    assert f"wm={shlex.quote(str(agent_env.bin_dir / 'tether'))}" in fast.read_text().splitlines()
+    assert f"wm={shlex.quote(str(agent_env.bin_dir / 'mooring'))}" in fast.read_text().splitlines()
     merged = json.loads(ready["settings"].read_text())
     assert _commands(merged, "PostToolUse") == [f"{fast} PostToolUse"]
-    assert _commands(merged, "Stop") == [f"{agent_env.bin_dir / 'tether'} hook Stop"]
+    assert _commands(merged, "Stop") == [f"{agent_env.bin_dir / 'mooring'} hook Stop"]
 
 
 # --- the launcher -------------------------------------------------------------------------
 
-def _app(folder: Path, name: str = "Tether.app") -> Path:
+def _app(folder: Path, name: str = "Mooring.app") -> Path:
     path = Path(str(folder / name) + launcher.SUFFIX)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("#!/bin/sh\n")
@@ -540,20 +540,20 @@ def _no_launcher(env):
 
 def _flag_good(env):
     _app(launcher.SYSTEM_APPLICATIONS)
-    chosen = _app(env.home / "Applications", "Tether Beta.app")
+    chosen = _app(env.home / "Applications", "Mooring Beta.app")
     return ["--launcher", str(chosen)], chosen
 
 
 def _plist_kept(env):
     _app(launcher.SYSTEM_APPLICATIONS)
-    kept = _app(env.home / "Applications", "Tether Beta.app")
-    install.write_plist(install.AGENT_LABEL, "/old/tether", kept)
+    kept = _app(env.home / "Applications", "Mooring Beta.app")
+    install.write_plist(install.AGENT_LABEL, "/old/mooring", kept)
     return [], kept
 
 
 def _plist_gone(env):
     gone = Path(str(env.home / "Applications" / "Old.app") + launcher.SUFFIX)
-    install.write_plist(install.AGENT_LABEL, "/old/tether", gone)
+    install.write_plist(install.AGENT_LABEL, "/old/mooring", gone)
     return [], _app(launcher.SYSTEM_APPLICATIONS)
 
 
@@ -567,7 +567,7 @@ def _personal_default(env):
 
 
 def _fallback(env):
-    _app(env.home / "Applications", "Tether Beta.app")
+    _app(env.home / "Applications", "Mooring Beta.app")
     return [], None
 
 
@@ -582,7 +582,7 @@ def test_chooser_order(ready, agent_env, capsys, arrange):
 
 @pytest.mark.parametrize(("where", "reason"), [
     (lambda env: _app(env.home / "Desktop"), launcher.NOT_IN_APPLICATIONS),
-    (lambda env: Path(str(launcher.SYSTEM_APPLICATIONS / "Tether.app") + launcher.SUFFIX),
+    (lambda env: Path(str(launcher.SYSTEM_APPLICATIONS / "Mooring.app") + launcher.SUFFIX),
      "not found"),
     (lambda env: _app(launcher.SYSTEM_APPLICATIONS), "signature check failed"),
 ])
@@ -593,7 +593,7 @@ def test_a_bad_launcher_is_refused_and_nothing_is_written(ready, agent_env, laun
     capsys.readouterr()
     assert install.main(["--watchdog", "--launcher", str(path)]) == 1
     captured = capsys.readouterr()
-    assert captured.err == f"Not a Tether launcher: {path} ({reason})\n"
+    assert captured.err == f"Not a Mooring launcher: {path} ({reason})\n"
     assert captured.out == ""
     assert not ready["settings"].exists()
     assert not (paths.state_dir() / "bin" / "wm-hook-fast").exists()
@@ -618,13 +618,13 @@ def test_both_jobs_get_the_same_shape(ready, agent_env):
 
 
 def test_argv_rendered_per_shape():
-    path = Path("/Applications/Tether.app/Contents/MacOS/agent-launcher")
-    assert install.job_argv(install.AGENT_LABEL, "/u/.local/bin/tether", None) == [
-        "/u/.local/bin/tether", "agent"]
-    assert install.job_argv(install.WATCHDOG_LABEL, "/u/.local/bin/tether", path) == [
-        str(path), "/u/.local/bin/tether", "watchdog"]
+    path = Path("/Applications/Mooring.app/Contents/MacOS/agent-launcher")
+    assert install.job_argv(install.AGENT_LABEL, "/u/.local/bin/mooring", None) == [
+        "/u/.local/bin/mooring", "agent"]
+    assert install.job_argv(install.WATCHDOG_LABEL, "/u/.local/bin/mooring", path) == [
+        str(path), "/u/.local/bin/mooring", "watchdog"]
     for label in (install.AGENT_LABEL, install.WATCHDOG_LABEL):
-        argv = install.job_argv(label, "/u/bin/tether", path)
+        argv = install.job_argv(label, "/u/bin/mooring", path)
         loaded = plistlib.loads(install.render_plist(label, argv, "/usr/bin"))
         assert loaded["ProgramArguments"] == argv
         assert loaded["AssociatedBundleIdentifiers"] == [install.APP_BUNDLE_ID]
@@ -634,7 +634,7 @@ def test_install_prints_one_line_per_job(ready, agent_env, capsys):
     assert install.main(["--watchdog", "--no-launcher"]) == 0
     out = capsys.readouterr().out.splitlines()
     assert [line for line in out if " starts " in line] == [
-        "agent: starts tether directly", "watchdog: starts tether directly"]
+        "agent: starts mooring directly", "watchdog: starts mooring directly"]
     launcher.save_choice(off=False)
     path = _app(launcher.SYSTEM_APPLICATIONS)
     assert install.main([]) == 0
@@ -706,18 +706,18 @@ def test_a_broken_settings_file_leaves_the_launcher_choice_alone(ready, agent_en
     assert launcher.turned_off() is saved
 
 
-def test_the_agent_inside_tether_app_links_tether_and_wm_to_itself(ready, agent_env, tmp_path,
+def test_the_agent_inside_mooring_app_links_mooring_and_wm_to_itself(ready, agent_env, tmp_path,
                                                                   monkeypatch, capsys):
     from wm_agent import bundle
-    agent = tmp_path / "Tether.app" / "Contents" / "Resources" / "agent"
+    agent = tmp_path / "Mooring.app" / "Contents" / "Resources" / "agent"
     (agent / "bin").mkdir(parents=True)
-    (agent / "bin" / "tether").write_text("#!/bin/sh\n")
+    (agent / "bin" / "mooring").write_text("#!/bin/sh\n")
     monkeypatch.setattr(bundle, "agent_dir", lambda executable=None: agent)
     assert install.main([]) == 0
     bin_dir = agent_env.home / ".local" / "bin"
-    for name in ("tether", "wm"):
-        assert os.readlink(bin_dir / name) == str(agent / "bin" / "tether")
-    assert f"-> {agent / 'bin' / 'tether'}" in capsys.readouterr().out
+    for name in ("mooring", "wm"):
+        assert os.readlink(bin_dir / name) == str(agent / "bin" / "mooring")
+    assert f"-> {agent / 'bin' / 'mooring'}" in capsys.readouterr().out
 
 
 def test_a_regular_file_where_a_link_goes_stops_the_install(ready, agent_env, tmp_path,
@@ -726,7 +726,7 @@ def test_a_regular_file_where_a_link_goes_stops_the_install(ready, agent_env, tm
     monkeypatch.setattr(bundle, "agent_dir", lambda executable=None: tmp_path / "agent")
     bin_dir = agent_env.home / ".local" / "bin"
     bin_dir.mkdir(parents=True)
-    (bin_dir / "tether").write_text("mine")
+    (bin_dir / "mooring").write_text("mine")
     assert install.main([]) == 1
     assert "is not a link; move it away" in capsys.readouterr().err
     assert launchctl.calls() == []

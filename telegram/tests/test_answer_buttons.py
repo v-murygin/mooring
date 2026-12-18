@@ -374,7 +374,7 @@ def test_a_press_the_panel_could_not_look_up_in_core_says_core_and_keeps_the_but
         ctx, core, panel, tg):
     panel.script = [(502, {"reason": "core_unreachable"})]
     press(ctx, PERMISSION, "allow")
-    assert card_texts(tg) == [f"{CARD_TEXT}\n\nNot sent: Tether's server is unreachable"]
+    assert card_texts(tg) == [f"{CARD_TEXT}\n\nNot sent: Mooring's server is unreachable"]
     assert len(core.reopen_posts()) == 1
     assert final_markup(tg) == keyboard(PERMISSION)
 
@@ -512,7 +512,7 @@ def test_an_unrecorded_other_prompt_is_never_a_draft(ctx, core, panel, tg, monke
     monkeypatch.setattr(newsession, "handle_draft", lambda ctx, message: drafts.append(message))
     core.refusals["prompts"] = (503, {"ok": False, "db": "down"})
     press(ctx, PERMISSION, "other")
-    assert calls(tg, "answer_callback")[-1]["text"] == "Tether's server is unreachable - not sent"
+    assert calls(tg, "answer_callback")[-1]["text"] == "Mooring's server is unreachable - not sent"
     assert calls(tg, "edit_message") == [{
         "chat_id": OWNER, "message_id": 100, "text": PROMPT_NOT_RECORDED,
         "reply_markup": None}]
@@ -548,7 +548,7 @@ def test_core_down_on_a_press_is_said_and_nothing_is_sent(ctx, core, panel, tg):
     core.stop()
     press(ctx, PERMISSION, "allow")
     assert calls(tg, "answer_callback") == [{"callback_id": "cb1",
-                                             "text": "Tether's server is unreachable - not sent"}]
+                                             "text": "Mooring's server is unreachable - not sent"}]
     assert panel.calls == [] and calls(tg, "edit_reply_markup") == []
 
 
@@ -628,7 +628,7 @@ def test_a_core_5xx_on_a_press_keeps_the_keyboard_and_sends_nothing(ctx, core, p
     core.refusals["answers"] = (503, {"ok": False, "db": "down"})
     press(ctx, PERMISSION, "allow")
     assert calls(tg, "answer_callback") == [{"callback_id": "cb1",
-                                             "text": "Tether's server is unreachable - not sent"}]
+                                             "text": "Mooring's server is unreachable - not sent"}]
     assert calls(tg, "edit_reply_markup") == [] and panel.calls == []
     assert len(core.reopen_posts()) == 1  # the answer is unknown: the marker is put back
 

@@ -38,7 +38,7 @@ def test_begin_writes_the_first_prompt_and_its_turn_starts_once_identified():
     assert peer.written[1]["message"] == {"role": "user", "content": fc.PROMPT}
     assert out.events == [] and peer.adapter.in_turn
     assert peer.take(peer.adapter.prompt("again", "a1")).acks[0]["reason"] == "busy"
-    peer.send(fc.hook_started(), fc.initialize_response("tether-1"))
+    peer.send(fc.hook_started(), fc.initialize_response("mooring-1"))
     assert [e.type for e in peer.events] == ["agent.identified", "agent.turn_started"]
     peer.send(fc.system_init(), fc.result())
     assert [e.type for e in peer.events] == ["agent.identified", "agent.turn_started",
@@ -260,7 +260,7 @@ def test_deny_writes_message():
     peer.send(fc.bash("r1"))
     peer.take(peer.adapter.decide("r1", "deny", None, "d1"))
     assert peer.response_to("r1")["response"] == {"behavior": "deny",
-                                                  "message": "Denied in Tether"}
+                                                  "message": "Denied in Mooring"}
     assert peer.of("agent.resolved")[0].fields == {"request_id": "r1", "decision": "deny"}
 
 
@@ -743,10 +743,10 @@ def test_adopting_after_shutdown_writes_no_initialize():
 def test_mode_names_come_from_argv():
     from wm_agent import argv
     from wm_agent.adapters import claude
-    assert claude.TETHER_MODE is argv.TETHER_MODE
+    assert claude.MOORING_MODE is argv.MOORING_MODE
 
 
-def test_an_unknown_tether_mode_is_refused():
+def test_an_unknown_mooring_mode_is_refused():
     for mode in ("manual", "bypassPermissions", "Full", ""):
         with pytest.raises(ValueError, match="mode"):
             ClaudeAdapter(7, mode)
@@ -862,7 +862,7 @@ def test_an_adopted_adapter_not_yet_identified_waits_for_the_first_initialize():
     peer.adapter.adopt(identified=False)
     assert peer.adapter.initialized is False
     peer.replay(fc.hook_started())
-    peer.send(fc.initialize_response("tether-1"))
+    peer.send(fc.initialize_response("mooring-1"))
     (identified,) = peer.of("agent.identified")
     assert identified.fields["mode"] == "auto" and peer.adapter.initialized
 
@@ -1041,7 +1041,7 @@ def test_usage_from_get_usage_and_rate_limit_event():
     peer = _peer()
     peer.take(peer.adapter.begin())
     assert [w["request"]["subtype"] for w in peer.written] == ["initialize"]
-    out = peer.take(peer.adapter.on_line(fc.initialize_response("tether-1")))
+    out = peer.take(peer.adapter.on_line(fc.initialize_response("mooring-1")))
     # one get_usage right after Claude answered initialize
     assert [json.loads(line)["request"] for line in out.lines] == [{"subtype": "get_usage"}]
     out = peer.take(peer.adapter.on_line(fc.usage_response(peer.requested("get_usage"))))
@@ -1077,7 +1077,7 @@ def test_usage_unchanged_is_not_sent_again():
     peer.send(fc.rate_limit("allowed", 1796464800, five=0.66))
     assert len(peer.of("agent.usage")) == 2
     # an answer with nothing usable sends nothing
-    peer.take(peer.adapter.on_line(fc.control_success("tether-x", {"rate_limits": None})))
+    peer.take(peer.adapter.on_line(fc.control_success("mooring-x", {"rate_limits": None})))
     peer.send(json.dumps({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}}))
     assert len(peer.of("agent.usage")) == 2
 
@@ -1107,7 +1107,7 @@ def test_adopt_reinitializes_without_second_identified():
     (line,) = out.lines
     request = json.loads(line)
     assert request["request"] == {"subtype": "initialize", "hooks": None}
-    assert request["request_id"] != "tether-1"
+    assert request["request_id"] != "mooring-1"
     peer.replay(fc.system_init(), fc.bash("r1"))
     peer.take(peer.adapter.settle())
     assert peer.adapter.commands == ()
@@ -1130,7 +1130,7 @@ def test_adopt_reinitializes_without_second_identified():
 def test_adopt_not_identified_writes_nothing_and_waits_for_the_first_answer():
     peer = _peer("ask")
     assert peer.take(peer.adapter.adopt(identified=False)).lines == []
-    peer.send(fc.initialize_response("tether-1"))
+    peer.send(fc.initialize_response("mooring-1"))
     assert len(peer.of("agent.identified")) == 1
     assert peer.adapter.commands[0]["name"] == "compact"
 
@@ -1197,7 +1197,7 @@ def test_a_fresh_init_before_the_initialize_answer_waits_for_the_table():
     peer.take(peer.adapter.begin())
     out = peer.take(peer.adapter.on_line(fc.system_init()))
     assert out.events == [] and not peer.adapter.in_turn
-    out = peer.take(peer.adapter.on_line(fc.initialize_response("tether-1")))
+    out = peer.take(peer.adapter.on_line(fc.initialize_response("mooring-1")))
     assert [(e.type, e.fields.get("model")) for e in out.events] == [
         ("agent.identified", "sonnet"), ("agent.model", "opus")]
 

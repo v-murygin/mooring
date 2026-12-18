@@ -1,6 +1,6 @@
 #!/bin/bash
 # Xcode's "Embed Agent" build phase: puts the agent bundle (scripts/build_agent_bundle.sh) into
-# Tether.app/Contents/Resources/agent and signs every Mach-O in it with the app's identity, before
+# Mooring.app/Contents/Resources/agent and signs every Mach-O in it with the app's identity, before
 # Xcode signs the app itself. The bundle is built again only when the agent, its lock or the build
 # script change. An Intel build machine embeds nothing: the bundled agent is arm64 only.
 set -Eeuo pipefail

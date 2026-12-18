@@ -121,7 +121,7 @@ struct StatusDecodingTests {
         decoded.insert("wm-failure-v1.json")
         let failure = WmOutcome.answer(try ContractFiles.data("wm-failure-v1.json"), exit: 4)
         #expect(failure.reply(CtlAnswer.self) == .failed(WmFailure(
-            code: "busy", message: "Another tether action is running: restart since 05:01"
+            code: "busy", message: "Another mooring action is running: restart since 05:01"
         )))
 
         decoded.insert("wm-tools-run-v1.jsonl")
@@ -147,7 +147,7 @@ struct StatusDecodingTests {
         let wm = try decode(WmStatus.self, ContractFiles.data("wm-status-v1.json"))
         #expect(wm.commands == ["accounts signin", "accounts switch", "agents check", "continue", "install --launcher", "join", "machine rename", "tools latest"])
         #expect(wm.jobs.agent.program == .known(.launcher))
-        #expect(wm.jobs.agent.launcher == "/Applications/Tether.app/Contents/MacOS/agent-launcher")
+        #expect(wm.jobs.agent.launcher == "/Applications/Mooring.app/Contents/MacOS/agent-launcher")
         #expect(wm.jobs.agent.launcherOK == true)
         #expect(wm.launcherOff == false)
         #expect(wm.agent?.launcherPID == nil)
@@ -186,7 +186,7 @@ struct StatusDecodingTests {
 
         let release = try JSONDecoder().decode(GhRelease.self, from: ContractFiles.data("gh-release-view.json"))
         #expect(release == GhRelease(tagName: "v0.6.1", isDraft: false, isPrerelease: false, assets: [
-            GhAsset(name: "Tether-0.6.1.dmg", size: 9_123_456), GhAsset(name: "Tether-0.6.1.dmg.sha256", size: 83),
+            GhAsset(name: "Mooring-0.6.1.dmg", size: 9_123_456), GhAsset(name: "Mooring-0.6.1.dmg.sha256", size: 83),
         ]))
 
         let old = try decode(WmStatus.self, ContractFiles.data("wm-status-0.5-v1.json"))

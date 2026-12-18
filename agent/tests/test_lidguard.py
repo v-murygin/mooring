@@ -77,7 +77,7 @@ def test_always_holds_the_flag_once_and_marks_it_ours(tmp_path):
     assert (tmp_path / lidguard.MARKER).exists()
 
 
-def test_turning_it_off_releases_only_a_flag_tether_set(tmp_path):
+def test_turning_it_off_releases_only_a_flag_mooring_set(tmp_path):
     run = Run()
     g = guard(tmp_path, run)
     g.tick(0, ALWAYS)

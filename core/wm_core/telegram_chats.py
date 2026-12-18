@@ -23,12 +23,12 @@ FAILED_LINKS_HOUR = 10
 RATE_TEXT = "A code was sent a moment ago - use that one, or try again in a few minutes."
 INVALID_CODE = "This code is not valid or has expired - send /start again"
 TOO_MANY_TRIES = "Too many tries - wait a few minutes"
-LINKED_NOTICE = (notify.headline(notify.DONE, "Linked to Tether", "this chat"),
+LINKED_NOTICE = (notify.headline(notify.DONE, "Linked to Mooring", "this chat"),
                  "Notices arrive here. Send /help to see what you can do.")
-UNLINKED_NOTICE = (notify.headline(notify.INFO, "Unlinked from Tether", "this chat"),
+UNLINKED_NOTICE = (notify.headline(notify.INFO, "Unlinked from Mooring", "this chat"),
                    "Send /start to link it again.")
-TEST_NOTICE = (notify.headline(notify.INFO, "Test message", "Tether"),
-               "Notices from Tether arrive in this chat.")
+TEST_NOTICE = (notify.headline(notify.INFO, "Test message", "Mooring"),
+               "Notices from Mooring arrive in this chat.")
 _HOUR = timedelta(hours=1)
 _BIGINT = 2**63
 

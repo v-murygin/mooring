@@ -1,5 +1,5 @@
 """The agents this Mac runs, one `AgentKind` each: its adapter, how a session of it is
-launched, its capabilities, the Tether modes it keeps, how the catalog asks it for its models,
+launched, its capabilities, the Mooring modes it keeps, how the catalog asks it for its models,
 and how the chat reads its history. The runtime, the commands, the catalog and the chat look an
 agent up here and name none themselves.
 """
@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 AGENT_RX = re.compile(r"[a-z][a-z0-9-]{0,31}")
 # A session id an agent picks itself (core's rule): no leading dash, so a resume id never reads
-# as a flag. The ids Tether picks are UUIDs.
+# as a flag. The ids Mooring picks are UUIDs.
 AGENT_SESSION_ID_RX = re.compile(r"[A-Za-z0-9_.:][A-Za-z0-9_.:-]{0,127}")
 
 
@@ -57,7 +57,7 @@ class Conversations:
     exists: Callable[[Path, str], bool]
     # `(cwd, id)`: the conversation was written, for that folder or another (a resume's).
     written: Callable[[Path, str], bool]
-    # `(id)`: a process of the agent outside Tether runs it.
+    # `(id)`: a process of the agent outside Mooring runs it.
     running: Callable[[str], bool]
 
 
@@ -66,7 +66,7 @@ class AgentKind:
     name: str
     # The adapter's static table, as `agent.identified` carries it.
     capabilities: Mapping[str, bool]
-    # The Tether modes a session of this agent may run in (`argv.PERMISSION_MODES`' names).
+    # The Mooring modes a session of this agent may run in (`argv.PERMISSION_MODES`' names).
     modes: tuple[str, ...]
     # `(session_id, mode, *, effort, model, agent_session_id, models)`, one per session, and
     # for an agent that `opens` its conversation itself also `start`, `source` and `cwd`.
@@ -248,7 +248,7 @@ def is_custom(name: str) -> bool:
     return name in CUSTOM
 
 
-# The agent of a session Tether watches through hooks (`external`): only Claude's are.
+# The agent of a session Mooring watches through hooks (`external`): only Claude's are.
 HOOKED_AGENT = "claude"
 
 

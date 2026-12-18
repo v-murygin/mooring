@@ -76,7 +76,7 @@ def record_start(now: float) -> bool:
     if len(starts) > MAX_STARTS:
         crashloop_path().write_text(
             f"{len(starts)} starts inside {START_WINDOW_SECONDS}s; "
-            f"tether agent stopped itself. Fix the cause, delete this file, "
+            f"mooring agent stopped itself. Fix the cause, delete this file, "
             f"then: launchctl kickstart -k gui/$(id -u)/com.murygin.workflow-murygin.agent\n"
         )
         # The window is cleared as the fuse trips, so deleting the breadcrumb is the

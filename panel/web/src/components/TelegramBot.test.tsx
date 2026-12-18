@@ -184,7 +184,7 @@ describe('TelegramBot', () => {
     await act(async () => { fireEvent.click(button('Remove bot')) })
     const dialog = screen.getByRole('dialog', { name: 'Remove @mybot?' })
     expect(dialog).toHaveTextContent(
-      'Tether stops sending to Telegram and every linked chat is unlinked. The bot itself stays in Telegram; delete it with @BotFather if you no longer need it.')
+      'Mooring stops sending to Telegram and every linked chat is unlinked. The bot itself stays in Telegram; delete it with @BotFather if you no longer need it.')
     expect(api.removeBot).not.toHaveBeenCalled()
     const confirm = screen.getAllByRole('button', { name: 'Remove bot' }).at(-1)!
     await act(async () => { fireEvent.click(confirm) })
