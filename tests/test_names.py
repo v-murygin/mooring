@@ -19,6 +19,7 @@ PERMANENT: tuple[tuple[str, re.Pattern], ...] = (
     ("*", _rx(r"agents\.<NAME>\.app")),
     ("*", _rx(r"com\.<NAME>\.workflow-<NAME>\.(app|agent|watchdog)")),
     ("*", _rx(r"v-<NAME>/mooring")),
+    (".github/FUNDING.yml", _rx(r"^github: v-<NAME>$")),
 )
 
 # Kept for the current phase only; this list only shrinks.
